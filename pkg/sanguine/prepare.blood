@@ -374,7 +374,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
             } else {
                 let note = picture.note()
                 let runs: Vec<Run> = [Run { start: 0, end: note.len(), style: ITALIC }]
-                bidi = shape_runs(note, runs, b.dir, c.face_map, fonts, mut w, track, .Some(mark), mut source)
+                bidi = shape_runs(note, runs, b.dir, [], c.face_map, fonts, mut w, track, .Some(mark), mut source)
             }
         } else {
             let (ruby_lo, ruby_hi) = rubies_in(c, c.runs[b.from].start, c.runs[b.to - 1].end)
@@ -384,7 +384,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 p.math_sizes.push(shape_with_math(c, b, fonts, mut w, mut p, track, mut source))
                 math = p.math_sizes.len().to_u32()
             } else {
-                bidi = shape_runs(c.text, c.runs.view_of()[b.from..b.to], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+                bidi = shape_runs(c.text, c.runs.view_of()[b.from..b.to], b.dir, c.overrides, c.face_map, fonts, mut w, track, .None, mut source)
             }
             w.src_on = false
             if ruby_hi > ruby_lo { shape_rubies(c, b, ruby_lo, ruby_hi, fonts, mut w, mut p, base, first_glyph.to_u64(), first_break.to_u64()) }
@@ -411,9 +411,9 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
 }
 
 /// Shapes one paragraph's runs of `text` onto `w.glyphs` and `w.breaks`. Each glyph's source is its byte in `text`,
-/// or `fixed` for text that is not in the chapter, such as a picture's note. A paragraph with right-to-left text
+/// or `fixed` for text that is not in the chapter, such as a picture's note. `overrides` turn parts of `text`. A paragraph with right-to-left text
 /// also gets each glyph's level onto `w.glyph_levels`, and gives whether it runs right to left; others give `.None`.
-priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) -> Option<bool> {
+priv fn shape_runs(text: str, runs: [Run], dir: Dir, overrides: [Override], face_map: [u8], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) -> Option<bool> {
         w.cps.clear()
         w.at.clear()
         let from = runs[0].start
@@ -427,8 +427,10 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
             pos += d.len
         }
         mark_breaks(text, mut w)
-        let bidi = dir == .Rtl || any_rtl(w.cps)
-        let rtl = bidi && resolve_levels(text, from, to, dir, w.at, mut w.bidi) == 1u8
+        let index: Vec<u64> = []
+        let marked = if overrides.len == 0 { Option<str>.None } else { with_overrides(text, to, overrides, w.at, mut index) }
+        let bidi = dir == .Rtl || any_rtl(w.cps) || marked is .Some(_)
+        let rtl = bidi && (if marked is .Some(m) { resolve_levels(m, 0, m.len(), dir, index, mut w.bidi) } else { resolve_levels(text, from, to, dir, w.at, mut w.bidi) }) == 1u8
         let cp: u64 = 0
         for r in 0..runs.len {
             let run = runs[r]

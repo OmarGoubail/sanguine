@@ -23,6 +23,11 @@ pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pu
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
 
+/// The text of a `<bdo>` element, `text[start..end)`, which runs right to left when `rtl` is set and otherwise left
+/// to right, whatever its letters.
+@derive(Copy)
+pub struct Override { pub start: u64, pub end: u64, pub rtl: bool }
+
 /// The text of an element: `text[start..end)`. An empty element such as `<a id="n1"/>` starts and ends at the
 /// first text byte after it.
 @derive(Copy, Eq)
@@ -30,11 +35,13 @@ pub struct Span { pub start: u64, pub end: u64 }
 
 /// A chapter reduced to paragraphs. Whitespace is collapsed outside `<pre>`, and `\n` is a forced line break.
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
-/// `rubies` hold the readings of `<ruby>` bases, which are not in `text`.
+/// `rubies` hold the readings of `<ruby>` bases, which are not in `text`. `overrides` are the texts of `<bdo>`
+/// elements in document order.
 pub struct Chapter {
     pub maths: Vec<mathml.Expr> = [], pub pieces: Vec<MathPiece> = [],
     pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(),
     pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [], pub rubies: Vec<Ruby> = [],
+    pub overrides: Vec<Override> = [],
     pub tables: Vec<Table> = [], pub table_cells: Vec<TableCell> = [],
 }
 
@@ -46,14 +53,15 @@ pub fn Chapter.look(c: Chapter, i: u64) -> Look {
 
 pub const PICTURE_MARK: str = "\u{fffc}"
 
-/// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
+/// `link`, `id` and `bdo` are one more than the index in `Builder.links`, `Builder.spans` and `Builder.overrides` of
+/// what this element opened, or 0.
 /// `after` is the space an element asks below it, and `asks` whether it asks any: `NO_SPACE`, `SPACE`, or
 /// `DEFAULT_SPACE` for a heading that leaves it to the browser. `el` is its place among the parsed elements and
 /// `last` its latest child there. `skip` drops text, as in `<head>` or a hidden element, and `pre` keeps its
 /// white space.
 @derive(Copy)
 priv struct Open {
-    kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0, pre: bool = false,
+    kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, bdo: u64 = 0, svg: bool = false, family: u8 = 0, pre: bool = false,
     look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto, scale: f32 = 1.0,
     role: u8 = 0, note: bool = false,
     table: u32 = 0, cell: u32 = 0, nested: bool = false, align: Align = .Auto, group: u32 = 0,
@@ -73,9 +81,11 @@ priv struct Builder {
     links: Vec<Link>
     spans: Vec<Span>
     names: Vec<str>
-    /// Links and ids that wait for the next text byte, which is where they start.
+    overrides: Vec<Override>
+    /// Links, ids and overrides that wait for the next text byte, which is where they start.
     waiting_links: Vec<u64>
     waiting_spans: Vec<u64>
+    waiting_overrides: Vec<u64>
     grid: TableGrid
     /// Whether the chapter's styles can shape paragraphs, so its blocks get looks.
     layout: bool
@@ -98,7 +108,15 @@ priv fn settle(mut b: Builder) {
     b.waiting_links.clear()
     for k in b.waiting_spans { b.spans[k] = Span { start: at, end: at } }
     b.waiting_spans.clear()
+    for k in b.waiting_overrides {
+        b.overrides[k].start = at
+        b.overrides[k].end = at
+    }
+    b.waiting_overrides.clear()
 }
+
+/// Whether something waits for the next text byte.
+priv fn waits(b: Builder) -> bool { !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() || !b.waiting_overrides.is_empty() }
 
 /// Removes `k` from `waiting` and gives whether it was there.
 priv fn unwait(mut waiting: Vec<u64>, k: u64) -> bool {
@@ -122,6 +140,11 @@ priv fn end_marks(mut b: Builder, o: Open, parent: Open) {
         let k = o.id - 1
         if unwait(mut b.waiting_spans, k) { b.spans[k].start = at }
         b.spans[k].end = at
+    }
+    if o.bdo != 0 && o.bdo != parent.bdo {
+        let k = o.bdo - 1
+        if unwait(mut b.waiting_overrides, k) { b.overrides[k].start = at }
+        b.overrides[k].end = at
     }
 }
 
@@ -304,7 +327,7 @@ priv fn add_text(mut b: Builder, t: [u8], style: u8, family: u8, scale: f32) {
             if !empty && !after_break { b.text.push_byte(' ') }
             b.space = false
         }
-        if !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() { settle(mut b) }
+        if waits(b) { settle(mut b) }
         b.text.push_bytes(t[i..j])
         i = j
     }
@@ -332,7 +355,7 @@ priv fn add_pre_text(mut b: Builder, t: [u8], style: u8, family: u8, scale: f32)
             }
             continue
         }
-        if !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() { settle(mut b) }
+        if waits(b) { settle(mut b) }
         if c == '\t' {
             b.text.push_byte(' ')
             column += 1
@@ -375,7 +398,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     s.finish()
     let b = Builder {
         text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
-        links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [], grid: new_grid(),
+        links: [], spans: [], names: [], overrides: [], waiting_links: [], waiting_spans: [], waiting_overrides: [], pictures: [], grid: new_grid(),
         layout: styles.layout || has_inline_style(raw), looks: [], gap: Measure { em: 0.0, pct: 0.0 }, gap_sets: 0, ruby: ruby_state(),
         maths: [], pieces: [],
     }
@@ -475,6 +498,16 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                                 o.link = b.links.len()
                             }
                         }
+                        if !o.skip && std.bytes.eq(name, "bdo") {
+                            if token.attr(s.buffer(), "dir") is .Some(attr) {
+                                let v = attr.raw_value(s.buffer())
+                                if eq_lower(v, "rtl") || eq_lower(v, "ltr") {
+                                    b.waiting_overrides.push(b.overrides.len())
+                                    b.overrides.push(Override { start: 0, end: 0, rtl: eq_lower(v, "rtl") })
+                                    o.bdo = b.overrides.len()
+                                }
+                            }
+                        }
                         stack.push(o)
                     }
                     .EndTag => {
@@ -567,12 +600,14 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     drop_frame_tables(mut b.grid, mut b.blocks)
     let links: Vec<Link> = []
     for l in move b.links { if l.end > l.start { links.push(move l) } }
+    let overrides: Vec<Override> = []
+    for o in b.overrides { if o.end > o.start { overrides.push(o) } }
     let ids: Map<str, Span> = Map.new()
     for i in 0..b.spans.len() {
         if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
     }
     let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures, looks: move b.looks, rubies: move b.ruby.found,
-        maths: move b.maths, pieces: move b.pieces,
+        overrides: move overrides, maths: move b.maths, pieces: move b.pieces,
         tables: move b.grid.tables, table_cells: move b.grid.cells }
     if fonted {
         for r in c.runs {

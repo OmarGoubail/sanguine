@@ -275,3 +275,43 @@ test "text-align names a side, so in a right-to-left paragraph right follows the
         }
     }
 }
+
+test "bdo turns its letters without changing the chapter text, touches or a note's copy of it" {
+    provide { std.sys.Host } {
+        let xhtml = "<p>See <a href=\"#n\">note</a>.</p><p id=\"n\">Mirror <bdo dir=\"rtl\">stressed</bdo> done, <bdo dir=\"ltr\">\u{5e9}\u{5dc}\u{5d5}\u{5dd}</bdo> \u{5e2}\u{5d5}\u{5dc}\u{5dd}, <bdo>plain</bdo>.</p>"
+        provide { InMemory(naskh_book([xhtml])?) } {
+            let book = spine(1)
+            let r = book.read_at(literata()?, Settings { width: 1400, height: 400, margin: 20.0, size: 24.0 }, Location { spine: 0, offset: 0 })?
+            let text = "Mirror stressed done, \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}, plain."
+            assert r.chapter.text.ends_with(text)
+            let at = r.chapter.text.find("stressed")?
+            assert r.chapter.overrides.len() == 2
+            assert r.chapter.overrides[0].start == at && r.chapter.overrides[0].end == at + 8 && r.chapter.overrides[0].rtl
+            assert !r.chapter.overrides[1].rtl
+            // The overridden Latin runs right to left; the overridden Hebrew runs left to right, while the Hebrew word
+            // outside it still runs right to left; bdo without a direction changes nothing.
+            assert seen(r, 1) == "Mirror desserts done, \u{5e9}\u{5dc}\u{5d5}\u{5dd} ${backwards("\u{5e2}\u{5d5}\u{5dc}\u{5dd}")}, plain."
+            // The leftmost glyph of the turned word is its last letter, and a touch there finds that byte.
+            let y = middle(r, 1)
+            let left: Option<Pen> = .None
+            for pen in line_pens(r, 1) {
+                let b = r.source[pen.glyph.to_u64()]
+                if b >= at && b < at + 8 && left is .None { left = .Some(pen) }
+            }
+            let .Some(d) = left else {
+                std.test.fail_msg("stressed is not drawn")
+                return
+            }
+            assert r.source[d.glyph.to_u64()] == at + 7
+            assert r.position((d.left + d.right) * 0.5, y) == at + 7
+            assert r.page_text().ends_with(text)
+            // A note keeps the override over its own copy of the text.
+            let .Some(n) = r.note(book, r.chapter.links[0])? else {
+                std.test.fail_msg("no note")
+                return
+            }
+            let mine = n.chapter.text.find("stressed")?
+            assert n.chapter.overrides.len() == 2 && n.chapter.overrides[0].start == mine && n.chapter.overrides[0].end == mine + 8
+        }
+    }
+}
