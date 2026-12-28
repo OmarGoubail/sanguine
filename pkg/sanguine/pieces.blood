@@ -106,12 +106,12 @@ priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
             let .Some(cut) = outside_ruby(c.text, c.rubies, chosen, start, to) else { break }
             let first = runs.len()
             r = clip_runs(c.runs, r, b.to, start, cut.at, mut runs)
-            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look, dir, cell: b.cell })
+            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look, side: b.side, dir, cell: b.cell, float_em: b.float_em, float_pct: b.float_pct })
             start = cut.at + cut.skip
         }
         let first = runs.len()
         let _ = clip_runs(c.runs, r, b.to, start, to, mut runs)
-        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, look: b.look, side: b.side, dir, cell: b.cell })
+        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, look: b.look, side: b.side, dir, cell: b.cell, float_em: b.float_em, float_pct: b.float_pct })
     }
     starts.push(blocks.len())
     c.runs = move runs

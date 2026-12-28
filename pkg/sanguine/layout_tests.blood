@@ -155,15 +155,18 @@ test "any chapter and any settings give pages with every glyph once" (seed: u64)
 
 /// Paragraphs around pictures that float left, float right from a `<figure>`, float from an inline style, do not float
 /// because they are as wide as the column, and stand alone. Every picture is ready to draw at a size it has by its turn.
+/// Text floats too: a sidebar of two paragraphs on the right, a caption under a right picture, and a note on the left.
 priv fn plates() -> Chapter fails { xml.Error } {
     let styles = Styles.new()
-    styles.add(".fl { float: left } figure.fr { float: right } .full { float: left; width: 100% }")
+    styles.add(".fl { float: left } figure.fr { float: right } .full { float: left; width: 100% } .sr { float: right; width: 35% } .cap { float: right; width: 30% } .sl { float: left; width: 12em }")
     let words = "The members gathered around the table and listened to the speaker, while outside the window the street was quiet and the afternoon light fell across the room. "
     let text = "<html><body><h1>Plates</h1>"
     for i in 0..6 {
         text.push("<p>$words$words</p><img class=\"fl\" src=\"l$i.png\"/><p>$words$words$words$words</p><p>$words</p>")
-        text.push("<figure class=\"fr\"><img src=\"r$i.png\"/></figure><h2>Part $i</h2><p>$words$words$words</p>")
+        text.push("<div class=\"sr\"><p>Aside $i holds a note.</p><p>It has a second short paragraph.</p></div><p>$words$words</p>")
+        text.push("<figure class=\"fr\"><img src=\"r$i.png\"/></figure><p class=\"cap\">Caption $i under the plate.</p><h2>Part $i</h2><p>$words$words$words</p>")
         text.push("<p><img src=\"s$i.png\" style=\"float: left\"/>$words</p><figure class=\"full\"><img src=\"w$i.png\"/></figure><p>$words$words</p><img src=\"c$i.png\"/><p>$words</p>")
+        text.push("<div class=\"sl\">Margin $i: a left note.</div><p>$words$words$words</p>")
     }
     text.push("</body></html>")
     let c = Chapter.parse_styled(text, styles)?
@@ -180,16 +183,60 @@ priv fn plates() -> Chapter fails { xml.Error } {
 priv struct Rect { x: f32, y: f32, w: f32, h: f32 }
 
 /// What `check_floats` found: floats drawn, pictures that would float but stand alone at these settings,
-/// justified lines narrowed beside a float, and justified lines at full width below one.
+/// justified lines narrowed beside a float, and justified lines at full width below one. `texts` and `texts_alone`
+/// count the text floats the same way, by paragraph.
 @derive(Copy)
-priv struct FloatSeen { floats: u64, alone: u64, beside: u64, below: u64 }
+priv struct FloatSeen { floats: u64, alone: u64, beside: u64, below: u64, texts: u64 = 0, texts_alone: u64 = 0 }
 
 /// Checks one page: each float lies inside the page, no text line's ink crosses a float's box, a justified line
-/// beside one is narrowed by its width and gutter, and one wholly below it takes the full column again.
+/// beside one is narrowed by its width and gutter, and one wholly below it takes the full column again. The box of a
+/// text float holds its lines: every one of them inside its width at its side of the column, one line apart.
 priv fn check_floats(l: Layout, p: Prepared, page: u64, s: Settings, mut seen: FloatSeen) needs { std.test.Asserts } {
     let pg = l.pages[page]
     let column = s.width.to_f32() - 2.0 * s.margin
     let boxes: Vec<Rect> = []
+    // Where each box's float stops pushing text aside, and the paragraph of a text float's box.
+    let reaches: Vec<f32> = []
+    let owners: Vec<u32> = []
+    let i = pg.from.to_u64()
+    while i < pg.to.to_u64() {
+        let at = l.placed[i]
+        let line = l.lines[at.line.to_u64()]
+        let para = p.paras[line.para.to_u64()]
+        let box = text_float_width(para, s)
+        if box <= 0.0 {
+            if para.side != 0u8 && para.kind != .Picture { seen.texts_alone += 1 }
+            i += 1
+            while para.side != 0u8 && i < pg.to.to_u64() && l.lines[l.placed[i].line.to_u64()].para == line.para { i += 1 }
+            continue
+        }
+        let x = if para.side == FLOAT_RIGHT { s.width.to_f32() - s.margin - box } else { s.margin }
+        let step = at.size * s.leading
+        let first = at
+        let inside = true
+        let last = at
+        let from = i
+        while i < pg.to.to_u64() && l.lines[l.placed[i].line.to_u64()].para == line.para {
+            let a = l.placed[i]
+            let w = l.lines[a.line.to_u64()]
+            // Punctuation may hang half an em into the gutter.
+            if a.x < x - 0.5 || a.x + (w.width + w.stretch) * a.size > x + box + s.size * 0.5 + 0.5 { inside = false }
+            if i > from && std.f32.abs(a.y - last.y - step) > 0.01 { inside = false }
+            last = a
+            i += 1
+        }
+        // A text float that does not fit its box or the page stands in the column instead.
+        if !inside {
+            seen.texts_alone += 1
+            continue
+        }
+        let r = Rect { x, y: first.y - first.size * 0.33 - step * 0.5, w: box, h: last.y - first.y + step }
+        assert r.y >= s.margin - 0.5 && r.y + r.h <= s.height.to_f32() - s.margin + 0.5
+        boxes.push(r)
+        reaches.push(r.y + r.h)
+        owners.push(line.para)
+        seen.texts += 1
+    }
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = l.placed[i]
         let para = p.paras[l.lines[at.line.to_u64()].para.to_u64()]
@@ -201,6 +248,8 @@ priv fn check_floats(l: Layout, p: Prepared, page: u64, s: Settings, mut seen: F
             assert r.x >= s.margin - 0.5 && r.x + r.w <= s.width.to_f32() - s.margin + 0.5
             assert std.f32.abs(r.x - s.margin) < 0.5 || std.f32.abs(r.x + r.w - (s.width.to_f32() - s.margin)) < 0.5
             boxes.push(r)
+            reaches.push(r.y + picture_step(bh, s))
+            owners.push(std.u32.MAX)
             seen.floats += 1
         } else if para.side != 0u8 { seen.alone += 1 }
     }
@@ -219,8 +268,10 @@ priv fn check_floats(l: Layout, p: Prepared, page: u64, s: Settings, mut seen: F
         let crossing = false
         let covered = false
         let cleared = false
-        for b in boxes {
-            let reach = b.y + picture_step(b.h.to_u32(), s)
+        for k in 0..boxes.len() {
+            if owners[k] == line.para { continue }
+            let b = boxes[k]
+            let reach = reaches[k]
             if bottom > b.y && top < b.y + b.h {
                 crossing = true
                 assert right <= b.x + 0.5 || left >= b.x + b.w - 0.5
@@ -268,9 +319,12 @@ test "pictures float to the side their CSS names, text wraps beside them without
                     // On the narrowest page every picture stands alone; elsewhere the three floats of each part float.
                     if width == 320 && size == 30.0 { assert seen.floats == before.floats && seen.alone == before.alone + 18 }
                     if width >= 700 { assert seen.floats == before.floats + 18 }
+                    // No text floats on the narrowest page; on the widest, the four of each part float.
+                    if width == 320 && size == 30.0 { assert seen.texts == before.texts && seen.texts_alone > before.texts_alone }
+                    if width == 1236 { assert seen.texts == before.texts + 24 }
                 }
             }
         }
-        assert seen.beside > 0 && seen.below > 0 && seen.alone > 0
+        assert seen.beside > 0 && seen.below > 0 && seen.alone > 0 && seen.texts > 0 && seen.texts_alone > 0
     }
 }
