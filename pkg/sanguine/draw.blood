@@ -79,7 +79,7 @@ priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, id: u16, size: f32
         let bend = std.f32.abs(q.x0 - 2.0 * q.cx + q.x1) + std.f32.abs(q.y0 - 2.0 * q.cy + q.y1)
         let n = std.f32.ceil(std.f32.sqrt(bend * 5.0))
         if n <= 1.0 {
-            edge(mut c.area, stride, w, h, ax, ay, q.x1 - left, q.y1 - top)
+            raster.edge(mut c.area, stride, w, h, ax, ay, q.x1 - left, q.y1 - top)
             continue
         }
         let px = ax
@@ -89,7 +89,7 @@ priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, id: u16, size: f32
             let u = 1.0f32 - t
             let nx = u * u * q.x0 + 2.0 * u * t * q.cx + t * t * q.x1 - left
             let ny = u * u * q.y0 + 2.0 * u * t * q.cy + t * t * q.y1 - top
-            edge(mut c.area, stride, w, h, px, py, nx, ny)
+            raster.edge(mut c.area, stride, w, h, px, py, nx, ny)
             px = nx
             py = ny
         }
@@ -105,49 +105,6 @@ priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, id: u16, size: f32
         for _ in 0..pad { c.coverage.push(0) }
     }
     Bitmap { at: none.at, left: left.to_i32_sat(), top: top.to_i32_sat(), width, height }
-}
-
-/// Adds one straight edge. Each pixel it passes gets the area to the right of the edge, and the next pixel the rest,
-/// so a running sum along the row gives what is inside the glyph.
-priv fn edge(mut area: [f32], stride: u64, w: f32, h: f32, ax: f32, ay: f32, bx: f32, by: f32) {
-    if ay == by { return }
-    let down = ay < by
-    let sign: f32 = if down { 1.0 } else { -1.0 }
-    let x = if down { ax } else { bx }
-    let y = std.f32.max(if down { ay } else { by }, 0.0)
-    let bottom = std.f32.min(if down { by } else { ay }, h)
-    let slope = (bx - ax) / (by - ay)
-    let row = y.to_u64()
-    while y < bottom {
-        let next = std.f32.min(row.to_f32() + 1.0, bottom)
-        let to = x + (next - y) * slope
-        let lo = std.f32.max(std.f32.min(x, to), 0.0)
-        let hi = std.f32.min(std.f32.max(x, to), w)
-        let tall = (next - y) * sign
-        let col = std.f32.min(lo, w).to_u64()
-        let at = row * stride + col
-        if hi <= col.to_f32() + 1.0 {
-            let far = (lo + hi) * 0.5 - col.to_f32()
-            area[at] += tall * (1.0 - far)
-            area[at + 1] += tall * far
-        } else {
-            let per = tall / (hi - lo)
-            let from = lo
-            while from < hi {
-                let until = std.f32.min(col.to_f32() + 1.0, hi)
-                let part = (until - from) * per
-                let far = (from + until) * 0.5 - col.to_f32()
-                area[at] += part * (1.0 - far)
-                area[at + 1] += part * far
-                from = until
-                col += 1
-                at += 1
-            }
-        }
-        x = to
-        y = next
-        row += 1
-    }
 }
 
 /// Draws a glyph of a font with PostScript outlines, which our own reader does not know yet.

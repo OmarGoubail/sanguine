@@ -444,3 +444,47 @@ pub fn pg_rasterize_var(
     let coverage = pg_canvas_accumulate(canvas)
     .Some(PgBitmap { left, top, width, height, coverage })
 }
+
+/// Adds one straight edge to `area`, rows of `stride` (at least `w + 2`) cells. Each pixel it passes gets the area to
+/// the right of the edge, and the next pixel the rest, so a running sum along a row gives what is inside the shape.
+/// Columns clamp to `0..w`; rows outside `0..h` are skipped without moving `x`, so callers cut edges at `y = 0` first.
+pub fn edge(mut area: [f32], stride: u64, w: f32, h: f32, ax: f32, ay: f32, bx: f32, by: f32) {
+    if ay == by { return }
+    let down = ay < by
+    let sign: f32 = if down { 1.0 } else { -1.0 }
+    let x = if down { ax } else { bx }
+    let y = std.f32.max(if down { ay } else { by }, 0.0)
+    let bottom = std.f32.min(if down { by } else { ay }, h)
+    let slope = (bx - ax) / (by - ay)
+    let row = y.to_u64()
+    while y < bottom {
+        let next = std.f32.min(row.to_f32() + 1.0, bottom)
+        let to = x + (next - y) * slope
+        let lo = std.f32.max(std.f32.min(x, to), 0.0)
+        let hi = std.f32.min(std.f32.max(x, to), w)
+        let tall = (next - y) * sign
+        let col = std.f32.min(lo, w).to_u64()
+        let at = row * stride + col
+        if hi <= col.to_f32() + 1.0 {
+            let far = (lo + hi) * 0.5 - col.to_f32()
+            area[at] += tall * (1.0 - far)
+            area[at + 1] += tall * far
+        } else {
+            let per = tall / (hi - lo)
+            let from = lo
+            while from < hi {
+                let until = std.f32.min(col.to_f32() + 1.0, hi)
+                let part = (until - from) * per
+                let far = (from + until) * 0.5 - col.to_f32()
+                area[at] += part * (1.0 - far)
+                area[at + 1] += part * far
+                from = until
+                col += 1
+                at += 1
+            }
+        }
+        x = to
+        y = next
+        row += 1
+    }
+}

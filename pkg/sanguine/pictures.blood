@@ -16,7 +16,7 @@ pub enum Shown {
     Missing,
     /// The address points outside the book. Sanguine never fetches it.
     Remote,
-    /// A file in a format that Sanguine does not draw, such as SVG.
+    /// A file in a format that Sanguine does not draw.
     Unsupported,
     /// More pixels than MAX_PICTURE_PIXELS.
     TooLarge,
@@ -38,6 +38,8 @@ pub struct Picture {
     pub width: u32
     pub height: u32
     pub jpeg: bool
+    pub vector: bool = false
+    pub inline_svg: str = ""
 }
 
 /// A picture with more pixels than this is not decoded. 16 Mi pixels take 64 MiB while they decode.
@@ -114,6 +116,17 @@ pub fn size_hint(b: [u8]) -> Hint {
     .Unsupported
 }
 
+priv fn vector_size(mut p: Picture, data: [u8]) {
+    let dims: Option<svg.Dimensions> = try svg.dimensions(data)
+    let .Some(d) = dims else { p.shown = .Unsupported; return }
+    let (w, h) = d.size()
+    if !(w > 0.0 && h > 0.0 && w <= 1000000.0 && h <= 1000000.0) { p.shown = .Unsized; return }
+    p.width = std.num.max(1u32, (w + 0.5).to_u32())
+    p.height = std.num.max(1u32, (h + 0.5).to_u32())
+    p.vector = true
+    p.shown = .Ready
+}
+
 /// Reads a picture's size from the start of its file, reading more only while the header runs on.
 priv fn size_from_head(mut p: Picture, entry: u64) needs { Entries } {
     let caps = image.Caps { max_pixels: MAX_PICTURE_PIXELS }
@@ -134,7 +147,11 @@ priv fn size_from_head(mut p: Picture, entry: u64) needs { Entries } {
                 p.jpeg = jpeg
                 return
             },
-            .Unsupported => { p.shown = .Unsupported; return },
+            .Unsupported => {
+                vector_size(mut p, head)
+                if p.vector && (Entries.size(entry) ?? 0) > svg.Limits.standard().max_bytes { p.shown = .TooLarge }
+                return
+            },
             .Broken => { p.shown = .Broken; return },
             .More => {
                 // A short read is the whole file.
@@ -148,7 +165,9 @@ priv fn size_from_head(mut p: Picture, entry: u64) needs { Entries } {
 
 /// Finds each picture's file and reads its size from the start of it. `chapter` is the chapter's archive path.
 pub fn Chapter.find_pictures(mut c: Chapter, chapter: str) needs { Entries } {
+    let seen: Map<u64, u64> = Map.new()
     for i in 0..c.pictures.len() {
+        if c.pictures[i].shown != .Unloaded { continue }
         let src = c.pictures[i].src.clone()
         if src.trim().is_empty() {
             c.pictures[i].shown = .Missing
@@ -164,18 +183,16 @@ pub fn Chapter.find_pictures(mut c: Chapter, chapter: str) needs { Entries } {
         }
         c.pictures[i].entry = .Some(entry)
         // The same file again takes the first one's size and verdict.
-        let earlier: Option<u64> = .None
-        for k in 0..i {
-            if c.pictures[k].entry == .Some(entry) && earlier is .None { earlier = .Some(k) }
-        }
-        if earlier is .Some(k) {
+        if seen.lookup(entry) is .Some(k) {
             c.pictures[i].shown = c.pictures[k].shown
             c.pictures[i].width = c.pictures[k].width
             c.pictures[i].height = c.pictures[k].height
             c.pictures[i].jpeg = c.pictures[k].jpeg
+            c.pictures[i].vector = c.pictures[k].vector
             continue
         }
         size_from_head(mut c.pictures[i], entry)
+        seen.insert(entry, i)
     }
 }
 
@@ -244,6 +261,13 @@ priv fn jpeg_eighths(w: u32, h: u32, bw: u32, bh: u32) -> u32 {
 
 /// Checks a whole file against the size that layout used, decodes it and scales it into its box on white paper.
 priv fn decode_picture(p: Picture, data: [u8], bw: u32, bh: u32, mut out: Vec<u8>) fails { image.Error } {
+    if p.vector {
+        let rendered: Option<svg.Picture> = try svg.render(data, bw.to_u64(), bh.to_u64(), svg.Limits.standard())
+        let .Some(pic) = move rendered else { fail image.Error.Malformed }
+        if !pic.is_exact() { fail image.Error.Malformed }
+        out = move pic.gray
+        return
+    }
     let caps = image.Caps { max_pixels: MAX_PICTURE_PIXELS }
     let header = image.inspect(data, caps)?
     // The size came from a few unchecked bytes. A file that says otherwise in full does not get drawn.
@@ -307,15 +331,20 @@ pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pict
         let .Some(entry) = pic.entry else { continue }
         let (bw, bh) = picture_box(para, s)
         if c.raster(entry, bw, bh) is .Some(_) { continue }
-        let read: Option<Vec<u8>> = try { .Some(Entries.read(entry)?) } catch {
-            std.sys.IoError { kind, path } => fail std.sys.io(kind, path),
-            _ => .None,
-        }
         let pixels: Vec<u8> = []
         let ok = false
-        if read is .Some(data) {
-            let done: Option<()> = try decode_picture(pic, data, bw, bh, mut pixels)
+        if !pic.inline_svg.is_empty() {
+            let done: Option<()> = try decode_picture(pic, pic.inline_svg, bw, bh, mut pixels)
             ok = done is .Some(_)
+        } else {
+            let read: Option<Vec<u8>> = try { .Some(Entries.read(entry)?) } catch {
+                std.sys.IoError { kind, path } => fail std.sys.io(kind, path),
+                _ => .None,
+            }
+            if read is .Some(data) {
+                let done: Option<()> = try decode_picture(pic, data, bw, bh, mut pixels)
+                ok = done is .Some(_)
+            }
         }
         if !ok { pixels = [] }
         c.keep(Raster { entry, w: bw, h: bh, ok, pixels: move pixels })

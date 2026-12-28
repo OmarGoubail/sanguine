@@ -1,0 +1,761 @@
+/// Draws SVG illustrations in grayscale: sizes and view boxes, transforms, paths, basic shapes, fills and strokes.
+/// Text, images, references, stylesheets, gradients, clipping, masks, filters and markers are left out, and each
+/// `Picture` lists what it left out, so a caller can tell a faithful drawing from a partial one.
+namespace svg
+
+/// Bounds on one drawing. A drawing that would pass one fails `Error.TooLarge` instead.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    /// Bytes of SVG source.
+    pub max_bytes: u64 = 8_388_608
+    /// Pixels along either side of the picture.
+    pub max_side: u64 = 8192
+    /// Pixels in the picture.
+    pub max_pixels: u64 = 16_777_216
+    /// Elements in the document.
+    pub max_elements: u64 = 100_000
+    /// Elements open inside each other.
+    pub max_depth: u64 = 256
+    /// Drawing work: about one unit per line piece, per row an edge crosses and per pixel a shape covers. The default
+    /// takes a few seconds at most on a desktop core.
+    pub max_work: u64 = 400_000_000
+    /// Points and edges that one shape may hold at once, about 32 bytes each.
+    pub max_held: u64 = 4_000_000
+}
+
+pub fn Limits.standard() -> Limits { Limits {} }
+
+/// Which of the `Limits` a drawing passed.
+@derive(Copy, Eq, Show)
+pub enum Limit { Bytes, Side, Pixels, Elements, Depth, Work, Held }
+
+/// Why nothing was drawn.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// The XML is broken, its tags do not nest, or it ends early. `at` is a byte offset into the source.
+    Malformed { at: u64 }
+    /// The root element is not `svg`.
+    NotSvg
+    /// The picture asked for has no pixels.
+    Empty
+    TooLarge { limit: Limit }
+}
+
+/// Content that a drawing left out or drew only approximately.
+@derive(Copy, Eq, Show)
+pub enum Feature {
+    Text
+    Image
+    Use
+    NestedSvg
+    ForeignObject
+    Switch
+    /// A `style` element. Its rules are not applied.
+    Stylesheet
+    /// A gradient or pattern fill or stroke, drawn in its fallback color or not at all.
+    PaintServer
+    ClipPath
+    Mask
+    Filter
+    Marker
+    /// The opacity of a group, or of a shape with both a fill and a stroke, applied to each part on its own, so
+    /// overlaps come out darker.
+    GroupOpacity
+    /// Path or point data that broke off. The part before the fault is drawn.
+    BrokenData
+    /// An attribute or property value that could not be read, and so was ignored.
+    BadValue
+    /// A shape with coordinates past what floats hold, which was left out.
+    OutOfRange
+}
+
+/// The first place in the source, as a byte offset, where a feature was met.
+@derive(Copy, Eq, Show)
+pub struct Issue { pub feature: Feature, pub at: u64 }
+
+/// A drawing: `width * height` gray bytes, rows top to bottom, 0 black and 255 white, painted over white.
+/// `issues` is empty when nothing was left out.
+pub struct Picture { pub width: u64, pub height: u64, pub gray: Vec<u8>, pub issues: Vec<Issue> }
+
+/// Whether the drawing left nothing out.
+pub fn Picture.is_exact(p: Picture) -> bool { p.issues.is_empty() }
+
+@derive(Copy, Eq, Show)
+pub struct ViewBox { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+/// The size that the root `svg` element asks for, in CSS pixels. A side given as a percentage, or not at all, is none.
+@derive(Copy, Eq, Show)
+pub struct Dimensions { pub width: Option<f64>, pub height: Option<f64>, pub view_box: Option<ViewBox> }
+
+/// The size to lay out when the page sets none: the given sides, a missing side from the view box's ratio, and
+/// otherwise 300 by 150, as for any replaced element.
+pub fn Dimensions.size(d: Dimensions) -> (f64, f64) {
+    let ratio: Option<f64> = if d.view_box is .Some(v) {
+        if v.width > 0.0 && v.height > 0.0 { .Some(v.width / v.height) } else { .None }
+    } else {
+        .None
+    }
+    match (d.width, d.height) {
+        (.Some(w), .Some(h)) => (w, h),
+        (.Some(w), .None) => (w, if ratio is .Some(r) { w / r } else { 150.0 }),
+        (.None, .Some(h)) => (if ratio is .Some(r) { h * r } else { 300.0 }, h),
+        (.None, .None) => (300.0, if ratio is .Some(r) { 300.0 / r } else { 150.0 }),
+    }
+}
+
+/// How the view box fits the picture: `preserveAspectRatio`.
+@derive(Copy, Eq, Show)
+priv struct Fit { stretch: bool, ax: f64, ay: f64, slice: bool }
+
+priv fn fit(raw: [u8]) -> Option<Fit> {
+    let spans: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        skip_space(raw, mut at)
+        let start = at
+        while at < raw.len() && !is_space(raw[at]) { at += 1 }
+        if at > start { spans.push((start, at)) }
+    }
+    let i: u64 = if !spans.is_empty() && std.bytes.eq(raw[spans[0].0..spans[0].1], "defer") { 1 } else { 0 }
+    if i >= spans.len() || spans.len() > i + 2 { return .None }
+    let slice = if spans.len() == i + 2 {
+        let word = raw[spans[i + 1].0..spans[i + 1].1]
+        if std.bytes.eq(word, "slice") { true } else if std.bytes.eq(word, "meet") { false } else { return .None }
+    } else {
+        false
+    }
+    let a = raw[spans[i].0..spans[i].1]
+    if std.bytes.eq(a, "none") { return .Some(Fit { stretch: true, ax: 0.0, ay: 0.0, slice }) }
+    if a.len() != 8 || a[0] != 'x' || a[4] != 'Y' { return .None }
+    let ax = align(a[1..4])?
+    let ay = align(a[5..8])?
+    .Some(Fit { stretch: false, ax, ay, slice })
+}
+
+priv fn align(w: [u8]) -> Option<f64> {
+    if std.bytes.eq(w, "Min") { return .Some(0.0) }
+    if std.bytes.eq(w, "Mid") { return .Some(0.5) }
+    if std.bytes.eq(w, "Max") { return .Some(1.0) }
+    .None
+}
+
+/// What the root element says about its size.
+priv struct Root { dims: Dimensions, fit: Fit, at: u64 }
+
+/// A side of the root element; percentages and `auto` leave it to the page.
+priv fn side(raw: [u8]) -> Option<f64> {
+    let s = trimmed(raw)
+    if s.len() > 0 && s[s.len() - 1] == '%' { return .None }
+    let v = length(s, 0.0)?
+    if v >= 0.0 { .Some(v) } else { .None }
+}
+
+priv fn read_root(t: xml.Token, buf: [u8]) -> Root fails { Error } {
+    if !t.named(buf, "svg") { fail Error.NotSvg }
+    let dims = Dimensions { width: .None, height: .None, view_box: .None }
+    let f = Fit { stretch: false, ax: 0.5, ay: 0.5, slice: false }
+    if t.attr(buf, "width") is .Some(a) { dims.width = side(a.value(buf)) }
+    if t.attr(buf, "height") is .Some(a) { dims.height = side(a.value(buf)) }
+    if t.attr(buf, "viewBox") is .Some(a) {
+        let v: Vec<f64> = []
+        if numbers(a.value(buf), mut v) && v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 {
+            let finite = std.f64.is_finite(v[0]) && std.f64.is_finite(v[1]) && std.f64.is_finite(v[2]) && std.f64.is_finite(v[3])
+            if finite { dims.view_box = .Some(ViewBox { x: v[0], y: v[1], width: v[2], height: v[3] }) }
+        }
+    }
+    if t.attr(buf, "preserveAspectRatio") is .Some(a) {
+        if fit(a.value(buf)) is .Some(g) { f = g }
+    }
+    Root { dims, fit: f, at: t.start }
+}
+
+/// Reads the size that an SVG document asks for, scanning only up to its root element.
+pub fn dimensions(source: [u8]) -> Dimensions fails { Error } {
+    let s = xml.Scanner.new()
+    s.push(source)
+    s.finish()
+    loop {
+        let step = match try s.next() {
+            .Ok(v) => v,
+            .Err(e) => fail broken(e),
+        }
+        match step {
+            .Token { token } => {
+                if token.kind is .StartTag || token.kind is .EmptyTag {
+                    let own: Vec<(Vec<u8>, bool)> = []
+                    declared(token, s.buffer(), mut own)
+                    let prefix = token.prefix(s.buffer())
+                    let svg = prefix.len() == 0
+                    for d in own {
+                        if std.bytes.eq(d.0, prefix) { svg = d.1 }
+                    }
+                    if !svg { fail Error.NotSvg }
+                    return read_root(token, s.buffer())?.dims
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    fail Error.Malformed { at: source.len() }
+}
+
+priv fn broken(e: xml.Error) -> Error {
+    match e {
+        .Malformed { at, .. } => .Malformed { at },
+        .Truncated { at } => .Malformed { at },
+        .TooLarge { .. } => .TooLarge { limit: .Bytes },
+        .TooManyAttributes { at, .. } => .Malformed { at },
+        .WrongState { at } => .Malformed { at },
+    }
+}
+
+/// The properties that children inherit.
+priv struct Style {
+    fill: Paint
+    stroke: Paint
+    color: Color
+    fill_opacity: f64
+    stroke_opacity: f64
+    width: f64
+    even_odd: bool
+    cap: Cap
+    join: Join
+    miter: f64
+    dashes: Vec<f64>
+    dash_offset: f64
+    visible: bool
+}
+
+priv fn Style.initial() -> Style {
+    let black = Color { gray: 0.0, alpha: 1.0 }
+    Style {
+        fill: .Solid { color: black }
+        stroke: .Nothing
+        color: black
+        fill_opacity: 1.0
+        stroke_opacity: 1.0
+        width: 1.0
+        even_odd: false
+        cap: .Butt
+        join: .Miter
+        miter: 4.0
+        dashes: []
+        dash_offset: 0.0
+        visible: true
+    }
+}
+
+/// One open element. `hidden` elements and everything inside them draw nothing.
+priv struct Frame { name: Vec<u8>, style: Style, matrix: Matrix, opacity: f64, hidden: bool }
+
+/// The attributes of one shape that give its geometry, as written.
+priv struct Geometry {
+    x: Option<str>
+    y: Option<str>
+    width: Option<str>
+    height: Option<str>
+    rx: Option<str>
+    ry: Option<str>
+    cx: Option<str>
+    cy: Option<str>
+    r: Option<str>
+    x1: Option<str>
+    y1: Option<str>
+    x2: Option<str>
+    y2: Option<str>
+    points: Option<str>
+    d: Option<str>
+}
+
+/// What an element's own attributes say.
+priv struct Element { style: Style, own: Matrix, opacity: f64, shown: bool, geometry: Geometry }
+
+priv struct Walk {
+    canvas: Canvas
+    issues: Vec<Issue>
+    stack: Vec<Frame>
+    /// The namespace prefixes that open elements declare, innermost last.
+    bindings: Vec<Binding>
+    /// The width and height that percentages refer to, in user units.
+    vw: f64
+    vh: f64
+}
+
+/// A namespace prefix that an open element declares, and whether it names SVG. `depth` is that element's place
+/// in the stack.
+priv struct Binding { prefix: Vec<u8>, svg: bool, depth: u64 }
+
+priv const SVG_NAMESPACE: str = "http://www.w3.org/2000/svg"
+
+/// The prefixes that the `xmlns` attributes of `t` declare, each with whether it names SVG.
+priv fn declared(t: xml.Token, buf: [u8], mut out: Vec<(Vec<u8>, bool)>) {
+    let it = t.attrs(buf)
+    while it.next(buf) is .Some(a) {
+        let svg = std.bytes.eq(a.value(buf), SVG_NAMESPACE)
+        if std.bytes.eq(a.qualified(buf), "xmlns") {
+            out.push(([], svg))
+        } else if std.bytes.eq(a.prefix(buf), "xmlns") {
+            out.push((a.local(buf).to_vec(), svg))
+        }
+    }
+}
+
+/// Opens the namespace declarations of an element about to be pushed.
+priv fn Walk.bind(mut w: Walk, t: xml.Token, buf: [u8]) {
+    let own: Vec<(Vec<u8>, bool)> = []
+    declared(t, buf, mut own)
+    let depth = w.stack.len()
+    for d in move own { w.bindings.push(Binding { prefix: d.0, svg: d.1, depth }) }
+}
+
+/// Drops the declarations of elements no longer open.
+priv fn Walk.unbind(mut w: Walk) {
+    while !w.bindings.is_empty() && w.bindings[w.bindings.len() - 1].depth >= w.stack.len() {
+        let _ = w.bindings.pop() ?? Binding { prefix: [], svg: false, depth: 0 }
+    }
+}
+
+/// Whether names with `prefix` are SVG names. Unprefixed names count as SVG when no default namespace is declared.
+priv fn Walk.is_svg(w: Walk, prefix: [u8]) -> bool {
+    let i = w.bindings.len()
+    while i > 0 {
+        i -= 1
+        if std.bytes.eq(w.bindings[i].prefix, prefix) { return w.bindings[i].svg }
+    }
+    prefix.len() == 0
+}
+
+priv fn Walk.note(mut w: Walk, feature: Feature, at: u64) {
+    for i in w.issues {
+        if i.feature == feature { return }
+    }
+    w.issues.push(Issue { feature, at })
+}
+
+/// Draws an SVG document into a `width` by `height` picture. The view box, or else the document's own size, is
+/// fitted to the picture as `preserveAspectRatio` says.
+pub fn render(source: [u8], width: u64, height: u64, limits: Limits) -> Picture fails { Error } {
+    if source.len() > limits.max_bytes { fail Error.TooLarge { limit: .Bytes } }
+    if width == 0 || height == 0 { fail Error.Empty }
+    if width > limits.max_side || height > limits.max_side { fail Error.TooLarge { limit: .Side } }
+    if width * height > limits.max_pixels { fail Error.TooLarge { limit: .Pixels } }
+    let w = Walk { canvas: canvas(width, height, limits), issues: [], stack: [], bindings: [], vw: width.to_f64(), vh: height.to_f64() }
+    let s = xml.Scanner.new()
+    s.push(source)
+    s.finish()
+    let started = false
+    let ended = false
+    let elements: u64 = 0
+    loop {
+        let step = match try s.next() {
+            .Ok(v) => v,
+            .Err(e) => fail broken(e),
+        }
+        match step {
+            .Token { token } => {
+                let buf = s.buffer()
+                if token.kind is .StartTag || token.kind is .EmptyTag {
+                    elements += 1
+                    if elements > limits.max_elements { fail Error.TooLarge { limit: .Elements } }
+                    if ended { fail Error.Malformed { at: token.start } }
+                    w.bind(token, buf)
+                    if !started {
+                        if !w.is_svg(token.prefix(buf)) { fail Error.NotSvg }
+                        w.begin(read_root(token, buf)?, token, buf)?
+                        started = true
+                    } else {
+                        w.open(token, buf)?
+                    }
+                    if w.stack.len() > limits.max_depth { fail Error.TooLarge { limit: .Depth } }
+                    if token.kind is .EmptyTag {
+                        let _ = w.stack.pop() ?? Frame { name: [], style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true }
+                        w.unbind()
+                        if w.stack.is_empty() { ended = true }
+                    }
+                } else if token.kind is .EndTag {
+                    let n = w.stack.len()
+                    if n == 0 || !std.bytes.eq(w.stack[n - 1].name, token.qualified(buf)) { fail Error.Malformed { at: token.start } }
+                    let _ = w.stack.pop() ?? Frame { name: [], style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true }
+                    w.unbind()
+                    if w.stack.is_empty() { ended = true }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    if !started || !ended { fail Error.Malformed { at: source.len() } }
+    Picture { width, height, gray: move w.canvas.gray, issues: move w.issues }
+}
+
+/// Opens the root element: maps its view box onto the picture.
+priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) fails { Error } {
+    let pw = w.canvas.width.to_f64()
+    let ph = w.canvas.height.to_f64()
+    let (iw, ih) = root.dims.size()
+    let vb = if root.dims.view_box is .Some(v) { v } else { ViewBox { x: 0.0, y: 0.0, width: iw, height: ih } }
+    let hidden = !(vb.width > 0.0 && vb.height > 0.0)
+    let matrix = identity()
+    if !hidden {
+        let sx = pw / vb.width
+        let sy = ph / vb.height
+        if root.fit.stretch {
+            matrix = Matrix { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0 - vb.x * sx, f: 0.0 - vb.y * sy }
+        } else {
+            let k = if root.fit.slice { std.f64.max(sx, sy) } else { std.f64.min(sx, sy) }
+            let tx = (pw - vb.width * k) * root.fit.ax - vb.x * k
+            let ty = (ph - vb.height * k) * root.fit.ay - vb.y * k
+            matrix = Matrix { a: k, b: 0.0, c: 0.0, d: k, e: tx, f: ty }
+        }
+        w.vw = vb.width
+        w.vh = vb.height
+    }
+    let e = w.read(t, buf, Style.initial())
+    let name = t.qualified(buf).to_vec()
+    if e.opacity < 1.0 { w.note(.GroupOpacity, t.start) }
+    w.stack.push(Frame { name, style: move e.style, matrix: times(matrix, e.own), opacity: e.opacity, hidden: hidden || !e.shown })
+}
+
+priv const SILENT: str = " defs title desc metadata symbol clipPath mask pattern marker linearGradient radialGradient filter script animate animateTransform animateMotion animateColor set mpath cursor view font font-face glyph missing-glyph hkern vkern color-profile "
+
+/// Whether `name` is one of the space-separated words in `list`.
+priv fn listed(list: str, name: [u8]) -> bool {
+    let at: u64 = 0
+    let table: [u8] = list
+    while at + name.len() + 1 < table.len() {
+        let next = table.find_byte(at + 1, table.len(), ' ')
+        if next - at - 1 == name.len() && std.bytes.eq(table[at + 1..next], name) { return true }
+        at = next
+    }
+    false
+}
+
+priv fn Walk.open(mut w: Walk, t: xml.Token, buf: [u8]) fails { Error } {
+    let name = t.qualified(buf).to_vec()
+    let top = w.stack.len() - 1
+    let skip = w.stack[top].hidden || !w.is_svg(t.prefix(buf))
+    let local = t.local(buf)
+    let shape = listed(" path rect circle ellipse line polyline polygon ", local)
+    let container = std.bytes.eq(local, "g") || std.bytes.eq(local, "a")
+    if skip || !(shape || container) {
+        // A stylesheet anywhere, even among definitions, may restyle what is drawn.
+        if std.bytes.eq(local, "style") && w.is_svg(t.prefix(buf)) { w.note(.Stylesheet, t.start) }
+        if !skip {
+            let missing: Option<Feature> = if std.bytes.eq(local, "text") {
+                .Some(.Text)
+            } else if std.bytes.eq(local, "image") {
+                .Some(.Image)
+            } else if std.bytes.eq(local, "use") {
+                .Some(.Use)
+            } else if std.bytes.eq(local, "svg") {
+                .Some(.NestedSvg)
+            } else if std.bytes.eq(local, "foreignObject") {
+                .Some(.ForeignObject)
+            } else if std.bytes.eq(local, "switch") {
+                .Some(.Switch)
+            } else {
+                .None
+            }
+            if missing is .Some(f) { w.note(f, t.start) }
+        }
+        w.stack.push(Frame { name, style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true })
+        return
+    }
+    let parent = w.stack[top].style.clone()
+    let matrix = w.stack[top].matrix
+    let opacity = w.stack[top].opacity
+    let e = w.read(t, buf, move parent)
+    let m = times(matrix, e.own)
+    let alpha = opacity * e.opacity
+    if container {
+        if e.opacity < 1.0 { w.note(.GroupOpacity, t.start) }
+        w.stack.push(Frame { name, style: move e.style, matrix: m, opacity: alpha, hidden: !e.shown })
+        return
+    }
+    if e.shown && e.style.visible {
+        let outline = w.outline(local, e.geometry, t.start)
+        if !outline.cmds.is_empty() { w.draw(outline.cmds, e.style, m, alpha, e.opacity < 1.0, t.start)? }
+    }
+    // A shape's children, such as its title, draw nothing.
+    w.stack.push(Frame { name, style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true })
+}
+
+/// The color that `p` paints with, if any.
+priv fn Walk.resolve(mut w: Walk, p: Paint, current: Color, at: u64) -> Option<Color> {
+    match p {
+        .Nothing => .None,
+        .Solid { color } => .Some(color),
+        .Current => .Some(current),
+        .Server { fallback } => {
+            w.note(.PaintServer, at)
+            fallback
+        },
+    }
+}
+
+/// Fills, then strokes, one shape.
+priv fn Walk.draw(mut w: Walk, cmds: [Cmd], style: Style, m: Matrix, alpha: f64, faded: bool, at: u64) fails { Error } {
+    w.canvas.held = 0
+    let fill = w.resolve(style.fill, style.color, at)
+    let stroke: Option<Color> = if style.width > 0.0 { w.resolve(style.stroke, style.color, at) } else { .None }
+    if faded && fill.is_some() && stroke.is_some() { w.note(.GroupOpacity, at) }
+    let half = style.width / 2.0
+    let margin = if stroke.is_some() { half * stretch(m) * std.f64.max(style.miter, 1.5) } else { 0.0 }
+    let polys = flatten(cmds, m, margin, mut w.canvas)?
+    if fill is .Some(f) {
+        fill_polys(polys, m, mut w.canvas)?
+        fill_edges(mut w.canvas, style.even_odd, f.gray, f.alpha * style.fill_opacity * alpha)?
+    }
+    if stroke is .Some(s) {
+        let pen = Pen { half, cap: style.cap, join: style.join, miter: style.miter, dashes: style.dashes.clone(), offset: style.dash_offset }
+        stroke_polys(polys, pen, m, mut w.canvas)?
+        fill_edges(mut w.canvas, false, s.gray, s.alpha * style.stroke_opacity * alpha)?
+    }
+    if w.canvas.lost {
+        w.canvas.lost = false
+        w.canvas.edges.clear()
+        w.note(.OutOfRange, at)
+    }
+}
+
+/// Reads an element's attributes and its `style` attribute over its parent's style.
+priv fn Walk.read(mut w: Walk, t: xml.Token, buf: [u8], move parent: Style) -> Element {
+    let e = Element {
+        style: move parent
+        own: identity()
+        opacity: 1.0
+        shown: true
+        geometry: Geometry { x: .None, y: .None, width: .None, height: .None, rx: .None, ry: .None, cx: .None, cy: .None, r: .None, x1: .None, y1: .None, x2: .None, y2: .None, points: .None, d: .None }
+    }
+    let css: Option<str> = .None
+    let it = t.attrs(buf)
+    while it.next(buf) is .Some(a) {
+        if a.prefix(buf).len() > 0 { continue }
+        let key = a.local(buf)
+        let value = a.value(buf)
+        if std.bytes.eq(key, "style") {
+            css = .Some(value)
+        } else if std.bytes.eq(key, "transform") {
+            if transform(value) is .Some(m) { e.own = m } else { w.note(.BadValue, a.name_start) }
+        } else if std.bytes.eq(key, "d") {
+            e.geometry.d = .Some(value)
+        } else if std.bytes.eq(key, "points") {
+            e.geometry.points = .Some(value)
+        } else if std.bytes.eq(key, "x") {
+            e.geometry.x = .Some(value)
+        } else if std.bytes.eq(key, "y") {
+            e.geometry.y = .Some(value)
+        } else if std.bytes.eq(key, "width") {
+            e.geometry.width = .Some(value)
+        } else if std.bytes.eq(key, "height") {
+            e.geometry.height = .Some(value)
+        } else if std.bytes.eq(key, "rx") {
+            e.geometry.rx = .Some(value)
+        } else if std.bytes.eq(key, "ry") {
+            e.geometry.ry = .Some(value)
+        } else if std.bytes.eq(key, "cx") {
+            e.geometry.cx = .Some(value)
+        } else if std.bytes.eq(key, "cy") {
+            e.geometry.cy = .Some(value)
+        } else if std.bytes.eq(key, "r") {
+            e.geometry.r = .Some(value)
+        } else if std.bytes.eq(key, "x1") {
+            e.geometry.x1 = .Some(value)
+        } else if std.bytes.eq(key, "y1") {
+            e.geometry.y1 = .Some(value)
+        } else if std.bytes.eq(key, "x2") {
+            e.geometry.x2 = .Some(value)
+        } else if std.bytes.eq(key, "y2") {
+            e.geometry.y2 = .Some(value)
+        } else {
+            w.property(mut e, key, value, a.name_start)
+        }
+    }
+    if css is .Some(text) {
+        let src: [u8] = text
+        let at: u64 = 0
+        while at < src.len() {
+            let end = src.find_byte(at, src.len(), ';')
+            let decl = src[at..end]
+            let colon = decl.find_byte(0, decl.len(), ':')
+            if colon < decl.len() {
+                let value = trimmed(decl[colon + 1..decl.len()])
+                let bang = value.find_byte(0, value.len(), '!')
+                w.property(mut e, trimmed(decl[0..colon]), trimmed(value[0..bang]), t.start)
+            }
+            at = end + 1
+        }
+    }
+    e
+}
+
+/// Applies one presentation attribute or style property. Unknown names are ignored.
+priv fn Walk.property(mut w: Walk, mut e: Element, key: [u8], raw: [u8], at: u64) {
+    let value = trimmed(raw)
+    if std.bytes.eq(value, "inherit") { return }
+    let ok = true
+    if std.bytes.eq(key, "fill") {
+        if paint(value) is .Some(p) { e.style.fill = p } else { ok = false }
+    } else if std.bytes.eq(key, "stroke") {
+        if paint(value) is .Some(p) { e.style.stroke = p } else { ok = false }
+    } else if std.bytes.eq(key, "color") {
+        if color(value) is .Some(c) { e.style.color = c } else { ok = false }
+    } else if std.bytes.eq(key, "fill-opacity") {
+        if fraction(value) is .Some(v) { e.style.fill_opacity = v } else { ok = false }
+    } else if std.bytes.eq(key, "stroke-opacity") {
+        if fraction(value) is .Some(v) { e.style.stroke_opacity = v } else { ok = false }
+    } else if std.bytes.eq(key, "opacity") {
+        if fraction(value) is .Some(v) { e.opacity = v } else { ok = false }
+    } else if std.bytes.eq(key, "stroke-width") {
+        if length(value, w.diagonal()) is .Some(v) {
+            if v >= 0.0 { e.style.width = v } else { ok = false }
+        } else {
+            ok = false
+        }
+    } else if std.bytes.eq(key, "fill-rule") {
+        if std.bytes.eq(value, "evenodd") { e.style.even_odd = true } else if std.bytes.eq(value, "nonzero") { e.style.even_odd = false } else { ok = false }
+    } else if std.bytes.eq(key, "stroke-linecap") {
+        if std.bytes.eq(value, "butt") { e.style.cap = .Butt } else if std.bytes.eq(value, "round") { e.style.cap = .Round } else if std.bytes.eq(value, "square") { e.style.cap = .Square } else { ok = false }
+    } else if std.bytes.eq(key, "stroke-linejoin") {
+        if std.bytes.eq(value, "miter") || std.bytes.eq(value, "miter-clip") || std.bytes.eq(value, "arcs") {
+            e.style.join = .Miter
+        } else if std.bytes.eq(value, "round") {
+            e.style.join = .Round
+        } else if std.bytes.eq(value, "bevel") {
+            e.style.join = .Bevel
+        } else {
+            ok = false
+        }
+    } else if std.bytes.eq(key, "stroke-miterlimit") {
+        let at_num: u64 = 0
+        if number(value, mut at_num) is .Some(v) {
+            if at_num == value.len() && v >= 1.0 { e.style.miter = v } else { ok = false }
+        } else {
+            ok = false
+        }
+    } else if std.bytes.eq(key, "stroke-dasharray") {
+        if std.bytes.eq(value, "none") {
+            e.style.dashes = []
+        } else {
+            let v: Vec<f64> = []
+            if numbers(value, mut v) { e.style.dashes = v } else { ok = false }
+        }
+    } else if std.bytes.eq(key, "stroke-dashoffset") {
+        if length(value, w.diagonal()) is .Some(v) { e.style.dash_offset = v } else { ok = false }
+    } else if std.bytes.eq(key, "visibility") {
+        e.style.visible = std.bytes.eq(value, "visible")
+    } else if std.bytes.eq(key, "display") {
+        e.shown = !std.bytes.eq(value, "none")
+    } else if std.bytes.eq(key, "clip-path") {
+        if !std.bytes.eq(value, "none") { w.note(.ClipPath, at) }
+    } else if std.bytes.eq(key, "mask") {
+        if !std.bytes.eq(value, "none") { w.note(.Mask, at) }
+    } else if std.bytes.eq(key, "filter") {
+        if !std.bytes.eq(value, "none") { w.note(.Filter, at) }
+    } else if listed(" marker marker-start marker-mid marker-end ", key) {
+        if !std.bytes.eq(value, "none") { w.note(.Marker, at) }
+    }
+    if !ok { w.note(.BadValue, at) }
+}
+
+/// What 100% of a length means when it is neither across nor down.
+priv fn Walk.diagonal(w: Walk) -> f64 { std.f64.sqrt((w.vw * w.vw + w.vh * w.vh) / 2.0) }
+
+/// A geometry length, or `fallback` when it is missing. A value that cannot be read is noted and counts as missing.
+priv fn Walk.size(mut w: Walk, raw: Option<str>, percent: f64, fallback: f64, at: u64) -> f64 {
+    let .Some(s) = raw else { return fallback }
+    if length(s, percent) is .Some(v) { return v }
+    w.note(.BadValue, at)
+    fallback
+}
+
+/// The outline of a basic shape or path, in user space.
+priv fn Walk.outline(mut w: Walk, kind: [u8], g: Geometry, at: u64) -> Outline {
+    let cmds: Vec<Cmd> = []
+    let vw = w.vw
+    let vh = w.vh
+    let diag = w.diagonal()
+    if std.bytes.eq(kind, "path") {
+        let .Some(d) = g.d else { return Outline { cmds, broken: false } }
+        let o = path_data(d)
+        if o.broken { w.note(.BrokenData, at) }
+        return o
+    }
+    if std.bytes.eq(kind, "rect") {
+        let x = w.size(g.x, vw, 0.0, at)
+        let y = w.size(g.y, vh, 0.0, at)
+        let width = w.size(g.width, vw, 0.0, at)
+        let height = w.size(g.height, vh, 0.0, at)
+        if !(width > 0.0 && height > 0.0) { return Outline { cmds, broken: false } }
+        let rx = w.size(g.rx, vw, -1.0, at)
+        let ry = w.size(g.ry, vh, -1.0, at)
+        if rx < 0.0 { rx = ry }
+        if ry < 0.0 { ry = rx }
+        rx = std.f64.clamp(rx, 0.0, width / 2.0)
+        ry = std.f64.clamp(ry, 0.0, height / 2.0)
+        if rx == 0.0 || ry == 0.0 {
+            cmds.push(.Move { p: Point { x, y } })
+            cmds.push(.Line { p: Point { x: x + width, y } })
+            cmds.push(.Line { p: Point { x: x + width, y: y + height } })
+            cmds.push(.Line { p: Point { x, y: y + height } })
+            cmds.push(.Close)
+            return Outline { cmds, broken: false }
+        }
+        let corners: [Point; 8] = [
+            Point { x: x + rx, y }, Point { x: x + width - rx, y },
+            Point { x: x + width, y: y + ry }, Point { x: x + width, y: y + height - ry },
+            Point { x: x + width - rx, y: y + height }, Point { x: x + rx, y: y + height },
+            Point { x, y: y + height - ry }, Point { x, y: y + ry },
+        ]
+        cmds.push(.Move { p: corners[0] })
+        for i in 0..4 {
+            let a = corners[2 * i]
+            let b = corners[2 * i + 1]
+            if a != b { cmds.push(.Line { p: b }) }
+            arc_to(mut cmds, b, rx, ry, 0.0, false, true, corners[(2 * i + 2) % 8])
+        }
+        cmds.push(.Close)
+        return Outline { cmds, broken: false }
+    }
+    if std.bytes.eq(kind, "circle") || std.bytes.eq(kind, "ellipse") {
+        let cx = w.size(g.cx, vw, 0.0, at)
+        let cy = w.size(g.cy, vh, 0.0, at)
+        let rx: f64 = 0.0
+        let ry: f64 = 0.0
+        if std.bytes.eq(kind, "circle") {
+            rx = w.size(g.r, diag, 0.0, at)
+            ry = rx
+        } else {
+            rx = w.size(g.rx, vw, -1.0, at)
+            ry = w.size(g.ry, vh, -1.0, at)
+            if rx < 0.0 { rx = ry }
+            if ry < 0.0 { ry = rx }
+        }
+        if !(rx > 0.0 && ry > 0.0) { return Outline { cmds, broken: false } }
+        let right = Point { x: cx + rx, y: cy }
+        let left = Point { x: cx - rx, y: cy }
+        cmds.push(.Move { p: right })
+        arc_to(mut cmds, right, rx, ry, 0.0, false, true, left)
+        arc_to(mut cmds, left, rx, ry, 0.0, false, true, right)
+        cmds.push(.Close)
+        return Outline { cmds, broken: false }
+    }
+    if std.bytes.eq(kind, "line") {
+        cmds.push(.Move { p: Point { x: w.size(g.x1, vw, 0.0, at), y: w.size(g.y1, vh, 0.0, at) } })
+        cmds.push(.Line { p: Point { x: w.size(g.x2, vw, 0.0, at), y: w.size(g.y2, vh, 0.0, at) } })
+        return Outline { cmds, broken: false }
+    }
+    // A polyline or polygon.
+    let .Some(points) = g.points else { return Outline { cmds, broken: false } }
+    let v: Vec<f64> = []
+    let whole = numbers(points, mut v)
+    let broken = !whole || v.len() % 2 == 1
+    if broken { w.note(.BrokenData, at) }
+    let i: u64 = 0
+    while i + 1 < v.len() {
+        let p = Point { x: v[i], y: v[i + 1] }
+        cmds.push(if i == 0 { .Move { p } } else { .Line { p } })
+        i += 2
+    }
+    if std.bytes.eq(kind, "polygon") && !cmds.is_empty() { cmds.push(.Close) }
+    Outline { cmds, broken }
+}

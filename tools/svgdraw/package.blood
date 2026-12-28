@@ -1,0 +1,5 @@
+Package {
+    name: "svgdraw"
+    entry: "svgdraw.main"
+    deps: [Dep { name: "svg" }]
+}

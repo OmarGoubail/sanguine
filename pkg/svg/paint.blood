@@ -1,0 +1,474 @@
+namespace svg
+
+/// Curves are cut into lines that stray at most this far, in pixels.
+priv const TOLERANCE: f64 = 0.1
+/// No curve or round piece is cut into more lines than this.
+priv const MOST_LINES: f64 = 1024.0
+
+/// A straight edge in device pixels.
+@derive(Copy)
+priv struct Edge { x0: f64, y0: f64, x1: f64, y1: f64 }
+
+/// A run of points in user space. `drawn` is false for a lone move, which strokes no caps.
+priv struct Poly { pts: Vec<Point>, closed: bool, drawn: bool }
+
+@derive(Copy, Eq, Show)
+priv enum Cap { Butt, Round, Square }
+
+@derive(Copy, Eq, Show)
+priv enum Join { Miter, Round, Bevel }
+
+/// How a stroke looks, in user units.
+priv struct Pen { half: f64, cap: Cap, join: Join, miter: f64, dashes: Vec<f64>, offset: f64 }
+
+/// The picture being drawn, with the scratch space of one shape.
+priv struct Canvas {
+    width: u64
+    height: u64
+    gray: Vec<u8>
+    area: Vec<f32>
+    edges: Vec<Edge>
+    /// An edge of the current shape had a coordinate past what floats hold.
+    lost: bool
+    work: u64
+    max_work: u64
+    /// Points and edges that the current shape holds, and how many it may.
+    held: u64
+    max_held: u64
+}
+
+priv fn canvas(width: u64, height: u64, limits: Limits) -> Canvas {
+    Canvas { width, height, gray: Vec.filled(width * height, 255u8), area: [], edges: [], lost: false, work: 0, max_work: limits.max_work, held: 0, max_held: limits.max_held }
+}
+
+/// Counts work against the limit.
+priv fn Canvas.charge(mut c: Canvas, n: u64) fails { Error } {
+    c.work = if n > std.u64.MAX - c.work { std.u64.MAX } else { c.work + n }
+    if c.work > c.max_work { fail Error.TooLarge { limit: .Work } }
+}
+
+/// Counts `n` more points or edges held for the current shape against the limit.
+priv fn Canvas.hold(mut c: Canvas, n: u64) fails { Error } {
+    c.held += n
+    if c.held > c.max_held { fail Error.TooLarge { limit: .Held } }
+}
+
+/// Adds one device edge cut to the picture. Parts above or below it are dropped. A part to the left moves onto the
+/// left side, where it still decides what is inside. A part to the right is dropped, since only columns past the
+/// right side would see it.
+priv fn Canvas.add(mut c: Canvas, a: Point, b: Point) fails { Error } {
+    if !(std.f64.is_finite(a.x) && std.f64.is_finite(a.y) && std.f64.is_finite(b.x) && std.f64.is_finite(b.y)) {
+        c.lost = true
+        return
+    }
+    let w = c.width.to_f64()
+    let h = c.height.to_f64()
+    if a.y == b.y { return }
+    if (a.y <= 0.0 && b.y <= 0.0) || (a.y >= h && b.y >= h) { return }
+    if a.x >= w && b.x >= w { return }
+    let p = a
+    let q = b
+    if p.y > q.y {
+        p = b
+        q = a
+    }
+    if p.y < 0.0 { p = Point { x: p.x + (q.x - p.x) * (0.0 - p.y) / (q.y - p.y), y: 0.0 } }
+    if q.y > h { q = Point { x: p.x + (q.x - p.x) * (h - p.y) / (q.y - p.y), y: h } }
+    let down = a.y < b.y
+    c.cut(p, q, down, w)?
+}
+
+/// Adds `p` to `q`, top to bottom, split at the left and right sides.
+priv fn Canvas.cut(mut c: Canvas, p: Point, q: Point, down: bool, w: f64) fails { Error } {
+    let parts: [Point; 4] = [p, p, p, q]
+    let n: u64 = 1
+    // Points where the edge crosses x = 0 and x = w, in order from p.
+    let ts: [f64; 2] = [2.0, 2.0]
+    if (p.x < 0.0) != (q.x < 0.0) { ts[0] = (0.0 - p.x) / (q.x - p.x) }
+    if (p.x > w) != (q.x > w) { ts[1] = (w - p.x) / (q.x - p.x) }
+    if ts[0] > ts[1] {
+        let t = ts[0]
+        ts[0] = ts[1]
+        ts[1] = t
+    }
+    for t in ts {
+        if t > 0.0 && t < 1.0 {
+            parts[n] = Point { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }
+            n += 1
+        }
+    }
+    parts[n] = q
+    for i in 0..n {
+        let s = parts[i]
+        let e = parts[i + 1]
+        if s.y == e.y { continue }
+        let midx = (s.x + e.x) / 2.0
+        if midx >= w { continue }
+        let x0 = if midx <= 0.0 { 0.0 } else { std.f64.clamp(s.x, 0.0, w) }
+        let x1 = if midx <= 0.0 { 0.0 } else { std.f64.clamp(e.x, 0.0, w) }
+        c.charge(std.f64.ceil(e.y - s.y).to_u64() + std.f64.ceil(std.f64.abs(x1 - x0)).to_u64() + 2)?
+        c.hold(1)?
+        c.edges.push(if down { Edge { x0, y0: s.y, x1, y1: e.y } } else { Edge { x0: x1, y0: e.y, x1: x0, y1: s.y } })
+    }
+}
+
+/// Draws the collected edges in `gray` (0 to 1) at `alpha`, and forgets them.
+priv fn fill_edges(mut c: Canvas, even_odd: bool, gray: f64, alpha: f64) fails { Error } {
+    c.held -= std.num.min(c.held, c.edges.len())
+    if c.lost || c.edges.is_empty() || alpha <= 0.0 {
+        c.edges.clear()
+        return
+    }
+    let left = std.f64.INFINITY
+    let right = std.f64.NEG_INFINITY
+    let top = std.f64.INFINITY
+    let bottom = std.f64.NEG_INFINITY
+    for e in c.edges {
+        left = std.f64.min(left, std.f64.min(e.x0, e.x1))
+        right = std.f64.max(right, std.f64.max(e.x0, e.x1))
+        top = std.f64.min(top, std.f64.min(e.y0, e.y1))
+        bottom = std.f64.max(bottom, std.f64.max(e.y0, e.y1))
+    }
+    let x0 = std.f64.floor(left)
+    let y0 = std.f64.floor(top)
+    // Edges that only touch the left side still shade every column, so the box reaches the right side.
+    let x1 = std.f64.min(c.width.to_f64(), std.f64.max(std.f64.ceil(right), x0 + 1.0))
+    let y1 = std.f64.min(c.height.to_f64(), std.f64.ceil(bottom))
+    let width = (x1 - x0).to_u64()
+    let height = (y1 - y0).to_u64()
+    if width == 0 || height == 0 {
+        c.edges.clear()
+        return
+    }
+    let stride = width + 2
+    c.charge(stride * height)?
+    c.area.clear()
+    for _ in 0..stride * height { c.area.push(0.0f32) }
+    let wf = width.to_f32()
+    let hf = height.to_f32()
+    for e in c.edges {
+        raster.edge(mut c.area, stride, wf, hf, (e.x0 - x0).to_f32(), (e.y0 - y0).to_f32(), (e.x1 - x0).to_f32(), (e.y1 - y0).to_f32())
+    }
+    c.edges.clear()
+    // An edge on the left side shades the whole row, which may reach past the box.
+    let ink = (gray * 255.0).to_f32()
+    let a = alpha.to_f32()
+    let ox = x0.to_u64()
+    let oy = y0.to_u64()
+    let reach = c.width - ox
+    for y in 0..height {
+        let sum: f32 = 0.0
+        let row = (oy + y) * c.width + ox
+        let cells = y * stride
+        let x: u64 = 0
+        while x < reach {
+            if x < stride { sum += c.area[cells + x] }
+            let cover = std.f32.abs(sum)
+            let k = if even_odd {
+                let r = cover - 2.0f32 * std.f32.floor(cover / 2.0f32)
+                if r > 1.0f32 { 2.0f32 - r } else { r }
+            } else {
+                std.f32.min(cover, 1.0f32)
+            }
+            if k < 0.002f32 {
+                // Past the box nothing more is added, so a row that is out stays out.
+                if x >= stride { break }
+            } else {
+                let was = c.gray[row + x].to_f32()
+                c.gray[row + x] = (was + (ink - was) * k * a + 0.5f32).to_u8()
+            }
+            x += 1
+        }
+        if x > stride { c.charge(x - stride)? }
+    }
+}
+
+/// Splits an outline into runs of points, finely enough that `m` maps each curve within `TOLERANCE`. Curves whose
+/// control points lie off the picture by more than `margin` become straight lines.
+priv fn flatten(cmds: [Cmd], m: Matrix, margin: f64, mut c: Canvas) -> Vec<Poly> fails { Error } {
+    let polys: Vec<Poly> = []
+    let cur = Poly { pts: [], closed: false, drawn: false }
+    let start = Point { x: 0.0, y: 0.0 }
+    let w = c.width.to_f64()
+    let h = c.height.to_f64()
+    for cmd in cmds {
+        match cmd {
+            .Move { p } => {
+                if !cur.pts.is_empty() {
+                    polys.push(move cur)
+                }
+                cur = Poly { pts: [p], closed: false, drawn: false }
+                start = p
+            },
+            .Line { p } => {
+                c.hold(1)?
+                if cur.pts.is_empty() { cur.pts.push(start) }
+                cur.pts.push(p)
+                cur.drawn = true
+            },
+            .Cubic { c1, c2, p } => {
+                if cur.pts.is_empty() { cur.pts.push(start) }
+                let p0 = cur.pts[cur.pts.len() - 1]
+                let d0 = apply(m, p0)
+                let d1 = apply(m, c1)
+                let d2 = apply(m, c2)
+                let d3 = apply(m, p)
+                let lo_x = std.f64.min(std.f64.min(d0.x, d1.x), std.f64.min(d2.x, d3.x))
+                let hi_x = std.f64.max(std.f64.max(d0.x, d1.x), std.f64.max(d2.x, d3.x))
+                let lo_y = std.f64.min(std.f64.min(d0.y, d1.y), std.f64.min(d2.y, d3.y))
+                let hi_y = std.f64.max(std.f64.max(d0.y, d1.y), std.f64.max(d2.y, d3.y))
+                let off = hi_x < 0.0 - margin || lo_x > w + margin || hi_y < 0.0 - margin || lo_y > h + margin
+                let bend = std.f64.max(
+                    std.f64.hypot(d0.x - 2.0 * d1.x + d2.x, d0.y - 2.0 * d1.y + d2.y),
+                    std.f64.hypot(d1.x - 2.0 * d2.x + d3.x, d1.y - 2.0 * d2.y + d3.y),
+                )
+                let n = if off { 1.0 } else { std.f64.clamp(std.f64.ceil(std.f64.sqrt(0.75 * bend / TOLERANCE)), 1.0, MOST_LINES) }
+                let count = if std.f64.is_finite(n) { n.to_u64() } else { 1 }
+                c.charge(count)?
+                c.hold(count)?
+                for i in 1..count {
+                    let t = i.to_f64() / count.to_f64()
+                    let u = 1.0 - t
+                    cur.pts.push(Point {
+                        x: u * u * u * p0.x + 3.0 * u * u * t * c1.x + 3.0 * u * t * t * c2.x + t * t * t * p.x
+                        y: u * u * u * p0.y + 3.0 * u * u * t * c1.y + 3.0 * u * t * t * c2.y + t * t * t * p.y
+                    })
+                }
+                cur.pts.push(p)
+                cur.drawn = true
+            },
+            .Close => {
+                if !cur.pts.is_empty() {
+                    cur.closed = true
+                    cur.drawn = true
+                    polys.push(move cur)
+                    cur = Poly { pts: [], closed: false, drawn: false }
+                }
+            },
+        }
+    }
+    if !cur.pts.is_empty() { polys.push(move cur) }
+    polys
+}
+
+/// Collects the edges that fill `polys`, each closed by a line back to its start.
+priv fn fill_polys(polys: [Poly], m: Matrix, mut c: Canvas) fails { Error } {
+    for poly in polys {
+        let n = poly.pts.len()
+        if n < 3 { continue }
+        for i in 0..n {
+            let j = if i + 1 == n { 0 } else { i + 1 }
+            c.add(apply(m, poly.pts[i]), apply(m, poly.pts[j]))?
+        }
+    }
+}
+
+/// Collects a convex piece of stroke. Every piece winds the same way, so overlapping pieces add up instead of cancelling.
+priv fn piece(pts: [Point], m: Matrix, mut c: Canvas) fails { Error } {
+    let n = pts.len()
+    let twice: f64 = 0.0
+    for i in 0..n {
+        let j = if i + 1 == n { 0 } else { i + 1 }
+        twice += pts[i].x * pts[j].y - pts[j].x * pts[i].y
+    }
+    for i in 0..n {
+        let j = if i + 1 == n { 0 } else { i + 1 }
+        if twice >= 0.0 {
+            c.add(apply(m, pts[i]), apply(m, pts[j]))?
+        } else {
+            c.add(apply(m, pts[j]), apply(m, pts[i]))?
+        }
+    }
+}
+
+/// A disc of radius `r` in user space, cut finely enough for `m`. The polygon is widened to the disc's area, so small
+/// round caps and joins keep their weight.
+priv fn disc(center: Point, r: f64, m: Matrix, mut scratch: Vec<Point>, mut c: Canvas) fails { Error } {
+    let device = r * stretch(m)
+    let n = if device <= TOLERANCE {
+        16.0
+    } else {
+        std.f64.clamp(std.f64.ceil(std.f64.PI / std.f64.acos(1.0 - TOLERANCE / device)), 16.0, MOST_LINES)
+    }
+    let count = if std.f64.is_finite(n) { n.to_u64() } else { 16 }
+    let step = std.f64.TAU / count.to_f64()
+    let wide = r * std.f64.sqrt(step / std.f64.sin(step))
+    scratch.clear()
+    for i in 0..count {
+        let (s, k) = std.f64.sin_cos(step * i.to_f64())
+        scratch.push(Point { x: center.x + wide * k, y: center.y + wide * s })
+    }
+    piece(scratch, m, mut c)?
+}
+
+priv fn add(a: Point, b: Point) -> Point { Point { x: a.x + b.x, y: a.y + b.y } }
+
+priv fn sub(a: Point, b: Point) -> Point { Point { x: a.x - b.x, y: a.y - b.y } }
+
+priv fn scaled(a: Point, k: f64) -> Point { Point { x: a.x * k, y: a.y * k } }
+
+/// The unit direction from `a` to `b`.
+priv fn direction(a: Point, b: Point) -> Point {
+    let d = sub(b, a)
+    let n = std.f64.hypot(d.x, d.y)
+    Point { x: d.x / n, y: d.y / n }
+}
+
+/// The left normal of a unit direction, `half` long.
+priv fn normal(d: Point, half: f64) -> Point { Point { x: 0.0 - d.y * half, y: d.x * half } }
+
+/// Collects the join at `v` between a segment going `d0` and the next going `d1`.
+priv fn join(v: Point, d0: Point, d1: Point, pen: Pen, m: Matrix, mut scratch: Vec<Point>, mut c: Canvas) fails { Error } {
+    let cross = d0.x * d1.y - d0.y * d1.x
+    let dot = d0.x * d1.x + d0.y * d1.y
+    if std.f64.abs(cross) < 1e-12 && dot > 0.0 { return }
+    if pen.join == .Round {
+        disc(v, pen.half, m, mut scratch, mut c)?
+        return
+    }
+    // The outer side is the one the path turns away from.
+    let side = if cross > 0.0 { 0.0 - 1.0 } else { 1.0 }
+    let a = add(v, scaled(normal(d0, pen.half), side))
+    let b = add(v, scaled(normal(d1, pen.half), side))
+    scratch.clear()
+    scratch.push(v)
+    scratch.push(a)
+    if pen.join == .Miter && 1.0 + dot > 1e-12 {
+        let ratio = std.f64.sqrt(2.0 / (1.0 + dot))
+        if ratio <= pen.miter {
+            let bis = add(normal(d0, 1.0), normal(d1, 1.0))
+            let len = std.f64.hypot(bis.x, bis.y)
+            if len > 0.0 { scratch.push(add(v, scaled(bis, side * pen.half * ratio / len))) }
+        }
+    }
+    scratch.push(b)
+    piece(scratch, m, mut c)?
+}
+
+/// Collects the cap at `end` of a run that arrives going `d`.
+priv fn cap(end: Point, d: Point, pen: Pen, m: Matrix, mut scratch: Vec<Point>, mut c: Canvas) fails { Error } {
+    if pen.cap == .Butt { return }
+    if pen.cap == .Round {
+        disc(end, pen.half, m, mut scratch, mut c)?
+        return
+    }
+    let n = normal(d, pen.half)
+    let out = scaled(d, pen.half)
+    scratch.clear()
+    scratch.push(add(end, n))
+    scratch.push(add(add(end, n), out))
+    scratch.push(sub(add(end, out), n))
+    scratch.push(sub(end, n))
+    piece(scratch, m, mut c)?
+}
+
+/// Collects the edges of the stroke around one run of points. `pts` and `scratch` are spare space.
+priv fn stroke_run(run: [Point], closed: bool, drawn: bool, pen: Pen, m: Matrix, mut pts: Vec<Point>, mut scratch: Vec<Point>, mut c: Canvas) fails { Error } {
+    pts.clear()
+    for p in run {
+        if pts.is_empty() || pts[pts.len() - 1] != p { pts.push(p) }
+    }
+    if closed && pts.len() > 1 && pts[0] == pts[pts.len() - 1] { let _ = pts.pop() ?? pts[0] }
+    if pts.len() == 1 {
+        if !drawn { return }
+        // A run of no length shows only its caps, facing right.
+        if pen.cap == .Round {
+            disc(pts[0], pen.half, m, mut scratch, mut c)?
+        } else if pen.cap == .Square {
+            cap(pts[0], Point { x: 1.0, y: 0.0 }, pen, m, mut scratch, mut c)?
+            cap(pts[0], Point { x: -1.0, y: 0.0 }, pen, m, mut scratch, mut c)?
+        }
+        return
+    }
+    let n = pts.len()
+    let segments = if closed { n } else { n - 1 }
+    for i in 0..segments {
+        let a = pts[i]
+        let b = pts[if i + 1 == n { 0 } else { i + 1 }]
+        let off = normal(direction(a, b), pen.half)
+        scratch.clear()
+        scratch.push(add(a, off))
+        scratch.push(add(b, off))
+        scratch.push(sub(b, off))
+        scratch.push(sub(a, off))
+        piece(scratch, m, mut c)?
+        if i + 1 < segments || closed {
+            let after = pts[if i + 2 >= n { i + 2 - n } else { i + 2 }]
+            join(b, direction(a, b), direction(b, after), pen, m, mut scratch, mut c)?
+        }
+    }
+    if !closed {
+        cap(pts[n - 1], direction(pts[n - 2], pts[n - 1]), pen, m, mut scratch, mut c)?
+        cap(pts[0], direction(pts[1], pts[0]), pen, m, mut scratch, mut c)?
+    }
+}
+
+/// The dash pattern as an even list of lengths, or none when it draws a solid line.
+priv fn marks(pattern: [f64]) -> Option<Vec<f64>> {
+    let out: Vec<f64> = []
+    let total: f64 = 0.0
+    for v in pattern {
+        if v < 0.0 || !std.f64.is_finite(v) { return .None }
+        out.push(v)
+        total += v
+    }
+    if out.len() % 2 == 1 {
+        for v in pattern { out.push(v) }
+    }
+    if total > 0.0 { .Some(out) } else { .None }
+}
+
+/// Collects the edges of the stroke around `polys`, cut into the pen's dashes. Each dash is stroked as soon as it is
+/// cut, so a fine pattern costs work but not memory.
+priv fn stroke_polys(polys: [Poly], pen: Pen, m: Matrix, mut c: Canvas) fails { Error } {
+    let scratch: Vec<Point> = []
+    let pts: Vec<Point> = []
+    let .Some(marks) = marks(pen.dashes) else {
+        for poly in polys { stroke_run(poly.pts, poly.closed, poly.drawn, pen, m, mut pts, mut scratch, mut c)? }
+        return
+    }
+    let total: f64 = 0.0
+    for v in marks { total += v }
+    let cur: Vec<Point> = []
+    for poly in polys {
+        if poly.pts.len() < 2 { continue }
+        // Where in the pattern the run starts.
+        let phase = std.f64.rem_euclid(pen.offset, total)
+        let i: u64 = 0
+        while phase >= marks[i] {
+            phase -= marks[i]
+            i = (i + 1) % marks.len()
+        }
+        let left = marks[i] - phase
+        let on = i % 2 == 0
+        cur.clear()
+        if on { cur.push(poly.pts[0]) }
+        let n = poly.pts.len()
+        let steps = if poly.closed { n } else { n - 1 }
+        for k in 0..steps {
+            let a = poly.pts[k]
+            let b = poly.pts[if k + 1 == n { 0 } else { k + 1 }]
+            let len = std.f64.hypot(b.x - a.x, b.y - a.y)
+            let done: f64 = 0.0
+            while len - done > left {
+                done += left
+                let p = mid(a, b, done / len)
+                cur.push(p)
+                c.charge(1)?
+                if on {
+                    stroke_run(cur, false, true, pen, m, mut pts, mut scratch, mut c)?
+                    cur.clear()
+                } else {
+                    cur.clear()
+                    cur.push(p)
+                }
+                on = !on
+                i = (i + 1) % marks.len()
+                left = marks[i]
+            }
+            left -= len - done
+            if on { cur.push(b) }
+        }
+        if on && !cur.is_empty() { stroke_run(cur, false, true, pen, m, mut pts, mut scratch, mut c)? }
+    }
+}

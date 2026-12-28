@@ -221,6 +221,8 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     }
     // Only a book that declares a face spends anything on families.
     let fonted = !styles.names.is_empty()
+    let svg_start: u64 = 0
+    let before_svg: u64 = 0
     let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false }]
     let scratch = std.bytes.Bytes.new()
     loop {
@@ -238,6 +240,10 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                     .StartTag => {
                         let name = token.local(s.buffer())
                         let o = enter(top, name)
+                        if o.svg && !top.skip {
+                            svg_start = token.start
+                            before_svg = b.pictures.len()
+                        }
                         if !o.skip {
                             o.style = element_style(styles, token, s.buffer(), name, o.style)
                             if fonted { o.family = element_family(styles, token, s.buffer(), name, o.family) }
@@ -255,6 +261,18 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         stack.push(o)
                     }
                     .EndTag => {
+                        // A wrapper already emitted its linked image. Keep only standalone vector artwork here.
+                        if top.svg && stack.len() > 1 && !stack[stack.len() - 2].skip && before_svg == b.pictures.len() {
+                            let end = token.start
+                            while end < raw.len && raw[end] != '>' { end += 1 }
+                            add_picture(mut b, stack[stack.len() - 2], "", "SVG")
+                            if end < raw.len && end >= svg_start && end - svg_start < svg.Limits.standard().max_bytes {
+                                let data = raw[svg_start..end + 1]
+                                vector_size(mut b.pictures[before_svg], data)
+                                b.pictures[before_svg].inline_svg = std.text.from_utf8_lossy(data)
+                                b.pictures[before_svg].entry = .Some(std.u64.MAX - before_svg)
+                            } else { b.pictures[before_svg].shown = .TooLarge }
+                        }
                         if top.block { close_block(mut b, top) }
                         if stack.len() > 1 {
                             end_marks(mut b, top, stack[stack.len() - 2])

@@ -1,0 +1,249 @@
+namespace svg
+
+priv fn draw(source: str, width: u64, height: u64) -> Picture fails { Error } { render(source, width, height, Limits.standard())? }
+
+/// Why `render` refused, or none when it drew.
+priv fn refusal(source: [u8], width: u64, height: u64, limits: Limits) -> Option<Error> {
+    match try render(source, width, height, limits) {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+}
+
+priv fn at(p: Picture, x: u64, y: u64) -> u8 { p.gray[y * p.width + x] }
+
+priv fn doc(width: u64, height: u64, body: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$width\" height=\"$height\">$body</svg>"
+}
+
+/// The features a picture left out, in the order met.
+priv fn left_out(p: Picture) -> Vec<Feature> { [i.feature for i in p.issues] }
+
+test "a shape covers exactly its pixels, and a half-covered pixel gets half the ink" {
+    let p = draw(doc(8, 4, "<rect x='2' y='1' width='3' height='2'/><rect x='6.5' y='0' width='1' height='1'/>"), 8, 4)?
+    assert p.is_exact()
+    assert at(p, 1, 1) == 255 && at(p, 2, 1) == 0 && at(p, 4, 2) == 0 && at(p, 5, 2) == 255 && at(p, 3, 0) == 255 && at(p, 3, 3) == 255
+    assert at(p, 6, 0) == 128 && at(p, 7, 0) == 128 && at(p, 6, 1) == 255
+}
+
+test "the view box fits the picture as preserveAspectRatio says" {
+    let shape = "<rect width='10' height='10'/>"
+    let meet = draw("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'>$shape</svg>", 20, 10)?
+    assert at(meet, 4, 5) == 255 && at(meet, 5, 5) == 0 && at(meet, 14, 5) == 0 && at(meet, 15, 5) == 255
+    let right = draw("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' preserveAspectRatio='xMaxYMin'>$shape</svg>", 20, 10)?
+    assert at(right, 9, 5) == 255 && at(right, 10, 5) == 0 && at(right, 19, 0) == 0
+    let stretched = draw("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' preserveAspectRatio='none'>$shape</svg>", 20, 10)?
+    assert at(stretched, 0, 0) == 0 && at(stretched, 19, 9) == 0
+    // Slicing scales by 2 and centres: user rows 4 to 6 land on pixel rows 3 to 7.
+    let sliced = draw("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' preserveAspectRatio='xMidYMid slice'><rect y='4' width='10' height='2'/></svg>", 20, 10)?
+    assert at(sliced, 10, 2) == 255 && at(sliced, 10, 3) == 0 && at(sliced, 10, 6) == 0 && at(sliced, 10, 7) == 255
+}
+
+test "without a view box the document's own size is scaled to the picture" {
+    let p = draw(doc(10, 10, "<rect x='5' width='5' height='10'/>"), 20, 20)?
+    assert at(p, 9, 10) == 255 && at(p, 10, 10) == 0 && at(p, 19, 19) == 0
+}
+
+test "a transform list applies its last step first" {
+    let p = draw(doc(24, 4, "<rect width='1' height='1' transform='translate(10,0) scale(2)'/><rect width='1' height='1' transform='scale(2) translate(10 0)'/>"), 24, 4)?
+    assert at(p, 9, 1) == 255 && at(p, 10, 1) == 0 && at(p, 11, 1) == 0 && at(p, 12, 1) == 255
+    assert at(p, 19, 1) == 255 && at(p, 20, 1) == 0 && at(p, 21, 1) == 0 && at(p, 22, 1) == 255
+    let turned = draw(doc(10, 10, "<rect x='-1' y='0' width='2' height='4' transform='rotate(90 5 5) translate(5 1)'/>"), 10, 10)?
+    // rotate(90) about (5,5) takes the bar from x 4..6, y 1..5 to x 5..9, y 4..6.
+    assert at(turned, 7, 5) == 0 && at(turned, 5, 2) == 255 && at(turned, 4, 5) == 255
+}
+
+test "fill-rule decides whether a hole inside a same-direction square is filled" {
+    let square = "M0 0H8V8H0Z M2 2H6V6H2Z"
+    let nonzero = draw(doc(8, 8, "<path d='$square'/>"), 8, 8)?
+    let evenodd = draw(doc(8, 8, "<path d='$square' fill-rule='evenodd'/>"), 8, 8)?
+    assert at(nonzero, 4, 4) == 0 && at(nonzero, 1, 1) == 0
+    assert at(evenodd, 4, 4) == 255 && at(evenodd, 1, 1) == 0
+    // Half of pixel 2 lies inside the hole, which even-odd leaves half inked.
+    let edge = draw(doc(8, 8, "<path d='M0 0H8V8H0Z M2.5 2H6V6H2.5Z' fill-rule='evenodd'/>"), 8, 8)?
+    assert at(edge, 2, 4) == 128 && at(edge, 1, 4) == 0
+}
+
+test "joins fill the outer corner of a turn as their kind says" {
+    // A right turn at (5, 5): the outer corner is the pixel from (5, 5) to (6, 6).
+    let p = "<path d='M1 5H5V1' fill='none' stroke='black' stroke-width='2' stroke-linejoin="
+    let miter = draw(doc(8, 8, "$p'miter'/>"), 8, 8)?
+    let bevel = draw(doc(8, 8, "$p'bevel'/>"), 8, 8)?
+    let round = draw(doc(8, 8, "$p'round'/>"), 8, 8)?
+    assert at(miter, 5, 5) == 0 && at(miter, 3, 3) == 255
+    assert at(bevel, 5, 5) >= 124 && at(bevel, 5, 5) <= 132
+    // A quarter disc of radius one covers π/4 of the pixel.
+    assert at(round, 5, 5) >= 50 && at(round, 5, 5) <= 62
+}
+
+test "caps extend a stroke by half its width only when square" {
+    let line = "<line x1='2' y1='4' x2='6' y2='4' stroke='black' stroke-width='2'"
+    let butt = draw(doc(10, 8, "$line/>"), 10, 8)?
+    assert at(butt, 1, 4) == 255 && at(butt, 2, 4) == 0 && at(butt, 5, 3) == 0 && at(butt, 6, 4) == 255
+    assert at(butt, 3, 2) == 255 && at(butt, 3, 5) == 255
+    let square = draw(doc(10, 8, "$line stroke-linecap='square'/>"), 10, 8)?
+    assert at(square, 0, 4) == 255 && at(square, 1, 4) == 0 && at(square, 6, 3) == 0 && at(square, 7, 4) == 255
+}
+
+test "a dash pattern starts at the dash offset" {
+    let line = "<path d='M0 1H8' stroke='black' stroke-width='2' stroke-dasharray='2 2'"
+    let p = draw(doc(8, 2, "$line/>"), 8, 2)?
+    assert [at(p, x, 1) for x in 0..8] == [0u8, 0, 255, 255, 0, 0, 255, 255]
+    let shifted = draw(doc(8, 2, "$line stroke-dashoffset='1'/>"), 8, 2)?
+    assert [at(shifted, x, 0) for x in 0..8] == [0u8, 255, 255, 0, 0, 255, 255, 0]
+}
+
+test "colors reduce to their Rec. 709 luma, and opacities fade toward white" {
+    let p = draw(doc(6, 1, "<rect width='1' height='1' fill='red'/><rect x='1' width='1' height='1' fill='rgb(0,255,0)'/><rect x='2' width='1' height='1' fill='#808080'/><rect x='3' width='1' height='1' fill-opacity='0.5'/><g color='#fff' opacity='0.5'><rect x='4' width='1' height='1' fill='currentColor'/><rect x='5' width='1' height='1' style='fill: blue'/></g>"), 6, 1)?
+    assert [at(p, x, 0) for x in 0..6] == [54u8, 182, 128, 128, 255, 137]
+}
+
+test "a stroke under a stretching transform widens with it" {
+    let p = draw(doc(40, 10, "<path d='M5 4.5H15' stroke='black' transform='scale(2 1)'/>"), 40, 10)?
+    // One unit thick across 10..30, still one pixel tall.
+    assert at(p, 10, 4) == 0 && at(p, 29, 4) == 0 && at(p, 30, 4) == 255 && at(p, 20, 3) == 255 && at(p, 20, 5) == 255
+}
+
+test "left-out content is listed once each while the rest is drawn" {
+    let p = draw(doc(10, 10, "<style>rect{fill:red}</style><text>hi</text><text>again</text><rect width='5' height='5' fill='url(#g) black'/><rect x='5' width='5' height='5' fill='url(#g)'/><image href='a.png'/><g clip-path='url(#c)'/>"), 10, 10)?
+    assert !p.is_exact()
+    assert left_out(p) == [Feature.Stylesheet, Feature.Text, Feature.PaintServer, Feature.Image, Feature.ClipPath]
+    assert at(p, 2, 2) == 0 && at(p, 7, 2) == 255
+    let defs = draw(doc(4, 4, "<defs><style>.a{fill:red}</style></defs><rect class='a' width='4' height='4'/>"), 4, 4)?
+    assert left_out(defs) == [Feature.Stylesheet]
+}
+
+test "content that is not drawn on purpose does not count as left out" {
+    let p = draw("<svg xmlns='http://www.w3.org/2000/svg' xmlns:i='urn:x' width='4' height='4'><title>t</title><i:layer><rect width='4' height='4'/></i:layer><defs><rect width='4' height='4'/></defs><rect width='4' height='4' display='none'/><g visibility='hidden'><rect width='2' height='4'/><rect x='2' width='2' height='4' visibility='visible'/></g></svg>", 4, 4)?
+    assert p.is_exact()
+    assert at(p, 1, 1) == 255 && at(p, 3, 1) == 0
+}
+
+test "elements count as SVG by their namespace, not their prefix" {
+    let p = draw("<s:svg xmlns:s='http://www.w3.org/2000/svg' width='4' height='4'><s:rect width='2' height='4'/><g xmlns='http://www.w3.org/2000/svg'><rect x='2' width='2' height='4'/></g></s:svg>", 4, 4)?
+    assert at(p, 0, 0) == 0 && at(p, 3, 0) == 0
+    assert refusal("<svg xmlns='urn:not-svg' width='4' height='4'/>", 4, 4, Limits.standard()) == .Some(Error.NotSvg)
+}
+
+test "broken path and point data draw up to the fault" {
+    let p = draw(doc(8, 8, "<path d='M1 1H7V7H1Z M0 0 L 3'/><polygon points='0,0 1,0 1'/>"), 8, 8)?
+    assert left_out(p) == [Feature.BrokenData]
+    assert at(p, 4, 4) == 0 && at(p, 0, 7) == 255
+}
+
+test "compact path syntax, arcs and smooth curves read as the SVG grammar says" {
+    // An arc flag pair written without spaces, numbers run together, and a smooth curve after a cubic one.
+    let a = draw(doc(20, 20, "<path d='M0 10a10 10 0 0020 0z'/>"), 20, 20)?
+    let b = draw(doc(20, 20, "<path d='M 0 10 A 10 10 0 0 0 20 10 Z'/>"), 20, 20)?
+    assert a.gray == b.gray && at(a, 10, 15) == 0 && at(a, 10, 5) == 255
+    let c = draw(doc(20, 20, "<path d='M0-0L20.0.0L20 20-.0 20z'/>"), 20, 20)?
+    assert at(c, 10, 10) == 0 && at(c, 0, 19) == 0
+}
+
+test "the root element decides the intrinsic size" {
+    let mm = dimensions("<svg xmlns='http://www.w3.org/2000/svg' width='80mm' height='40mm'/>")?
+    let (w, h) = mm.size()
+    assert std.f64.abs(w - 302.362) < 0.01 && std.f64.abs(h - 151.181) < 0.01
+    assert dimensions("<svg xmlns='http://www.w3.org/2000/svg' width='100%' viewBox='0 0 4 3'/>")?.size() == (300.0, 225.0)
+    assert dimensions("<svg xmlns='http://www.w3.org/2000/svg' width='120' viewBox='0 0 4 3'/>")?.size() == (120.0, 90.0)
+    assert dimensions("<svg xmlns='http://www.w3.org/2000/svg'/>")?.size() == (300.0, 150.0)
+    assert (try { dimensions("<html/>")? }).err() == .Some(Error.NotSvg)
+}
+
+test "broken documents fail as malformed" {
+    let cases = [
+        "<svg xmlns='http://www.w3.org/2000/svg'><rect></svg>",
+        "<svg xmlns='http://www.w3.org/2000/svg'><g>",
+        "<svg xmlns='http://www.w3.org/2000/svg'/><svg/>",
+        "<svg xmlns='http://www.w3.org/2000/svg' width='4",
+        "</g>",
+        "",
+        "<svg xmlns='http://www.w3.org/2000/svg'><rect width='1' width='2'/></svg>",
+    ]
+    for c in cases {
+        let r = refusal(c, 4, 4, Limits.standard())
+        assert r.is_some() && r != .Some(Error.NotSvg)
+    }
+    assert refusal("<html/>", 4, 4, Limits.standard()) == .Some(Error.NotSvg)
+}
+
+test "limits refuse work before doing it" {
+    assert refusal(doc(4, 4, ""), 0, 4, Limits.standard()) == .Some(Error.Empty)
+    assert refusal(doc(4, 4, ""), 9000, 4, Limits.standard()) == .Some(Error.TooLarge { limit: .Side })
+    assert refusal(doc(4, 4, ""), 8000, 8000, Limits.standard()) == .Some(Error.TooLarge { limit: .Pixels })
+    assert refusal(doc(4, 4, "<rect width='4' height='4'/>"), 4, 4, Limits { max_bytes: 20 }) == .Some(Error.TooLarge { limit: .Bytes })
+    let many = std.bytes.Bytes.new()
+    for _ in 0..2000 { many.push_str("<rect width='1' height='1'/>") }
+    let body = many.to_str()?
+    assert refusal(doc(4, 4, body), 4, 4, Limits { max_elements: 1000 }) == .Some(Error.TooLarge { limit: .Elements })
+    assert refusal(doc(4, 4, body), 4, 4, Limits.standard()) == .None
+    let deep = std.bytes.Bytes.new()
+    for _ in 0..300 { deep.push_str("<g>") }
+    for _ in 0..300 { deep.push_str("</g>") }
+    assert refusal(doc(4, 4, deep.to_str()?), 4, 4, Limits.standard()) == .Some(Error.TooLarge { limit: .Depth })
+}
+
+test "pathological drawings stop at the work limit instead of running on" {
+    // Ten thousand full-picture squares at 4096 by 4096 would take minutes.
+    let rects = std.bytes.Bytes.new()
+    for _ in 0..10000 { rects.push_str("<rect width='4096' height='4096'/>") }
+    assert refusal(doc(4096, 4096, rects.to_str()?), 4096, 4096, Limits.standard()) == .Some(Error.TooLarge { limit: .Work })
+    // A dash a ten-thousandth of a pixel long cuts a long line into tens of millions of pieces.
+    let fine = doc(4096, 16, "<path d='M0 8H4096' stroke='black' stroke-dasharray='0.0001'/>")
+    assert refusal(fine, 4096, 16, Limits { max_work: 10_000_000 }) == .Some(Error.TooLarge { limit: .Work })
+    // A shape may not hold more edges than the limit, however its work is counted.
+    let wavy = std.bytes.Bytes.new()
+    wavy.push_str("<path d='M0 0")
+    for i in 0..20000 { wavy.push_str(" L${i % 7} ${i % 5}") }
+    wavy.push_str("'/>")
+    assert refusal(doc(8, 8, wavy.to_str()?), 8, 8, Limits { max_held: 10_000 }) == .Some(Error.TooLarge { limit: .Held })
+    assert refusal(doc(8, 8, wavy.to_str()?), 8, 8, Limits.standard()) == .None
+}
+
+test "huge coordinates are clipped, and ones past what floats hold are left out" {
+    let p = draw(doc(8, 8, "<circle cx='4' cy='4' r='1e300'/><path d='M-1e30 -1e30 L1e30 4 L-1e30 1e30Z' fill='none' stroke='black' stroke-width='1e25'/>"), 8, 8)?
+    assert p.is_exact() && at(p, 0, 0) == 0 && at(p, 7, 7) == 0
+    let lost = draw(doc(8, 8, "<rect width='8' height='4'/><circle r='1e308' transform='scale(10)'/>"), 8, 8)?
+    assert left_out(lost) == [Feature.OutOfRange] && at(lost, 4, 2) == 0 && at(lost, 4, 6) == 255
+}
+
+/// A cheap generator of mutations, so that runs are repeatable.
+@overflow(wrap)
+priv fn next(mut state: u64) -> u64 {
+    state = (state * 6364136223846793005 + 1442695040888963407) & 0xffffffffffffffff
+    state >> 33
+}
+
+test "mutated and truncated documents draw or fail, and never trap" {
+    let seed = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='30' viewBox='0 0 40 30'><g transform='rotate(10 20 15)' style='stroke:#333;stroke-width:2'><path d='M2 2C10 0 20 30 38 2S30 28 20 20Q10 10 5 25T2 2a8 4 30 1 1 10 10z' fill='#999' stroke-dasharray='3 1'/><rect x='5' y='5' width='10' height='8' rx='2'/><polyline points='1,1 5,9 9,1' fill='none' stroke-linejoin='round'/></g></svg>"
+    let bytes: [u8] = seed
+    // Every prefix of the document.
+    for cut in 0..bytes.len() {
+        assert refusal(bytes[0..cut], 40, 30, Limits.standard()).is_some()
+    }
+    let glyphs: [u8] = "<>/='\" -.e019MmLlCcSsQqTtAaZzHhVv,#()%"
+    let state: u64 = 7
+    let drawn: u64 = 0
+    for _ in 0..3000 {
+        let edited = Vec.with_capacity<u8>(bytes.len() + 8)
+        for b in bytes { edited.push(b) }
+        for _ in 0..1 + next(mut state) % 4 {
+            let i = next(mut state) % edited.len()
+            let g = glyphs[next(mut state) % glyphs.len()]
+            match next(mut state) % 3 {
+                0 => edited[i] = g,
+                1 => edited.insert(i, g)?,
+                _ => { let _ = edited.remove(i) ?? 0u8 },
+            }
+        }
+        match try render(edited, 40, 30, Limits.standard()) {
+            .Ok(p) => {
+                assert p.gray.len() == 1200
+                drawn += 1
+            },
+            .Err(_) => {},
+        }
+    }
+    // Most edits land in attribute values and still draw.
+    assert drawn > 500
+}

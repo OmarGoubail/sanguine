@@ -1,0 +1,9 @@
+/// Draws the SVG illustrations of EPUB books in grayscale, offline and within fixed limits.
+Package {
+    name: "svg"
+    deps: [
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "raster" }
+    ]
+    caps: []
+}

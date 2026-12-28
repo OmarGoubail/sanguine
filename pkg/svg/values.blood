@@ -1,0 +1,558 @@
+namespace svg
+
+/// A point in user or device space.
+@derive(Copy, Eq, Show)
+priv struct Point { x: f64, y: f64 }
+
+/// An affine map: `x' = a x + c y + e`, `y' = b x + d y + f`.
+@derive(Copy, Eq, Show)
+priv struct Matrix { a: f64, b: f64, c: f64, d: f64, e: f64, f: f64 }
+
+priv fn identity() -> Matrix { Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 } }
+
+priv fn Matrix.translate(x: f64, y: f64) -> Matrix { Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: x, f: y } }
+
+priv fn Matrix.scale(x: f64, y: f64) -> Matrix { Matrix { a: x, b: 0.0, c: 0.0, d: y, e: 0.0, f: 0.0 } }
+
+/// `m` applied after `n`.
+priv fn times(m: Matrix, n: Matrix) -> Matrix {
+    Matrix {
+        a: m.a * n.a + m.c * n.b
+        b: m.b * n.a + m.d * n.b
+        c: m.a * n.c + m.c * n.d
+        d: m.b * n.c + m.d * n.d
+        e: m.a * n.e + m.c * n.f + m.e
+        f: m.b * n.e + m.d * n.f + m.f
+    }
+}
+
+priv fn apply(m: Matrix, p: Point) -> Point {
+    Point { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f }
+}
+
+/// At least the most that `m` stretches a unit vector.
+priv fn stretch(m: Matrix) -> f64 { std.f64.sqrt(m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) }
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 0x0c }
+
+priv fn skip_space(s: [u8], mut at: u64) {
+    while at < s.len() && is_space(s[at]) { at += 1 }
+}
+
+/// Skips spaces with at most one comma among them.
+priv fn skip_separator(s: [u8], mut at: u64) {
+    skip_space(s, mut at)
+    if at < s.len() && s[at] == ',' {
+        at += 1
+        skip_space(s, mut at)
+    }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The SVG number at `at`, which then moves past it. On no number, `at` stays.
+priv fn number(s: [u8], mut at: u64) -> Option<f64> {
+    let n = s.len()
+    let i = at
+    let negative = false
+    if i < n && (s[i] == '+' || s[i] == '-') {
+        negative = s[i] == '-'
+        i += 1
+    }
+    let mantissa: f64 = 0.0
+    let kept: u64 = 0
+    let shift: i64 = 0
+    let seen = false
+    while i < n && is_digit(s[i]) {
+        seen = true
+        if kept < 18 {
+            mantissa = mantissa * 10.0 + (s[i] - '0').to_f64()
+            if mantissa > 0.0 { kept += 1 }
+        } else {
+            shift += 1
+        }
+        i += 1
+    }
+    if i < n && s[i] == '.' && i + 1 < n && is_digit(s[i + 1]) {
+        i += 1
+        while i < n && is_digit(s[i]) {
+            seen = true
+            if kept < 18 {
+                mantissa = mantissa * 10.0 + (s[i] - '0').to_f64()
+                shift -= 1
+                if mantissa > 0.0 { kept += 1 }
+            }
+            i += 1
+        }
+    } else if i < n && s[i] == '.' && seen {
+        i += 1
+    }
+    if !seen { return .None }
+    if i < n && (s[i] == 'e' || s[i] == 'E') {
+        let j = i + 1
+        let down = false
+        if j < n && (s[j] == '+' || s[j] == '-') {
+            down = s[j] == '-'
+            j += 1
+        }
+        if j < n && is_digit(s[j]) {
+            let e: i64 = 0
+            while j < n && is_digit(s[j]) {
+                if e < 100000 { e = e * 10 + (s[j] - '0').to_i64() }
+                j += 1
+            }
+            shift += if down { 0 - e } else { e }
+            i = j
+        }
+    }
+    let value = if mantissa == 0.0 {
+        0.0
+    } else if shift > 400 {
+        std.f64.INFINITY
+    } else if shift < -400 {
+        0.0
+    } else {
+        mantissa * std.f64.pow(10.0, shift.to_f64())
+    }
+    at = i
+    .Some(if negative { 0.0 - value } else { value })
+}
+
+/// A path flag: one `0` or `1`.
+priv fn flag(s: [u8], mut at: u64) -> Option<bool> {
+    if at < s.len() && (s[at] == '0' || s[at] == '1') {
+        at += 1
+        return .Some(s[at - 1] == '1')
+    }
+    .None
+}
+
+priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// Whether `s` is `word`, ignoring ASCII case.
+priv fn is_word(s: [u8], word: str) -> bool {
+    if s.len() != word.len() { return false }
+    for i in 0..s.len() {
+        if lower(s[i]) != word.byte(i) { return false }
+    }
+    true
+}
+
+/// `s` without spaces at either end.
+priv fn trimmed(s: [u8]) -> [u8] {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && is_space(s[a]) { a += 1 }
+    while b > a && is_space(s[b - 1]) { b -= 1 }
+    s[a..b]
+}
+
+/// A length in user units. `percent` is what 100% means.
+priv fn length(raw: [u8], percent: f64) -> Option<f64> {
+    let s = trimmed(raw)
+    let at: u64 = 0
+    let v = number(s, mut at)?
+    let unit = s[at..s.len()]
+    let k: f64 = if unit.len() == 0 || is_word(unit, "px") {
+        1.0
+    } else if unit.len() == 1 && unit[0] == '%' {
+        percent / 100.0
+    } else if is_word(unit, "pt") {
+        4.0 / 3.0
+    } else if is_word(unit, "pc") {
+        16.0
+    } else if is_word(unit, "in") {
+        96.0
+    } else if is_word(unit, "cm") {
+        96.0 / 2.54
+    } else if is_word(unit, "mm") {
+        96.0 / 25.4
+    } else if is_word(unit, "em") {
+        16.0
+    } else if is_word(unit, "ex") {
+        8.0
+    } else {
+        return .None
+    }
+    let out = v * k
+    if std.f64.is_finite(out) { .Some(out) } else { .None }
+}
+
+/// A whole plain number, as for `opacity`, or a percentage of one.
+priv fn fraction(raw: [u8]) -> Option<f64> {
+    let s = trimmed(raw)
+    let at: u64 = 0
+    let v = number(s, mut at)?
+    let out = if at + 1 == s.len() && s[at] == '%' {
+        v / 100.0
+    } else if at == s.len() {
+        v
+    } else {
+        return .None
+    }
+    .Some(std.f64.clamp(out, 0.0, 1.0))
+}
+
+/// Numbers separated by spaces or commas, as in `points`, `viewBox` and `stroke-dasharray`. Stops at the first fault
+/// and says whether it met one.
+priv fn numbers(raw: [u8], mut out: Vec<f64>) -> bool {
+    let at: u64 = 0
+    skip_space(raw, mut at)
+    while at < raw.len() {
+        let .Some(v) = number(raw, mut at) else { return false }
+        out.push(v)
+        skip_separator(raw, mut at)
+    }
+    true
+}
+
+/// A color reduced to its luminance, both from 0 to 1.
+@derive(Copy, Eq, Show)
+priv struct Color { gray: f64, alpha: f64 }
+
+priv fn from_rgb(r: f64, g: f64, b: f64, alpha: f64) -> Color {
+    Color { gray: 0.2126 * r + 0.7152 * g + 0.0722 * b, alpha }
+}
+
+priv fn hex_digit(b: u8) -> Option<u64> {
+    let c = lower(b)
+    if is_digit(c) { return .Some((c - '0').to_u64()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_u64() + 10) }
+    .None
+}
+
+priv fn hex(s: [u8]) -> Option<Color> {
+    let digits: Vec<u64> = []
+    for b in s { digits.push(hex_digit(b)?) }
+    let n = digits.len()
+    if n == 3 || n == 4 {
+        let a = if n == 4 { digits[3].to_f64() / 15.0 } else { 1.0 }
+        return .Some(from_rgb(digits[0].to_f64() / 15.0, digits[1].to_f64() / 15.0, digits[2].to_f64() / 15.0, a))
+    }
+    if n == 6 || n == 8 {
+        let a = if n == 8 { (digits[6] * 16 + digits[7]).to_f64() / 255.0 } else { 1.0 }
+        let r = (digits[0] * 16 + digits[1]).to_f64() / 255.0
+        let g = (digits[2] * 16 + digits[3]).to_f64() / 255.0
+        let b = (digits[4] * 16 + digits[5]).to_f64() / 255.0
+        return .Some(from_rgb(r, g, b, a))
+    }
+    .None
+}
+
+priv fn channel(v: f64) -> f64 { std.f64.clamp(v, 0.0, 255.0) / 255.0 }
+
+/// `rgb(…)` or `rgba(…)` arguments, with commas or the space and slash form.
+priv fn rgb_args(s: [u8]) -> Option<Color> {
+    let parts: Vec<f64> = []
+    let at: u64 = 0
+    skip_space(s, mut at)
+    while at < s.len() {
+        if parts.len() == 3 && s[at] == '/' {
+            at += 1
+            skip_space(s, mut at)
+        }
+        let v = number(s, mut at)?
+        let i = parts.len()
+        if at < s.len() && s[at] == '%' {
+            at += 1
+            parts.push(if i == 3 { v / 100.0 } else { v * 2.55 })
+        } else {
+            parts.push(v)
+        }
+        skip_separator(s, mut at)
+        if parts.len() > 4 { return .None }
+    }
+    if parts.len() < 3 { return .None }
+    let alpha = if parts.len() == 4 { std.f64.clamp(parts[3], 0.0, 1.0) } else { 1.0 }
+    .Some(from_rgb(channel(parts[0]), channel(parts[1]), channel(parts[2]), alpha))
+}
+
+/// CSS named colors, each a name followed by six hex digits.
+priv const NAMED: str = "alicebluef0f8ff antiquewhitefaebd7 aqua00ffff aquamarine7fffd4 azuref0ffff beigef5f5dc bisqueffe4c4 black000000 blanchedalmondffebcd blue0000ff blueviolet8a2be2 browna52a2a burlywooddeb887 cadetblue5f9ea0 chartreuse7fff00 chocolated2691e coralff7f50 cornflowerblue6495ed cornsilkfff8dc crimsondc143c cyan00ffff darkblue00008b darkcyan008b8b darkgoldenrodb8860b darkgraya9a9a9 darkgreen006400 darkgreya9a9a9 darkkhakibdb76b darkmagenta8b008b darkolivegreen556b2f darkorangeff8c00 darkorchid9932cc darkred8b0000 darksalmone9967a darkseagreen8fbc8f darkslateblue483d8b darkslategray2f4f4f darkslategrey2f4f4f darkturquoise00ced1 darkviolet9400d3 deeppinkff1493 deepskyblue00bfff dimgray696969 dimgrey696969 dodgerblue1e90ff firebrickb22222 floralwhitefffaf0 forestgreen228b22 fuchsiaff00ff gainsborodcdcdc ghostwhitef8f8ff goldffd700 goldenroddaa520 gray808080 green008000 greenyellowadff2f grey808080 honeydewf0fff0 hotpinkff69b4 indianredcd5c5c indigo4b0082 ivoryfffff0 khakif0e68c lavendere6e6fa lavenderblushfff0f5 lawngreen7cfc00 lemonchiffonfffacd lightblueadd8e6 lightcoralf08080 lightcyane0ffff lightgoldenrodyellowfafad2 lightgrayd3d3d3 lightgreen90ee90 lightgreyd3d3d3 lightpinkffb6c1 lightsalmonffa07a lightseagreen20b2aa lightskyblue87cefa lightslategray778899 lightslategrey778899 lightsteelblueb0c4de lightyellowffffe0 lime00ff00 limegreen32cd32 linenfaf0e6 magentaff00ff maroon800000 mediumaquamarine66cdaa mediumblue0000cd mediumorchidba55d3 mediumpurple9370db mediumseagreen3cb371 mediumslateblue7b68ee mediumspringgreen00fa9a mediumturquoise48d1cc mediumvioletredc71585 midnightblue191970 mintcreamf5fffa mistyroseffe4e1 moccasinffe4b5 navajowhiteffdead navy000080 oldlacefdf5e6 olive808000 olivedrab6b8e23 orangeffa500 orangeredff4500 orchidda70d6 palegoldenrodeee8aa palegreen98fb98 paleturquoiseafeeee palevioletreddb7093 papayawhipffefd5 peachpuffffdab9 perucd853f pinkffc0cb plumdda0dd powderblueb0e0e6 purple800080 rebeccapurple663399 redff0000 rosybrownbc8f8f royalblue4169e1 saddlebrown8b4513 salmonfa8072 sandybrownf4a460 seagreen2e8b57 seashellfff5ee siennaa0522d silverc0c0c0 skyblue87ceeb slateblue6a5acd slategray708090 slategrey708090 snowfffafa springgreen00ff7f steelblue4682b4 tand2b48c teal008080 thistled8bfd8 tomatoff6347 turquoise40e0d0 violetee82ee wheatf5deb3 whiteffffff whitesmokef5f5f5 yellowffff00 yellowgreen9acd32 "
+
+priv fn named(s: [u8]) -> Option<Color> {
+    if is_word(s, "transparent") { return .Some(Color { gray: 0.0, alpha: 0.0 }) }
+    let table: [u8] = NAMED
+    let start: u64 = 0
+    while start < table.len() {
+        let end = table.find_byte(start, table.len(), ' ')
+        if end - start - 6 == s.len() && is_word(s, std.text.from_utf8_lossy(table[start..end - 6])) {
+            return hex(table[end - 6..end])
+        }
+        start = end + 1
+    }
+    .None
+}
+
+priv fn color(raw: [u8]) -> Option<Color> {
+    let s = trimmed(raw)
+    if s.len() == 0 { return .None }
+    if s[0] == '#' { return hex(s[1..s.len()]) }
+    let open = s.find_byte(0, s.len(), '(')
+    if open < s.len() {
+        if s[s.len() - 1] != ')' { return .None }
+        let name = trimmed(s[0..open])
+        if is_word(name, "rgb") || is_word(name, "rgba") { return rgb_args(s[open + 1..s.len() - 1]) }
+        return .None
+    }
+    named(s)
+}
+
+/// What fills or strokes a shape.
+@derive(Copy, Eq, Show)
+priv enum Paint {
+    Nothing
+    Solid { color: Color }
+    Current
+    /// A gradient or pattern, which is not drawn. `fallback` is the color written after its reference.
+    Server { fallback: Option<Color> }
+}
+
+priv fn paint(raw: [u8]) -> Option<Paint> {
+    let s = trimmed(raw)
+    if is_word(s, "none") { return .Some(.Nothing) }
+    if is_word(s, "currentcolor") { return .Some(.Current) }
+    if s.len() > 4 && is_word(s[0..4], "url(") {
+        let close = s.find_byte(0, s.len(), ')')
+        if close == s.len() { return .None }
+        let rest = trimmed(s[close + 1..s.len()])
+        if rest.len() == 0 { return .Some(.Server { fallback: .None }) }
+        if is_word(rest, "none") { return .Some(.Server { fallback: .None }) }
+        return .Some(.Server { fallback: .Some(color(rest)?) })
+    }
+    .Some(.Solid { color: color(s)? })
+}
+
+priv fn radians(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }
+
+/// A `transform` list as one matrix, or none when any part of it is wrong.
+priv fn transform(raw: [u8]) -> Option<Matrix> {
+    let s = raw
+    let at: u64 = 0
+    let m = identity()
+    loop {
+        skip_space(s, mut at)
+        while at < s.len() && s[at] == ',' {
+            at += 1
+            skip_space(s, mut at)
+        }
+        if at >= s.len() { break }
+        let name_start = at
+        while at < s.len() && ((s[at] >= 'a' && s[at] <= 'z') || (s[at] >= 'A' && s[at] <= 'Z')) { at += 1 }
+        let name = s[name_start..at]
+        skip_space(s, mut at)
+        if at >= s.len() || s[at] != '(' { return .None }
+        at += 1
+        let v: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let n: u64 = 0
+        skip_space(s, mut at)
+        while at < s.len() && s[at] != ')' {
+            if n == 6 { return .None }
+            v[n] = number(s, mut at)?
+            n += 1
+            skip_separator(s, mut at)
+        }
+        if at >= s.len() { return .None }
+        at += 1
+        let step = if std.bytes.eq(name, "matrix") && n == 6 {
+            Matrix { a: v[0], b: v[1], c: v[2], d: v[3], e: v[4], f: v[5] }
+        } else if std.bytes.eq(name, "translate") && (n == 1 || n == 2) {
+            Matrix.translate(v[0], if n == 2 { v[1] } else { 0.0 })
+        } else if std.bytes.eq(name, "scale") && (n == 1 || n == 2) {
+            Matrix.scale(v[0], if n == 2 { v[1] } else { v[0] })
+        } else if std.bytes.eq(name, "rotate") && (n == 1 || n == 3) {
+            let (sin, cos) = std.f64.sin_cos(radians(v[0]))
+            let r = Matrix { a: cos, b: sin, c: 0.0 - sin, d: cos, e: 0.0, f: 0.0 }
+            if n == 3 {
+                times(times(Matrix.translate(v[1], v[2]), r), Matrix.translate(0.0 - v[1], 0.0 - v[2]))
+            } else {
+                r
+            }
+        } else if std.bytes.eq(name, "skewX") && n == 1 {
+            Matrix { a: 1.0, b: 0.0, c: std.f64.tan(radians(v[0])), d: 1.0, e: 0.0, f: 0.0 }
+        } else if std.bytes.eq(name, "skewY") && n == 1 {
+            Matrix { a: 1.0, b: std.f64.tan(radians(v[0])), c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+        } else {
+            return .None
+        }
+        m = times(m, step)
+    }
+    .Some(m)
+}
+
+/// One step of an outline in user space. Quadratic curves and arcs become cubic ones.
+@derive(Copy, Eq, Show)
+priv enum Cmd {
+    Move { p: Point }
+    Line { p: Point }
+    Cubic { c1: Point, c2: Point, p: Point }
+    Close
+}
+
+/// An outline, and whether its data broke off early. A broken outline keeps the steps before the fault.
+priv struct Outline { cmds: Vec<Cmd>, broken: bool }
+
+priv fn mid(a: Point, b: Point, t: f64) -> Point { Point { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } }
+
+priv fn reflect(c: Point, about: Point) -> Point { Point { x: 2.0 * about.x - c.x, y: 2.0 * about.y - c.y } }
+
+priv fn quad_to(mut cmds: Vec<Cmd>, from: Point, q: Point, p: Point) {
+    cmds.push(.Cubic { c1: mid(from, q, 2.0 / 3.0), c2: mid(p, q, 2.0 / 3.0), p })
+}
+
+/// Adds an elliptical arc from `from` to `p` as cubic curves, as the SVG implementation notes describe.
+priv fn arc_to(mut cmds: Vec<Cmd>, from: Point, radius_x: f64, radius_y: f64, rotation: f64, large: bool, sweep: bool, p: Point) {
+    if from == p { return }
+    let rx = std.f64.abs(radius_x)
+    let ry = std.f64.abs(radius_y)
+    if rx == 0.0 || ry == 0.0 {
+        cmds.push(.Line { p })
+        return
+    }
+    let (sin, cos) = std.f64.sin_cos(radians(rotation))
+    let hx = (from.x - p.x) / 2.0
+    let hy = (from.y - p.y) / 2.0
+    let x1 = cos * hx + sin * hy
+    let y1 = cos * hy - sin * hx
+    let lambda = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
+    if lambda > 1.0 {
+        let k = std.f64.sqrt(lambda)
+        rx = rx * k
+        ry = ry * k
+    }
+    let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1
+    let coef = if den > 0.0 { std.f64.sqrt(std.f64.max(0.0, num / den)) } else { 0.0 }
+    if large == sweep { coef = 0.0 - coef }
+    let cxp = coef * rx * y1 / ry
+    let cyp = 0.0 - coef * ry * x1 / rx
+    let cx = cos * cxp - sin * cyp + (from.x + p.x) / 2.0
+    let cy = sin * cxp + cos * cyp + (from.y + p.y) / 2.0
+    let ux = (x1 - cxp) / rx
+    let uy = (y1 - cyp) / ry
+    let vx = (0.0 - x1 - cxp) / rx
+    let vy = (0.0 - y1 - cyp) / ry
+    let start = std.f64.atan2(uy, ux)
+    let sweep_angle = std.f64.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    if !sweep && sweep_angle > 0.0 { sweep_angle -= std.f64.TAU }
+    if sweep && sweep_angle < 0.0 { sweep_angle += std.f64.TAU }
+    if !std.f64.is_finite(sweep_angle) || !std.f64.is_finite(cx) || !std.f64.is_finite(cy) {
+        cmds.push(.Line { p })
+        return
+    }
+    let parts = std.f64.ceil(std.f64.abs(sweep_angle) / std.f64.HALF_PI - 0.001)
+    let count = std.f64.max(parts, 1.0).to_u64()
+    let step = sweep_angle / count.to_f64()
+    let k = 4.0 / 3.0 * std.f64.tan(step / 4.0)
+    let on = Matrix { a: rx * cos, b: rx * sin, c: 0.0 - ry * sin, d: ry * cos, e: cx, f: cy }
+    for i in 0..count {
+        let a0 = start + step * i.to_f64()
+        let a1 = a0 + step
+        let (s0, c0) = std.f64.sin_cos(a0)
+        let (s1, c1) = std.f64.sin_cos(a1)
+        let end = if i + 1 == count { p } else { apply(on, Point { x: c1, y: s1 }) }
+        let a = apply(on, Point { x: c0 - k * s0, y: s0 + k * c0 })
+        let b = apply(on, Point { x: c1 + k * s1, y: s1 - k * c1 })
+        cmds.push(.Cubic { c1: a, c2: b, p: end })
+    }
+}
+
+priv fn is_command(b: u8) -> bool {
+    let c = lower(b)
+    c == 'm' || c == 'l' || c == 'h' || c == 'v' || c == 'c' || c == 's' || c == 'q' || c == 't' || c == 'a' || c == 'z'
+}
+
+/// Path data `d` as an outline, up to its first fault.
+priv fn path_data(s: [u8]) -> Outline {
+    let cmds: Vec<Cmd> = []
+    let at: u64 = 0
+    let cmd: u8 = 0
+    let last: u8 = 0
+    let cur = Point { x: 0.0, y: 0.0 }
+    let start = cur
+    let control = cur
+    let broken = false
+    loop {
+        skip_space(s, mut at)
+        if at >= s.len() { break }
+        if is_command(s[at]) {
+            cmd = s[at]
+            at += 1
+            if cmds.is_empty() && lower(cmd) != 'm' {
+                broken = true
+                break
+            }
+            skip_space(s, mut at)
+        } else if cmd == 0 || lower(cmd) == 'z' {
+            broken = true
+            break
+        }
+        let rel = cmd >= 'a'
+        let base = if rel { cur } else { Point { x: 0.0, y: 0.0 } }
+        let kind = lower(cmd)
+        if kind == 'z' {
+            cmds.push(.Close)
+            cur = start
+            last = 'z'
+            continue
+        }
+        let v: [f64; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let wanted: u64 = if kind == 'm' || kind == 'l' || kind == 't' { 2 } else if kind == 'h' || kind == 'v' { 1 } else if kind == 'c' { 6 } else if kind == 'a' { 7 } else { 4 }
+        let ok = true
+        for i in 0..wanted {
+            if i > 0 { skip_separator(s, mut at) }
+            if kind == 'a' && (i == 3 || i == 4) {
+                if flag(s, mut at) is .Some(f) { v[i] = if f { 1.0 } else { 0.0 } } else { ok = false; break }
+            } else if number(s, mut at) is .Some(x) {
+                v[i] = x
+            } else {
+                ok = false
+                break
+            }
+        }
+        if !ok {
+            broken = true
+            break
+        }
+        skip_separator(s, mut at)
+        if kind == 'm' {
+            cur = Point { x: base.x + v[0], y: base.y + v[1] }
+            start = cur
+            cmds.push(.Move { p: cur })
+            // Further pairs after a move draw lines.
+            cmd = if rel { 'l' } else { 'L' }
+        } else if kind == 'l' {
+            cur = Point { x: base.x + v[0], y: base.y + v[1] }
+            cmds.push(.Line { p: cur })
+        } else if kind == 'h' {
+            cur = Point { x: base.x + v[0], y: cur.y }
+            cmds.push(.Line { p: cur })
+        } else if kind == 'v' {
+            cur = Point { x: cur.x, y: base.y + v[0] }
+            cmds.push(.Line { p: cur })
+        } else if kind == 'c' {
+            control = Point { x: base.x + v[2], y: base.y + v[3] }
+            cmds.push(.Cubic { c1: Point { x: base.x + v[0], y: base.y + v[1] }, c2: control, p: Point { x: base.x + v[4], y: base.y + v[5] } })
+            cur = Point { x: base.x + v[4], y: base.y + v[5] }
+        } else if kind == 's' {
+            let c1 = if last == 'c' || last == 's' { reflect(control, cur) } else { cur }
+            control = Point { x: base.x + v[0], y: base.y + v[1] }
+            cmds.push(.Cubic { c1, c2: control, p: Point { x: base.x + v[2], y: base.y + v[3] } })
+            cur = Point { x: base.x + v[2], y: base.y + v[3] }
+        } else if kind == 'q' {
+            control = Point { x: base.x + v[0], y: base.y + v[1] }
+            quad_to(mut cmds, cur, control, Point { x: base.x + v[2], y: base.y + v[3] })
+            cur = Point { x: base.x + v[2], y: base.y + v[3] }
+        } else if kind == 't' {
+            control = if last == 'q' || last == 't' { reflect(control, cur) } else { cur }
+            quad_to(mut cmds, cur, control, Point { x: base.x + v[0], y: base.y + v[1] })
+            cur = Point { x: base.x + v[0], y: base.y + v[1] }
+        } else {
+            let p = Point { x: base.x + v[5], y: base.y + v[6] }
+            arc_to(mut cmds, cur, v[0], v[1], v[2], v[3] != 0.0, v[4] != 0.0, p)
+            cur = p
+        }
+        last = kind
+    }
+    Outline { cmds, broken }
+}
