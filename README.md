@@ -58,4 +58,17 @@ All `/v1` routes need `Authorization: Bearer $SANGUINE_TOKEN`. Errors are `{"cod
 | `GET/POST /v1/collections`, `PATCH/DELETE /v1/collections/{id}`, `POST …/restore` | Collections with case-insensitive unique names and revisions; trash keeps memberships |
 | `PUT/DELETE /v1/collections/{id}/books/{book}` | Membership |
 | `GET /v1/changes?after=&limit=` | The append-only change log. Each book publishes an `edition` record; trashing it publishes a tombstone. |
+| `POST /v1/operations` | One device change (see below). Returns its receipt. |
+| `GET /v1/unmatched`, `PUT /v1/documents/{md5}?book={id}` | KOSync documents that match no stored file, and binding one to a book, which replays its positions |
 | `GET /v1/status`, `GET /healthz` | Counts; liveness without credentials |
+
+## Reading data and sync
+
+Devices follow the Reader Hub contract (`openapi.yaml` in the hub pilot). Pull `GET /v1/changes` until `more` is false and keep the cursor with the applied page; a 410 means replay from the start without discarding the outbox. Push one `{operationID, deviceID, entityID, baseRevision, kind, action, edition, patch}` at a time for `annotation`, `progress`, `vocabulary` or `review`.
+
+- The same operation ID with the same payload returns the original receipt. The same ID with another payload is 409.
+- An operation on the current revision applies. A stale annotation or word edit still applies when none of its fields changed since its base; otherwise the server keeps it as a `conflictOnly` change with status `needsReview` and leaves the entity as it was.
+- Progress belongs to the edition's `progressID`. An app choice may move backwards. A KOSync push behind the chosen position stays as that device's alternative.
+- Annotations and progress need a live edition. Trashing a book refuses new writes to it; restoring it accepts them again.
+
+KOReader uses `/users/auth`, `PUT /syncs/progress` and `GET /syncs/progress/{document}` with `x-auth-user: $READER_USER` and `x-auth-key: $READER_KEY` (the MD5 hex KOReader sends). The server stores original files, so a document downloaded from it is recognised by its partial MD5. Other files wait in `/v1/unmatched` until linked. KOSync gets back only positions that are KOReader XPointers; a CFI chosen in the app is not translated.

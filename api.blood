@@ -140,7 +140,13 @@ priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
         17u32 => ok_json(restore_collection(mut db, param_id(req, 0)?, at)?),
         18u32 => ok_json(set_membership(mut db, param_id(req, 0)?, param_id(req, 1)?, true, at)?),
         19u32 => ok_json(set_membership(mut db, param_id(req, 0)?, param_id(req, 1)?, false, at)?),
+        20u32 => json_text(200u16, receive_operation(mut db, req.body_bytes())?),
         21u32 => json_text(200u16, changes_page(mut db, query_param(q, "after") ?? "", query_int(q, "limit", 50, 1, 100)?)?),
+        22u32 => json_text(200u16, "{\"authorized\":\"OK\"}"),
+        23u32 => json_text(200u16, put_kosync(mut db, req.body_bytes(), now_seconds())?),
+        24u32 => json_text(200u16, get_kosync(mut db, req.param(0) ?? "")?),
+        25u32 => fail reject(403, "Registration is closed"),
+        26u32 => json_text(200u16, "{\"state\":\"OK\"}"),
         27u32 => {
             let none: Vec<bsqlite.OwnedVal> = []
             ok_json(StatusOut {
@@ -152,6 +158,8 @@ priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
                 schema: meta_value(mut db, "schema")?,
             })
         },
+        28u32 => ok_json(list_unmatched(mut db)?),
+        29u32 => json_text(200u16, link_document(mut db, req.param(0) ?? "", query_int(q, "book", 0, 1, 9_007_199_254_740_991)?)?),
         _ => fail reject(404, "Not found"),
     }
     if write { let _ = db.exec("COMMIT")? }
@@ -180,8 +188,16 @@ layer Server(move cfg: ServerCfg): http.App needs { std.sys.Fs, std.sys.Clock, s
         b.add(.Post, "/v1/collections/{id}/restore", 17)?
         b.add(.Put, "/v1/collections/{id}/books/{book}", 18)?
         b.add(.Delete, "/v1/collections/{id}/books/{book}", 19)?
+        b.add(.Post, "/v1/operations", 20)?
         b.add(.Get, "/v1/changes", 21)?
+        b.add(.Get, "/users/auth", 22)?
+        b.add(.Put, "/syncs/progress", 23)?
+        b.add(.Get, "/syncs/progress/{document}", 24)?
+        b.add(.Post, "/users/create", 25)?
+        b.add(.Get, "/healthcheck", 26)?
         b.add(.Get, "/v1/status", 27)?
+        b.add(.Get, "/v1/unmatched", 28)?
+        b.add(.Put, "/v1/documents/{hash}", 29)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {

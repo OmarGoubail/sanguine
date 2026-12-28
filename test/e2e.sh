@@ -43,6 +43,10 @@ start
 check "no token" 401 "$(code "$B/v1/books")"
 check "wrong token" 401 "$(code -H 'authorization: Bearer nope' "$B/v1/books")"
 check "error shape" 2001 "$(body | jq .code)"
+check "kosync wrong key" 401 "$(code -H "x-auth-user: $READER_USER" -H 'x-auth-key: 00000000000000000000000000000000' "$B/users/auth")"
+check "kosync auth" 200 "$(code "${KO[@]}" "$B/users/auth")"
+check "app token is not a reader key" 401 "$(code "${AUTH[@]}" "$B/users/auth")"
+check "kosync registration closed" 403 "$(code "${KO[@]}" -X POST "$B/users/create")"
 
 # Import keeps the exact bytes, refuses non-EPUBs and recognises repeats
 check "import" 200 "$(code "${AUTH[@]}" --data-binary @"$E/big-short.epub" -H 'content-type: application/epub+zip' "$B/v1/imports")"
@@ -130,8 +134,83 @@ check "collections survive trash" "[$FIN]" "$(curl -s "${AUTH[@]}" "$B/v1/books/
 
 # The change log carries edition records with tombstones for trashed books
 check "edition changes" "true" "$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq '[.items[] | select(.kind == "edition")] | length > 8')"
-check "edition tombstone" true "$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq '[.items[] | select(.kind == "edition" and .deleted)] | length == 1')"
+check "edition tombstone" 1 "$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq '[.items[] | select(.kind == "edition" and .deleted)] | length')"
 check "unknown cursor" 410 "$(code "${AUTH[@]}" "$B/v1/changes?after=nope:1")"
+
+# KOSync: positions by KOReader's document ID; a push behind the chosen one stays an alternative
+uuid() { cat /proc/sys/kernel/random/uuid; }
+DOC=$(curl -s "${AUTH[@]}" "$B/v1/books/$BIG" | jq -r .document)
+ED=$(curl -s "${AUTH[@]}" "$B/v1/books/$BIG" | jq -r .edition)
+PROG=$(curl -s "${AUTH[@]}" "$B/v1/books/$BIG" | jq -r .progressID)
+ko_put() { code "${KO[@]}" -X PUT -H 'content-type: application/json' -d "{\"document\":\"$1\",\"progress\":\"$2\",\"percentage\":$3,\"device\":\"$4\",\"device_id\":\"$4-id\"}" "$B/syncs/progress"; }
+check "kosync empty" '{}' "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC")"
+check "kosync put" 200 "$(ko_put "$DOC" "/body/DocFragment[2]/body/p[3]/text().0" 0.3 kobo)"
+check "kosync get" '["/body/DocFragment[2]/body/p[3]/text().0",0.3,"kobo"]' "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC" | jq -c '[.progress,.percentage,.device]')"
+check "kosync behind" 200 "$(ko_put "$DOC" "/body/DocFragment[1]/body/p[1]/text().0" 0.1 phone)"
+check "kosync keeps furthest" 0.3 "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC" | jq .percentage)"
+check "kosync ahead" 200 "$(ko_put "$DOC" "/body/DocFragment[4]/body/p[1]/text().0" 0.6 phone)"
+check "kosync moves on" '[0.6,"phone"]' "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC" | jq -c '[.percentage,.device]')"
+check "kosync bad body" 422 "$(code "${KO[@]}" -X PUT -d '{"document":"x"}' "$B/syncs/progress")"
+check "kosync bad percentage" 422 "$(ko_put "$DOC" "/body/x" 1.5 phone)"
+OTHER=0123456789abcdef0123456789abcdef
+check "kosync unknown document waits" 200 "$(ko_put "$OTHER" "/body/DocFragment[3]/body/p[2]/text().0" 0.5 kobo)"
+check "unknown document has no position" '{}' "$(curl -s "${KO[@]}" "$B/syncs/progress/$OTHER")"
+check "unmatched listed" "[\"$OTHER\"]" "$(curl -s "${AUTH[@]}" "$B/v1/unmatched" | jq -c '[.[].document]')"
+check "link document" 1 "$(curl -s "${AUTH[@]}" -X PUT "$B/v1/documents/$OTHER?book=$LIAR" | jq .replayed)"
+check "linked position" 0.5 "$(curl -s "${KO[@]}" "$B/syncs/progress/$OTHER" | jq .percentage)"
+check "relink same" 200 "$(code "${AUTH[@]}" -X PUT "$B/v1/documents/$OTHER?book=$LIAR")"
+check "link elsewhere refused" 409 "$(code "${AUTH[@]}" -X PUT "$B/v1/documents/$OTHER?book=$BIG")"
+check "own hash elsewhere refused" 409 "$(code "${AUTH[@]}" -X PUT "$B/v1/documents/$DOC?book=$LIAR")"
+check "unmatched drained" '[]' "$(curl -s "${AUTH[@]}" "$B/v1/unmatched" | jq -c .)"
+
+# Operations: idempotent receipts, revisions, field-level merges and preserved conflicts
+op() { code "${AUTH[@]}" -H 'content-type: application/json' -d "$1" "$B/v1/operations"; }
+A1=$(uuid); OP1=$(uuid)
+OP1BODY="{\"operationID\":\"$OP1\",\"deviceID\":\"phone\",\"entityID\":\"$A1\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"quote\":\"bubble\",\"spine\":2,\"color\":\"yellow\"}}"
+check "annotation" 200 "$(op "$OP1BODY")"
+R1=$(body | jq .revision)
+check "annotation confirmed" '["confirmed",false,"phone"]' "$(body | jq -c '[.status,.deleted,.device]')"
+check "retry returns receipt" "$R1" "$(curl -s "${AUTH[@]}" -d "$OP1BODY" "$B/v1/operations" | jq .revision)"
+check "reused operation ID" 409 "$(op "${OP1BODY/bubble/other}")"
+check "note edit" 200 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"phone\",\"entityID\":\"$A1\",\"baseRevision\":$R1,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"note\":\"phone note\"}}")"
+R2=$(body | jq .revision)
+check "merged" '{"quote":"bubble","spine":2,"color":"yellow","note":"phone note"}' "$(body | jq -c .data)"
+check "stale note edit is a conflict" '["needsReview",true]' "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"kobo\",\"entityID\":\"$A1\",\"baseRevision\":$R1,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"note\":\"kobo note\"}}" "$B/v1/operations" | jq -c '[.status,.conflictOnly]')"
+check "stale colour edit merges" '["confirmed","red","phone note"]' "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"kobo\",\"entityID\":\"$A1\",\"baseRevision\":$R1,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"color\":\"red\"}}" "$B/v1/operations" | jq -c '[.status,.data.color,.data.note]')"
+R3=$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq "[.items[] | select(.entityID == \"$A1\" and (.conflictOnly | not))] | last | .revision")
+check "delete" true "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"phone\",\"entityID\":\"$A1\",\"baseRevision\":$R3,\"kind\":\"annotation\",\"action\":\"delete\",\"edition\":\"$ED\"}" "$B/v1/operations" | jq .deleted)"
+check "edit after delete is a conflict" true "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"kobo\",\"entityID\":\"$A1\",\"baseRevision\":$R3,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"note\":\"late\"}}" "$B/v1/operations" | jq .conflictOnly)"
+check "no edition" 422 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"patch\":{\"quote\":\"q\",\"spine\":0}}")"
+check "unknown edition" 409 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"nope\",\"patch\":{\"quote\":\"q\",\"spine\":0}}")"
+check "bad colour" 422 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"quote\":\"q\",\"spine\":0,\"color\":\"pink\"}}")"
+check "extra field" 422 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"quote\":\"q\",\"spine\":0},\"x\":1}")"
+check "bad UUID" 422 "$(op "{\"operationID\":\"x\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"quote\":\"q\",\"spine\":0}}")"
+check "delete of nothing" 409 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"delete\",\"edition\":\"$ED\"}")"
+PREV=$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq "[.items[] | select(.entityID == \"$PROG\")] | last | .revision")
+check "app progress may rewind" '["confirmed",0.05,0.6]' "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"phone\",\"entityID\":\"$PROG\",\"baseRevision\":$PREV,\"kind\":\"progress\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"percentage\":0.05,\"progress\":\"epubcfi(/6/4!/4/2:0)\"}}" "$B/v1/operations" | jq -c '[.status,.data.chosen.percentage,.data.furthest]')"
+check "CFI choice hides from KOSync" '{}' "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC")"
+check "progress needs the edition's ID" 422 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"progress\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"percentage\":0.1,\"progress\":\"x\"}}")"
+W=$(uuid)
+check "vocabulary" confirmed "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$W\",\"baseRevision\":0,\"kind\":\"vocabulary\",\"action\":\"upsert\",\"patch\":{\"word\":\"tranche\",\"sourceLanguage\":\"en\",\"sentence\":\"A tranche of bonds.\",\"locator\":{\"spine\":2},\"definition\":\"a portion\"}}" "$B/v1/operations" | jq -r .status)"
+REVIEW="{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"review\",\"action\":\"upsert\",\"patch\":{\"entryID\":\"$W\",\"time\":\"2026-12-28T10:00:00Z\",\"grade\":4}}"
+check "review" 200 "$(op "$REVIEW")"
+check "review of unknown word" 409 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"review\",\"action\":\"upsert\",\"patch\":{\"entryID\":\"$(uuid)\",\"time\":\"t\",\"grade\":4}}")"
+
+# Paging returns every change once, in order
+all=$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq -c '[.items[].revision]')
+paged="[]"; cursor=""
+while :; do
+  page=$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=3${cursor:+&after=$cursor}")
+  paged=$(jq -c --argjson p "$paged" '$p + [.items[].revision]' <<<"$page")
+  cursor=$(jq -r .cursor <<<"$page")
+  [[ $(jq .more <<<"$page") == true ]] || break
+done
+check "paging covers the log" "$all" "$paged"
+check "cursor past the end" 410 "$(code "${AUTH[@]}" "$B/v1/changes?after=${cursor%%:*}:999999")"
+check "trashed edition refuses writes" 409 "$(curl -s -o /dev/null "${AUTH[@]}" -X DELETE "$B/v1/books/$BIG"; op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"quote\":\"q\",\"spine\":0}}")"
+check "trashed document hidden from KOSync" '{}' "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC")"
+curl -s -o /dev/null "${AUTH[@]}" -X POST "$B/v1/books/$BIG/restore"
+check "restored edition accepts writes" 200 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"quote\":\"q\",\"spine\":0}}")"
 
 # Restart keeps everything, and the integrity check passes
 stop

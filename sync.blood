@@ -213,3 +213,224 @@ pub fn progress_data(prev: str, device_key: str, candidate: str, explicit: bool)
         std.json.Value.parse("{${json_str(device_key)}:$candidate}") ?? std.json.Value.Null)
     "{\"chosen\":${if keep { chosen } else { candidate.clone() }},\"devices\":$devices,\"furthest\":${std.json.encode(furthest)}}"
 }
+
+/// The live book an edition key names, or a refusal.
+priv fn live_edition(mut db: bsqlite.Database, edition: str) -> BookOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let .Some(h) = head(mut db, "edition", edition)? else { fail reject(409, "Unknown edition") }
+    if h.deleted { fail reject(409, "Edition is in the trash or replaced") }
+    let id = std.json.Value.parse(h.data) ?? std.json.Value.Null
+    let book_id = if id.get_view("id") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+    get_book(mut db, book_id)?
+}
+
+/// Whether an operation written against `base_revision` may apply to `current` without losing an edit.
+priv fn compatible(mut db: bsqlite.Database, kind: str, action: str, base_revision: i64, patch: std.json.Value, current: Option<Change>) -> bool
+    needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(cur) = current else { return base_revision == 0 }
+    if cur.deleted { return false }
+    if base_revision == cur.revision { return true }
+    if cur.status == "needsReview" || !(kind == "annotation" || kind == "vocabulary") { return false }
+    let .Some(base) = change_by_revision(mut db, base_revision)? else { return false }
+    if base.kind != cur.kind || base.entity_id != cur.entity_id || base.deleted || base.status == "needsReview" || base.conflict_only { return false }
+    let b = members(std.json.Value.parse(base.data) ?? std.json.Value.Null)
+    let c = members(std.json.Value.parse(cur.data) ?? std.json.Value.Null)
+    if action == "delete" { return base.data == cur.data }
+    for kv in members(patch) {
+        if member(b, kv.0) != member(c, kv.0) { return false }
+    }
+    true
+}
+
+/// Applies one device operation. Returns the receipt as JSON: the change it made, or the original change when the
+/// same operation ID and payload arrive again. A stale edit becomes a `conflictOnly` change for review.
+pub fn receive_operation(mut db: bsqlite.Database, body: [u8]) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, Reject } {
+    let op = std.json.Value.parse_bytes(body) ?? fail reject(422, "Expected an operation object")
+    if !op.is_object() { fail reject(422, "Expected an operation object") }
+    only_keys(op, ["operationID", "deviceID", "entityID", "baseRevision", "kind", "action", "edition", "patch"], "operation")?
+    let operation_id = str_field(op, "operationID") ?? ""
+    let device = str_field(op, "deviceID") ?? ""
+    let entity_id = str_field(op, "entityID") ?? ""
+    let kind = str_field(op, "kind") ?? ""
+    let action = str_field(op, "action") ?? ""
+    let edition = str_field(op, "edition") ?? ""
+    let base_f = num_field(op, "baseRevision") ?? -1.0
+    if !is_uuid(operation_id) || !is_uuid(entity_id) { fail reject(422, "operationID and entityID must be UUIDs") }
+    if device.is_empty() || device.len() > 128 { fail reject(422, "deviceID must be 1 to 128 bytes") }
+    if !(kind == "annotation" || kind == "progress" || kind == "vocabulary" || kind == "review") { fail reject(422, "Unknown kind") }
+    if !(action == "upsert" || action == "delete") { fail reject(422, "Unknown action") }
+    if base_f < 0.0 || base_f != base_f.floor() || base_f > 9.0e15 { fail reject(422, "baseRevision must be a whole number") }
+    if edition.len() > 256 { fail reject(422, "edition is too long") }
+    let base_revision = base_f.to_i64()
+    let request = op.encode()
+
+    let rp: Vec<bsqlite.OwnedVal> = [txt(operation_id)]
+    let old = db.query_params("SELECT request, revision FROM receipts WHERE operation_id=?", rp.view_of())?
+    if old.len() > 0 {
+        if cell_str(old, 0, 0) != request { fail reject(409, "Operation ID already used") }
+        let c = change_by_revision(mut db, cell_int(old, 0, 1))? ?? fail reject(500, "Receipt without change")
+        return change_json(Change { operation_id: operation_id.clone(), ..c })
+    }
+
+    let patch: std.json.Value = std.json.Value.Null
+    if op.get_view("patch") is .Some(p) { patch = p.to_owned() }
+    let deleted = action == "delete"
+    if deleted {
+        if !patch.is_null() { fail reject(422, "A delete takes no patch") }
+    } else if !patch.is_object() || patch.len() == 0 {
+        fail reject(422, "An upsert needs a patch with at least one field")
+    }
+
+    let book: Option<BookOut> = .None
+    if kind == "annotation" || kind == "progress" {
+        if edition.is_empty() { fail reject(422, "$kind needs an edition") }
+        book = .Some(live_edition(mut db, edition)?)
+    }
+    let current = head(mut db, kind, entity_id)?
+    if current is .Some(cur) {
+        if cur.edition != edition { fail reject(409, "Edition changed") }
+    }
+    if deleted && current.is_none() { fail reject(409, "Nothing to delete") }
+
+    let result = if !compatible(mut db, kind, action, base_revision, patch, current)? {
+        let cur_rev = if current is .Some(c) { c.revision } else { 0 }
+        append_change(mut db, Change {
+            kind: kind.clone(), entity_id: entity_id.clone(), edition: edition.clone(), operation_id: operation_id.clone(),
+            device: device.clone(), status: "needsReview", conflict_only: true, deleted,
+            data: "{\"candidate\":$request,\"currentRevision\":$cur_rev}",
+        })?
+    } else if kind == "progress" {
+        if deleted { fail reject(422, "Progress cannot be deleted") }
+        let .Some(b) = book else { fail reject(409, "Unknown edition") }
+        if entity_id != b.progress_id { fail reject(422, "Expected the edition's progressID") }
+        validate_entity("progress", patch.encode())?
+        let prev = if current is .Some(c) { c.data.clone() } else { "{}" }
+        let candidate = merge_object(patch.encode(), std.json.Value.parse("{\"device\":${json_str(device)},\"timestamp\":${now_seconds()}}") ?? std.json.Value.Null)
+        append_change(mut db, Change {
+            kind: "progress", entity_id: entity_id.clone(), edition: edition.clone(), operation_id: operation_id.clone(),
+            device: device.clone(), status: "confirmed", data: progress_data(prev, "app:$device", candidate, true),
+        })?
+    } else {
+        let data = if deleted {
+            if current is .Some(c) { c.data.clone() } else { "{}" }
+        } else {
+            let merged = merge_object(if current is .Some(c) { c.data.clone() } else { "{}" }, patch)
+            validate_entity(kind, merged)?
+            merged
+        }
+        if kind == "review" && !deleted {
+            if current.is_some() { fail reject(409, "A review is written once") }
+            let v = std.json.Value.parse(data) ?? std.json.Value.Null
+            let word = head(mut db, "vocabulary", str_field(v, "entryID") ?? "")?
+            let live = if word is .Some(w) { !w.deleted } else { false }
+            if !live { fail reject(409, "A review needs a live saved word") }
+        }
+        append_change(mut db, Change {
+            kind: kind.clone(), entity_id: entity_id.clone(), edition: edition.clone(), operation_id: operation_id.clone(),
+            device: device.clone(), status: "confirmed", deleted, data,
+        })?
+    }
+    let save: Vec<bsqlite.OwnedVal> = [txt(operation_id), txt(request), int(result.revision)]
+    let _ = db.exec_params("INSERT INTO receipts VALUES (?,?,?)", save.view_of())?
+    change_json(result)
+}
+
+/// The book KOSync means by `document`: its partial MD5, or a hash linked to the book by hand.
+pub fn lookup_document(mut db: bsqlite.Database, document: str) -> Option<BookOut> needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let found = find_by_document(mut db, document)?
+    if found.len() > 1 { fail reject(409, "Ambiguous document") }
+    if found.len() == 1 { return found.get_cloned(0) }
+    let p: Vec<bsqlite.OwnedVal> = [txt(document)]
+    let rows = db.query_params("SELECT book_id FROM aliases WHERE document=?", p.view_of())?
+    if rows.len() == 0 { return .None }
+    let b = get_book(mut db, cell_int(rows, 0, 0))?
+    if b.trashed { return .None }
+    .Some(b)
+}
+
+priv fn valid_document(d: str) -> bool {
+    if d.is_empty() || d.len() > 64 { return false }
+    for i in 0..d.len() {
+        let c = d.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+/// Records a KOReader position. Unknown documents wait in `unmatched` until linked to a book.
+pub fn put_kosync(mut db: bsqlite.Database, body: [u8], now: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let v = std.json.Value.parse_bytes(body) ?? fail reject(422, "Invalid KoPosition")
+    let document = str_field(v, "document") ?? ""
+    let progress = str_field(v, "progress") ?? ""
+    let device = str_field(v, "device") ?? ""
+    let device_id = str_field(v, "device_id") ?? device.clone()
+    let pct = num_field(v, "percentage") ?? -1.0
+    if !valid_document(document) || progress.is_empty() || progress.len() > 4096 || device.is_empty() || device.len() > 128
+        || device_id.len() > 128 || !(pct >= 0.0 && pct <= 1.0) {
+        fail reject(422, "Invalid KoPosition")
+    }
+    let timestamp = if num_field(v, "timestamp") is .Some(t) { t.to_i64() } else { now }
+    let candidate = "{\"percentage\":${std.json.encode(pct)},\"progress\":${json_str(progress)},\"device\":${json_str(device)},\"device_id\":${json_str(device_id)},\"timestamp\":$timestamp}"
+    if lookup_document(mut db, document)? is .Some(b) {
+        record_kosync(mut db, b, device_id, candidate)?
+    } else {
+        let p: Vec<bsqlite.OwnedVal> = [txt(document), txt(device_id), txt(candidate), int(now)]
+        let _ = db.exec_params("INSERT INTO unmatched VALUES (?,?,?,?) ON CONFLICT(document, device) DO UPDATE SET body=excluded.body, received=excluded.received", p.view_of())?
+    }
+    "{\"document\":${json_str(document)},\"timestamp\":$now}"
+}
+
+priv fn record_kosync(mut db: bsqlite.Database, b: BookOut, device_id: str, candidate: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let current = head(mut db, "progress", b.progress_id)?
+    let prev = if current is .Some(c) { c.data.clone() } else { "{}" }
+    let data = progress_data(prev, "kosync:$device_id", candidate, false)
+    if data == prev { return }
+    let _ = append_change(mut db, Change { kind: "progress", entity_id: b.progress_id.clone(), edition: b.edition.clone(),
+        device: device_id.clone(), status: "confirmed", data })?
+}
+
+/// The chosen position, when it is a KOReader XPointer; an empty object otherwise.
+pub fn get_kosync(mut db: bsqlite.Database, document: str) -> str needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    if !valid_document(document) { fail reject(422, "Invalid document") }
+    let .Some(b) = lookup_document(mut db, document)? else { return "{}" }
+    let .Some(h) = head(mut db, "progress", b.progress_id)? else { return "{}" }
+    let v = std.json.Value.parse(h.data) ?? std.json.Value.Null
+    let .Some(chosen) = v.get_view("chosen") else { return "{}" }
+    let progress = str_field(chosen, "progress") ?? ""
+    if !progress.starts_with("/") { return "{}" }
+    let device = str_field(chosen, "device") ?? ""
+    let device_id = str_field(chosen, "device_id") ?? device.clone()
+    let ts = if chosen.get_view("timestamp") is .Some(t) { t.encode() } else { "0" }
+    "{\"document\":${json_str(document)},\"progress\":${json_str(progress)},\"percentage\":${(chosen.get_view("percentage") ?? std.json.Value.Null).encode()},\"device\":${json_str(device)},\"device_id\":${json_str(device_id)},\"timestamp\":$ts}"
+}
+
+@derive(std.Json)
+pub struct Unmatched { document: str, device: str, body: str, received: i64 }
+
+pub fn list_unmatched(mut db: bsqlite.Database) -> Vec<Unmatched> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let none: Vec<bsqlite.OwnedVal> = []
+    let rows = db.query_params("SELECT document, device, body, received FROM unmatched ORDER BY received, document, device", none.view_of())?
+    let out: Vec<Unmatched> = []
+    for r in 0..rows.len() {
+        out.push(Unmatched { document: cell_str(rows, r, 0), device: cell_str(rows, r, 1), body: cell_str(rows, r, 2), received: cell_int(rows, r, 3) })
+    }
+    out
+}
+
+/// Binds a KOReader document hash to one book and replays the positions that waited for it. Linking the same
+/// pair again is harmless; a hash already bound to another book is refused.
+pub fn link_document(mut db: bsqlite.Database, document: str, book_id: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    if !is_hex(document, 32) { fail reject(400, "Expected a lowercase partial MD5") }
+    let b = get_book(mut db, book_id)?
+    if b.trashed { fail reject(409, "Book is in the trash") }
+    if lookup_document(mut db, document)? is .Some(existing) {
+        if existing.id != b.id { fail reject(409, "Document already belongs to book ${existing.id}") }
+    } else {
+        let p: Vec<bsqlite.OwnedVal> = [txt(document), int(b.id)]
+        let _ = db.exec_params("INSERT INTO aliases VALUES (?,?)", p.view_of())?
+    }
+    let q: Vec<bsqlite.OwnedVal> = [txt(document)]
+    let rows = db.query_params("SELECT device, body FROM unmatched WHERE document=? ORDER BY received", q.view_of())?
+    for r in 0..rows.len() { record_kosync(mut db, b, cell_str(rows, r, 0), cell_str(rows, r, 1))? }
+    let _ = db.exec_params("DELETE FROM unmatched WHERE document=?", q.view_of())?
+    "{\"document\":${json_str(document)},\"edition\":${json_str(b.edition)},\"replayed\":${rows.len()}}"
+}
