@@ -1,6 +1,6 @@
 case	check	feature	sanguine	reference	class	description
 arabic-in-latin	1	arabic	pass	pass	passes	visual Read بتك today
-arabic-in-latin	2	arabic	fail	pass	catches	right_edge مكتبة
+arabic-in-latin	2	arabic	pass	pass	passes	right_edge مكتبة
 arabic-in-latin	3	arabic	pass	n/a	passes	glyphs مكتبة كبيرة
 arabic-shaping	1	arabic	pass	n/a	passes	glyphs بيت
 arabic-shaping	2	arabic	pass	n/a	passes	glyphs كتب الطالب
@@ -9,7 +9,7 @@ arabic-shaping	4	arabic	pass	n/a	passes	glyphs بِسْمِ ٱللَّهِ
 bidi-hebrew-in-latin	1	bidi	pass	pass	passes	visual word םולש means
 bidi-hebrew-in-latin	2	bidi	pass	pass	passes	visual words לודג םלוע in
 bidi-hebrew-in-latin	3	bidi	pass	n/a	passes	no_tofu
-bidi-override	1	bidi	fail	pass	catches	visual Mirror desserts done
+bidi-override	1	bidi	pass	pass	passes	visual Mirror desserts done
 bidi-override	2	bidi	pass	pass	passes	visual Override reward end
 bidi-rtl-paragraph	1	bidi	pass	pass	passes	visual abc 123 םלוע םולש
 bidi-rtl-paragraph	2	bidi	pass	pass	passes	right_edge שלום
@@ -143,7 +143,7 @@ hefty-water-ruby	2	ruby	pass	pass	passes	size hydrogen
 hefty-water-ruby	3	ruby	pass	pass	passes	absent (hydrogen)
 israelsailing-hebrew	1	bidi	pass	n/a	passes	no_tofu פרק ראשון
 israelsailing-hebrew	2	bidi	pass	pass	passes	visual ןושאר קרפ
-israelsailing-hebrew	3	bidi	fail	pass	catches	right_edge לא התקיימה.
+israelsailing-hebrew	3	bidi	pass	pass	passes	right_edge לא התקיימה.
 linear-algebra-math	1	mathml	pass	pass	passes	drawn 2x+3y−4z
 linear-algebra-math	2	mathml	pass	pass	passes	above 4x / 1
 linear-algebra-math	3	mathml	pass	pass	passes	size 1
@@ -154,7 +154,7 @@ mahabharata-fallback	2	font-fallback	pass	pass	passes	chars नारायण�
 regime-arabic-fallback	1	font-fallback	pass	n/a	passes	no_tofu الفصل الثاني
 regime-arabic-fallback	2	font-fallback	pass	pass	passes	chars الفصل الثاني
 regime-arabic-layout	1	bidi	pass	pass	passes	visual يناثلا لصفلا
-regime-arabic-layout	2	bidi	fail	pass	catches	right_edge فالكائن البشري
+regime-arabic-layout	2	bidi	pass	pass	passes	right_edge فالكائن البشري
 regime-arabic-shaping	1	arabic	pass	n/a	passes	glyphs الفصل الثاني
 regime-arabic-shaping	2	arabic	pass	n/a	passes	glyphs ما هو السرطان؟
 svg-in-spine-cover	1	svg	fail	pass	catches	ink

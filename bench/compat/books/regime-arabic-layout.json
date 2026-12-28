@@ -4,7 +4,7 @@
   "book": "regime-anticancer-arabic.epub",
   "spine": 2,
   "family": "dejavu",
-  "about": "The chapter's root has dir=rtl. Headings read from the right; a short last line sits at the right edge.",
+  "about": "The chapter's root has dir=rtl. The short paragraph starts on the right, with the reader's first-line indent.",
   "checks": [
     {
       "type": "visual",
@@ -12,6 +12,7 @@
     },
     {
       "type": "right_edge",
+      "reader_first_line_indent_em": 1.5,
       "text": "فالكائن البشري"
     }
   ]

@@ -10,6 +10,7 @@
     },
     {
       "type": "right_edge",
+      "reader_first_line_indent_em": 1.5,
       "text": "مكتبة"
     },
     {

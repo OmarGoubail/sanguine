@@ -44,6 +44,8 @@ def mutate(src, dst, how):
             f[6] = "crossed"
         if how == "textonly" and f[0] in ("g", "hyphen"):
             continue
+        if how == "remove_indent" and f[0] == "g":
+            f[3] = str(int(f[3]) + int(1.5 * int(f[7])))
         if f[0] == "g" and how in ("dropmark", "movemark", "raisemark", "movebase"):
             adv, size = int(f[6]), int(f[7])
             if adv == 0 and how == "dropmark":
@@ -95,6 +97,8 @@ def main():
             has_mark = any(g["x_advance"] == 0 for g in hb_ref.get("glyphs", []))
             shaping = [(m, {"glyphs"}) for m in ("movebase", "mirror")] + \
                 ([(m, {"glyphs"}) for m in ("dropmark", "movemark", "raisemark")] if has_mark else [])
+            if "reader_first_line_indent_em" in c:
+                shaping.append(("remove_indent", {"right_edge"}))
             for how, kinds in [("tofu", GLYPH_CHECKS), ("textonly", GLYPH_CHECKS - {"no_tofu"}), ("crossed", PIXEL_CHECKS)] + shaping:
                 if c["type"] not in kinds:
                     continue

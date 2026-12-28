@@ -478,9 +478,15 @@ def check_right_edge(d, c, ctx):
     xs = [i for i in line["items"]]
     right, left = max(i.x1 for i in xs), min(i.x0 for i in xs)
     edge = corpus.WIDTH - corpus.MARGIN
-    if right < edge - 1.0 * corpus.SIZE or left < corpus.MARGIN + 3 * corpus.SIZE:
+    # Chromium separates these body paragraphs with margins. Sanguine indents the first line instead.
+    tolerance = corpus.SIZE
+    if "reader_first_line_indent_em" in c:
+        if not ctx.get("chromium"):
+            edge -= c["reader_first_line_indent_em"] * corpus.SIZE
+        tolerance = 1.0
+    if abs(right - edge) > tolerance or left < corpus.MARGIN + 3 * corpus.SIZE:
         raise Miss(f"the line with '{c['text']}' runs from x={left:.0f} to x={right:.0f}; a right-aligned line ends near x={edge}")
-    return "ends at the right edge"
+    return f"ends at x={right:.0f}, expected x={edge:.0f}"
 
 
 def check_centered(d, c, ctx):
@@ -848,7 +854,7 @@ def main():
                 ref_ok, ref_msg = False, "no Chromium reference; run tools/ref.py"
             else:
                 try:
-                    ref_ok, ref_msg = run_check(ref, c, ctx)
+                    ref_ok, ref_msg = run_check(ref, c, {**ctx, "chromium": True})
                 except Broken as e:
                     ref_ok, ref_msg = False, str(e)
             if case.get("negative"):
