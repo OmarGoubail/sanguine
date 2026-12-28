@@ -7,16 +7,23 @@ It is early. It reads headings, paragraphs, quotes, lists, bold and italic in le
 | Package | Job |
 | --- | --- |
 | `pkg/sanguine` | Book, chapters, line breaking, pages, drawing |
-| `pkg/shaper` | Chooses and places glyphs |
+| `pkg/shape` | Reads fonts, chooses and places glyphs |
 | `pkg/otf`, `pkg/raster` | Font files, glyph shapes |
 | `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | Hyphenation and Unicode data |
 
-All code is in this repository except Blood's own `zip` and `xml` packages, which `package.lock` pins. Imported code and its licenses are listed in `licenses/`.
+`pkg/sanguine` and `pkg/shape` are our own. `pkg/shape` covers left-to-right Latin, Greek, Cyrillic, Armenian and Georgian; it does not yet join Arabic or reorder Indic text. The other packages are imported, and `licenses/` lists their origins. All code is in this repository except Blood's own `zip` and `xml` packages, which `package.lock` pins.
 
 ```sh
 blood check && blood test pkg/sanguine
 blood build render.main -o build/render
 ./build/render BOOK.epub assets/fonts/Literata 1236 1648 44 96 build/page- 30
-python3 bench/compare.py BLAZE_DIR BOOK.epub     # speed against Kobalt's engine
-python3 bench/harfbuzz.py BOOK.epub FONT.ttf     # every glyph against HarfBuzz
+
+# Against Kobalt's engine; bench/blaze.cpp says how to build it.
+blood build bench.main -o build/bench
+./build/bench speed $PWD/BLAZE_DIR $PWD/BOOK.epub 11
+./build/bench lines $PWD/BLAZE_DIR $PWD/BOOK.epub 44
+
+# Every glyph against HarfBuzz, which only this test tool links.
+blood build shapecheck.main -o build/shapecheck
+./build/shapecheck BOOK.epub FONT.ttf...
 ```

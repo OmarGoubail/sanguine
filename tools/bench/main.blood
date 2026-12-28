@@ -1,0 +1,194 @@
+namespace bench
+
+priv const FONT: str = "assets/fonts/Literata"
+priv const WIDTH: str = "1236"
+priv const HEIGHT: str = "1648"
+priv const MARGIN: str = "96"
+
+/// Runs a command line on one core and returns what it printed.
+priv fn run(dir: str, line: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let all: Vec<str> = ["-c", "8"]
+    for a in line.split(" ") { all.push(a.clone()) }
+    std.sys.Process.run(std.sys.Command { program: "taskset", args: move all, cwd: dir.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 0 })?.stdout
+}
+
+/// The number after `label`, in thousands.
+priv fn after(text: str, label: str) -> f64 fails { std.NotFound, std.Malformed } {
+    let at = text.find(label)? + label.len()
+    let end = at
+    while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+    std.num.parse_f64(text[at..end])? / 1000.0
+}
+
+priv fn median(xs: Vec<f64>) -> f64 {
+    let s = xs.clone()
+    s.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    s[s.len() / 2]
+}
+
+/// Prints `x` with two decimals.
+priv fn show(x: f64) -> str {
+    let n = (x * 100.0 + 0.5).to_i64()
+    let part = n % 100
+    "${n / 100}.${if part < 10 { "0" } else { "" }}$part"
+}
+
+priv const ROWS: [str; 6] = ["first page, ms", "next page, ms", "memory for first page, MB", "whole book, ms", "font size change, ms", "memory for whole book, MB"]
+
+/// One timing of every row, each job in a new process.
+priv fn ours(root: str, book: str) -> Vec<f64> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.NotFound, std.Malformed } {
+    let one = run(root, "build/render $book $FONT $WIDTH $HEIGHT 44 $MARGIN - first")?
+    let all = run(root, "build/render $book $FONT $WIDTH $HEIGHT 44 $MARGIN -")?
+    [after(one, "first page ")?, after(one, "next page ")?, after(one, "peak ")? / 1.024, after(all, "whole book ")?, after(all, "font size change ")?, after(all, "peak ")? / 1.024]
+}
+
+priv fn theirs(root: str, blaze: str, book: str, middle: u64) -> Vec<f64> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.NotFound, std.Malformed } {
+    let one = run(blaze, "./drive $book $root/$FONT $WIDTH $HEIGHT 44 $MARGIN $middle - 0")?
+    let all = run(blaze, "./drive $book $root/$FONT $WIDTH $HEIGHT 44 $MARGIN -1 - 0")?
+    [after(one, "total ")?, after(one, "next draw ")?, after(one, "peak ")? / 1.024, after(all, "load ")? + after(all, "layout ")?, after(all, "font size change ")?, after(all, "peak ")? / 1.024]
+}
+
+/// Alternates the two engines and prints medians.
+priv fn speed(root: str, blaze: str, book: str, runs: u64) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.NotFound, std.Malformed } {
+    let middle = (after(run(root, "build/render $book $FONT $WIDTH $HEIGHT 44 $MARGIN - first")?, "chapters ")? * 1000.0).to_u64() / 2
+    let a: Vec<Vec<f64>> = []
+    let b: Vec<Vec<f64>> = []
+    for i in 0..runs {
+        if i % 2 == 0 {
+            a.push(ours(root, book)?)
+            b.push(theirs(root, blaze, book, middle)?)
+        } else {
+            b.push(theirs(root, blaze, book, middle)?)
+            a.push(ours(root, book)?)
+        }
+    }
+    std.sys.Stdio.write_out("$book, $runs runs\n")?
+    for r in 0..ROWS.len {
+        let x: Vec<f64> = []
+        let y: Vec<f64> = []
+        let wins: u64 = 0
+        for i in 0..runs {
+            x.push(a[i][r])
+            y.push(b[i][r])
+            if a[i][r] < b[i][r] { wins += 1 }
+        }
+        std.sys.Stdio.write_out("  ${ROWS[r]}: Sanguine ${show(median(x))}, Blaze ${show(median(y))}, ${show(median(y) / median(x))}x, better in $wins\n")?
+    }
+}
+
+/// What a page of justified text looks like, line by line. Lower is better in every row.
+priv struct Score { lines: u64, full: u64, gaps: Vec<f64>, short: u64, hyphens: u64, stacks: u64, tallest: u64 }
+
+/// Reads the rows that either engine wrote. Ours give each gap; Blaze's give the text and width, so the gap follows from our shaper.
+priv fn score(rows: str, size: str, font: shape.Font) -> Score fails { std.Malformed } {
+    let s = Score { lines: 0, full: 0, gaps: [], short: 0, hyphens: 0, stacks: 0, tallest: 0 }
+    let shaper = shape.Shaper.new()
+    let px = std.num.parse_f64(size)? / font.upem.to_f64()
+    let space = font.advance(font.glyph(0x20)).to_f64() * px
+    let stack: u64 = 0
+    for row in rows.lines() {
+        let f = row.split("\t")
+        // An empty row ends a paragraph. Blaze keeps blank spacer lines that some books put between chapters.
+        if f.len() < 5 || f[0] != size || (f.len() > 5 && f[5].trim().is_empty()) {
+            stack = 0
+            continue
+        }
+        s.lines += 1
+        if f[2] == "1" {
+            stack += 1
+            s.hyphens += 1
+            if stack == 3 { s.stacks += 1 }
+            s.tallest = std.num.max(s.tallest, stack)
+        } else { stack = 0 }
+        if f[1] != "1" || f[3] == "1" { continue }
+        s.full += 1
+        if f.len() == 5 {
+            if f[4] == "0" { s.short += 1 } else { s.gaps.push(std.num.parse_f64(f[4])? / 1000.0) }
+            continue
+        }
+        let text = f[5].trim().clone()
+        let cps: Vec<u32> = []
+        let at: u64 = 0
+        let spaces: f64 = 0.0
+        while at < text.len() {
+            let c = std.text.decode_char(text, at)
+            let point: u32 = c.c
+            if point == 0x20 || point == 0xA0 { spaces += 1.0 }
+            cps.push(point)
+            at += c.len
+        }
+        if f[2] == "1" { cps.push(0x2D) }
+        if spaces == 0.0 { continue }
+        font.shape(cps, mut shaper)
+        let natural: f64 = 0.0
+        for c in shaper.cells { natural += c.advance.to_f64() }
+        s.gaps.push(1.0 + (std.num.parse_f64(f[4])? - natural * px) / spaces / space)
+    }
+    s
+}
+
+priv fn table(name: str, a: f64, b: f64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("  $name: Sanguine ${show(a)}, Blaze ${show(b)}\n")?
+}
+
+priv fn Score.per(s: Score, n: u64, of: u64) -> f64 { n.to_f64() * 1000.0 / std.num.max(of, 1).to_f64() }
+
+priv fn Score.uneven(s: Score) -> f64 {
+    let sum: f64 = 0.0
+    for g in s.gaps { sum += (g - 1.0).abs() }
+    sum / s.gaps.len().to_f64()
+}
+
+priv fn Score.change(s: Score) -> f64 {
+    let sum: f64 = 0.0
+    for i in 1..s.gaps.len() { sum += (s.gaps[i] - s.gaps[i - 1]).abs() }
+    sum / s.gaps.len().to_f64()
+}
+
+priv fn Score.over(s: Score, limit: f64) -> f64 {
+    let n: u64 = 0
+    for g in s.gaps { if g > limit { n += 1 } }
+    s.per(n, s.gaps.len())
+}
+
+/// Compares how evenly the two engines set the same book. A gap is a multiple of the font's own space.
+priv fn lines(root: str, blaze: str, book: str, size: str) needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, shape.BadFont } {
+    let font = shape.Font.load(std.sys.Fs.read("$root/$FONT-Regular.ttf")?)?
+    run(root, "build/render $book $FONT $WIDTH $HEIGHT $size $MARGIN build/bench-")?
+    run(blaze, "./drive $book $root/$FONT $WIDTH $HEIGHT $size $MARGIN -1 - 0 $root/build/bench-blaze.tsv")?
+    let a = score(std.sys.Fs.read_text("$root/build/bench-lines.tsv")?, size, font)?
+    let b = score(std.sys.Fs.read_text("$root/build/bench-blaze.tsv")?, size, font)?
+    std.sys.Stdio.write_out("$book at size $size\n")?
+    table("lines", a.lines.to_f64(), b.lines.to_f64())?
+    table("mean distance from a normal gap", a.uneven(), b.uneven())?
+    table("gap change from line to line", a.change(), b.change())?
+    table("gaps over 2 spaces, per 1000 lines", a.over(2.0), b.over(2.0))?
+    table("gaps over 3 spaces, per 1000 lines", a.over(3.0), b.over(3.0))?
+    table("lines that stop short, per 1000", a.per(a.short, a.full), b.per(b.short, b.full))?
+    table("hyphens, per 1000 lines", a.per(a.hyphens, a.lines), b.per(b.hyphens, b.lines))?
+    table("stacks of 3 or more hyphens, per 1000 lines", a.per(a.stacks, a.lines), b.per(b.stacks, b.lines))?
+    table("tallest hyphen stack", a.tallest.to_f64(), b.tallest.to_f64())?
+}
+
+/// bench speed BLAZE_DIR BOOK RUNS
+/// bench lines BLAZE_DIR BOOK SIZE...
+///
+/// Run it from the repository. All paths are absolute. BLAZE_DIR holds a build of Kobalt's Blaze in out/,
+/// bench/blaze.cpp built as drive, and hyph/.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let a = std.os.args()
+            let root = std.sys.Env.var("PWD") ?? "."
+            if a[0] == "speed" { speed(root, a[1], a[2], std.num.parse_u64(a[3])?)? } else {
+                for i in 3..a.len() { lines(root, a[1], a[2], a[i])? }
+            }
+            0
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("bench failed: check the arguments, build/render and BLAZE_DIR/drive")
+                1
+            }
+        }
+    }
+}

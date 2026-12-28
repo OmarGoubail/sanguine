@@ -191,11 +191,11 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                 fonts.faces[f].shape(w.cps.view_of()[cp..end], mut w.shapers[f])
                 let last: u64 = 0xFFFF_FFFF
                 for i in 0..w.shapers[f].cells.len() {
-                    let c = w.shapers[f].cells[i]
-                    let at = cp + c.cluster.to_u64()
+                    let cell = w.shapers[f].cells[i]
+                    let at = cp + cell.cluster.to_u64()
                     let g = glyphs.len().to_u32()
                     let ch = w.cps[at]
-                    let nx = x + c.advance.to_f32() * em
+                    let nx = x + cell.advance.to_f32() * em
                     if at != last {
                         let mark = w.marks[at]
                         if ch == 0x20 {
@@ -208,7 +208,7 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                     }
                     last = at
                     let space = ch == 0x20 || ch == 0xA0
-                    glyphs.push(Glyph { x, dx: c.dx.to_f32() * em, dy: c.dy.to_f32() * em, id: c.id, font, space })
+                    glyphs.push(Glyph { x, dx: cell.dx.to_f32() * em, dy: cell.dy.to_f32() * em, id: cell.id, font, space })
                     if space { spaces += 1 }
                     hang = (nx - x) * hang_share(ch)
                     x = nx

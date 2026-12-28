@@ -334,7 +334,6 @@ priv const NOWHERE: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// Tries one lookup at glyph `i`. Returns where to go on, or `NOWHERE` when no rule matched.
 priv fn Font.apply_at(f: Font, r: Rules, id: u64, i: u64, substitute: bool, depth: u64, mut s: Shaper) -> u64 {
     let l = r.lookups[id]
-    let d: [u8] = f.data
     let kind = l.kind.to_u32()
     if kind == 2 && !substitute { return f.kern_at(l, id, i, mut s) }
     for q in l.from..l.to {

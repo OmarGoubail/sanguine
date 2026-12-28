@@ -7,13 +7,14 @@
 #include "crengine.h"
 #include "koblaze.h"
 #include "lvrend.h"
+#include <sys/resource.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 using C=std::chrono::steady_clock;
 static double us(C::time_point a,C::time_point b){return std::chrono::duration<double,std::micro>(b-a).count();}
-// One row per laid-out line for bench/score.py; an empty row ends a paragraph.
+// One row per laid-out line for tools/bench; an empty row ends a paragraph.
 static void lines(ldomNode*n,FILE*f){
   if(n->isText()) return;
   if(n->getRendMethod()==erm_final){
@@ -56,8 +57,10 @@ int main(int c,char**v){
   d.goToPage(want); auto t3=C::now(); d.Draw(b,false); auto t4=C::now();
   if(want+1<d.getPageCount()) d.goToPage(want+1);
   auto t5=C::now(); d.Draw(b,false); auto t6=C::now();
+  auto peak=[]{ rusage r; getrusage(RUSAGE_SELF,&r); return r.ru_maxrss; };
   printf("pages %d | load %.0f us style+layout %.0f us draw %.0f us next draw %.0f us total %.0f us\n",d.getPageCount(),us(t0,t1),us(t1,t2),us(t3,t4),us(t5,t6),us(t0,t2)+us(t3,t4));
   if(v[8][0]!='-'){ d.goToPage(want); d.Draw(b,false); FILE*f=fopen(v[8],"wb"); fprintf(f,"P5 %d %d 255\n",w,h); for(int y=0;y<h;y++) fwrite(b.GetScanLine(y),1,w,f); fclose(f);}
   if(c>10){ FILE*f=fopen(v[10],"w"); lines(d.getDocument()->getRootNode(),f); fclose(f); }
   if(spine<0){ d.setFontSize(size+4); auto a=C::now(); d.checkRender(); printf("font size change %.0f us pages %d\n",us(a,C::now()),d.getPageCount()); d.setFontSize(size); }
+  printf("peak %ld KB\n",peak());
 }

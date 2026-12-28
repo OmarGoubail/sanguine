@@ -4,7 +4,7 @@ priv fn ms(from: u64, to: u64) -> str { "${(to - from) / 1000} us" }
 
 priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
 
-/// One row per line for bench/score.py: size, one upright face, hyphen, ends a paragraph or a forced break, gap in thousandths of a space or 0 when not justified.
+/// One row per line for tools/bench: size, one upright face, hyphen, ends a paragraph or a forced break, gap in thousandths of a space or 0 when not justified.
 priv fn line_rows(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, fonts: sanguine.Fonts) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     for c in 0..laid.len() {
@@ -29,6 +29,14 @@ priv fn line_rows(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, fon
     out.into_vec()
 }
 
+/// Reports the most memory this program has used.
+priv fn say_peak() needs { std.sys.Host } fails { std.sys.IoError } {
+    let status = std.sys.Fs.read_text("/proc/self/status") catch { _ => return }
+    for l in status.lines() {
+        if l.starts_with("VmHWM:") { std.sys.Stdio.write_out("peak ${l[6..l.len()].trim()}\n")? }
+    }
+}
+
 /// Opens the file and draws the first two pages of the middle chapter: what a reader waits for.
 priv fn first_page(path: str, s: sanguine.Settings, fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
     let opts = zip.Options.default()
@@ -48,6 +56,7 @@ priv fn first_page(path: str, s: sanguine.Settings, fonts: sanguine.Fonts, prefi
     let second = laid.draw(ready, 1, s, fonts, mut cache)
     let t4 = std.perf.now_ns()
     std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t3, t4)}\n")?
+    say_peak()?
     if prefix != "-" {
         write_page("${prefix}first.pgm", first, s)?
         write_page("${prefix}second.pgm", second, s)?
@@ -104,6 +113,7 @@ pub fn main() -> u8 {
             let resized: u64 = 0
             for p in ready { resized += p.lay_out(bigger, fonts, mut breaker).pages.len() }
             std.sys.Stdio.write_out("font size change ${ms(b0, std.perf.now_ns())} pages $resized\n")?
+            say_peak()?
             if a[6] == "-" { return 0 }
             std.sys.Fs.write("${a[6]}lines.tsv", line_rows(ready, laid, fonts))?
             let cache = sanguine.GlyphCache.new()
