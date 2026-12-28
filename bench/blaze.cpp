@@ -55,7 +55,9 @@ int main(int c,char**v){
   LVGrayDrawBuf b(w,h,8);
   if(spine>=0) for(int i=0;i<d.getPageCount();i++) { want=i; d.goToPage(i); lString32 s=d.getPageText(false,i); if(s.length()>40) break; }
   d.goToPage(want); auto t3=C::now(); d.Draw(b,false); auto t4=C::now();
-  if(want+1<d.getPageCount()) d.goToPage(want+1);
+  // Without a next page this would time a second drawing of the same one.
+  if(want+1>=d.getPageCount()){ fprintf(stderr,"spine %d has %d pages and no next page to time\n",spine,d.getPageCount()); return 4; }
+  d.goToPage(want+1);
   auto t5=C::now(); d.Draw(b,false); auto t6=C::now();
   auto peak=[]{ rusage r; getrusage(RUSAGE_SELF,&r); return r.ru_maxrss; };
   printf("pages %d | load %.0f us style+layout %.0f us draw %.0f us next draw %.0f us total %.0f us\n",d.getPageCount(),us(t0,t1),us(t1,t2),us(t3,t4),us(t5,t6),us(t0,t2)+us(t3,t4));
