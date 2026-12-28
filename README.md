@@ -41,7 +41,7 @@ The reader still parses the selected chapter in full. It splits paragraphs above
 
 `pkg/shape` shapes left-to-right Latin, Greek, Cyrillic, Armenian and Georgian itself. It sends Arabic, the nine Indic scripts from Devanagari to Malayalam, and every right-to-left run to `pkg/bloodbuzz`, a port of HarfRust. The reader resolves directions per paragraph and reorders each line for drawing and touch positions. Source offsets stay in logical order. `Shaper.limited` reports when the shaping work limit interrupts a run. See `licenses/` for package origins and `package.lock` for Blood dependencies.
 
-`svg.render` draws paths, shapes, fills, strokes and horizontal text in the reader faces. `Picture.labels` records the labels. Unsupported features include text on a path, rotated labels, right-to-left or Indic labels, gradients, clipping and filters. `Picture.issues` identifies omissions. The reader marks incomplete images with a cross.
+`svg.render` draws paths, shapes, fills, strokes, linear gradients and horizontal text in the reader faces. It applies `style` rules whose selectors name one element by type, class or id, with CSS specificity and `!important`. `Picture.labels` records the labels. Unsupported features include text on a path, rotated labels, right-to-left or Indic labels, other selectors and at-rules, radial gradients, patterns, clipping and filters. `Picture.issues` identifies omissions. The reader marks incomplete images with a cross. An SVG document read as a chapter fills the text area on each side that its root leaves without a size, as a browser window does.
 
 ```sh
 blood check && blood test pkg/shape pkg/sanguine pkg/bookfile pkg/svg pkg/mathml tools/countcheck

@@ -1,0 +1,289 @@
+namespace svg
+
+// Stylesheets: the rules of `style` elements whose selectors name one element by its type, `*`, classes and id.
+// Rules apply in CSS order: by specificity, then by place, with `!important` declarations last. Other selectors,
+// such as descendants or pseudo-classes, and at-rules are skipped, and the sheet says so, so the drawing can be
+// noted as partial.
+
+/// One declaration of a rule. `key` is in lower case.
+priv struct Decl { key: Vec<u8>, value: Vec<u8>, important: bool }
+
+/// A selector of one element. An empty `tag` matches any element, and an empty `id` any id.
+priv struct Selector { tag: Vec<u8>, id: Vec<u8>, classes: Vec<Vec<u8>>, block: u64 }
+
+/// The usable rules of a document's stylesheets. `selectors` are in cascade order: lower specificity first, then
+/// document order. `skipped` is true when a rule or at-rule was left out.
+priv struct Sheet { selectors: Vec<Selector>, blocks: Vec<Vec<Decl>>, skipped: bool }
+
+priv fn empty_sheet() -> Sheet { Sheet { selectors: [], blocks: [], skipped: false } }
+
+/// The text of the document's SVG `style` elements, in document order, and where the first one starts.
+priv struct Gathered { texts: Vec<Vec<u8>>, at: u64, found: bool, other_type: bool }
+
+/// Collects the text of every `style` element in the SVG namespace. A sheet of a type other than CSS is not read.
+/// Stops quietly at broken XML, which the drawing pass reports.
+priv fn gather_sheets(source: [u8]) -> Gathered {
+    let g = Gathered { texts: [], at: 0, found: false, other_type: false }
+    let s = xml.Scanner.new()
+    s.push(source)
+    s.finish()
+    let entities: Vec<Vec<u8>> = []
+    let bindings: Vec<Binding> = []
+    let depth: u64 = 0
+    // The depth of the open style element plus one, or zero.
+    let inside: u64 = 0
+    let text: Vec<u8> = []
+    loop {
+        let step = match try s.next() {
+            .Ok(v) => v,
+            .Err(_) => break,
+        }
+        match step {
+            .Token { token } => {
+                let buf = s.buffer()
+                if token.kind is .Declaration && depth == 0 { svg_entities(token.content(buf), mut entities) }
+                if token.kind is .StartTag || token.kind is .EmptyTag {
+                    let own: Vec<(Vec<u8>, bool)> = []
+                    declared(token, buf, entities, mut own)
+                    for d in move own { bindings.push(Binding { prefix: d.0, svg: d.1, depth }) }
+                    depth += 1
+                    let style = inside == 0 && std.bytes.eq(token.local(buf), "style") && svg_prefix(bindings, token.prefix(buf))
+                    if style {
+                        if !g.found {
+                            g.found = true
+                            g.at = token.start
+                        }
+                        let css = if token.attr(buf, "type") is .Some(a) {
+                            let kind = trimmed(a.value(buf))
+                            kind.len() == 0 || is_word(kind, "text/css")
+                        } else {
+                            true
+                        }
+                        if !css {
+                            g.other_type = true
+                        } else if token.kind is .StartTag {
+                            inside = depth
+                            text.clear()
+                        }
+                    }
+                    if token.kind is .EmptyTag {
+                        depth -= 1
+                        drop_bindings(mut bindings, depth)
+                    }
+                } else if token.kind is .EndTag {
+                    if inside == depth && depth > 0 {
+                        g.texts.push(std.mem.replace(mut text, []))
+                        inside = 0
+                    }
+                    if depth > 0 { depth -= 1 }
+                    drop_bindings(mut bindings, depth)
+                } else if inside > 0 && token.kind is .Cdata {
+                    for b in token.content(buf) { text.push(b) }
+                } else if inside > 0 && token.kind is .Text {
+                    for b in std.bytes.of_str(xml.decode(token.content(buf))) { text.push(b) }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    g
+}
+
+/// Drops the namespace declarations of elements at `depth` or deeper.
+priv fn drop_bindings(mut bindings: Vec<Binding>, depth: u64) {
+    while !bindings.is_empty() && bindings[bindings.len() - 1].depth >= depth {
+        let _ = bindings.pop() ?? Binding { prefix: [], svg: false, depth: 0 }
+    }
+}
+
+/// `css` without its comments.
+priv fn uncommented(css: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    let n = css.len()
+    while at < n {
+        if at + 1 < n && css[at] == '/' && css[at + 1] == '*' {
+            let end = css.find(at + 2, n, "*/")
+            at = if end >= n { n } else { end + 2 }
+            out.push(' ')
+            continue
+        }
+        out.push(css[at])
+        at += 1
+    }
+    out
+}
+
+/// Whether `s` holds `word` at `at`.
+priv fn starts(s: [u8], at: u64, word: str) -> bool {
+    let w: [u8] = word
+    at + w.len() <= s.len() && std.bytes.eq(s[at..at + w.len()], w)
+}
+
+/// The place just past the block that opens with the brace at `open`, counting nested blocks, or the end.
+priv fn block_end(s: [u8], open: u64) -> u64 {
+    let level: u64 = 0
+    let at = open
+    while at < s.len() {
+        if s[at] == '{' {
+            level += 1
+        } else if s[at] == '}' {
+            level -= 1
+            if level == 0 { return at + 1 }
+        }
+        at += 1
+    }
+    s.len()
+}
+
+/// Whether `b` may appear in a CSS name, leaving out escapes.
+priv fn is_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || is_digit(b) || b == '-' || b == '_' || b >= 0x80
+}
+
+/// The name at `at`, which then moves past it.
+priv fn css_name(s: [u8], mut at: u64) -> [u8] {
+    let start = at
+    while at < s.len() && is_name_byte(s[at]) { at += 1 }
+    s[start..at]
+}
+
+/// One selector of one element, and its specificity, or none for any other selector.
+priv fn compound(raw: [u8], block: u64) -> Option<(Selector, u64)> {
+    let s = trimmed(raw)
+    if s.len() == 0 { return .None }
+    let sel = Selector { tag: [], id: [], classes: [], block }
+    let at: u64 = 0
+    let tags: u64 = 0
+    let classes: u64 = 0
+    let ids: u64 = 0
+    if s[0] == '*' {
+        at = 1
+    } else if is_name_byte(s[0]) && !is_digit(s[0]) {
+        sel.tag = css_name(s, mut at).to_vec()
+        tags = 1
+    }
+    while at < s.len() {
+        let kind = s[at]
+        if kind != '.' && kind != '#' { return .None }
+        at += 1
+        let name = css_name(s, mut at)
+        if name.len() == 0 { return .None }
+        if kind == '.' {
+            sel.classes.push(name.to_vec())
+            classes += 1
+        } else {
+            // Two ids never match one element.
+            if ids > 0 { return .None }
+            sel.id = name.to_vec()
+            ids = 1
+        }
+    }
+    .Some((move sel, ids << 20 | classes << 10 | tags))
+}
+
+/// The declarations of one block or `style` attribute.
+priv fn declarations(body: [u8]) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    let at: u64 = 0
+    while at < body.len() {
+        let end = body.find_byte(at, body.len(), ';')
+        let decl = body[at..end]
+        at = end + 1
+        let colon = decl.find_byte(0, decl.len(), ':')
+        if colon >= decl.len() { continue }
+        let key: Vec<u8> = []
+        for b in trimmed(decl[0..colon]) { key.push(lower(b)) }
+        let value = trimmed(decl[colon + 1..decl.len()])
+        let bang = value.find_byte(0, value.len(), '!')
+        let important = bang < value.len() && is_word(trimmed(value[bang + 1..value.len()]), "important")
+        out.push(Decl { key, value: trimmed(value[0..bang]).to_vec(), important })
+    }
+    out
+}
+
+/// Reads the rules of `texts`, one stylesheet each, in order.
+priv fn parse_sheet(texts: [Vec<u8>]) -> Sheet {
+    let found: Vec<Selector> = []
+    let ranks: Vec<u64> = []
+    let blocks: Vec<Vec<Decl>> = []
+    let skipped = false
+    for raw in texts {
+        let plain = uncommented(raw)
+        let src: [u8] = plain
+        let n = src.len()
+        let at: u64 = 0
+        while at < n {
+            skip_space(src, mut at)
+            if at >= n { break }
+            if starts(src, at, "<!--") {
+                at += 4
+                continue
+            }
+            if starts(src, at, "-->") {
+                at += 3
+                continue
+            }
+            let brace = src.find_byte(at, n, '{')
+            if src[at] == '@' {
+                let semi = src.find_byte(at, n, ';')
+                let name_at = at + 1
+                let name = css_name(src, mut name_at)
+                // A character set changes nothing here, and font faces only name fonts that labels do not use.
+                if !is_word(name, "charset") && !is_word(name, "font-face") { skipped = true }
+                at = if semi < brace { semi + 1 } else { block_end(src, brace) }
+                continue
+            }
+            if brace >= n {
+                skipped = true
+                break
+            }
+            let end = block_end(src, brace)
+            let close = if end > brace + 1 && src[end - 1] == '}' { end - 1 } else { end }
+            let body = src[brace + 1..close]
+            // Nested rules are not read.
+            if body.find_byte(0, body.len(), '{') < body.len() { skipped = true }
+            let block = blocks.len()
+            blocks.push(declarations(body))
+            let prelude = src[at..brace]
+            let part: u64 = 0
+            while part <= prelude.len() {
+                let comma = prelude.find_byte(part, prelude.len(), ',')
+                if compound(prelude[part..comma], block) is .Some((sel, specificity)) {
+                    ranks.push(specificity << 32 | found.len())
+                    found.push(move sel)
+                } else {
+                    skipped = true
+                }
+                part = comma + 1
+            }
+            at = end
+        }
+    }
+    ranks.sort()
+    let selectors: Vec<Selector> = []
+    for r in ranks { selectors.push(found[r & 0xffffffff].clone()) }
+    Sheet { selectors, blocks, skipped }
+}
+
+/// Whether `word` is one of the space-separated words of `list`.
+priv fn has_word(list: [u8], word: [u8]) -> bool {
+    let at: u64 = 0
+    while at < list.len() {
+        skip_space(list, mut at)
+        let start = at
+        while at < list.len() && !is_space(list[at]) { at += 1 }
+        if at > start && std.bytes.eq(list[start..at], word) { return true }
+    }
+    false
+}
+
+/// Whether `s` selects an element with this local name, id and class list.
+priv fn selects(s: Selector, tag: [u8], id: [u8], classes: [u8]) -> bool {
+    if s.tag.len() > 0 && !std.bytes.eq(s.tag, tag) { return false }
+    if s.id.len() > 0 && !std.bytes.eq(s.id, id) { return false }
+    for c in s.classes {
+        if !has_word(classes, c) { return false }
+    }
+    true
+}

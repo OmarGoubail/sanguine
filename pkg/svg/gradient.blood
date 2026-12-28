@@ -1,0 +1,101 @@
+namespace svg
+
+// Linear gradients: `linearGradient` elements with their stops, units, transform, spread and `href` to an earlier
+// gradient. A fill or stroke may name a gradient defined before it. Radial gradients, patterns and gradients named
+// before they are defined are noted and drawn in their fallback color, if any. `Walk` reads them in svg.blood.
+
+@derive(Copy, Eq, Show)
+priv enum Spread { Pad, Reflect, Repeat }
+
+/// A gradient coordinate as written: a number, or a percentage when `percent` is true.
+@derive(Copy, Eq, Show)
+priv struct Coord { v: f64, percent: bool }
+
+/// One stop: where it sits from 0 to 1, and its gray and opacity.
+@derive(Copy, Eq, Show)
+priv struct Stop { offset: f64, gray: f64, alpha: f64 }
+
+/// What a linear gradient's element says. Attributes not given are none, so a gradient that refers to this one can
+/// take them. `stops_of` is the gradient whose stops it uses: its own, or those of the one it refers to, shared
+/// rather than copied so a chain of references costs nothing per stop.
+priv struct Spec {
+    x1: Option<Coord>
+    y1: Option<Coord>
+    x2: Option<Coord>
+    y2: Option<Coord>
+    /// True for `objectBoundingBox`, the default.
+    bbox: Option<bool>
+    transform: Option<Matrix>
+    spread: Option<Spread>
+    stops_of: u64
+    /// It refers to a gradient that is not a linear one defined before it.
+    broken: bool
+}
+
+/// A linear gradient and the stops its own element holds.
+priv struct Gradient { spec: Spec, stops: Vec<Stop> }
+
+/// The gray and opacity at each pixel of a gradient fill: `t = tx * x + ty * y + t0` at the pixel centre, spread
+/// over the stops of the gradient at `index`.
+@derive(Copy, Eq, Show)
+priv struct Ramp { tx: f64, ty: f64, t0: f64, spread: Spread, index: u64 }
+
+/// What a shape is painted with: one color, times the ramp's opacity when there is a ramp.
+@derive(Copy, Eq, Show)
+priv struct Ink { color: Color, ramp: Option<Ramp> }
+
+/// Steps in the table of colors along a gradient.
+priv const RAMP_STEPS: u64 = 256
+
+priv fn coord(raw: [u8]) -> Option<Coord> {
+    let s = trimmed(raw)
+    let percent = s.len() > 0 && s[s.len() - 1] == '%'
+    .Some(Coord { v: length(s, 100.0)?, percent })
+}
+
+/// A coordinate in user units, or in parts of the bounding box.
+priv fn resolve_coord(c: Coord, bbox: bool, side: f64) -> f64 {
+    if !c.percent { return c.v }
+    if bbox { c.v / 100.0 } else { c.v / 100.0 * side }
+}
+
+/// Fills the canvas's color table for one gradient: ink from 0 to 255 and opacity, `RAMP_STEPS` times, in one pass
+/// over at least two stops whose offsets never go back.
+priv fn ramp_table(stops: [Stop], mut c: Canvas) fails { Error } {
+    let n = stops.len()
+    charge(mut c, RAMP_STEPS + n)?
+    c.ramp.clear()
+    // The first stop past `t`.
+    let next: u64 = 1
+    for i in 0..RAMP_STEPS {
+        let t = i.to_f64() / (RAMP_STEPS - 1).to_f64()
+        while next < n && stops[next].offset <= t { next += 1 }
+        let k = if t <= stops[0].offset {
+            Color { gray: stops[0].gray, alpha: stops[0].alpha }
+        } else if next == n {
+            Color { gray: stops[n - 1].gray, alpha: stops[n - 1].alpha }
+        } else {
+            let a = stops[next - 1]
+            let b = stops[next]
+            let u = (t - a.offset) / (b.offset - a.offset)
+            Color { gray: a.gray + (b.gray - a.gray) * u, alpha: a.alpha + (b.alpha - a.alpha) * u }
+        }
+        c.ramp.push((k.gray * 255.0).to_f32())
+        c.ramp.push(k.alpha.to_f32())
+    }
+}
+
+/// Where `t` lands on a ramp of `RAMP_STEPS` steps once spread.
+priv fn ramp_step(r: Ramp, x: f64, y: f64) -> u64 {
+    let t = r.tx * x + r.ty * y + r.t0
+    let u = match r.spread {
+        .Pad => std.f64.clamp(t, 0.0, 1.0),
+        .Repeat => t - std.f64.floor(t),
+        .Reflect => {
+            let v = t - 2.0 * std.f64.floor(t / 2.0)
+            if v > 1.0 { 2.0 - v } else { v }
+        },
+    }
+    if !std.f64.is_finite(u) { return 0 }
+    std.f64.floor(std.f64.clamp(u, 0.0, 1.0) * (RAMP_STEPS - 1).to_f64() + 0.5).to_u64()
+}

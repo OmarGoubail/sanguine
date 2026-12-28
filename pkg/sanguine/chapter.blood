@@ -733,7 +733,8 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             add_picture(mut b, stack[stack.len() - 2], "", "SVG", top.side)
                             if end < raw.len && end >= svg_start && end - svg_start < svg.Limits.standard().max_bytes {
                                 let data = raw[svg_start..end + 1]
-                                vector_size(mut b.pictures[before_svg], data)
+                                // An SVG document of its own, as a spine item, gives the page the sides it leaves open.
+                                vector_size(mut b.pictures[before_svg], data, stack.len() == 2)
                                 b.pictures[before_svg].inline_svg = std.text.from_utf8_lossy(data)
                                 b.pictures[before_svg].entry = .Some(std.u64.MAX - before_svg)
                             } else { b.pictures[before_svg].shown = .TooLarge }
