@@ -1,0 +1,5 @@
+Package {
+    name: "shapecheck"
+    entry: "shapecheck.main"
+    deps: [Dep { name: "shaper" }]
+}

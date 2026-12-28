@@ -1,0 +1,222 @@
+namespace unicode
+
+/// Math classes matching `unicode-math-class` + `typst_utils::default_math_class`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum MathClass {
+    Normal
+    Alphabetic
+    Binary
+    Closing
+    Diacritic
+    Fence
+    GlyphPart
+    Large
+    Opening
+    Punctuation
+    Relation
+    Space
+    Unary
+    Vary
+    Special
+}
+
+pub fn math_class_from_u32(v: u32) -> Option<MathClass> {
+    match v {
+        0 => .Some(.Normal)
+        1 => .Some(.Alphabetic)
+        2 => .Some(.Binary)
+        3 => .Some(.Closing)
+        4 => .Some(.Diacritic)
+        5 => .Some(.Fence)
+        6 => .Some(.GlyphPart)
+        7 => .Some(.Large)
+        8 => .Some(.Opening)
+        9 => .Some(.Punctuation)
+        10 => .Some(.Relation)
+        11 => .Some(.Space)
+        12 => .Some(.Unary)
+        13 => .Some(.Vary)
+        14 => .Some(.Special)
+        _ => .None
+    }
+}
+
+/// Binary-search an inclusive-range table `[lo0, hi0, lo1, hi1, ...]`.
+pub fn in_ranges(table: [u32], cp: u32) -> bool {
+    let n = table.len() / 2
+    if n == 0 {
+        return false
+    }
+    loop (lo: u64 = 0, hi: u64 = n) {
+        if lo >= hi {
+            break false
+        }
+        let mid = lo + (hi - lo) / 2
+        let a = table[mid * 2]
+        let b = table[mid * 2 + 1]
+        if cp < a {
+            continue(lo, mid)
+        } else if cp > b {
+            continue(mid + 1, hi)
+        } else {
+            break true
+        }
+    }
+}
+
+/// Binary-search a valued inclusive-range table `[lo0, hi0, val0, ...]`.
+pub fn lookup_valued(table: [u32], cp: u32) -> Option<u32> {
+    let n = table.len() / 3
+    if n == 0 {
+        return .None
+    }
+    loop (lo: u64 = 0, hi: u64 = n) {
+        if lo >= hi {
+            break .None
+        }
+        let mid = lo + (hi - lo) / 2
+        let a = table[mid * 3]
+        let b = table[mid * 3 + 1]
+        if cp < a {
+            continue(lo, mid)
+        } else if cp > b {
+            continue(mid + 1, hi)
+        } else {
+            break .Some(table[mid * 3 + 2])
+        }
+    }
+}
+
+pub fn is_xid_start(cp: u32) -> bool {
+    if cp < 0x80 {
+        (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
+    } else {
+        in_ranges(XID_START, cp)
+    }
+}
+
+pub fn is_xid_continue(cp: u32) -> bool {
+    if cp < 0x80 {
+        (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') || cp == '_'
+    } else {
+        in_ranges(XID_CONTINUE, cp)
+    }
+}
+
+pub fn is_whitespace(cp: u32) -> bool {
+    if cp < 0x80 {
+        cp == ' ' || cp == '\t' || cp == '\n' || cp == 0x0B || cp == 0x0C || cp == '\r'
+    } else {
+        in_ranges(WHITE_SPACE, cp)
+    }
+}
+
+pub fn is_alphabetic(cp: u32) -> bool {
+    if cp < 0x80 {
+        (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z')
+    } else {
+        in_ranges(ALPHABETIC, cp)
+    }
+}
+
+pub fn is_numeric(cp: u32) -> bool {
+    if cp < 0x80 {
+        cp >= '0' && cp <= '9'
+    } else {
+        in_ranges(NUMERIC, cp)
+    }
+}
+
+pub fn is_alphanumeric(cp: u32) -> bool {
+    is_alphabetic(cp) || is_numeric(cp)
+}
+
+pub fn is_lowercase(cp: u32) -> bool {
+    if cp < 0x80 {
+        cp >= 'a' && cp <= 'z'
+    } else {
+        in_ranges(LOWERCASE, cp)
+    }
+}
+
+pub fn is_uppercase(cp: u32) -> bool {
+    if cp < 0x80 {
+        cp >= 'A' && cp <= 'Z'
+    } else {
+        in_ranges(UPPERCASE, cp)
+    }
+}
+
+pub fn is_control(cp: u32) -> bool {
+    if cp < 0x80 {
+        cp < 0x20 || cp == 0x7F
+    } else {
+        in_ranges(CONTROL, cp)
+    }
+}
+
+pub fn is_debug_escaped(cp: u32, is_first: bool) -> bool {
+    if is_first {
+        in_ranges(DEBUG_ESCAPE_FIRST, cp)
+    } else {
+        in_ranges(DEBUG_ESCAPE, cp)
+    }
+}
+
+/// Script index matching `SCRIPT_NAMES` (`SCRIPT_UNKNOWN` when absent).
+pub fn script_id(cp: u32) -> u32 {
+    lookup_valued(SCRIPT_TABLE, cp) ?? SCRIPT_UNKNOWN
+}
+
+/// Script name matching Rust `format!("{:?}", c.script())`.
+pub fn script_name(cp: u32) -> str {
+    let id = script_id(cp).to_u64()
+    if id < SCRIPT_NAMES.len() {
+        SCRIPT_NAMES[id].clone()
+    } else {
+        "Unknown"
+    }
+}
+
+/// True for Han (56), Hiragana (57), Katakana (58), Hangul (31).
+pub fn is_cjk_script(cp: u32) -> bool {
+    if cp < 0x1100 {
+        return false
+    }
+    let id = script_id(cp)
+    id == 56 || id == 57 || id == 58 || id == 31
+}
+
+pub fn default_math_class(cp: u32) -> Option<MathClass> {
+    if lookup_valued(MATH_CLASS_TABLE, cp) is .Some(v) {
+        math_class_from_u32(v)
+    } else {
+        .None
+    }
+}
+
+pub fn is_default_ignorable(cp: u32) -> bool {
+    in_ranges(DEFAULT_IGNORABLE, cp)
+}
+
+pub fn is_no_space_writing(cp: u32) -> bool {
+    in_ranges(NO_SPACE_WRITING, cp)
+}
+
+test "unicode tables exact checks" {
+    assert is_xid_start(0x03B1)  // alpha
+    assert is_alphabetic(0x00E4) // ä
+    assert is_whitespace(0x2003) // em space
+    assert is_cjk_script(0x4E2D) // 中 (Han)
+    assert is_cjk_script(0x3042) // あ (Hiragana)
+    assert is_cjk_script(0x30A2) // ア (Katakana)
+    assert is_cjk_script(0xAC00) // 가 (Hangul)
+    assert !is_cjk_script(0x0041)
+    assert default_math_class(0x27E8) == .Some(.Opening) // ⟨
+    assert default_math_class(0x27E9) == .Some(.Closing) // ⟩
+    assert is_debug_escaped(0x0000, true)
+    assert is_debug_escaped(0x0301, true)
+    assert !is_debug_escaped(0x0041, false)
+    assert is_default_ignorable(0x200B) // ZWSP
+    assert is_no_space_writing(0x4E2D) // 中
+}

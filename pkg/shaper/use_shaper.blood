@@ -1,0 +1,545 @@
+namespace shaper.use_shaper
+
+pub const MASK_RPHF: u32 = 1 << 0
+pub const MASK_ISOL: u32 = 1 << 1
+pub const MASK_INIT: u32 = 1 << 2
+pub const MASK_MEDI: u32 = 1 << 3
+pub const MASK_FINA: u32 = 1 << 4
+const ALL_TOPO_MASKS: u32 = MASK_ISOL | MASK_INIT | MASK_MEDI | MASK_FINA
+
+/// Returns true if `sc` is a Universal Shaping Engine (USE) script (matching HarfRust `ot/shaper/mod.rs`).
+pub fn is_use_script(sc: u32) -> bool {
+    sc == shaper.reader.tag('T', 'i', 'b', 't') ||
+    sc == shaper.reader.tag('M', 'o', 'n', 'g') ||
+    sc == shaper.reader.tag('S', 'i', 'n', 'h') ||
+    sc == shaper.reader.tag('B', 'u', 'h', 'd') ||
+    sc == shaper.reader.tag('H', 'a', 'n', 'o') ||
+    sc == shaper.reader.tag('T', 'g', 'l', 'g') ||
+    sc == shaper.reader.tag('T', 'a', 'g', 'b') ||
+    sc == shaper.reader.tag('L', 'i', 'm', 'b') ||
+    sc == shaper.reader.tag('T', 'a', 'l', 'e') ||
+    sc == shaper.reader.tag('B', 'u', 'g', 'i') ||
+    sc == shaper.reader.tag('K', 'h', 'a', 'r') ||
+    sc == shaper.reader.tag('S', 'y', 'l', 'o') ||
+    sc == shaper.reader.tag('T', 'f', 'n', 'g') ||
+    sc == shaper.reader.tag('B', 'a', 'l', 'i') ||
+    sc == shaper.reader.tag('N', 'k', 'o', 'o') ||
+    sc == shaper.reader.tag('P', 'h', 'a', 'g') ||
+    sc == shaper.reader.tag('C', 'h', 'a', 'm') ||
+    sc == shaper.reader.tag('K', 'a', 'l', 'i') ||
+    sc == shaper.reader.tag('L', 'e', 'p', 'c') ||
+    sc == shaper.reader.tag('R', 'j', 'n', 'g') ||
+    sc == shaper.reader.tag('S', 'a', 'u', 'r') ||
+    sc == shaper.reader.tag('S', 'u', 'n', 'd') ||
+    sc == shaper.reader.tag('E', 'g', 'y', 'p') ||
+    sc == shaper.reader.tag('J', 'a', 'v', 'a') ||
+    sc == shaper.reader.tag('K', 't', 'h', 'i') ||
+    sc == shaper.reader.tag('M', 't', 'e', 'i') ||
+    sc == shaper.reader.tag('L', 'a', 'n', 'a') ||
+    sc == shaper.reader.tag('T', 'a', 'v', 't') ||
+    sc == shaper.reader.tag('B', 'a', 't', 'k') ||
+    sc == shaper.reader.tag('B', 'r', 'a', 'h') ||
+    sc == shaper.reader.tag('M', 'a', 'n', 'd') ||
+    sc == shaper.reader.tag('C', 'a', 'k', 'm') ||
+    sc == shaper.reader.tag('P', 'l', 'r', 'd') ||
+    sc == shaper.reader.tag('S', 'h', 'r', 'd') ||
+    sc == shaper.reader.tag('T', 'a', 'k', 'r') ||
+    sc == shaper.reader.tag('D', 'u', 'p', 'l') ||
+    sc == shaper.reader.tag('G', 'r', 'a', 'n') ||
+    sc == shaper.reader.tag('K', 'h', 'o', 'j') ||
+    sc == shaper.reader.tag('S', 'i', 'n', 'd') ||
+    sc == shaper.reader.tag('M', 'a', 'h', 'j') ||
+    sc == shaper.reader.tag('M', 'a', 'n', 'i') ||
+    sc == shaper.reader.tag('M', 'o', 'd', 'i') ||
+    sc == shaper.reader.tag('H', 'm', 'n', 'g') ||
+    sc == shaper.reader.tag('P', 'h', 'l', 'p') ||
+    sc == shaper.reader.tag('S', 'i', 'd', 'd') ||
+    sc == shaper.reader.tag('T', 'i', 'r', 'h') ||
+    sc == shaper.reader.tag('A', 'h', 'o', 'm') ||
+    sc == shaper.reader.tag('M', 'u', 'l', 't') ||
+    sc == shaper.reader.tag('A', 'd', 'l', 'm') ||
+    sc == shaper.reader.tag('B', 'h', 'k', 's') ||
+    sc == shaper.reader.tag('M', 'a', 'r', 'c') ||
+    sc == shaper.reader.tag('N', 'e', 'w', 'a') ||
+    sc == shaper.reader.tag('G', 'o', 'n', 'm') ||
+    sc == shaper.reader.tag('S', 'o', 'y', 'o') ||
+    sc == shaper.reader.tag('Z', 'a', 'n', 'b') ||
+    sc == shaper.reader.tag('D', 'o', 'g', 'r') ||
+    sc == shaper.reader.tag('G', 'o', 'n', 'g') ||
+    sc == shaper.reader.tag('R', 'o', 'h', 'g') ||
+    sc == shaper.reader.tag('M', 'a', 'k', 'a') ||
+    sc == shaper.reader.tag('M', 'e', 'd', 'f') ||
+    sc == shaper.reader.tag('S', 'o', 'g', 'o') ||
+    sc == shaper.reader.tag('S', 'o', 'g', 'd') ||
+    sc == shaper.reader.tag('E', 'l', 'y', 'm') ||
+    sc == shaper.reader.tag('N', 'a', 'n', 'd') ||
+    sc == shaper.reader.tag('H', 'm', 'n', 'p') ||
+    sc == shaper.reader.tag('W', 'c', 'h', 'o') ||
+    sc == shaper.reader.tag('C', 'h', 'r', 's') ||
+    sc == shaper.reader.tag('D', 'i', 'a', 'k') ||
+    sc == shaper.reader.tag('K', 'i', 't', 's') ||
+    sc == shaper.reader.tag('Y', 'e', 'z', 'i') ||
+    sc == shaper.reader.tag('C', 'p', 'm', 'n') ||
+    sc == shaper.reader.tag('O', 'u', 'g', 'r') ||
+    sc == shaper.reader.tag('T', 'n', 's', 'a') ||
+    sc == shaper.reader.tag('T', 'o', 't', 'o') ||
+    sc == shaper.reader.tag('V', 'i', 't', 'h') ||
+    sc == shaper.reader.tag('K', 'a', 'w', 'i') ||
+    sc == shaper.reader.tag('N', 'a', 'g', 'm') ||
+    sc == shaper.reader.tag('G', 'a', 'r', 'a') ||
+    sc == shaper.reader.tag('G', 'u', 'k', 'h') ||
+    sc == shaper.reader.tag('K', 'r', 'a', 'i') ||
+    sc == shaper.reader.tag('O', 'n', 'a', 'o') ||
+    sc == shaper.reader.tag('S', 'u', 'n', 'u') ||
+    sc == shaper.reader.tag('T', 'o', 'd', 'r') ||
+    sc == shaper.reader.tag('T', 'u', 't', 'g') ||
+    sc == shaper.reader.tag('B', 'e', 'r', 'f') ||
+    sc == shaper.reader.tag('S', 'i', 'd', 't') ||
+    sc == shaper.reader.tag('T', 'a', 'y', 'o') ||
+    sc == shaper.reader.tag('T', 'o', 'l', 's') ||
+    sc == shaper.reader.tag('J', 'u', 'r', 'c') ||
+    sc == shaper.reader.tag('P', 'c', 'u', 'n') ||
+    sc == shaper.reader.tag('S', 'e', 'a', 'l')
+}
+
+/// Scripts handled by USE that have Arabic-table joining (matches HarfRust `use_::has_arabic_joining`).
+pub fn has_arabic_joining(sc: u32) -> bool {
+    sc == shaper.reader.tag('A', 'd', 'l', 'm') ||
+    sc == shaper.reader.tag('A', 'r', 'a', 'b') ||
+    sc == shaper.reader.tag('C', 'h', 'r', 's') ||
+    sc == shaper.reader.tag('R', 'o', 'h', 'g') ||
+    sc == shaper.reader.tag('M', 'a', 'n', 'd') ||
+    sc == shaper.reader.tag('M', 'a', 'n', 'i') ||
+    sc == shaper.reader.tag('M', 'o', 'n', 'g') ||
+    sc == shaper.reader.tag('N', 'k', 'o', 'o') ||
+    sc == shaper.reader.tag('O', 'u', 'g', 'r') ||
+    sc == shaper.reader.tag('P', 'h', 'a', 'g') ||
+    sc == shaper.reader.tag('P', 'h', 'l', 'p') ||
+    sc == shaper.reader.tag('S', 'o', 'g', 'd') ||
+    sc == shaper.reader.tag('S', 'y', 'r', 'c')
+}
+
+/// USE custom composition: avoid recomposing split matras (matches HarfRust `use_::compose`).
+pub fn compose(a: u32, b: u32) -> Option<u32> {
+    if shaper.unicode.is_mark(a) { return .None }
+    shaper.unicode.compose(a, b)
+}
+
+priv fn is_halant_use(info: shaper.buffer.GlyphInfo) -> bool {
+    if info.is_ligated { return false }
+    let c = info.category
+    c == shaper.use_table.USE_H ||
+    c == shaper.use_table.USE_HVM ||
+    c == shaper.use_table.USE_IS
+}
+
+priv fn is_post_base(cat: u8) -> bool {
+    cat == shaper.use_table.USE_FAbv ||
+    cat == shaper.use_table.USE_FBlw ||
+    cat == shaper.use_table.USE_FPst ||
+    cat == shaper.use_table.USE_FMAbv ||
+    cat == shaper.use_table.USE_FMBlw ||
+    cat == shaper.use_table.USE_FMPst ||
+    cat == shaper.use_table.USE_MAbv ||
+    cat == shaper.use_table.USE_MBlw ||
+    cat == shaper.use_table.USE_MPst ||
+    cat == shaper.use_table.USE_MPre ||
+    cat == shaper.use_table.USE_VAbv ||
+    cat == shaper.use_table.USE_VBlw ||
+    cat == shaper.use_table.USE_VPst ||
+    cat == shaper.use_table.USE_VPre ||
+    cat == shaper.use_table.USE_VMAbv ||
+    cat == shaper.use_table.USE_VMBlw ||
+    cat == shaper.use_table.USE_VMPst ||
+    cat == shaper.use_table.USE_VMPre
+}
+
+priv fn setup_rphf_mask(mut buf: shaper.buffer.Buffer) {
+    let start: u64 = 0
+    while start < buf.infos.len() {
+        let end = shaper.buffer.next_syllable(buf, start)
+        let limit: u64 = if buf.infos[start].category == shaper.use_table.USE_R {
+            1
+        } else {
+            let d = end - start
+            if d < 3 { d } else { 3 }
+        }
+        for i in start..(start + limit) {
+            buf.infos[i].mask = buf.infos[i].mask | MASK_RPHF
+        }
+        start = end
+    }
+}
+
+priv fn setup_topographical_masks(
+    has_isol: bool,
+    has_init: bool,
+    has_medi: bool,
+    has_fina: bool,
+    mut buf: shaper.buffer.Buffer,
+) {
+    let m0: u32 = if has_isol { MASK_ISOL } else { 0 }
+    let m1: u32 = if has_init { MASK_INIT } else { 0 }
+    let m2: u32 = if has_medi { MASK_MEDI } else { 0 }
+    let m3: u32 = if has_fina { MASK_FINA } else { 0 }
+    let all_m = m0 | m1 | m2 | m3
+    if all_m == 0 { return }
+    let other_m = 0xFFFFFFFFu32 ^ all_m
+
+    let last_start: u64 = 0
+    // 0 = None, 1 = Isolated, 2 = Initial, 3 = Medial, 4 = Terminal
+    let last_form: u8 = 0
+    let start: u64 = 0
+    while start < buf.infos.len() {
+        let end = shaper.buffer.next_syllable(buf, start)
+        let syl = buf.infos[start].syllable & 0x0F
+        let base = start
+        if buf.infos[base].category == shaper.use_table.USE_R ||
+           buf.infos[base].category == shaper.use_table.USE_CS {
+            base += 1
+        }
+        if base < end && buf.infos[base].category == shaper.use_table.USE_GB {
+            syl = shaper.use_machine.SYL_NON_CLUSTER
+        }
+        if syl == shaper.use_machine.SYL_HIEROGLYPH ||
+           syl == shaper.use_machine.SYL_NON_CLUSTER ||
+           syl == shaper.use_machine.SYL_SYMBOL {
+            if last_form != 0 {
+                shaper.buffer.unsafe_to_concat(mut buf, last_start, end)
+            }
+            last_form = 0
+        } else {
+            let join = (last_form == 4 || last_form == 1)
+            shaper.buffer.unsafe_to_concat(mut buf, last_start, end)
+            if join {
+                shaper.buffer.unsafe_to_break(mut buf, last_start, end)
+                let prev_mask: u32 = if last_form == 4 { m2 } else { m1 }
+                for i in last_start..start {
+                    buf.infos[i].mask = (buf.infos[i].mask & other_m) | prev_mask
+                }
+            }
+            let cur_form: u8 = if join { 4 } else { 1 }
+            let cur_mask: u32 = if join { m3 } else { m0 }
+            last_form = cur_form
+            for i in start..end {
+                buf.infos[i].mask = (buf.infos[i].mask & other_m) | cur_mask
+            }
+        }
+        // ZWNJ breaks joining with following syllable
+        for i in start..end {
+            if buf.infos[i].category == shaper.use_table.USE_ZWNJ {
+                last_form = 0
+                break
+            }
+        }
+        last_start = start
+        start = end
+    }
+}
+
+priv fn clear_sub_flags(mut buf: shaper.buffer.Buffer) {
+    for i in 0..buf.infos.len() {
+        buf.infos[i].sub_flag = false
+    }
+}
+
+priv fn record_rphf(mut buf: shaper.buffer.Buffer) {
+    let start: u64 = 0
+    while start < buf.infos.len() {
+        let end = shaper.buffer.next_syllable(buf, start)
+        for i in start..end {
+            if (buf.infos[i].mask & MASK_RPHF) == 0 { break }
+            if buf.infos[i].sub_flag {
+                buf.infos[i].category = shaper.use_table.USE_R
+                break
+            }
+        }
+        start = end
+    }
+}
+
+priv fn record_pref(mut buf: shaper.buffer.Buffer) {
+    let start: u64 = 0
+    while start < buf.infos.len() {
+        let end = shaper.buffer.next_syllable(buf, start)
+        for i in start..end {
+            if buf.infos[i].sub_flag {
+                buf.infos[i].category = shaper.use_table.USE_VPre
+                break
+            }
+        }
+        start = end
+    }
+}
+
+priv fn reorder_syllable_use(start: u64, end: u64, mut buf: shaper.buffer.Buffer) {
+    let st = buf.infos[start].syllable & 0x0F
+    let needs_reorder =
+        st == shaper.use_machine.SYL_VIRAMA_TERMINATED ||
+        st == shaper.use_machine.SYL_SAKOT_TERMINATED ||
+        st == shaper.use_machine.SYL_STANDARD ||
+        st == shaper.use_machine.SYL_SYMBOL ||
+        st == shaper.use_machine.SYL_BROKEN
+    if !needs_reorder { return }
+
+    // Move Repha forward towards the end, before first post-base glyph or halant
+    if buf.infos[start].category == shaper.use_table.USE_R && end - start > 1 {
+        for i in (start + 1)..end {
+            let info = buf.infos[i]
+            let is_pb = is_post_base(info.category) || is_halant_use(info)
+            if is_pb || i == end - 1 {
+                let target = if is_pb { i - 1 } else { i }
+                shaper.buffer.merge_clusters(mut buf, start, target + 1)
+                shaper.buffer.rotate_left(mut buf, start, target + 1, 1)
+                break
+            }
+        }
+    }
+
+    // Move VPre / VMPre backwards after last halant (or to start)
+    let j = start
+    for i in start..end {
+        let info = buf.infos[i]
+        if is_halant_use(info) {
+            j = i + 1
+        } else if (info.category == shaper.use_table.USE_VPre || info.category == shaper.use_table.USE_VMPre) &&
+                  !(info.is_multiplied && (info.lig_props & 0x07) != 0) &&
+                  j < i {
+            shaper.buffer.merge_clusters(mut buf, j, i + 1)
+            shaper.buffer.rotate_right(mut buf, j, i + 1, 1)
+        }
+    }
+}
+
+priv fn reorder_use(
+    cmap: [u8],
+    sel: shaper.cmap.CmapSelection,
+    cfg: shaper.options.ShapeConfig,
+    mut buf: shaper.buffer.Buffer,
+) {
+    let _ = shaper.syllabic.insert_dotted_circles(
+        cmap, sel, cfg, mut buf,
+        shaper.use_machine.SYL_BROKEN,
+        shaper.use_table.USE_B,
+        true, shaper.use_table.USE_R,
+        false, 0,
+        false, 0, 0,
+    )
+
+    let start: u64 = 0
+    while start < buf.infos.len() {
+        let end = shaper.buffer.next_syllable(buf, start)
+        reorder_syllable_use(start, end, mut buf)
+        start = end
+    }
+}
+
+/// Apply Universal Shaping Engine (USE) GSUB shaping (matches HarfRust `ot::shaper::use_`).
+pub fn apply_gsub_use(
+    font_data: [u8],
+    face_index: u32,
+    cmap: [u8],
+    sel: shaper.cmap.CmapSelection,
+    cfg: shaper.options.ShapeConfig,
+    vc: shaper.var.VarCoords,
+    mut buf: shaper.buffer.Buffer,
+    iso_script: u32,
+) {
+    let arabic_join = has_arabic_joining(iso_script)
+
+    // Setup masks
+    for i in 0..buf.infos.len() {
+        buf.infos[i].mask = 0
+    }
+    if arabic_join {
+        shaper.arabic.compute_joining(cfg, mut buf)
+        if iso_script == shaper.reader.tag('M', 'o', 'n', 'g') {
+            shaper.arabic.mongolian_variation_selectors(mut buf)
+        }
+        for i in 0..buf.infos.len() {
+            let act = buf.infos[i].joining_action
+            if act == shaper.arabic.ACT_ISOL { buf.infos[i].mask = MASK_ISOL }
+            else if act == shaper.arabic.ACT_INIT { buf.infos[i].mask = MASK_INIT }
+            else if act == shaper.arabic.ACT_MEDI { buf.infos[i].mask = MASK_MEDI }
+            else if act == shaper.arabic.ACT_FINA { buf.infos[i].mask = MASK_FINA }
+        }
+    }
+    for i in 0..buf.infos.len() {
+        buf.infos[i].category = shaper.use_table.get_category(buf.infos[i].codepoint)
+    }
+
+    let gdef_opt = shaper.sfnt.find_table(font_data, face_index, shaper.reader.tag('G', 'D', 'E', 'F'))
+    let empty_bytes: Vec<u8> = []
+    let gdef: [u8] = if gdef_opt is .Some(gd) { gd } else { empty_bytes.view_of() }
+    let gdef_info = if gdef_opt.is_some() { shaper.ot.parse_gdef(gdef) } else { shaper.ot.GdefInfo {} }
+
+    let gsub_opt = shaper.sfnt.find_table(font_data, face_index, shaper.reader.tag('G', 'S', 'U', 'B'))
+    let has_gsub = gsub_opt.is_some()
+    let gsub: [u8] = if gsub_opt is .Some(gs) { gs } else { empty_bytes.view_of() }
+
+    let script_off: u64 = 0
+    let fl_off: u64 = 0
+    let ll_off: u64 = 0
+    let chosen_tag: u32 = 0
+    let valid_gsub = false
+    if has_gsub {
+        if shaper.reader.read_u16(gsub, 4) is .Some(sl_rel) {
+            if shaper.reader.read_u16(gsub, 6) is .Some(fl_rel) {
+                if shaper.reader.read_u16(gsub, 8) is .Some(ll_rel) {
+                    if shaper.ot.select_script_for_iso(gsub, sl_rel.to_u64(), iso_script) is .Some(ch) {
+                        chosen_tag = ch.tag
+                        script_off = ch.off
+                        fl_off = fl_rel.to_u64()
+                        ll_off = ll_rel.to_u64()
+                        valid_gsub = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Stage 0: rvrn
+    if valid_gsub {
+        let f_rvrn: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('r', 'v', 'r', 'n'), req_mask: 0 },
+        ]
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_rvrn.view_of(), false, false, false, mut buf)
+    }
+
+    // Pause: setup_syllables
+    shaper.use_machine.find_syllables_use(mut buf)
+    let s: u64 = 0
+    while s < buf.infos.len() {
+        let e = shaper.buffer.next_syllable(buf, s)
+        shaper.syllabic.record_syllable_cut(mut buf, s, e)
+        shaper.buffer.unsafe_to_break(mut buf, s, e)
+        s = e
+    }
+
+    let has_rphf = valid_gsub && shaper.ot.has_exact_script_feature(
+        font_data, face_index, shaper.reader.tag('G', 'S', 'U', 'B'), chosen_tag, cfg, shaper.reader.tag('r', 'p', 'h', 'f')
+    )
+    if has_rphf {
+        setup_rphf_mask(mut buf)
+    }
+    if !arabic_join && valid_gsub {
+        let has_isol = shaper.ot.has_exact_script_feature(font_data, face_index, shaper.reader.tag('G', 'S', 'U', 'B'), chosen_tag, cfg, shaper.reader.tag('i', 's', 'o', 'l'))
+        let has_init = shaper.ot.has_exact_script_feature(font_data, face_index, shaper.reader.tag('G', 'S', 'U', 'B'), chosen_tag, cfg, shaper.reader.tag('i', 'n', 'i', 't'))
+        let has_medi = shaper.ot.has_exact_script_feature(font_data, face_index, shaper.reader.tag('G', 'S', 'U', 'B'), chosen_tag, cfg, shaper.reader.tag('m', 'e', 'd', 'i'))
+        let has_fina = shaper.ot.has_exact_script_feature(font_data, face_index, shaper.reader.tag('G', 'S', 'U', 'B'), chosen_tag, cfg, shaper.reader.tag('f', 'i', 'n', 'a'))
+        setup_topographical_masks(has_isol, has_init, has_medi, has_fina, mut buf)
+    }
+
+    // Stage 1: locl, ccmp, nukt, akhn (per_syllable; akhn has manual_zwj)
+    if valid_gsub {
+        let f_pre: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('l', 'o', 'c', 'l'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('c', 'c', 'm', 'p'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('n', 'u', 'k', 't'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('a', 'k', 'h', 'n'), req_mask: 0, manual_zwj_override: 1 },
+        ]
+        if cfg.direction == .Rtl {
+            f_pre.push(shaper.ot.StageFeature { tag: shaper.reader.tag('r', 't', 'l', 'a'), req_mask: 0, per_syllable_override: 0, manual_zwj_override: 0 })
+            f_pre.push(shaper.ot.StageFeature { tag: shaper.reader.tag('r', 't', 'l', 'm'), req_mask: 0, per_syllable_override: 0, manual_zwj_override: 0 })
+        } else if cfg.direction == .Ltr {
+            f_pre.push(shaper.ot.StageFeature { tag: shaper.reader.tag('l', 't', 'r', 'a'), req_mask: 0, per_syllable_override: 0, manual_zwj_override: 0 })
+            f_pre.push(shaper.ot.StageFeature { tag: shaper.reader.tag('l', 't', 'r', 'm'), req_mask: 0, per_syllable_override: 0, manual_zwj_override: 0 })
+        }
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_pre.view_of(), true, false, false, mut buf)
+    }
+
+    // Stage 2: clear_sub_flags -> rphf -> record_rphf
+    clear_sub_flags(mut buf)
+    if valid_gsub && has_rphf {
+        let f_rphf: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('r', 'p', 'h', 'f'), req_mask: MASK_RPHF },
+        ]
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_rphf.view_of(), true, false, true, mut buf)
+        record_rphf(mut buf)
+    }
+
+    // Stage 3: clear_sub_flags -> pref -> record_pref
+    clear_sub_flags(mut buf)
+    if valid_gsub {
+        let f_pref: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('p', 'r', 'e', 'f'), req_mask: 0 },
+        ]
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_pref.view_of(), true, false, true, mut buf)
+        record_pref(mut buf)
+    }
+
+    // Stage 4: BASIC_FEATURES (rkrf, abvf, blwf, half, pstf, vatu, cjct) all at once (per_syllable, manual_zwj)
+    if valid_gsub {
+        let f_basic: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('r', 'k', 'r', 'f'), req_mask: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('a', 'b', 'v', 'f'), req_mask: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('b', 'l', 'w', 'f'), req_mask: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('h', 'a', 'l', 'f'), req_mask: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('p', 's', 't', 'f'), req_mask: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('v', 'a', 't', 'u'), req_mask: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('c', 'j', 'c', 't'), req_mask: 0 },
+        ]
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_basic.view_of(), true, false, true, mut buf)
+    }
+
+    // Pause: reorder_use + clear_syllables
+    reorder_use(cmap, sel, cfg, mut buf)
+    shaper.syllabic.clear_syllables(mut buf)
+
+    // Stage 5: TOPOGRAPHICAL_FEATURES (isol, init, medi, fina)
+    if valid_gsub {
+        let f_topo: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('i', 's', 'o', 'l'), req_mask: MASK_ISOL },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('i', 'n', 'i', 't'), req_mask: MASK_INIT },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('m', 'e', 'd', 'i'), req_mask: MASK_MEDI },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('f', 'i', 'n', 'a'), req_mask: MASK_FINA },
+        ]
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_topo.view_of(), false, false, false, mut buf)
+    }
+
+    // Stage 6: OTHER_FEATURES (abvs, blws, haln, pres, psts) + common features + user features
+    if valid_gsub {
+        let f_other: Vec<shaper.ot.StageFeature> = [
+            shaper.ot.StageFeature { tag: shaper.reader.tag('a', 'b', 'v', 's'), req_mask: 0, manual_zwj_override: 1 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('b', 'l', 'w', 's'), req_mask: 0, manual_zwj_override: 1 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('h', 'a', 'l', 'n'), req_mask: 0, manual_zwj_override: 1 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('p', 'r', 'e', 's'), req_mask: 0, manual_zwj_override: 1 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('p', 's', 't', 's'), req_mask: 0, manual_zwj_override: 1 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('r', 'l', 'i', 'g'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('c', 'a', 'l', 't'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('c', 'l', 'i', 'g'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('l', 'i', 'g', 'a'), req_mask: 0, manual_zwj_override: 0 },
+            shaper.ot.StageFeature { tag: shaper.reader.tag('r', 'c', 'l', 't'), req_mask: 0, manual_zwj_override: 0 },
+        ]
+        if cfg.direction == .Ttb || cfg.direction == .Btt {
+            f_other.push(shaper.ot.StageFeature { tag: shaper.reader.tag('v', 'e', 'r', 't'), req_mask: 0, manual_zwj_override: 0 })
+        }
+        for u in 0..cfg.features.len() {
+            if cfg.features[u].value != 0 {
+                let ut = cfg.features[u].tag
+                let already = ut == shaper.reader.tag('r', 'v', 'r', 'n') ||
+                    ut == shaper.reader.tag('l', 'o', 'c', 'l') ||
+                    ut == shaper.reader.tag('c', 'c', 'm', 'p') ||
+                    ut == shaper.reader.tag('n', 'u', 'k', 't') ||
+                    ut == shaper.reader.tag('a', 'k', 'h', 'n') ||
+                    ut == shaper.reader.tag('r', 'p', 'h', 'f') ||
+                    ut == shaper.reader.tag('p', 'r', 'e', 'f') ||
+                    ut == shaper.reader.tag('r', 'k', 'r', 'f') ||
+                    ut == shaper.reader.tag('a', 'b', 'v', 'f') ||
+                    ut == shaper.reader.tag('b', 'l', 'w', 'f') ||
+                    ut == shaper.reader.tag('h', 'a', 'l', 'f') ||
+                    ut == shaper.reader.tag('p', 's', 't', 'f') ||
+                    ut == shaper.reader.tag('v', 'a', 't', 'u') ||
+                    ut == shaper.reader.tag('c', 'j', 'c', 't') ||
+                    ut == shaper.reader.tag('i', 's', 'o', 'l') ||
+                    ut == shaper.reader.tag('i', 'n', 'i', 't') ||
+                    ut == shaper.reader.tag('m', 'e', 'd', 'i') ||
+                    ut == shaper.reader.tag('f', 'i', 'n', 'a')
+                if !already {
+                    f_other.push(shaper.ot.StageFeature { tag: ut, req_mask: 0, manual_zwj_override: 0 })
+                }
+            }
+        }
+        shaper.ot.apply_gsub_stage_masked(gsub, ll_off, script_off, fl_off, gdef, gdef_info, cfg, vc, f_other.view_of(), false, false, false, mut buf)
+    }
+}
