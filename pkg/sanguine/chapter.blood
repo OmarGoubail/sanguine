@@ -4,15 +4,15 @@ pub const ITALIC: u8 = 1
 pub const BOLD: u8 = 2
 
 @derive(Copy, Eq)
-pub enum Kind { Body, Heading, Quote, Item }
+pub enum Kind { Body, Heading, Quote, Item, Picture }
 
 /// Text of one style: `text[start..end)`.
 @derive(Copy)
 pub struct Run { pub start: u64, pub end: u64, pub style: u8 }
 
-/// One paragraph: `runs[from..to)`.
+/// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None }
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0 }
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
@@ -24,11 +24,13 @@ pub struct Span { pub start: u64, pub end: u64 }
 
 /// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
-pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new() }
+pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(), pub pictures: Vec<Picture> = [] }
+
+pub const PICTURE_MARK: str = "\u{fffc}"
 
 /// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
 @derive(Copy)
-priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0 }
+priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false }
 
 priv struct Builder {
     text: std.bytes.Bytes
@@ -36,6 +38,7 @@ priv struct Builder {
     blocks: Vec<Block>
     block_run: u64
     space: bool
+    pictures: Vec<Picture>
     links: Vec<Link>
     spans: Vec<Span>
     names: Vec<str>
@@ -113,8 +116,40 @@ priv fn enter(parent: Open, n: [u8]) -> Open {
     } else if std.bytes.eq(n, "li") || std.bytes.eq(n, "dd") { o.kind = .Item
     } else if std.bytes.eq(n, "i") || std.bytes.eq(n, "em") || std.bytes.eq(n, "cite") { o.style = o.style | ITALIC
     } else if std.bytes.eq(n, "b") || std.bytes.eq(n, "strong") { o.style = o.style | BOLD
-    } else if std.bytes.eq(n, "head") || std.bytes.eq(n, "script") || std.bytes.eq(n, "style") || std.bytes.eq(n, "svg") { o.skip = true }
+    } else if std.bytes.eq(n, "head") || std.bytes.eq(n, "script") || std.bytes.eq(n, "style") { o.skip = true
+    } else if std.bytes.eq(n, "svg") {
+        o.skip = true
+        o.svg = true
+    }
     o
+}
+
+/// The address of the picture that `<img src>` or SVG `<image href>` shows, or `.None` for any other tag.
+priv fn picture_source(top: Open, token: xml.Token, buf: [u8]) -> Option<str> {
+    let name = token.local(buf)
+    if std.bytes.eq(name, "img") && !top.skip {
+        if token.attr(buf, "src") is .Some(a) { return .Some(a.value(buf)) }
+        return .Some("")
+    }
+    // Only an SVG wrapper names its picture with `href` or `xlink:href`, which `attr` matches by local name.
+    if std.bytes.eq(name, "image") && top.svg {
+        if token.attr(buf, "href") is .Some(a) { return .Some(a.value(buf)) }
+        return .Some("")
+    }
+    .None
+}
+
+/// Ends the paragraph in progress and adds a picture block. Text after it starts a new paragraph of the same kind.
+priv fn add_picture(mut b: Builder, top: Open, src: str, alt: str) {
+    close_block(mut b, top)
+    settle(mut b)
+    let at = b.text.len()
+    b.text.push_str(PICTURE_MARK)
+    b.runs.push(Run { start: at, end: b.text.len(), style: 0 })
+    b.pictures.push(Picture.unloaded(src, alt))
+    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32() })
+    b.block_run = b.runs.len()
+    b.space = false
 }
 
 priv fn close_block(mut b: Builder, o: Open) {
@@ -181,7 +216,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     s.finish()
     let b = Builder {
         text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
-        links: [], spans: [], names: [], waiting_links: [], waiting_spans: [],
+        links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [],
     }
     let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false }]
     let scratch = std.bytes.Bytes.new()
@@ -203,6 +238,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         if !o.skip { o.style = element_style(styles, token, s.buffer(), name, o.style) }
                         if o.block { close_block(mut b, top) }
                         o.id = note_id(mut b, token, s.buffer())
+                        if picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer())) }
                         if !o.skip && std.bytes.eq(name, "a") {
                             if token.attr(s.buffer(), "href") is .Some(href) {
                                 b.waiting_links.push(b.links.len())
@@ -221,7 +257,9 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                     }
                     .EmptyTag => {
                         let _ = note_id(mut b, token, s.buffer())
-                        if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
+                        if picture_source(top, token, s.buffer()) is .Some(src) {
+                            add_picture(mut b, top, src, alt_text(token, s.buffer()))
+                        } else if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
                             let at = b.text.len()
                             b.text.push_byte('\n')
                             b.space = false
@@ -248,7 +286,23 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     for i in 0..b.spans.len() {
         if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
     }
-    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids }
+    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures }
     split_long(mut c, long, piece)
     c
+}
+
+/// The `alt` text of a picture tag, with its white space collapsed.
+priv fn alt_text(token: xml.Token, buf: [u8]) -> str {
+    let .Some(a) = token.attr(buf, "alt") else { return "" }
+    let raw = a.value(buf)
+    let bytes: [u8] = raw
+    let out = std.bytes.Bytes.new()
+    let space = false
+    for c in bytes {
+        if is_ws(c) { space = true; continue }
+        if space && out.len() > 0 { out.push_byte(' ') }
+        space = false
+        out.push_byte(c)
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }

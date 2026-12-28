@@ -41,8 +41,9 @@ pub struct Stop {
     pub font: u8
 }
 
+/// A `.Picture` paragraph with a size `pw × ph` draws `pictures[picture - 1]`. One without a size shows its note as text.
 @derive(Copy)
-pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam }
+pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam, pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0 }
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
 pub struct Prepared {
@@ -52,6 +53,8 @@ pub struct Prepared {
     /// Where a line may end besides at a space: `glyph << 2 | kind`, before that glyph.
     pub breaks: Vec<u32>
     pub paras: Vec<Para>
+    /// The chapter's pictures, for Layout.draw. The reader keeps them with its chapter instead.
+    pub pictures: Vec<Picture> = []
 }
 
 priv const SOFT: u32 = 0
@@ -280,22 +283,57 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
     for b in blocks {
         let first_glyph = w.glyphs.len().to_u32()
         let first_break = w.breaks.len().to_u32()
+        let pw: u32 = 0
+        let ph: u32 = 0
+        if b.kind == .Picture {
+            let picture = c.pictures[(b.picture - 1).to_u64()]
+            let mark = c.runs[b.from].start
+            if picture.shown == .Ready {
+                // One glyph that draws nothing holds the picture's place in the text.
+                pw = picture.width
+                ph = picture.height
+                w.glyphs.push(w.place(Key { id: 0, font: 0, space: .No, advance: 0, dx: 0, dy: 0, hang: 0.0 }))
+                if track { source.push(mark) }
+            } else {
+                let note = picture.note()
+                let runs: Vec<Run> = [Run { start: 0, end: note.len(), style: ITALIC }]
+                shape_runs(note, runs, fonts, mut w, track, .Some(mark), mut source)
+            }
+        } else {
+            shape_runs(c.text, c.runs.view_of()[b.from..b.to], fonts, mut w, track, .None, mut source)
+        }
+        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph })
+    }
+    for i in p.cells.len()..w.keys.len() {
+        let k = w.keys[i]
+        let em = 1.0f32 / fonts.faces[k.font.to_u64()].upem
+        let advance = k.advance.to_f32() * em
+        p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
+    }
+    p.glyphs.append_copy(w.glyphs)
+    if base == 0 { p.breaks.append_copy(w.breaks) }
+    else { for mark in w.breaks { p.breaks.push(mark + (base << 2)) } }
+}
+
+/// Shapes one paragraph's runs of `text` onto `w.glyphs` and `w.breaks`. Each glyph's source is its byte in `text`,
+/// or `fixed` for text that is not in the chapter, such as a picture's note.
+priv fn shape_runs(text: str, runs: [Run], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) {
         w.cps.clear()
         w.at.clear()
-        let from = c.runs[b.from].start
-        let to = c.runs[b.to - 1].end
+        let from = runs[0].start
+        let to = runs[runs.len - 1].end
         let pos = from
         while pos < to {
-            let d = std.text.decode_char(c.text, pos)
+            let d = std.text.decode_char(text, pos)
             let c0: u32 = d.c
             w.cps.push(c0)
             w.at.push(pos)
             pos += d.len
         }
-        mark_breaks(c.text, mut w)
+        mark_breaks(text, mut w)
         let cp: u64 = 0
-        for r in b.from..b.to {
-            let run = c.runs[r]
+        for r in 0..runs.len {
+            let run = runs[r]
             let f = run.style.to_u64()
             while cp < w.cps.len() && w.at[cp] < run.end {
                 if w.cps[cp] == 0x0A {
@@ -326,20 +364,9 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                     last = at
                     let k = w.place(Key { id: cell.id, font: run.style, space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
                     w.glyphs.push(k)
-                    if track { source.push(w.at[at]) }
+                    if track { source.push(fixed ?? w.at[at]) }
                 }
                 cp = end
             }
         }
-        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam })
-    }
-    for i in p.cells.len()..w.keys.len() {
-        let k = w.keys[i]
-        let em = 1.0f32 / fonts.faces[k.font.to_u64()].upem
-        let advance = k.advance.to_f32() * em
-        p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
-    }
-    p.glyphs.append_copy(w.glyphs)
-    if base == 0 { p.breaks.append_copy(w.breaks) }
-    else { for mark in w.breaks { p.breaks.push(mark + (base << 2)) } }
 }

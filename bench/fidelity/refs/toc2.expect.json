@@ -1,0 +1,248 @@
+{
+ "book": "toc2.epub",
+ "version": "2.0",
+ "spine": [
+  "OEBPS/text/c1.xhtml",
+  "OEBPS/text/c2.xhtml",
+  "OEBPS/text/c3.xhtml"
+ ],
+ "text": [
+  {
+   "spine": 0,
+   "token": "K0501"
+  },
+  {
+   "spine": 0,
+   "token": "K0502"
+  },
+  {
+   "spine": 0,
+   "token": "K0503"
+  },
+  {
+   "spine": 0,
+   "token": "K0504"
+  },
+  {
+   "spine": 0,
+   "token": "K0505"
+  },
+  {
+   "spine": 0,
+   "token": "K0506"
+  },
+  {
+   "spine": 0,
+   "token": "K0507"
+  },
+  {
+   "spine": 0,
+   "token": "K0508"
+  },
+  {
+   "spine": 0,
+   "token": "K0509"
+  },
+  {
+   "spine": 0,
+   "token": "K0510"
+  },
+  {
+   "spine": 0,
+   "token": "K0511"
+  },
+  {
+   "spine": 0,
+   "token": "K0512"
+  },
+  {
+   "spine": 0,
+   "token": "K0513"
+  },
+  {
+   "spine": 0,
+   "token": "K0514"
+  },
+  {
+   "spine": 0,
+   "token": "K0515"
+  },
+  {
+   "spine": 0,
+   "token": "K0516"
+  },
+  {
+   "spine": 1,
+   "token": "K0517"
+  },
+  {
+   "spine": 1,
+   "token": "K0518"
+  },
+  {
+   "spine": 1,
+   "token": "K0519"
+  },
+  {
+   "spine": 1,
+   "token": "K0520"
+  },
+  {
+   "spine": 1,
+   "token": "K0521"
+  },
+  {
+   "spine": 1,
+   "token": "K0522"
+  },
+  {
+   "spine": 1,
+   "token": "K0523"
+  },
+  {
+   "spine": 1,
+   "token": "K0524"
+  },
+  {
+   "spine": 1,
+   "token": "K0525"
+  },
+  {
+   "spine": 1,
+   "token": "K0526"
+  },
+  {
+   "spine": 1,
+   "token": "K0527"
+  },
+  {
+   "spine": 1,
+   "token": "K0528"
+  },
+  {
+   "spine": 1,
+   "token": "K0529"
+  },
+  {
+   "spine": 1,
+   "token": "K0530"
+  },
+  {
+   "spine": 1,
+   "token": "K0531"
+  },
+  {
+   "spine": 1,
+   "token": "K0532"
+  },
+  {
+   "spine": 1,
+   "token": "K0533"
+  },
+  {
+   "spine": 1,
+   "token": "K0534"
+  },
+  {
+   "spine": 2,
+   "token": "K0535"
+  },
+  {
+   "spine": 2,
+   "token": "K0536"
+  },
+  {
+   "spine": 2,
+   "token": "K0537"
+  },
+  {
+   "spine": 2,
+   "token": "K0538"
+  },
+  {
+   "spine": 2,
+   "token": "K0539"
+  },
+  {
+   "spine": 2,
+   "token": "K0540"
+  },
+  {
+   "spine": 2,
+   "token": "K0541"
+  },
+  {
+   "spine": 2,
+   "token": "K0542"
+  },
+  {
+   "spine": 2,
+   "token": "K0543"
+  },
+  {
+   "spine": 2,
+   "token": "K0544"
+  }
+ ],
+ "images": [],
+ "missing_images": [],
+ "links": null,
+ "toc": [
+  {
+   "label": "Part One",
+   "depth": 0,
+   "spine": 0,
+   "fragment": null,
+   "target_token": "K0501"
+  },
+  {
+   "label": "1.1 Opening",
+   "depth": 1,
+   "spine": 0,
+   "fragment": "s11",
+   "target_token": "K0504"
+  },
+  {
+   "label": "1.2 Far Section",
+   "depth": 1,
+   "spine": 0,
+   "fragment": "s12",
+   "target_token": "K0513"
+  },
+  {
+   "label": "Part Two & Café",
+   "depth": 0,
+   "spine": 1,
+   "fragment": null,
+   "target_token": "K0517"
+  },
+  {
+   "label": "2.1 Nested",
+   "depth": 1,
+   "spine": 1,
+   "fragment": "s21",
+   "target_token": "K0524"
+  },
+  {
+   "label": "2.1.1 Deeper",
+   "depth": 2,
+   "spine": 1,
+   "fragment": "s211",
+   "target_token": "K0532"
+  },
+  {
+   "label": "Extras",
+   "depth": 0,
+   "spine": 2,
+   "fragment": null,
+   "target_token": "K0535"
+  },
+  {
+   "label": "3.1 Extra",
+   "depth": 1,
+   "spine": 2,
+   "fragment": "x31",
+   "target_token": "K0542"
+  }
+ ]
+}

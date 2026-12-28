@@ -4,6 +4,11 @@ namespace sanguine
 priv layer Refuse(refused: Vec<str>): Entries needs { Entries } {
     fn find(path: str) -> Option<u64> { Entries.find(path) }
     fn path(entry: u64) -> Option<str> { Entries.path(entry) }
+    fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } {
+        let path = Entries.path(entry) ?? ""
+        if refused.contains(path) { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        Entries.head(entry, len)?
+    }
     fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } {
         let path = Entries.path(entry) ?? ""
         if refused.contains(path) { fail std.sys.io(std.sys.IoKind.Denied, path) }

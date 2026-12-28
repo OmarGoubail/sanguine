@@ -5,14 +5,19 @@ pub struct BadBook { pub reason: str }
 
 /// An opened EPUB: the archive entries of its chapters, in reading order, and of its navigation files.
 /// `nav` is the EPUB 3 navigation document and `ncx` the EPUB 2 NCX; `Book.contents` reads them only when asked.
-pub struct Book { pub spine: Vec<u64>, pub nav: Option<u64> = .None, pub ncx: Option<u64> = .None }
+pub struct Book { pub spine: Vec<u64>, pub nav: Option<u64> = .None, pub ncx: Option<u64> = .None, pub images: Vec<u64> = [] }
+
+priv fn is_picture_type(t: str) -> bool { t == "image/jpeg" || t == "image/png" || t == "image/gif" }
 
 /// The archive that Book.open, Book.read_at and Reader.turn read entries from. Layout and drawing never read it.
 /// An entry's number is the one `find` gives and `path` names; `read` returns its verified bytes.
+/// `head` returns at most the first `len` bytes, fewer only when the entry is shorter. Nothing checks them,
+/// because the checksum covers the whole entry, so treat them as a hint and check what matters on a `read`.
 pub shareable service Entries {
     fn find(path: str) -> Option<u64>
     fn path(entry: u64) -> Option<str>
     fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError }
+    fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError }
 }
 
 /// Serves entries from an archive that is already in memory.
@@ -23,6 +28,12 @@ pub layer InMemory(archive: zip.Archive): Entries {
         if entry < all.len { .Some(all[entry].path.clone()) } else { .None }
     }
     fn read(entry: u64) -> Vec<u8> fails { zip.Error } { archive.bytes_at(entry, zip.Options.default())? }
+    /// The archive is in memory already, so this decodes the whole entry and keeps its start.
+    fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error } {
+        let all = archive.bytes_at(entry, zip.Options.default())?
+        if all.len() > len { all.truncate(len) }
+        all
+    }
 }
 
 priv fn hex(b: u8) -> Option<u8> {
@@ -142,6 +153,8 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
     let .Some(package) = Entries.find(opf) else { fail BadBook { reason: "no package file" } }
     let base = std.path.parent(opf) ?? ""
     let hrefs: Map<str, str> = Map.new()
+    let pictures: Set<str> = Set.new()
+    let images: Vec<u64> = []
     let spine: Vec<u64> = []
     let nav: Option<u64> = .None
     let ncx: Option<u64> = .None
@@ -169,6 +182,9 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
                                 }
                                 hrefs.insert(id.value(p.buffer()), path)
                             }
+                            if token.attr(p.buffer(), "media-type") is .Some(t) {
+                                if is_picture_type(t.value(p.buffer())) { let _ = pictures.insert(id.value(p.buffer())) }
+                            }
                         }
                     } else if token.named(p.buffer(), "spine") {
                         if token.attr(p.buffer(), "toc") is .Some(id) {
@@ -177,7 +193,10 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
                     } else if token.named(p.buffer(), "itemref") {
                         if token.attr(p.buffer(), "idref") is .Some(id) {
                             if hrefs.lookup(id.value(p.buffer())) is .Some(href) {
-                                if Entries.find(package_path(base, href)) is .Some(e) { spine.push(e) }
+                                if Entries.find(package_path(base, href)) is .Some(e) {
+                                    spine.push(e)
+                                    if pictures.contains(id.value(p.buffer())) { images.push(e) }
+                                }
                             }
                         }
                     }
@@ -187,7 +206,7 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
         }
     }
     if spine.is_empty() { fail BadBook { reason: "no readable chapters" } }
-    Book { spine, nav, ncx: if ncx.is_some() { ncx } else { typed_ncx } }
+    Book { spine, images, nav, ncx: if ncx.is_some() { ncx } else { typed_ncx } }
 }
 
 /// One book's most recent ordered stylesheet list. Adjacent chapters normally share it.
@@ -198,7 +217,14 @@ pub fn Sheets.new() -> Sheets { Sheets { ids: [], styles: Styles.new() } }
 pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
     let raw = Entries.read(entry)?
     let links = Chapter.stylesheets(raw)?
-    if links.is_empty() { return Chapter.parse(raw)? }
+    if links.is_empty() {
+        let c = Chapter.parse(raw)?
+        if !c.pictures.is_empty() {
+            let .Some(path) = Entries.path(entry) else { fail zip.Error.Missing }
+            c.find_pictures(path)
+        }
+        return c
+    }
     let .Some(path) = Entries.path(entry) else { fail zip.Error.Missing }
     let ids: Vec<u64> = []
     for href in links {
@@ -210,7 +236,16 @@ pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries 
         cache.ids = move ids
         cache.styles = move styles
     }
-    Chapter.parse_styled(raw, cache.styles)?
+    let c = Chapter.parse_styled(raw, cache.styles)?
+    if !c.pictures.is_empty() { c.find_pictures(path) }
+    c
+}
+
+/// The chapter at spine place `i`. A picture in the spine becomes a page of that one picture, without XML.
+pub fn Book.chapter_at(book: Book, mut cache: Sheets, i: u64) -> Chapter needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    let entry = book.spine[i]
+    if book.images.contains(entry) { return Chapter.picture_page(entry) }
+    cache.chapter(entry)?
 }
 
 /// Reads and shapes every chapter, spread over the cores. A chapter that cannot be read fails the book.
@@ -229,8 +264,14 @@ pub fn Book.prepare(book: Book, fonts: Fonts) -> Vec<Prepared> needs { std.tasks
         let out: Vec<Option<Prepared>> = []
         let cache = Sheets.new()
         for c in first..std.num.min(first + each, n) {
-            let parsed: Option<Chapter> = try cache.chapter(book.spine[c])
-            if parsed is .Some(ch) { out.push(.Some(ch.prepare(fonts, mut w))) } else { out.push(.None) }
+            let parsed: Option<Chapter> = try book.chapter_at(mut cache, c)
+            let .Some(ch) = move parsed else {
+                out.push(.None)
+                continue
+            }
+            let ready = ch.prepare(fonts, mut w)
+            ready.pictures = move ch.pictures
+            out.push(.Some(move ready))
         }
         out
     })

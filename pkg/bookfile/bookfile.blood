@@ -157,6 +157,53 @@ priv fn entry(dir: Directory, i: u64, opts: zip.Options) -> Vec<u8> needs { std.
     zip.Archive.from_bytes_with(bytes, opts)?.bytes_at(0, opts)?
 }
 
+priv const SIG_LOCAL: u32 = 0x0403_4b50
+priv const STORED: u64 = 0
+priv const DEFLATED: u64 = 8
+
+/// Reads the first `len` bytes of entry `i` without its checksum. A stored entry reads only those bytes, and a
+/// deflated one inflates only as much of its data as they need. Encrypted or other entries take a whole `entry`.
+priv fn head(dir: Directory, i: u64, len: u64, opts: zip.Options) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    if i >= dir.items.len() { fail zip.Error.Missing }
+    let it = dir.items[i]
+    let flags = u16_at(dir.central, it.at + 8)
+    let method = u16_at(dir.central, it.at + 10)
+    if (flags & 1) != 0 || (method != STORED && method != DEFLATED) {
+        let all = entry(dir, i, opts)?
+        if all.len() > len { all.truncate(len) }
+        return all
+    }
+    let packed = u32_at(dir.central, it.at + 20)
+    let plain = u32_at(dir.central, it.at + 24)
+    let want = std.num.min(len, plain)
+    let fd = std.sys.Fs.open(dir.path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if std.sys.Fs.stat_fd(fd)? != dir.stamp { fail std.sys.io(std.sys.IoKind.Invalid, dir.path) }
+    let local = read_exact(fd, it.from, 30)?
+    if std.bytes.load_u32_le(local, 0) != SIG_LOCAL { fail zip.Error.Malformed }
+    let data = it.from + 30 + u16_at(local, 26) + u16_at(local, 28)
+    if data + packed > it.to { fail zip.Error.Malformed }
+    if method == STORED {
+        if packed != plain { fail zip.Error.Malformed }
+        return read_exact(fd, data, want)?
+    }
+    // Pictures hardly shrink, so about as many packed bytes as wanted ones are usually enough. Read more when not.
+    let chunk = std.num.min(packed, want + 1024)
+    loop {
+        let input = read_exact(fd, data, chunk)?
+        let out: Vec<u8> = Vec.with_capacity(want)
+        let options = std.compress.deflate.Options { max_out: want }
+        let done = std.compress.deflate.inflate_prefix_into(input, options, 32768, mut out) catch { _ => fail zip.Error.Malformed }
+        match done {
+            .Complete { written: _, consumed: _ } | .PrefixReached { written: _, consumed: _ } => return out,
+            .NeedInput { written: _, consumed: _ } => {
+                if chunk == packed { fail zip.Error.Truncated }
+                chunk = std.num.min(packed, chunk * 2)
+            },
+        }
+    }
+}
+
 /// Serves Sanguine the entries of the EPUB at `path`. Opening reads the end record and the central
 /// directory; each read opens the file again and reads one entry's local record.
 pub layer Open(path: str): sanguine.Entries needs { std.sys.Fs } fails { std.sys.IoError, zip.Error, Refused } {
@@ -164,4 +211,5 @@ pub layer Open(path: str): sanguine.Entries needs { std.sys.Fs } fails { std.sys
     fn find(name: str) -> Option<u64> { dir.names.lookup(name) }
     fn path(i: u64) -> Option<str> { if i < dir.paths.len() { .Some(dir.paths[i].clone()) } else { .None } }
     fn read(i: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { entry(dir, i, zip.Options.default())? }
+    fn head(i: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { head(dir, i, len, zip.Options.default())? }
 }

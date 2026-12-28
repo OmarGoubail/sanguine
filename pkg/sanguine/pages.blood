@@ -55,21 +55,31 @@ priv struct Rows {
     after_heading: bool,
     /// The next block carries on this paragraph, so its last line is not the paragraph's last.
     joins: bool,
+    /// Each line is centered: a picture, or the note that stands for one.
+    centered: bool,
 }
 
 /// `cont` says that this block carries on the paragraph of the block before it.
 priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
     let para = p.paras[i]
+    if para.kind == .Picture && para.pw > 0 {
+        // A picture is one row as tall as its box, which never splits: an empty page always has room for it.
+        let (bw, bh) = picture_box(para, s)
+        let first = lines.len()
+        lines.push(Line { para: i.to_u32(), glyph: para.glyph, glyph_end: para.glyph_end, width: bw.to_f32() / s.size, spaces: 0, stretch: 0.0, hyphen: 0, indent: 0.0 })
+        return Rows { first, count: 1, size: s.size, step: picture_step(bh, s), gap: s.size * s.leading * 0.5, inset: 0.0, heading: false, cont: false, after_heading, joins: false, centered: true }
+    }
     let size = s.size * scale(para)
     let heading = para.kind == .Heading
+    let note = para.kind == .Picture
     let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
     let wide = s.width.to_f32() - s.margin * 2.0 - inset * (if para.kind == .Quote { 2.0f32 } else { 1.0f32 })
     let indent = if para.kind == .Body && !after_heading && !cont { 1.5f32 } else { 0.0f32 }
     let step = if heading { size * 1.25 } else { s.size * s.leading }
-    let gap = if cont { 0.0f32 } else if heading { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
+    let gap = if cont { 0.0f32 } else if heading || note { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
     let first = lines.len()
-    p.break_para(i, wide / size, indent, s.justify && !heading, fonts, mut b, mut lines)
-    Rows { first, count: lines.len() - first, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None }
+    p.break_para(i, wide / size, indent, s.justify && !heading && !note, fonts, mut b, mut lines)
+    Rows { first, count: lines.len() - first, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, centered: note }
 }
 
 priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
@@ -77,7 +87,7 @@ priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, fro
     for i in from..to {
         let l = layout.lines[rows.first + i]
         let x = s.margin + rows.inset + l.indent * rows.size
-        if rows.heading { x = s.margin + (full - l.width * rows.size) * 0.5 }
+        if rows.heading || rows.centered { x = s.margin + (full - l.width * rows.size) * 0.5 }
         layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
         y += rows.step
     }

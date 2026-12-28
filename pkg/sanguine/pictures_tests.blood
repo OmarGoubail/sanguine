@@ -1,0 +1,406 @@
+namespace sanguine
+
+/// A 200×100 picture whose top left quarter is black and the rest white, so a flip, a turn or a stretch shows.
+priv fn quarter() -> image.Image {
+    let w: u32 = 200
+    let h: u32 = 100
+    let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h {
+        for x in 0..w {
+            let v: u8 = if x < 100 && y < 50 { 0 } else { 255 }
+            px.push(v)
+            px.push(v)
+            px.push(v)
+            px.push(255)
+        }
+    }
+    image.Image { w, h, pixels: move px }
+}
+
+/// A JPEG with `pad` bytes of APP1 metadata between its start and its frame header.
+priv fn late_jpeg(pad: u64) -> Vec<u8> fails { image.Error } {
+    let plain = image.jpeg_encode(quarter(), 95)?
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(plain.view_of()[0..2])
+    let left = pad
+    while left > 0 {
+        let n = std.num.min(left, 65533)
+        out.push_byte(0xFFu8)
+        out.push_byte(0xE1u8)
+        out.push_u16_be((n + 2).to_u16())
+        for _ in 0..n { out.push_byte(0) }
+        left -= n
+    }
+    out.push_bytes(plain.view_of()[2..plain.len()])
+    out.into_vec()
+}
+
+/// The entry reads and head bytes the reader asks for, beside an archive in memory.
+priv shareable service Counted {
+    fn read(entry: u64)
+    fn head(n: u64)
+    fn reads() -> u64
+    fn reads_of(entry: u64) -> u64
+    fn head_bytes() -> u64
+}
+
+priv layer Counter(): Counted {
+    let all: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let watched: std.sync.Atomic<u64> = std.sync.Atomic.new(std.u64.MAX)
+    let theirs: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let bytes: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn read(entry: u64) {
+        let _ = all.fetch_add(1, .Relaxed)
+        if entry == watched.load(.Relaxed) { let _ = theirs.fetch_add(1, .Relaxed) }
+    }
+    fn head(n: u64) { let _ = bytes.fetch_add(n, .Relaxed) }
+    fn reads() -> u64 { all.load(.Relaxed) }
+    fn reads_of(entry: u64) -> u64 {
+        watched.store(entry, .Relaxed)
+        theirs.load(.Relaxed)
+    }
+    fn head_bytes() -> u64 { bytes.load(.Relaxed) }
+}
+
+/// Serves an archive in memory and tells Counted what it reads.
+priv layer Watched(archive: zip.Archive): Entries needs { Counted } {
+    fn find(path: str) -> Option<u64> { archive.find(path) }
+    fn path(entry: u64) -> Option<str> {
+        let all = zip.Archive.entries(archive)
+        if entry < all.len { .Some(all[entry].path.clone()) } else { .None }
+    }
+    fn read(entry: u64) -> Vec<u8> fails { zip.Error } {
+        Counted.read(entry)
+        archive.bytes_at(entry, zip.Options.default())?
+    }
+    fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error } {
+        let all = archive.bytes_at(entry, zip.Options.default())?
+        if all.len() > len { all.truncate(len) }
+        Counted.head(all.len())
+        all
+    }
+}
+
+priv fn package(spine: [str], images: [str]) -> str {
+    let items = ""
+    let refs = ""
+    for i in 0..spine.len {
+        let kind = "application/xhtml+xml"
+        for name in images { if name == spine[i] { kind = "image/jpeg" } }
+        items.push("<item id=\"i$i\" href=\"${spine[i]}\" media-type=\"$kind\"/>")
+        refs.push("<itemref idref=\"i$i\"/>")
+    }
+    "<package><manifest>$items</manifest><spine>$refs</spine></package>"
+}
+
+/// A book of the chapters given, under OEBPS/, with a container and a package that lists them in order.
+priv fn book_of(chapters: [(str, str)], files: [(str, Vec<u8>)], images: [str]) -> zip.Archive fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", "application/epub+zip", .Stored)?
+    a.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>", .Deflated)?
+    let names: Vec<str> = []
+    for i in 0..chapters.len { names.push(chapters[i].0.clone()) }
+    a.put("OEBPS/content.opf", package(names, images), .Deflated)?
+    for i in 0..chapters.len { a.put("OEBPS/${chapters[i].0}", chapters[i].1, .Deflated)? }
+    for i in 0..files.len { a.put("OEBPS/${files[i].0}", files[i].1, .Stored)? }
+    a
+}
+
+/// Where a picture of the page in view stands: its box, from the reader's own layout.
+priv fn box_on_page(r: Reader) -> Option<(i64, i64, u32, u32)> {
+    let pg = r.layout.pages[0]
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = r.layout.placed[i]
+        let para = r.ready.paras[r.layout.lines[at.line.to_u64()].para.to_u64()]
+        if para.kind == .Picture && para.pw > 0 {
+            let (bw, bh) = picture_box(para, r.settings)
+            let y = std.f32.floor(at.y - picture_step(bh, r.settings) * 0.5 - at.size * 0.33 + 0.5).to_i64()
+            return .Some((std.f32.floor(at.x + 0.5).to_i64(), y, bw, bh))
+        }
+    }
+    .None
+}
+
+priv fn gray_at(page: [u8], s: Settings, x: i64, y: i64) -> u8 { page[y.to_u64() * s.width.to_u64() + x.to_u64()] }
+
+/// Whether any pixel within one of `(x, y)` has the gray `v`.
+priv fn near(page: [u8], s: Settings, x: i64, y: i64, v: u8) -> bool {
+    for dy in 0..3u64 {
+        for dx in 0..3u64 {
+            if gray_at(page, s, x + dx.to_i64() - 1, y + dy.to_i64() - 1) == v { return true }
+        }
+    }
+    false
+}
+
+priv fn copy_of(b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b)
+    out.into_vec()
+}
+
+/// The quarter picture is drawn upright, unstretched and inside the text column: dark top left, light elsewhere.
+priv fn shows_quarter(page: [u8], s: Settings, b: (i64, i64, u32, u32)) -> bool {
+    let (x, y, w, h) = b
+    let qw = w.to_i64() / 4
+    let qh = h.to_i64() / 4
+    let column = x >= s.margin.to_i64() - 1 && x + w.to_i64() <= (s.width.to_f32() - s.margin).to_i64() + 1
+    let shape = std.num.max(w, h * 2) - std.num.min(w, h * 2) <= 2
+    column && shape && gray_at(page, s, x + qw, y + qh) < 64 && gray_at(page, s, x + 3 * qw, y + qh) > 192
+        && gray_at(page, s, x + qw, y + 3 * qh) > 192 && gray_at(page, s, x + 3 * qw, y + 3 * qh) > 192
+}
+
+test "pictures become their own blocks in reading order, with their alt text" {
+    let c = Chapter.parse("<body><p>Before <img src=\"a%20b.png\" alt=\"  A \n map \"/> after</p><div><svg><image width=\"9\" xlink:href=\"../c.jpg\"/><text>hidden</text></svg></div><p>End</p></body>")?
+    assert c.blocks.len() == 5 && c.pictures.len() == 2
+    let kinds: Vec<Kind> = []
+    for b in c.blocks { kinds.push(b.kind) }
+    assert kinds == [.Body, .Picture, .Body, .Picture, .Body]
+    assert c.blocks[1].picture == 1 && c.blocks[3].picture == 2
+    assert c.pictures[0].src == "a%20b.png" && c.pictures[0].alt == "A map" && c.pictures[1].src == "../c.jpg"
+    let mark: view str = c.text[c.runs[c.blocks[1].from].start..c.runs[c.blocks[1].to - 1].end]
+    assert mark == PICTURE_MARK
+    assert !c.text.contains("hidden")
+    assert c.pictures[0].shown == .Unloaded
+    let plain = Chapter.parse("<body><p>No pictures <b>here</b>.</p></body>")?
+    assert plain.pictures.is_empty()
+}
+
+test "a header gives the size, and a frame header past the first head needs more" {
+    let png = image.png_encode(quarter())?
+    let jpeg = image.jpeg_encode(quarter(), 90)?
+    assert size_hint(png.view_of()[0..24]) == .Size { w: 200, h: 100, jpeg: false }
+    assert size_hint(png.view_of()[0..23]) == .More
+    assert size_hint(jpeg) == .Size { w: 200, h: 100, jpeg: true }
+    let late = late_jpeg(30000)?
+    assert size_hint(late.view_of()[0..4096]) == .More
+    assert size_hint(late) == .Size { w: 200, h: 100, jpeg: true }
+    assert size_hint("<svg xmlns=\"http://www.w3.org/2000/svg\"/>") == .Unsupported
+    assert size_hint(jpeg.view_of()[0..2]) == .More
+}
+
+test "a picture keeps its shape, order and place on the page across resizes" {
+    provide { std.sys.Host, Counter() } {
+        let body = "<body><p>Before the picture, a line of words that the reader sees first.</p><p><img src=\"q.png\" alt=\"Quarter\"/></p><p>After.</p></body>"
+        let archive = book_of([("a.xhtml", body)], [("q.png", image.png_encode(quarter())?)], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            for s in [Settings { width: 600, height: 800, margin: 30.0, size: 24.0 }, Settings { width: 240, height: 900, margin: 20.0, size: 30.0 }, Settings { width: 900, height: 300, margin: 20.0, size: 24.0 }] {
+                let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+                let page: Vec<u8> = []
+                // The picture may move to the second page when the first has no room, but never before the text.
+                let b = box_on_page(r)
+                if b is .None {
+                    assert r.turn(book, false)?
+                    b = box_on_page(r)
+                }
+                let .Some(found) = b else { assert false; return }
+                r.draw(mut page)
+                assert shows_quarter(page, s, found)
+                let (_, y, _, h) = found
+                assert y >= s.margin.to_i64() - 1 && y + h.to_i64() <= (s.height.to_f32() - s.margin).to_i64() + 1
+            }
+            // Resize the open reader around the picture: it loads the new size, and the old one stays honest.
+            let s = Settings { width: 600, height: 800, margin: 30.0, size: 24.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let mark = r.chapter.runs[r.chapter.blocks[1].from].start
+            let bigger = s
+            bigger.size = 40.0
+            r.resize(bigger, mark, 100.0)
+            assert r.contains(mark)
+            let page: Vec<u8> = []
+            assert r.load_pictures()?
+            r.draw(mut page)
+            let .Some(after) = box_on_page(r) else { assert false; return }
+            assert shows_quarter(page, bigger, after)
+            assert !r.load_pictures()?
+        }
+    }
+}
+
+test "a distant picture costs a head at opening and one read when its page shows" {
+    provide { std.sys.Host, Counter() } {
+        let body = "<body>"
+        for i in 0..400 { body.push("<p>Paragraph $i of a long chapter that has its only picture at the very end.</p>") }
+        body.push("<p><img src=\"far.jpg\"/></p></body>")
+        let far = late_jpeg(30000)?
+        let far_len = far.len()
+        let archive = book_of([("a.xhtml", body)], [("far.jpg", move far)], [])?
+        let picture = archive.find("OEBPS/far.jpg") ?? 0
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 400, height: 600, margin: 20.0, size: 20.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            // Opening sized the picture from its start: 4 KiB, then 64 KiB because its frame header is 30 kB in.
+            assert Counted.reads_of(picture) == 0 && Counted.head_bytes() == 4096 + far_len
+            assert r.chapter.pictures[0].shown == .Ready && r.chapter.pictures[0].width == 200
+            let mark = r.chapter.runs[r.chapter.blocks[r.chapter.blocks.len() - 1].from].start
+            r.resize(s, mark, 100.0)
+            let page: Vec<u8> = []
+            let .Some(b) = box_on_page(r) else { assert false; return }
+            // Drawing reads nothing: before loading, the box is a light frame and its middle is paper.
+            r.draw(mut page)
+            let (x, y, w, h) = b
+            assert gray_at(page, s, x, y + h.to_i64() / 2) == 200u8 && gray_at(page, s, x + w.to_i64() / 4, y + h.to_i64() / 4) == 255u8
+            assert Counted.reads_of(picture) == 0
+            assert r.load_pictures()?
+            assert Counted.reads_of(picture) == 1
+            r.draw(mut page)
+            assert shows_quarter(page, s, b)
+            assert !r.load_pictures()? && Counted.reads_of(picture) == 1
+        }
+    }
+}
+
+test "a book without pictures does no picture work" {
+    provide { std.sys.Host, Counter() } {
+        let archive = book_of([("a.xhtml", "<body><p>Only words.</p></body>"), ("b.xhtml", "<body><p>More words.</p></body>")], [], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, Settings { width: 300, height: 400, margin: 20.0, size: 20.0 }, Location { spine: 0, offset: 0 })?
+            let before = Counted.reads()
+            assert !r.load_pictures()?
+            assert r.turn(book, false)?
+            assert Counted.reads() == before + 1 && Counted.head_bytes() == 0
+            assert r.chapter.pictures.is_empty() && r.cache.rasters.is_empty()
+        }
+    }
+}
+
+test "pictures that cannot show say why, in place" {
+    provide { std.sys.Host, Counter() } {
+        let good = image.jpeg_encode(quarter(), 90)?
+        let cut = good.view_of()[0..good.len() / 2]
+        let body = "<body><p>Start.</p>"
+        for src in ["missing.png", "https://example.com/x.jpg", "d.svg", "junk.png", "cut.jpg", "late.jpg", ""] {
+            body.push("<p><img src=\"$src\" alt=\"Alt for $src\"/></p>")
+        }
+        body.push("<p>End.</p></body>")
+        let files: Vec<(str, Vec<u8>)> = [
+            ("d.svg", std.bytes.of_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>")),
+            ("junk.png", std.bytes.of_str("not a picture, only some words that go on and on")),
+            ("cut.jpg", copy_of(cut)),
+            ("late.jpg", late_jpeg(1_100_000)?),
+        ]
+        let archive = book_of([("a.xhtml", body)], files, [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 500, height: 4000, margin: 20.0, size: 20.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let shown: Vec<Shown> = []
+            for p in r.chapter.pictures { shown.push(p.shown) }
+            assert shown == [.Missing, .Remote, .Unsupported, .Unsupported, .Ready, .Unsized, .Missing]
+            assert r.chapter.pictures[1].note() == "[Picture not shown: outside the book, not fetched. Alt for https://example.com/x.jpg]"
+            assert r.chapter.pictures[5].note() == "[Picture not shown: size not found. Alt for late.jpg]"
+            // Each note is text where the picture would be, after "Start." and before "End.".
+            let notes: u64 = 0
+            for i in 0..r.ready.paras.len() {
+                let p = r.ready.paras[i]
+                if p.kind == .Picture && p.pw == 0 {
+                    assert p.glyph_end - p.glyph > 20
+                    notes += 1
+                }
+            }
+            assert notes == 6
+            // The cut JPEG has a good header, so it has a box; its full read fails to decode and shows a crossed frame.
+            let page: Vec<u8> = []
+            r.draw(mut page)
+            let .Some(b) = box_on_page(r) else { assert false; return }
+            let (x, y, w, h) = b
+            assert near(page, s, x + w.to_i64() / 2, y + h.to_i64() / 2, 96u8)
+            assert gray_at(page, s, x, y + h.to_i64() / 3) == 96u8
+        }
+    }
+}
+
+test "a picture whose bytes fail the checksum in memory says it is damaged" {
+    provide { std.sys.Host, Counter() } {
+        let good = image.png_encode(quarter())?
+        let archive = book_of([("a.xhtml", "<body><p><img src=\"q.png\" alt=\"Q\"/></p></body>")], [("q.png", good)], [])?
+        // Flip a byte in the middle of the stored picture; its header still reads the same.
+        let bytes = zip.Archive.to_bytes(archive)
+        let needle = image.png_encode(quarter())?
+        let at: u64 = 0
+        for i in 0..bytes.len() - needle.len() {
+            if std.bytes.eq(bytes.view_of()[i..i + 64], needle.view_of()[0..64]) { at = i }
+        }
+        bytes[at + needle.len() / 2] = bytes[at + needle.len() / 2] ^ 0x55u8
+        let broken = zip.Archive.from_bytes_with(bytes, zip.Options.default())?
+        provide { Watched(broken) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, Settings { width: 400, height: 500, margin: 20.0, size: 20.0 }, Location { spine: 0, offset: 0 })?
+            // A head from memory comes from a checked read, so the damage shows at once, as a note.
+            assert r.chapter.pictures[0].shown == .Broken
+            assert r.chapter.pictures[0].note() == "[Picture not shown: damaged file. Q]"
+            assert !r.load_pictures()?
+        }
+    }
+}
+
+test "a picture in the spine is a page of its own, read without XML" {
+    provide { std.sys.Host, Counter() } {
+        let archive = book_of([("a.xhtml", "<body><p>Text first.</p></body>"), ("page.jpg", "")], [], ["page.jpg"])?
+        // The spine item's bytes are the JPEG itself.
+        let _ = archive.remove("OEBPS/page.jpg")
+        archive.put("OEBPS/page.jpg", image.jpeg_encode(quarter(), 92)?, .Deflated)?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            assert book.images.len() == 1 && book.images[0] == book.spine[1]
+            let s = Settings { width: 400, height: 500, margin: 20.0, size: 20.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 1, offset: 0 })?
+            assert r.chapter.blocks.len() == 1 && r.chapter.blocks[0].kind == .Picture
+            let page: Vec<u8> = []
+            r.draw(mut page)
+            let .Some(b) = box_on_page(r) else { assert false; return }
+            assert shows_quarter(page, s, b)
+            let saved = r.bookmark()
+            assert saved == Location { spine: 1, offset: 0 }
+            assert r.turn(book, true)? && r.bookmark().spine == 0
+            assert r.turn(book, false)?
+            let again: Vec<u8> = []
+            r.draw(mut again)
+            assert std.bytes.eq(page, again)
+        }
+    }
+}
+
+// A page with a picture that the cache holds: drawing it again allocates and copies nothing.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn warm_picture_page(mut r: Reader, mut pixels: Vec<u8>) { r.draw(mut pixels) }
+
+test "reader pages with pictures match the whole-chapter layout, and a warm picture page allocates nothing" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.Tasks.Deterministic, Counter() } {
+        let body = "<body><h1>Plates</h1>"
+        for i in 0..12 {
+            body.push("<p>Paragraph $i. The quick brown fox went down to the river, and the river ran on past the mill.</p>")
+            if i % 3 == 1 { body.push("<figure><img src=\"q.png\" alt=\"Plate $i\"/><figcaption>Plate $i</figcaption></figure>") }
+        }
+        body.push("</body>")
+        let archive = book_of([("a.xhtml", body)], [("q.png", image.png_encode(quarter())?)], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 320, height: 420, margin: 16.0, size: 19.0 }
+            let fonts = literata()?
+            let ready = book.prepare(fonts)?
+            let all = lay_out_all(ready, s, fonts)
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let cache = GlyphCache.new()
+            let expected: Vec<u8> = []
+            let actual: Vec<u8> = []
+            let pictured: u64 = 0
+            for i in 0..all[0].pages.len() {
+                if i > 0 { assert r.turn(book, false)? }
+                r.draw(mut actual)
+                if all[0].load_pictures(ready[0], i, s, ready[0].pictures, mut cache)? > 0 { pictured += 1 }
+                all[0].draw(ready[0], i, s, fonts, mut cache, mut expected)
+                assert std.bytes.eq(actual, expected)
+                if box_on_page(r) is .Some(b) {
+                    assert shows_quarter(actual, s, b)
+                    warm_picture_page(mut r, mut actual)
+                }
+            }
+            assert pictured == 1 && cache.rasters.len() == 1
+            assert !r.turn(book, false)?
+        }
+    }
+}

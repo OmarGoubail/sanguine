@@ -1,0 +1,135 @@
+{
+ "book": "plain.epub",
+ "version": "3.0",
+ "spine": [
+  "OEBPS/text/c1.xhtml",
+  "OEBPS/text/c2.xhtml",
+  "OEBPS/text/c3.xhtml"
+ ],
+ "text": [
+  {
+   "spine": 0,
+   "token": "K0101"
+  },
+  {
+   "spine": 0,
+   "token": "K0102"
+  },
+  {
+   "spine": 0,
+   "token": "K0103"
+  },
+  {
+   "spine": 0,
+   "token": "K0104"
+  },
+  {
+   "spine": 0,
+   "token": "K0105"
+  },
+  {
+   "spine": 0,
+   "token": "K0106"
+  },
+  {
+   "spine": 0,
+   "token": "K0107"
+  },
+  {
+   "spine": 0,
+   "token": "K0108"
+  },
+  {
+   "spine": 0,
+   "token": "K0109"
+  },
+  {
+   "spine": 0,
+   "token": "K0110"
+  },
+  {
+   "spine": 1,
+   "token": "K0111"
+  },
+  {
+   "spine": 1,
+   "token": "K0112"
+  },
+  {
+   "spine": 1,
+   "token": "K0113"
+  },
+  {
+   "spine": 1,
+   "token": "K0114"
+  },
+  {
+   "spine": 1,
+   "token": "K0115"
+  },
+  {
+   "spine": 1,
+   "token": "K0116"
+  },
+  {
+   "spine": 1,
+   "token": "K0117"
+  },
+  {
+   "spine": 1,
+   "token": "K0118"
+  },
+  {
+   "spine": 1,
+   "token": "K0119"
+  },
+  {
+   "spine": 1,
+   "token": "K0120"
+  },
+  {
+   "spine": 2,
+   "token": "K0121"
+  },
+  {
+   "spine": 2,
+   "token": "K0122"
+  },
+  {
+   "spine": 2,
+   "token": "K0123"
+  },
+  {
+   "spine": 2,
+   "token": "K0124"
+  },
+  {
+   "spine": 2,
+   "token": "K0125"
+  },
+  {
+   "spine": 2,
+   "token": "K0126"
+  },
+  {
+   "spine": 2,
+   "token": "K0127"
+  },
+  {
+   "spine": 2,
+   "token": "K0128"
+  },
+  {
+   "spine": 2,
+   "token": "K0129"
+  },
+  {
+   "spine": 2,
+   "token": "K0130"
+  }
+ ],
+ "images": [],
+ "missing_images": [],
+ "links": null,
+ "toc": null
+}

@@ -1,0 +1,397 @@
+namespace sanguine
+
+// A chapter's pictures are found when Sheets.chapter opens it: a few kilobytes from the start of each file give
+// its size, which layout needs. Nothing else is read or kept. `Reader.load_pictures` (or `Layout.load_pictures`)
+// then reads, checks and decodes only the pictures of the page in view, at the size of their boxes, into the
+// GlyphCache. Drawing never reads: it draws what the cache holds and a light frame for what it does not.
+// A chapter without pictures does no picture work at all.
+
+/// Whether a picture can be drawn, and if not, why not. Only `.Ready` pictures have a size.
+@derive(Copy, Eq)
+pub enum Shown {
+    Ready,
+    /// The chapter was parsed without the archive, so nobody looked for the file.
+    Unloaded,
+    /// The address names no file in the book, or the tag has no address.
+    Missing,
+    /// The address points outside the book. Sanguine never fetches it.
+    Remote,
+    /// A file in a format that Sanguine does not draw, such as SVG.
+    Unsupported,
+    /// More pixels than MAX_PICTURE_PIXELS.
+    TooLarge,
+    /// The file cannot be read, or its header is damaged.
+    Broken,
+    /// A JPEG whose size is not in its first MAX_HEAD_BYTES.
+    Unsized,
+}
+
+/// One picture of a chapter, in reading order.
+pub struct Picture {
+    /// The address as the chapter wrote it.
+    pub src: str
+    pub alt: str
+    pub shown: Shown
+    /// The archive entry, when the address names one.
+    pub entry: Option<u64>
+    /// The size that the file's header gives, when it is `.Ready`. Layout trusts it; loading checks it.
+    pub width: u32
+    pub height: u32
+    pub jpeg: bool
+}
+
+/// A picture with more pixels than this is not decoded. 16 Mi pixels take 64 MiB while they decode.
+pub const MAX_PICTURE_PIXELS: u64 = 16_777_216
+/// The most of a file read to find its size. A JPEG can put up to this much of metadata before it.
+pub const MAX_HEAD_BYTES: u64 = 1_048_576
+/// A CSS pixel is a sixteenth of an em, so pictures grow with the type as they would in a browser.
+priv const CSS_PX_PER_EM: f32 = 16.0
+/// Drawn pictures that the cache keeps, in bytes of gray.
+priv const PICTURE_CACHE_BYTES: u64 = 16_777_216
+
+pub fn Picture.unloaded(src: str, alt: str) -> Picture {
+    Picture { src: src.clone(), alt: alt.clone(), shown: .Unloaded, entry: .None, width: 0, height: 0, jpeg: false }
+}
+
+/// An address with a scheme or a host is outside the book.
+priv fn is_remote(src: str) -> bool {
+    if src.starts_with("//") { return true }
+    let b: [u8] = src
+    for i in 0..b.len {
+        let c = b[i]
+        if c == ':' { return i > 0 }
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        let other = i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')
+        if !letter && !other { return false }
+    }
+    false
+}
+
+/// What the start of a file says about its size.
+@derive(Copy, Eq)
+pub enum Hint { Size { w: u32, h: u32, jpeg: bool }, More, Unsupported, Broken }
+
+priv fn be16(b: [u8], at: u64) -> u32 { (b[at].to_u32() << 8) | b[at + 1].to_u32() }
+priv fn be32(b: [u8], at: u64) -> u32 { (be16(b, at) << 16) | be16(b, at + 2) }
+
+/// Reads the size from the start of a PNG, JPEG or GIF. `.More` when the start is too short to tell.
+pub fn size_hint(b: [u8]) -> Hint {
+    if b.len >= 8 && b[0] == 0x89u8 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' {
+        if b.len < 24 { return .More }
+        if b[12] != 'I' || b[13] != 'H' || b[14] != 'D' || b[15] != 'R' { return .Broken }
+        return .Size { w: be32(b, 16), h: be32(b, 20), jpeg: false }
+    }
+    if b.len >= 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8' {
+        if b.len < 10 { return .More }
+        return .Size { w: b[6].to_u32() | (b[7].to_u32() << 8), h: b[8].to_u32() | (b[9].to_u32() << 8), jpeg: false }
+    }
+    if b.len >= 3 && b[0] == 0xFFu8 && b[1] == 0xD8u8 && b[2] == 0xFFu8 {
+        let i: u64 = 2
+        loop {
+            if i + 2 > b.len { return .More }
+            if b[i] != 0xFFu8 { return .Broken }
+            let m = b[i + 1]
+            if m == 0xFFu8 {
+                i += 1
+                continue
+            }
+            if m == 0x01u8 || (m >= 0xD0u8 && m <= 0xD7u8) {
+                i += 2
+                continue
+            }
+            // The frame header comes before the first scan, or there is none.
+            if m == 0xD9u8 || m == 0xDAu8 { return .Broken }
+            let sof = m >= 0xC0u8 && m <= 0xCFu8 && m != 0xC4u8 && m != 0xC8u8 && m != 0xCCu8
+            if sof {
+                if i + 9 > b.len { return .More }
+                return .Size { w: be16(b, i + 7), h: be16(b, i + 5), jpeg: true }
+            }
+            if i + 4 > b.len { return .More }
+            i += 2 + be16(b, i + 2).to_u64()
+        }
+    }
+    if b.len < 8 { return .More }
+    .Unsupported
+}
+
+/// Reads a picture's size from the start of its file, reading more only while the header runs on.
+priv fn size_from_head(mut p: Picture, entry: u64) needs { Entries } {
+    let caps = image.Caps { max_pixels: MAX_PICTURE_PIXELS }
+    let len: u64 = 4096
+    loop {
+        let read: Option<Vec<u8>> = try Entries.head(entry, len)
+        let .Some(head) = move read else {
+            p.shown = .Broken
+            return
+        }
+        match size_hint(head) {
+            .Size { w, h, jpeg } => {
+                if w == 0 || h == 0 { p.shown = .Broken; return }
+                if h.to_u64() > caps.max_pixels / w.to_u64() { p.shown = .TooLarge; return }
+                p.shown = .Ready
+                p.width = w
+                p.height = h
+                p.jpeg = jpeg
+                return
+            },
+            .Unsupported => { p.shown = .Unsupported; return },
+            .Broken => { p.shown = .Broken; return },
+            .More => {
+                // A short read is the whole file.
+                if head.len() < len { p.shown = .Broken; return }
+                if len >= MAX_HEAD_BYTES { p.shown = .Unsized; return }
+                len = std.num.min(len * 16, MAX_HEAD_BYTES)
+            },
+        }
+    }
+}
+
+/// Finds each picture's file and reads its size from the start of it. `chapter` is the chapter's archive path.
+pub fn Chapter.find_pictures(mut c: Chapter, chapter: str) needs { Entries } {
+    for i in 0..c.pictures.len() {
+        let src = c.pictures[i].src.clone()
+        if src.trim().is_empty() {
+            c.pictures[i].shown = .Missing
+            continue
+        }
+        if is_remote(src) {
+            c.pictures[i].shown = .Remote
+            continue
+        }
+        let .Some(entry) = Entries.find(stylesheet_path(chapter, src)) else {
+            c.pictures[i].shown = .Missing
+            continue
+        }
+        c.pictures[i].entry = .Some(entry)
+        // The same file again takes the first one's size and verdict.
+        let earlier: Option<u64> = .None
+        for k in 0..i {
+            if c.pictures[k].entry == .Some(entry) && earlier is .None { earlier = .Some(k) }
+        }
+        if earlier is .Some(k) {
+            c.pictures[i].shown = c.pictures[k].shown
+            c.pictures[i].width = c.pictures[k].width
+            c.pictures[i].height = c.pictures[k].height
+            c.pictures[i].jpeg = c.pictures[k].jpeg
+            continue
+        }
+        size_from_head(mut c.pictures[i], entry)
+    }
+}
+
+/// A spine item that is a picture itself, such as a page of a comic: one picture, sized as for a chapter.
+pub fn Chapter.picture_page(entry: u64) -> Chapter needs { Entries } {
+    let src = Entries.path(entry) ?? ""
+    let p = Picture.unloaded(src, "")
+    p.entry = .Some(entry)
+    size_from_head(mut p, entry)
+    let end = PICTURE_MARK.len()
+    Chapter { text: PICTURE_MARK, runs: [Run { start: 0, end, style: 0 }], blocks: [Block { kind: .Picture, level: 0, from: 0, to: 1, picture: 1 }], pictures: [move p] }
+}
+
+/// What the reader sees in place of a picture that cannot be drawn.
+pub fn Picture.note(p: Picture) -> str {
+    let why = match p.shown {
+        .Ready => "",
+        .Unloaded => "not loaded",
+        .Missing => "missing from the book",
+        .Remote => "outside the book, not fetched",
+        .Unsupported => "format not supported",
+        .TooLarge => "too large",
+        .Broken => "damaged file",
+        .Unsized => "size not found",
+    }
+    let name = if !p.alt.is_empty() { p.alt.clone() } else {
+        let base = p.src.clone()
+        let b: [u8] = p.src
+        let i = b.len
+        while i > 0 && b[i - 1] != '/' { i -= 1 }
+        if i < b.len { base = std.text.from_utf8_lossy(b[i..b.len]) }
+        base
+    }
+    if name.is_empty() { "[Picture not shown: $why]" } else { "[Picture not shown: $why. $name]" }
+}
+
+/// The picture's box on the page, in whole pixels: its own size in CSS pixels, scaled down to fit the text column
+/// and the page, keeping its aspect ratio.
+pub fn picture_box(para: Para, s: Settings) -> (u32, u32) {
+    let room_w = std.f32.max(s.width.to_f32() - s.margin * 2.0, 1.0)
+    let room_h = std.f32.max(s.height.to_f32() - s.margin * 2.0, 1.0)
+    let k = s.size / CSS_PX_PER_EM
+    let w = para.pw.to_f32() * k
+    let h = para.ph.to_f32() * k
+    let fit = std.f32.min(1.0, std.f32.min(room_w / w, room_h / h))
+    let bw = std.f32.max(1.0, std.f32.floor(w * fit + 0.5))
+    let bh = std.f32.max(1.0, std.f32.floor(h * fit + 0.5))
+    (std.f32.min(bw, room_w).to_u32(), std.f32.min(bh, room_h).to_u32())
+}
+
+/// The room a picture takes: its box and half a line below it.
+pub fn picture_step(box_h: u32, s: Settings) -> f32 { box_h.to_f32() + s.size * s.leading * 0.5 }
+
+/// A picture drawn at one size, as 8-bit gray. `ok` is false when it would not decode, and then it has no pixels.
+priv struct Raster { entry: u64, w: u32, h: u32, ok: bool, pixels: Vec<u8> }
+
+/// The fewest eighths of a JPEG that still cover the box, so a large photo decodes at a fraction of its size.
+priv fn jpeg_eighths(w: u32, h: u32, bw: u32, bh: u32) -> u32 {
+    for k in [1u32, 2u32, 4u32] {
+        let sw = (w.to_u64() * k.to_u64() + 7) / 8
+        let sh = (h.to_u64() * k.to_u64() + 7) / 8
+        if sw >= bw.to_u64() && sh >= bh.to_u64() { return k }
+    }
+    8
+}
+
+/// Checks a whole file against the size that layout used, decodes it and scales it into its box on white paper.
+priv fn decode_picture(p: Picture, data: [u8], bw: u32, bh: u32, mut out: Vec<u8>) fails { image.Error } {
+    let caps = image.Caps { max_pixels: MAX_PICTURE_PIXELS }
+    let header = image.inspect(data, caps)?
+    // The size came from a few unchecked bytes. A file that says otherwise in full does not get drawn.
+    if header.w != p.width || header.h != p.height || (header.format == .Jpeg) != p.jpeg { fail image.Error.Malformed }
+    let src = if p.jpeg { image.jpeg_decode_with(data, caps, image.JpegOptions { scale: jpeg_eighths(p.width, p.height, bw, bh) })? }
+        else { image.decode(data, caps)? }
+    let fit = if src.w == bw && src.h == bh { move src } else { image.resize(src, bw, bh)? }
+    out.clear()
+    out.resize_u8(bw.to_u64() * bh.to_u64(), 255)
+    let px: [u8] = fit.pixels
+    for i in 0..bw.to_u64() * bh.to_u64() {
+        let at = i * 4
+        let luma = px[at].to_u32() * 77 + px[at + 1].to_u32() * 150 + px[at + 2].to_u32() * 29
+        let a = px[at + 3].to_u32()
+        out[i] = ((luma * a + 255 * 256 * (255 - a) + 255 * 128) / (255 * 256)).to_u8()
+    }
+}
+
+/// The drawn picture for `entry` at this size, when the cache holds it.
+priv fn GlyphCache.raster(c: GlyphCache, entry: u64, bw: u32, bh: u32) -> Option<u64> {
+    for i in 0..c.rasters.len() {
+        if c.rasters[i].entry == entry && c.rasters[i].w == bw && c.rasters[i].h == bh { return .Some(i) }
+    }
+    .None
+}
+
+/// Keeps a drawn picture. Older pictures leave the cache first when it would hold too much.
+priv fn GlyphCache.keep(mut c: GlyphCache, move r: Raster) {
+    let size = r.pixels.len()
+    let held: u64 = 0
+    for k in c.rasters { held += k.pixels.len() }
+    let drop: u64 = 0
+    while drop < c.rasters.len() && held + size > PICTURE_CACHE_BYTES {
+        held -= c.rasters[drop].pixels.len()
+        drop += 1
+    }
+    if drop > 0 {
+        let kept: Vec<Raster> = []
+        let i: u64 = 0
+        for k in move std.mem.take(mut c.rasters) {
+            if i >= drop { kept.push(move k) }
+            i += 1
+        }
+        c.rasters = move kept
+    }
+    c.rasters.push(move r)
+}
+
+/// Reads, checks and decodes the pictures of one page that the cache does not hold yet, and returns how many.
+/// A file that fails its checksum, its size or its decode is kept as a failure and drawn as a crossed frame.
+pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pictures: [Picture], mut c: GlyphCache) -> u64 needs { Entries } fails { std.sys.IoError } {
+    if page >= l.pages.len() { return 0 }
+    let loaded: u64 = 0
+    let pg = l.pages[page]
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let para = p.paras[l.lines[l.placed[i].line.to_u64()].para.to_u64()]
+        if para.kind != .Picture || para.pw == 0 { continue }
+        let index = (para.picture - 1).to_u64()
+        if index >= pictures.len { continue }
+        let pic = pictures[index]
+        let .Some(entry) = pic.entry else { continue }
+        let (bw, bh) = picture_box(para, s)
+        if c.raster(entry, bw, bh) is .Some(_) { continue }
+        let read: Option<Vec<u8>> = try { .Some(Entries.read(entry)?) } catch {
+            std.sys.IoError { kind, path } => fail std.sys.io(kind, path),
+            _ => .None,
+        }
+        let pixels: Vec<u8> = []
+        let ok = false
+        if read is .Some(data) {
+            let done: Option<()> = try decode_picture(pic, data, bw, bh, mut pixels)
+            ok = done is .Some(_)
+        }
+        if !ok { pixels = [] }
+        c.keep(Raster { entry, w: bw, h: bh, ok, pixels: move pixels })
+        loaded += 1
+    }
+    loaded
+}
+
+/// Copies a drawn picture onto the page with its top left corner at `(x, y)`, clipped to the page.
+priv fn put_picture(mut page: [u8], width: u64, height: u64, r: Raster, x: i64, y: i64) {
+    let w = r.w.to_u64()
+    for row in 0..r.h.to_u64() {
+        let py = y + row.to_i64()
+        if py < 0 || py >= height.to_i64() { continue }
+        let from = std.num.max(0i64, 0i64 - x).to_u64()
+        let to = std.num.min(w.to_i64(), width.to_i64() - x)
+        if to <= from.to_i64() { continue }
+        let at = py.to_u64() * width + (x + from.to_i64()).to_u64()
+        let src = row * w + from
+        for k in 0..to.to_u64() - from { page[at + k] = r.pixels[src + k] }
+    }
+}
+
+priv fn dot(mut page: [u8], width: u64, height: u64, x: i64, y: i64, ink: u8) {
+    if x >= 0 && y >= 0 && x < width.to_i64() && y < height.to_i64() { page[y.to_u64() * width + x.to_u64()] = ink }
+}
+
+/// A frame around the box: dark with a cross for a picture that would not decode, light for one not loaded yet.
+priv fn put_frame(mut page: [u8], width: u64, height: u64, x: i64, y: i64, w: u64, h: u64, broken: bool) {
+    let ink: u8 = if broken { 96 } else { 200 }
+    let right = x + w.to_i64() - 1
+    let bottom = y + h.to_i64() - 1
+    for i in 0..w {
+        for t in 0..2u64 {
+            dot(mut page, width, height, x + i.to_i64(), y + t.to_i64(), ink)
+            dot(mut page, width, height, x + i.to_i64(), bottom - t.to_i64(), ink)
+        }
+    }
+    for i in 0..h {
+        for t in 0..2u64 {
+            dot(mut page, width, height, x + t.to_i64(), y + i.to_i64(), ink)
+            dot(mut page, width, height, right - t.to_i64(), y + i.to_i64(), ink)
+        }
+    }
+    if !broken { return }
+    let n = std.num.max(w, h)
+    for i in 0..n {
+        let dx = (i * w / n).to_i64()
+        let py = y + (i * h / n).to_i64()
+        dot(mut page, width, height, x + dx, py, ink)
+        dot(mut page, width, height, right - dx, py, ink)
+    }
+}
+
+/// Draws the pictures of one page into `out`, which Layout.draw has drawn the text of. It reads nothing:
+/// a picture that `load_pictures` has not loaded shows as a light frame.
+pub fn Layout.draw_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pictures: [Picture], c: GlyphCache, mut out: Vec<u8>) {
+    let w = s.width.to_u64()
+    let h = s.height.to_u64()
+    let pg = l.pages[page]
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = l.placed[i]
+        let para = p.paras[l.lines[at.line.to_u64()].para.to_u64()]
+        if para.kind != .Picture || para.pw == 0 { continue }
+        let (bw, bh) = picture_box(para, s)
+        let x = std.f32.floor(at.x + 0.5).to_i64()
+        let y = std.f32.floor(at.y - picture_step(bh, s) * 0.5 - at.size * 0.33 + 0.5).to_i64()
+        let index = (para.picture - 1).to_u64()
+        let all = out.items.slice_mut(0, w * h)
+        let entry = if index < pictures.len { pictures[index].entry ?? std.u64.MAX } else { std.u64.MAX }
+        match c.raster(entry, bw, bh) {
+            .Some(r) => {
+                if c.rasters[r].ok { put_picture(mut all, w, h, c.rasters[r], x, y) }
+                else { put_frame(mut all, w, h, x, y, bw.to_u64(), bh.to_u64(), true) }
+            },
+            .None => put_frame(mut all, w, h, x, y, bw.to_u64(), bh.to_u64(), false),
+        }
+    }
+}

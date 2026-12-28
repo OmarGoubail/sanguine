@@ -7,10 +7,10 @@ priv struct Bitmap { at: u64, left: i32, top: i32, width: u64, height: u64 }
 /// The drawn glyphs of one face at one size. `places[glyph * PHASES + phase]` is a place in `bitmaps` + 1, or 0.
 priv struct Sheet { font: u8, size: f32, places: Vec<u32> }
 
-/// Drawn glyphs, reused between pages.
-pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32> }
+/// Drawn glyphs, and the pictures of recent pages at their drawn size, reused between pages.
+pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32>, rasters: Vec<Raster> }
 
-pub fn GlyphCache.new() -> GlyphCache { GlyphCache { sheets: [], bitmaps: [], coverage: [], curves: [], area: [] } }
+pub fn GlyphCache.new() -> GlyphCache { GlyphCache { sheets: [], bitmaps: [], coverage: [], curves: [], area: [], rasters: [] } }
 
 /// Glyphs are drawn at this many places between two pixels.
 priv const PHASES: u64 = 4
@@ -214,6 +214,8 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = l.placed[i]
         let line = l.lines[at.line.to_u64()]
+        // A picture's one glyph draws nothing. Layout.draw_pictures draws the picture.
+        if p.paras[line.para.to_u64()].pw > 0 { continue }
         let spread = p.spread(line, fonts)
         let baseline = std.f32.floor(at.y + 0.5)
         let extra: f32 = 0.0
@@ -242,6 +244,7 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
             place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
         }
     }
+    if !p.pictures.is_empty() { l.draw_pictures(p, page, s, p.pictures, c, mut out) }
 }
 
 priv fn place(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, x: f32, y: f32) {

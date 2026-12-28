@@ -1,6 +1,6 @@
 namespace sanguine
 
-@derive(Copy)
+@derive(Copy, Eq)
 priv struct Cursor { block: u64, line: u64 }
 
 /// A bookmark in the same edition, independent of the font and screen.
@@ -58,11 +58,20 @@ pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settin
 pub fn Book.read_at(book: Book, move fonts: Fonts, s: Settings, at: Location) -> Reader needs { Entries } fails { BadBook, zip.Error, std.sys.IoError, xml.Error } {
     if at.spine >= book.spine.len() { fail BadBook { reason: "bookmark outside book" } }
     let sheets = Sheets.new()
-    let c = sheets.chapter(book.spine[at.spine])?
+    let c = book.chapter_at(mut sheets, at.spine)?
     let r = Reader.open_at(move c, move fonts, s, at.offset)
     r.sheets = move sheets
     r.spine = at.spine
+    let _ = r.load_pictures()?
     r
+}
+
+/// Reads and decodes the pictures of the page in view that are not drawn yet, and says whether it read any.
+/// `read_at` and `turn` do this themselves. Call it after `forward`, `back`, `resize` or `change_font` when the
+/// page should show its pictures: `draw` reads nothing, and shows a picture it does not have as a light frame.
+pub fn Reader.load_pictures(mut r: Reader) -> bool needs { Entries } fails { std.sys.IoError } {
+    if r.chapter.pictures.is_empty() || r.layout.pages.is_empty() { return false }
+    r.layout.load_pictures(r.ready, 0, r.settings, r.chapter.pictures, mut r.cache)? > 0
 }
 
 pub fn Reader.bookmark(r: Reader) -> Location {
@@ -72,8 +81,14 @@ pub fn Reader.bookmark(r: Reader) -> Location {
 /// Cross a spine boundary only when the current chapter runs out of pages.
 /// Parse before replacing the current page so an unreadable chapter cannot erase it.
 pub fn Reader.turn(mut r: Reader, book: Book, backwards: bool) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
-    if backwards { if r.back() { return true } }
-    else if r.forward() { return true }
+    let moved = if backwards { r.back() } else { r.forward() }
+    if !moved { moved = r.cross(book, backwards)? }
+    if moved { let _ = r.load_pictures()? }
+    moved
+}
+
+/// Enters the next chapter that has text or pictures, in the direction of the turn.
+priv fn Reader.cross(mut r: Reader, book: Book, backwards: bool) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
     let i = r.spine
     loop {
         if backwards {
@@ -83,7 +98,7 @@ pub fn Reader.turn(mut r: Reader, book: Book, backwards: bool) -> bool needs { E
             i += 1
             if i >= book.spine.len() { return false }
         }
-        let c = r.sheets.chapter(book.spine[i])?
+        let c = book.chapter_at(mut r.sheets, i)?
         if c.blocks.is_empty() { continue }
         enter_chapter(mut r, move c, i)
         r.earlier.clear()
@@ -142,6 +157,19 @@ priv fn Reader.fill(mut r: Reader, start: Cursor) {
     finish_page(mut r.layout)
 }
 
+/// Where the current page starts and ends.
+priv fn page_marks(r: Reader) -> (Cursor, Cursor) { (r.start, r.end) }
+
+/// Shows again the page that ran from `start` to `end` with the current settings and font, with no page history.
+/// A page that a backward turn built ends at `end` and may not fill from `start` the same way.
+priv fn show_page(mut r: Reader, start: Cursor, end: Cursor) {
+    r.previous.clear()
+    r.history.clear()
+    r.earlier.clear()
+    r.fill(start)
+    if r.end != end { r.before(end) }
+}
+
 /// Makes `c` the current chapter, at spine index `spine`, and drops what belonged to the old one.
 priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) {
     r.chapter = move c
@@ -159,14 +187,19 @@ priv fn Reader.clear_window(mut r: Reader) {
     r.layout.lines = []
 }
 
-/// Find the line containing the source byte without laying out earlier paragraphs.
-priv fn Reader.locate(mut r: Reader, offset: u64) -> Cursor {
+priv fn Reader.block_at(r: Reader, offset: u64) -> u64 {
     let lo: u64 = 0
     let hi = r.chapter.blocks.len()
     while lo + 1 < hi {
         let mid = (lo + hi) / 2
         if r.chapter.runs[r.chapter.blocks[mid].from].start <= offset { lo = mid } else { hi = mid }
     }
+    lo
+}
+
+/// Find the line containing the source byte without laying out earlier paragraphs.
+priv fn Reader.locate(mut r: Reader, offset: u64) -> Cursor {
+    let lo = r.block_at(offset)
     let rows = r.lines_for(lo)
     let line: u64 = 0
     while line + 1 < rows.count {
@@ -264,6 +297,33 @@ pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
     offset
 }
 
+/// Text on the current page in reading order. Preserve paragraph boundaries and include picture fallback labels.
+pub fn Reader.page_text(r: Reader) -> str {
+    let out = std.bytes.Bytes.new()
+    let text: [u8] = r.chapter.text
+    let last = std.u32.MAX
+    for at in r.layout.placed {
+        let line = r.layout.lines[at.line.to_u64()]
+        if line.glyph == line.glyph_end { continue }
+        let para = r.ready.paras[line.para.to_u64()]
+        if line.para != last && out.len() > 0 && r.ready.paras[last.to_u64()].seam == .None { out.push_byte('\n') }
+        if para.kind == .Picture {
+            if line.para != last && para.pw == 0 { out.push_str(r.chapter.pictures[(para.picture - 1).to_u64()].note()) }
+            last = line.para
+            continue
+        }
+        let start = r.source[line.glyph.to_u64()]
+        let end = if line.glyph_end < para.glyph_end { r.source[line.glyph_end.to_u64()] } else {
+            let block = r.chapter.blocks[r.block_at(start)]
+            r.chapter.runs[block.to - 1].end
+        }
+        if end > start { out.push_bytes(text[start..end]) }
+        if end < text.len && is_ws(text[end]) { out.push_byte(' ') }
+        last = line.para
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
 pub fn Reader.contains(r: Reader, offset: u64) -> bool {
     for at in r.layout.placed {
         let l = r.layout.lines[at.line.to_u64()]
@@ -336,4 +396,5 @@ pub fn Reader.back(mut r: Reader) -> bool {
 pub fn Reader.draw(mut r: Reader, mut pixels: Vec<u8>) {
     if r.layout.pages.is_empty() { pixels.clear(); return }
     r.layout.draw(r.ready, 0, r.settings, r.fonts, mut r.cache, mut pixels)
+    if !r.chapter.pictures.is_empty() { r.layout.draw_pictures(r.ready, 0, r.settings, r.chapter.pictures, r.cache, mut pixels) }
 }

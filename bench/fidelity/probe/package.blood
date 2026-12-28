@@ -1,0 +1,10 @@
+Package {
+    name: "fidelity"
+    entry: "fidelity.main"
+    deps: [
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "sanguine" }
+        Dep { name: "bookfile", caps: [.Fs] }
+    ]
+}

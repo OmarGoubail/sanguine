@@ -1,0 +1,262 @@
+{
+ "book": "notes.epub",
+ "version": "3.0",
+ "spine": [
+  "OEBPS/text/c1.xhtml",
+  "OEBPS/text/c2.xhtml",
+  "OEBPS/text/notes.xhtml"
+ ],
+ "text": [
+  {
+   "spine": 0,
+   "token": "K0301"
+  },
+  {
+   "spine": 0,
+   "token": "K0302"
+  },
+  {
+   "spine": 0,
+   "token": "K0303"
+  },
+  {
+   "spine": 0,
+   "token": "K0304"
+  },
+  {
+   "spine": 0,
+   "token": "K0305"
+  },
+  {
+   "spine": 0,
+   "token": "K0306"
+  },
+  {
+   "spine": 0,
+   "token": "K0307"
+  },
+  {
+   "spine": 0,
+   "token": "K0308"
+  },
+  {
+   "spine": 0,
+   "token": "K0309"
+  },
+  {
+   "spine": 1,
+   "token": "K0310"
+  },
+  {
+   "spine": 1,
+   "token": "K0311"
+  },
+  {
+   "spine": 1,
+   "token": "K0312"
+  },
+  {
+   "spine": 1,
+   "token": "K0313"
+  },
+  {
+   "spine": 1,
+   "token": "K0314"
+  },
+  {
+   "spine": 1,
+   "token": "K0315"
+  },
+  {
+   "spine": 1,
+   "token": "K0316"
+  },
+  {
+   "spine": 1,
+   "token": "K0317"
+  },
+  {
+   "spine": 1,
+   "token": "K0318"
+  },
+  {
+   "spine": 1,
+   "token": "K0319"
+  },
+  {
+   "spine": 1,
+   "token": "K0320"
+  },
+  {
+   "spine": 1,
+   "token": "K0321"
+  },
+  {
+   "spine": 1,
+   "token": "K0322"
+  },
+  {
+   "spine": 1,
+   "token": "K0323"
+  },
+  {
+   "spine": 1,
+   "token": "K0324"
+  },
+  {
+   "spine": 2,
+   "token": "K0325"
+  },
+  {
+   "spine": 2,
+   "token": "K0326"
+  },
+  {
+   "spine": 2,
+   "token": "K0327"
+  },
+  {
+   "spine": 2,
+   "token": "K0328"
+  },
+  {
+   "spine": 2,
+   "token": "K0329"
+  },
+  {
+   "spine": 2,
+   "token": "K0330"
+  },
+  {
+   "spine": 2,
+   "token": "K0331"
+  },
+  {
+   "spine": 2,
+   "token": "K0332"
+  },
+  {
+   "spine": 2,
+   "token": "K0333"
+  },
+  {
+   "spine": 2,
+   "token": "K0334"
+  },
+  {
+   "spine": 2,
+   "token": "K0335"
+  },
+  {
+   "spine": 2,
+   "token": "K0336"
+  },
+  {
+   "spine": 2,
+   "token": "K0337"
+  },
+  {
+   "spine": 2,
+   "token": "K0338"
+  },
+  {
+   "spine": 2,
+   "token": "K0339"
+  }
+ ],
+ "images": [],
+ "missing_images": [],
+ "links": [
+  {
+   "spine": 0,
+   "ordinal": 0,
+   "href": "#fn1",
+   "kind": "footnote",
+   "source_token": "K0302",
+   "target_spine": 0,
+   "fragment": "fn1",
+   "target_token": "N0301"
+  },
+  {
+   "spine": 0,
+   "ordinal": 1,
+   "href": "notes.xhtml#en2",
+   "kind": "endnote",
+   "source_token": "K0303",
+   "target_spine": 2,
+   "fragment": "en2",
+   "target_token": "N0302"
+  },
+  {
+   "spine": 0,
+   "ordinal": 2,
+   "href": "notes.xhtml#en3",
+   "kind": "endnote-epub2",
+   "source_token": "K0304",
+   "target_spine": 2,
+   "fragment": "en3",
+   "target_token": "N0303"
+  },
+  {
+   "spine": 0,
+   "ordinal": 3,
+   "href": "c2.xhtml#far",
+   "kind": "chapter",
+   "source_token": "K0305",
+   "target_spine": 1,
+   "fragment": "far",
+   "target_token": "K0324"
+  },
+  {
+   "spine": 0,
+   "ordinal": 4,
+   "href": "#nowhere",
+   "kind": "broken",
+   "source_token": "K0306",
+   "target_spine": null,
+   "fragment": null,
+   "target_token": null
+  },
+  {
+   "spine": 0,
+   "ordinal": 5,
+   "href": "https://example.org/",
+   "kind": "external",
+   "source_token": "K0307",
+   "target_spine": null,
+   "fragment": null,
+   "target_token": null
+  },
+  {
+   "spine": 0,
+   "ordinal": 6,
+   "href": "#r1",
+   "kind": "return",
+   "source_token": "N0301",
+   "target_spine": 0,
+   "fragment": "r1",
+   "target_token": "K0302"
+  },
+  {
+   "spine": 2,
+   "ordinal": 0,
+   "href": "c1.xhtml#r2",
+   "kind": "return",
+   "source_token": "N0302",
+   "target_spine": 0,
+   "fragment": "r2",
+   "target_token": "K0303"
+  },
+  {
+   "spine": 2,
+   "ordinal": 1,
+   "href": "c1.xhtml#r3",
+   "kind": "return",
+   "source_token": "N0303",
+   "target_spine": 0,
+   "fragment": "r3",
+   "target_token": "K0304"
+  }
+ ],
+ "toc": null
+}

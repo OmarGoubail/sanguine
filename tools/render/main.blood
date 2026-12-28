@@ -43,11 +43,15 @@ priv fn say_peak() needs { std.sys.Host } fails { std.sys.IoError } {
 priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host, sanguine.Entries, Reads } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
     let book = sanguine.Book.open()?
     let sheets = sanguine.Sheets.new()
-    let chapter = sheets.chapter(book.spine[book.spine.len() / 2])?
+    let chapter = book.chapter_at(mut sheets, book.spine.len() / 2)?
     let t1 = std.perf.now_ns()
     let blocks = chapter.blocks.len()
     let reader = sanguine.Reader.new(move chapter, move fonts, s)
     let t2 = std.perf.now_ns()
+    let opened = Reads.total()
+    let _ = reader.load_pictures()?
+    let pictures = Reads.total() - opened
+    let tp = std.perf.now_ns()
     let page: Vec<u8> = []
     reader.draw(mut page)
     let t3 = std.perf.now_ns()
@@ -56,11 +60,12 @@ priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, pr
     if prefix != "-" { write_page("${prefix}first.pgm", page, s)? }
     let t4 = std.perf.now_ns()
     if !reader.forward() { fail sanguine.BadBook { reason: "no second page in the middle chapter" } }
+    let _ = reader.load_pictures()?
     reader.draw(mut page)
     let t5 = std.perf.now_ns()
-    std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t4, t5)}\n")?
+    std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} pictures ${ms(t2, tp)} draw ${ms(tp, t3)} | next page ${ms(t4, t5)}\n")?
     std.sys.Stdio.write_out("blocks shaped $shaped of $blocks on first page, ${reader.shaped} through second\n")?
-    std.sys.Stdio.write_out("book bytes read ${Reads.total()}\n")?
+    std.sys.Stdio.write_out("book bytes read ${Reads.total()}: ${opened} to open, ${pictures} for the first page's pictures\n")?
     say_peak()?
     if prefix != "-" { write_page("${prefix}second.pgm", page, s)? }
 }
@@ -121,6 +126,7 @@ priv fn session(move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, pr
         let before = r.shaped
         let t = std.perf.now_ns()
         r.resize(changed, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut pixels)
         let elapsed = ms(t, std.perf.now_ns())
         if !r.contains(held) { fail sanguine.BadBook { reason: "resize lost the anchor" } }
@@ -130,6 +136,7 @@ priv fn session(move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, pr
     }
     r.change_font(family(other)?, held, y)
     if !r.contains(held) { fail sanguine.BadBook { reason: "font change lost the anchor" } }
+    let _ = r.load_pictures()?
     r.draw(mut pixels)
     if prefix != "-" { write_page("${prefix}font.pgm", pixels, changed)? }
     let check: Vec<u8> = []
@@ -276,11 +283,13 @@ pub fn main() -> u8 {
                 let ready = book.prepare(fonts)?
                 (move book, move ready)
             }
+            let pictures: u64 = 0
+            for p in ready { pictures += p.pictures.len() }
             let laid = sanguine.lay_out_all(ready, s, fonts)
             let t1 = std.perf.now_ns()
             let pages: u64 = 0
             for l in laid { pages += l.pages.len() }
-            std.sys.Stdio.write_out("chapters ${book.spine.len()} pages $pages | whole book ${ms(t0, t1)}\n")?
+            std.sys.Stdio.write_out("chapters ${book.spine.len()} pages $pages pictures $pictures | whole book ${ms(t0, t1)}\n")?
             let bigger = s
             bigger.size = s.size + 4.0
             let b0 = std.perf.now_ns()
@@ -297,6 +306,7 @@ pub fn main() -> u8 {
                 let left = std.num.parse_u64(a[i])?
                 for c in 0..laid.len() {
                     if left < laid[c].pages.len() {
+                        let _ = provide { sanguine.InMemory(archive) } { laid[c].load_pictures(ready[c], left, s, ready[c].pictures, mut cache)? }
                         laid[c].draw(ready[c], left, s, fonts, mut cache, mut page)
                         write_page("${a[6]}${a[i]}.pgm", page, s)?
                         break

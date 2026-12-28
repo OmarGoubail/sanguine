@@ -26,7 +26,8 @@ priv fn linked_archive() -> zip.Archive fails { zip.Error } {
         if i == 20 { two.push("<p id=\"s\u{e9}ance\">S\u{e9}ance text begins here.</p>") }
         else { two.push("<p>Paragraph $i of the second chapter, which a reader reaches by a link or a turn.</p>") }
     }
-    two.push("</body></html>")
+    // Split books leave the next chapter's anchor at the end of the file before it.
+    two.push("<p><a id=\"tail\">\n</a></p></body></html>")
     a.put("OEBPS/text/two b.xhtml", two, .Deflated)?
     let notes = "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><link rel=\"stylesheet\" href=\"../style.css\"/></head><body><h1>Notes</h1>"
     notes.push("<aside epub:type=\"footnote\" id=\"n1\"><p><a href=\"one.xhtml#r1\">1.</a> The first note says <i>this</i>.</p></aside>")
@@ -57,6 +58,27 @@ priv fn touch(r: Reader, href: str) -> Option<Link> {
         y += 3.0
     }
     .None
+}
+
+/// The middle of the band of heights where a touch finds a link with this href, or -1.
+priv fn link_y(r: Reader, href: str) -> f32 {
+    let first: f32 = -1.0
+    let last: f32 = -1.0
+    let y: f32 = 0.0
+    while y < r.settings.height.to_f32() {
+        let x: f32 = 0.0
+        let hit = false
+        while x < r.settings.width.to_f32() && !hit {
+            if r.link_at(x, y) is .Some(l) { if l.href == href { hit = true } }
+            x += 3.0
+        }
+        if hit {
+            if first < 0.0 { first = y }
+            last = y
+        } else if first >= 0.0 { break }
+        y += 1.0
+    }
+    if first < 0.0 { -1.0 } else { (first + last) * 0.5 }
 }
 
 /// The link with this href in the current chapter.
@@ -152,6 +174,7 @@ test "a followed link and its way back hold their passage across chapters and a 
 
             // Into another chapter, then a larger size, then back: the link's passage shows again.
             let .Some(seance) = touch(r, "two%20b.xhtml#s%C3%A9ance") else { assert false; return }
+            let was = link_y(r, seance.href)
             assert r.follow(book, seance)?
             assert r.bookmark().spine == 1 && r.bookmark().offset == id_start(r, "s\u{e9}ance")
             let larger = s
@@ -159,7 +182,9 @@ test "a followed link and its way back hold their passage across chapters and a 
             larger.width = 280
             r.resize(larger, r.bookmark().offset, 0.0)
             assert r.return_from_link(book)?
-            assert r.bookmark().spine == 0 && r.contains(seance.start)
+            // The link is back at about the height it had, within two lines of the new size.
+            let now = link_y(r, seance.href)
+            assert r.bookmark().spine == 0 && r.contains(seance.start) && std.f32.abs(now - was) < 2.0 * 27.0 * 1.5
 
             // A note, then the note's own link back to its reference: two ways back, newest first.
             r.resize(s, link_named(r, "notes.xhtml#n1").start, 200.0)
@@ -233,6 +258,9 @@ test "a table of contents jump opens a chapter at an id and keeps turns and coun
             let job = r.count_job()
             while r.count_step(mut job) {}
             let .Some(pages) = r.page_count() else { assert false; return }
+            // History from before a jump must not come back after it.
+            assert r.forward()
+            assert r.forward()
             assert r.jump(book, 0, .Some("later"))?
             // A jump inside the chapter keeps its count, its shaped paragraphs and settings.
             assert r.page_count() == .Some(pages) && r.contains(id_start(r, "later"))
@@ -242,12 +270,15 @@ test "a table of contents jump opens a chapter at an id and keeps turns and coun
             let at: Vec<u8> = []
             let page: Vec<u8> = []
             r.draw(mut at)
+            // The page before the target ends with the paragraph before it.
             assert r.back()
-            assert !r.contains(id_start(r, "s\u{e9}ance"))
+            assert !r.contains(id_start(r, "s\u{e9}ance")) && r.contains(id_start(r, "s\u{e9}ance") - 1)
             assert r.forward()
             r.draw(mut page)
             assert std.bytes.eq(page, at)
             assert r.jump(book, 2, .None)?
+            assert r.bookmark() == Location { spine: 2, offset: 0 }
+            assert r.jump(book, 1, .Some("tail"))?
             assert r.bookmark() == Location { spine: 2, offset: 0 }
             assert r.turn(book, true)?
             assert r.bookmark().spine == 1
@@ -318,6 +349,81 @@ test "a note preview reads the note and leaves the page, position, history and c
                 turns += 1
             }
             assert !r.back() && turns > 2
+        }
+    }
+}
+
+test "a way back shows the same page after every turn, even one that starts on a blank line" {
+    provide { std.sys.Host } {
+        let src = "<body><h1>Verse</h1><p id=\"top\">"
+        for i in 0..120 {
+            src.push("Line $i of a poem with blank lines<br/>")
+            if i % 3 == 0 { src.push("<br/><br/>") }
+            // Stacked headings and paragraphs of every length, where a backward page and a forward fill can differ.
+            if i % 17 == 16 {
+                src.push("</p><h2>Part $i</h2><h3>Section</h3><p>Short.</p><p>")
+                for k in 0..(i % 5) * 9 { src.push("word$k ") }
+                src.push("</p><p>")
+            }
+        }
+        src.push("</p><p id=\"end\">The end.</p></body>")
+        let archive = zip.Archive.new()
+        archive.put("v.xhtml", src, .Deflated)?
+        let book = Book { spine: [0] }
+        let s = Settings { width: 300, height: 260, margin: 14.0, size: 18.0 }
+        provide { InMemory(archive) } {
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let before: Vec<u8> = []
+            let page: Vec<u8> = []
+            let away = Link { start: 0, end: 1, href: "#end" }
+            let pages: u64 = 0
+            let backwards = false
+            loop {
+                r.draw(mut before)
+                let mark = r.bookmark()
+                assert r.follow(book, away)?
+                assert r.return_from_link(book)?
+                r.draw(mut page)
+                assert std.bytes.eq(page, before) && r.bookmark() == mark
+                pages += 1
+                if !backwards && !r.forward() { backwards = true }
+                if backwards && !r.back() { break }
+            }
+            assert pages > 20
+        }
+    }
+}
+
+test "a way back after a resize finds a link in the middle of a long paragraph" {
+    provide { std.sys.Host } {
+        let src = "<body><p>"
+        for i in 0..1500 {
+            if i == 900 { src.push("<a href=\"#end\">the link</a> ") }
+            src.push("w$i ")
+        }
+        src.push("</p><p id=\"end\">The end.</p></body>")
+        let archive = zip.Archive.new()
+        archive.put("p.xhtml", src, .Deflated)?
+        let book = Book { spine: [0] }
+        let s = link_settings()
+        provide { InMemory(archive) } {
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let link = link_named(r, "#end")
+            r.resize(s, link.start, 300.0)
+            let was = link_y(r, "#end")
+            // The page starts inside the paragraph, many lines above the link.
+            assert was > 250.0 && !r.contains(r.chapter.runs[r.chapter.blocks[0].from].start)
+            assert r.follow(book, link)?
+            let wide = Settings { width: 600, height: 400, margin: 16.0, size: 12.0 }
+            r.resize(wide, r.bookmark().offset, 0.0)
+            assert r.return_from_link(book)?
+            let now = link_y(r, "#end")
+            assert r.contains(link.start) && std.f32.abs(now - was) < 2.0 * 20.0 * 1.5
+            // A way back taken at the wide size and used at the first size holds the link too.
+            assert r.follow(book, link)?
+            r.resize(s, r.bookmark().offset, 0.0)
+            assert r.return_from_link(book)?
+            assert r.contains(link.start)
         }
     }
 }

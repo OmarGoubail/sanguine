@@ -1,0 +1,149 @@
+{
+ "book": "images.epub",
+ "version": "3.0",
+ "spine": [
+  "OEBPS/text/c1.xhtml",
+  "OEBPS/text/plate.xhtml",
+  "OEBPS/text/c3.xhtml"
+ ],
+ "text": [
+  {
+   "spine": 0,
+   "token": "K0201"
+  },
+  {
+   "spine": 0,
+   "token": "K0202"
+  },
+  {
+   "spine": 0,
+   "token": "K0203"
+  },
+  {
+   "spine": 0,
+   "token": "K0204"
+  },
+  {
+   "spine": 0,
+   "token": "K0205"
+  },
+  {
+   "spine": 0,
+   "token": "K0206"
+  },
+  {
+   "spine": 0,
+   "token": "K0207"
+  },
+  {
+   "spine": 0,
+   "token": "K0208"
+  },
+  {
+   "spine": 2,
+   "token": "K0209"
+  },
+  {
+   "spine": 2,
+   "token": "K0210"
+  },
+  {
+   "spine": 2,
+   "token": "K0211"
+  },
+  {
+   "spine": 2,
+   "token": "K0212"
+  },
+  {
+   "spine": 2,
+   "token": "K0213"
+  },
+  {
+   "spine": 2,
+   "token": "K0214"
+  },
+  {
+   "spine": 2,
+   "token": "K0215"
+  }
+ ],
+ "images": [
+  {
+   "id": "wide",
+   "kind": "png",
+   "spine": 0,
+   "src": "images/wide.png",
+   "intrinsic": [
+    480,
+    240
+   ],
+   "grey": 96,
+   "after_token": "K0203",
+   "before_token": "K0204"
+  },
+  {
+   "id": "tall",
+   "kind": "jpeg",
+   "spine": 0,
+   "src": "images/tall.jpg",
+   "intrinsic": [
+    300,
+    450
+   ],
+   "grey": 168,
+   "after_token": "K0205",
+   "before_token": "K0206"
+  },
+  {
+   "id": "plate",
+   "kind": "jpeg",
+   "spine": 1,
+   "src": "images/plate.jpg",
+   "intrinsic": [
+    600,
+    800
+   ],
+   "grey": 136,
+   "after_token": null,
+   "before_token": null
+  },
+  {
+   "id": "huge",
+   "kind": "jpeg",
+   "spine": 2,
+   "src": "images/huge.jpg",
+   "intrinsic": [
+    2400,
+    1600
+   ],
+   "grey": 200,
+   "after_token": "K0210",
+   "before_token": "K0211"
+  },
+  {
+   "id": "small",
+   "kind": "png",
+   "spine": 2,
+   "src": "images/small.png",
+   "intrinsic": [
+    160,
+    160
+   ],
+   "grey": 56,
+   "after_token": "K0213",
+   "before_token": "K0214"
+  }
+ ],
+ "missing_images": [
+  {
+   "spine": 2,
+   "src": "images/gone.png",
+   "alt": "ALTGONE7",
+   "after_token": "K0212",
+   "before_token": "K0213"
+  }
+ ],
+ "links": null,
+ "toc": null
+}

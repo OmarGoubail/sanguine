@@ -1,0 +1,120 @@
+namespace fidelity
+
+/// Records what Sanguine shows for bench/fidelity/check.py: every page of every spine item, as a reader turns them.
+///
+/// fidelity BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_DIR [MAX_PAGES]
+///
+/// OUT_DIR gets a grayscale image and text for each page, and
+/// `pages.tsv`: spine, page, first byte, last byte, image file and text file. The bytes are UTF-8 offsets into the chapter
+/// text of the first and last glyph the page shows, from `Reader.position` at the page's corners. A spine item that
+/// draws nothing gets one row with `-` for every field after spine. MAX_PAGES (default 400) bounds each spine item.
+/// `toc.tsv` and `links.tsv` record the pages reached through the reader, not just the declared destinations.
+priv fn write_page(path: str, pixels: Vec<u8>, s: sanguine.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("P5 ${s.width} ${s.height} 255\n")
+    out.push_bytes(pixels)
+    std.sys.Fs.write(path, out.into_vec())?
+}
+
+priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs } fails { std.sys.IoError, sanguine.BadBook } {
+    let data: Vec<Vec<u8>> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
+    sanguine.Fonts.load(move data)?
+}
+
+priv fn walk(fonts: str, s: sanguine.Settings, dir: str, most: u64) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let book = sanguine.Book.open()?
+    let rows = std.bytes.Bytes.new()
+    for i in 0..book.spine.len() {
+        let r = book.read_at(family(fonts)?, s, sanguine.Location { spine: i, offset: 0 })?
+        let pixels: Vec<u8> = []
+        let page: u64 = 0
+        loop {
+            r.draw(mut pixels)
+            if pixels.is_empty() { break }
+            let name = "p$i-$page.pgm"
+            write_page("$dir/$name", pixels, s)?
+            let from = r.position(0.0, 0.0)
+            let to = r.position(s.width.to_f32(), s.height.to_f32())
+            let text = capture(r, dir, "p$i-$page")?
+            rows.push_str("$i\t$page\t$from\t$to\t$name\t$text\n")
+            page += 1
+            if page == most || !r.forward() { break }
+            let _ = r.load_pictures()?
+        }
+        if page == 0 { rows.push_str("$i\t-\t-\t-\t-\n") }
+    }
+    std.sys.Fs.write("$dir/pages.tsv", rows.into_vec())?
+    let r = book.read_at(family(fonts)?, s, sanguine.Location { spine: 0, offset: 0 })?
+    let menu = book.contents()?
+    let toc = std.bytes.Bytes.new()
+    for j in 0..menu.len() {
+        let e = menu[j]
+        let spine = "-"
+        let landed = "-"
+        if e.target is .Some(t) {
+            if r.jump(book, t.spine, t.fragment)? {
+                spine = "${r.bookmark().spine}"
+                landed = capture(r, dir, "toc$j")?
+            }
+        }
+        toc.push_str("${e.depth}\t${e.label}\t$spine\t$landed\n")
+    }
+    std.sys.Fs.write("$dir/toc.tsv", toc.into_vec())?
+    let links = std.bytes.Bytes.new()
+    let sheets = sanguine.Sheets.new()
+    for i in 0..book.spine.len() {
+        let chapter = book.chapter_at(mut sheets, i)?
+        for j in 0..chapter.links.len() {
+            let link = chapter.links[j]
+            if !r.jump(book, i, .None)? { continue }
+            r.resize(s, link.start, s.height.to_f32() * 0.5)
+            if !r.contains(link.start) { continue }
+            let src = capture(r, dir, "src$i-$j")?
+            let moved = r.follow(book, link)?
+            let at = r.bookmark().spine
+            let dest = capture(r, dir, "dest$i-$j")?
+            let back = if moved && r.return_from_link(book)? { capture(r, dir, "back$i-$j")? } else { "-" }
+            let href = link.href.replace("\t", " ").replace("\n", " ")
+            links.push_str("$i\t$j\t$href\t$src\t${if moved { "1" } else { "0" }}\t$at\t$dest\t$back\n")
+        }
+    }
+    std.sys.Fs.write("$dir/links.tsv", links.into_vec())?
+}
+
+priv fn capture(r: sanguine.Reader, dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(r.page_text())
+    std.sys.Fs.write("$dir/$name.txt", out.into_vec())?
+    "$name.txt"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let a = std.os.args()
+            let s = sanguine.Settings {
+                width: std.num.parse_u64(a[2])?.to_u32(),
+                height: std.num.parse_u64(a[3])?.to_u32(),
+                size: std.num.parse_f64(a[4])?.to_f32(),
+                margin: std.num.parse_f64(a[5])?.to_f32(),
+            }
+            let most = if a.len() > 7 { std.num.parse_u64(a[7])? } else { 400u64 }
+            provide { bookfile.Open(a[0]) } { walk(a[1], s, a[6], most)? }
+            0
+        } catch {
+            sanguine.BadBook { reason } => {
+                std.sys.Stdio.eprintln(reason)
+                1
+            }
+            bookfile.Refused { reason } => {
+                std.sys.Stdio.eprintln(reason)
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("probe failed")
+                1
+            }
+        }
+    }
+}

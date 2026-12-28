@@ -1,4 +1,4 @@
 Workspace {
-    members: ["pkg/*", "tools/*"]
+    members: ["pkg/*", "tools/*", "bench/fidelity/probe"]
     toolchain: "0.0.23"
 }
