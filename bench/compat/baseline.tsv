@@ -79,9 +79,9 @@ float-sidebar	2	floats	fail	pass	catches	x_between Sidebar
 float-sidebar	3	floats	fail	pass	catches	left_of Mainbody / Sidebar
 font-embedded-ttf	1	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii in the book font
 font-embedded-ttf	2	embedded-fonts	pass	pass	passes	drawn The reader font sets this line
-font-embedded-woff	1	embedded-fonts	fail	pass	catches	width iiiiiiiiiiii in the book font
+font-embedded-woff	1	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii in the book font
 font-embedded-woff	2	embedded-fonts	pass	pass	passes	drawn The reader font sets this line
-font-embedded-woff2	1	embedded-fonts	fail	pass	catches	width iiiiiiiiiiii in the book font
+font-embedded-woff2	1	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii in the book font
 font-embedded-woff2	2	embedded-fonts	pass	pass	passes	drawn The reader font sets this line
 font-face-weight	1	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii plain and
 font-face-weight	2	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii heavy
@@ -160,8 +160,8 @@ regime-arabic-shaping	2	arabic	pass	n/a	passes	glyphs ما هو السرطان؟
 svg-in-spine-cover	1	svg	fail	pass	catches	ink
 w3c-font-obfuscation	1	embedded-fonts	fail	pass	catches	width This should be an unusual TrueType font.
 w3c-fonts-tt	1	embedded-fonts	pass	pass	passes	width This should be an unusual font in TrueType format.
-w3c-fonts-woff	1	embedded-fonts	fail	pass	catches	width This should be an unusual font in WOFF format.
-w3c-fonts-woff2	1	embedded-fonts	fail	pass	catches	width This should be an unusual font in WOFF2 format.
+w3c-fonts-woff	1	embedded-fonts	pass	pass	passes	width This should be an unusual font in WOFF format.
+w3c-fonts-woff2	1	embedded-fonts	pass	pass	passes	width This should be an unusual font in WOFF2 format.
 w3c-mathml	1	mathml	pass	pass	passes	above 2 / b
 w3c-mathml	2	mathml	pass	pass	passes	size 2
 w3c-svg-embedded	1	svg	fail	pass	catches	ink
@@ -171,5 +171,5 @@ wasteland-otf-obf	1	embedded-fonts	fail	pass	catches	width April is the cruelles
 wasteland-otf-obf	2	embedded-fonts	pass	pass	passes	drawn The Waste Land
 wasteland-otf	1	embedded-fonts	pass	pass	passes	width April is the cruellest month, breeding
 wasteland-otf	2	embedded-fonts	pass	pass	passes	drawn The Waste Land
-wasteland-woff	1	embedded-fonts	fail	pass	catches	width April is the cruellest month, breeding
+wasteland-woff	1	embedded-fonts	pass	pass	passes	width April is the cruellest month, breeding
 wasteland-woff	2	embedded-fonts	pass	pass	passes	drawn The Waste Land

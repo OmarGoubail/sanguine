@@ -15,14 +15,14 @@ pub const MAX_FACE_BYTES: u64 = 8388608
 pub const MAX_BOOK_FONT_BYTES: u64 = 25165824
 /// The most publisher faces that one Fonts keeps.
 pub const MAX_BOOK_FACES: u64 = 16
-/// The most `@font-face` rules and `font-family` values that the stylesheets of one chapter keep.
+/// The most `@font-face` files and `font-family` values that the stylesheets of one chapter keep.
 priv const MAX_FACE_RULES: u64 = 64
 priv const MAX_FAMILY_RULES: u64 = 1024
 /// No archive entry.
 priv const NO_ENTRY: u64 = 0xFFFF_FFFF_FFFF_FFFF
 
-/// One `@font-face` rule: family `family` (a place in Styles.names, from 1), its style, and the file `href` as the
-/// stylesheet wrote it. `entry` is that file in the archive, or NO_ENTRY.
+/// One file of an `@font-face` rule: family `family` (a place in Styles.names, from 1), its style, and the file
+/// `href` as the stylesheet wrote it. `entry` is that file in the archive, or NO_ENTRY.
 pub struct FontFace { pub family: u8, pub italic: bool, pub bold: bool, pub href: str, pub entry: u64 }
 
 /// One family name in lower case, without quotes and with its spaces collapsed.
@@ -60,10 +60,12 @@ priv fn pick_family(names: [str], list: [u8]) -> u8 {
     0
 }
 
-/// The file of an `@font-face` `src`: the first `url(...)` whose format, if it names one, is TrueType or OpenType.
-priv fn face_source(src: [u8]) -> str {
+/// The files of an `@font-face` `src`, in order: each `url(...)` whose format, if it names one, is TrueType,
+/// OpenType, WOFF or WOFF2. A face that cannot be loaded from one file is tried from the next.
+priv fn face_sources(src: [u8], remaining: u64) -> Vec<str> {
+    let found: Vec<str> = []
     let i: u64 = 0
-    while i < src.len {
+    while i < src.len && found.len() < remaining {
         let z = i
         let depth: u64 = 0
         while z < src.len && (depth > 0 || src[z] != ',') {
@@ -90,17 +92,16 @@ priv fn face_source(src: [u8]) -> str {
             r += 1
         }
         if fmt < rest.len {
-            let f = rest[fmt..rest.len]
-            let usable = false
-            for name in ["\"truetype\"", "'truetype'", "truetype", "\"opentype\"", "'opentype'", "opentype"] {
-                if f.len >= name.len() && eq_lower(f[0..name.len()], name) { usable = true }
-            }
-            if !usable { continue }
+            let end = fmt
+            while end < rest.len && rest[end] != ')' { end += 1 }
+            let f = trimmed(rest, fmt, end)
+            if f.len >= 2 && (f[0] == '"' || f[0] == '\'') && f[f.len - 1] == f[0] { f = f[1..f.len - 1] }
+            if !eq_lower(f, "truetype") && !eq_lower(f, "opentype") && !eq_lower(f, "woff") && !eq_lower(f, "woff2") { continue }
         }
         if url.is_empty() || eq_lower(url[0..std.num.min(url.len, 5)], "data:") { continue }
-        return std.text.from_utf8_lossy(url)
+        found.push(std.text.from_utf8_lossy(url))
     }
-    ""
+    found
 }
 
 /// Whether a `font-weight` value is bold: `bold`, `bolder` or 600 and more. Of a range it reads the first number.
@@ -143,8 +144,8 @@ priv fn add_font_face(mut s: Styles, body: [u8]) {
         i = end + 1
     }
     let key = family_key(family)
-    let href = face_source(src)
-    if key.is_empty() || href.is_empty() { return }
+    let hrefs = face_sources(src, MAX_FACE_RULES - s.faces.len())
+    if key.is_empty() || hrefs.is_empty() { return }
     let at: u64 = 0
     while at < s.names.len() && s.names[at] != key { at += 1 }
     if at == s.names.len() {
@@ -153,7 +154,10 @@ priv fn add_font_face(mut s: Styles, body: [u8]) {
         // A rule seen before this face may name it.
         for l in mut s.lists { if l.pick == 0u8 { l.pick = pick_family(s.names, l.list) } }
     }
-    s.faces.push(FontFace { family: (at + 1).to_u8(), italic, bold, href, entry: NO_ENTRY })
+    // One face per file, in the order of `src`: of faces that serve a run equally well, the first one wins.
+    for href in move hrefs {
+        s.faces.push(FontFace { family: (at + 1).to_u8(), italic, bold, href: move href, entry: NO_ENTRY })
+    }
 }
 
 /// Gives the faces of the stylesheet at archive path `sheet` that were added from `from` on their archive entries.
@@ -252,10 +256,15 @@ priv fn Fonts.load_face(mut f: Fonts, entry: u64, style: u8) -> Option<u8> needs
         let data: Option<Vec<u8>> = try Entries.read(entry)
         if data is .Some(bytes) {
             f.font_reads += bytes.len()
-            // The directory may not tell the truth about the size.
-            let n = bytes.len()
-            if n <= MAX_FACE_BYTES && n <= MAX_BOOK_FONT_BYTES - f.font_bytes {
-                loaded = try shape.Font.load(move bytes)
+            // The directory may not tell the truth about the size. A WOFF or WOFF2 file keeps to the same limits
+            // once unpacked, and decoding stops before it would pass them.
+            let limit = std.num.min(MAX_FACE_BYTES, MAX_BOOK_FONT_BYTES - f.font_bytes)
+            let sfnt: Option<Vec<u8>> = if bytes.len() > limit { .None
+            } else if otf.is_web_font(bytes) { try otf.decode_web_font(bytes, limit)
+            } else { .Some(move bytes) }
+            if sfnt is .Some(font) {
+                let n = font.len()
+                loaded = try shape.Font.load(move font)
                 if loaded is .Some(_) { f.font_bytes += n }
             }
         }
