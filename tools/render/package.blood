@@ -1,0 +1,9 @@
+Package {
+    name: "render"
+    entry: "render.main"
+    deps: [
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "sanguine" }
+    ]
+}

@@ -208,7 +208,7 @@ pub fn shape_bytes_cached_into(
     mut cache: ShapePlanCache,
     mut out: std.bytes.Bytes,
 ) {
-    shape_bytes_cached_into_inner(font_key, font_data, codepoints, opts_str, false, mut cache, mut out)
+    shape_inner(font_key, font_data, codepoints, opts_str, false, true, mut cache, mut out)
 }
 
 /// Fast zero-clone entrypoint when caller already verified `cache.valid && cache.font_key == font && cache.opts_str == opts`.
@@ -218,15 +218,28 @@ pub fn shape_bytes_cached_hit_into(
     mut cache: ShapePlanCache,
     mut out: std.bytes.Bytes,
 ) {
-    shape_bytes_cached_into_inner("", font_data, codepoints, "", true, mut cache, mut out)
+    shape_inner("", font_data, codepoints, "", true, true, mut cache, mut out)
 }
 
-priv fn shape_bytes_cached_into_inner(
+/// Shapes one run and leaves its glyphs in `cache.scratch_buf`, in font units and visual order.
+pub fn shape_run(
+    font_key: str,
+    font_data: [u8],
+    codepoints: [u32],
+    opts_str: str,
+    mut cache: ShapePlanCache,
+) {
+    let unused = std.bytes.Bytes.new()
+    shape_inner(font_key, font_data, codepoints, opts_str, false, false, mut cache, mut unused)
+}
+
+priv fn shape_inner(
     font_key: str,
     font_data: [u8],
     codepoints: [u32],
     opts_str: str,
     known_opts_hit: bool,
+    write_text: bool,
     mut cache: ShapePlanCache,
     mut out: std.bytes.Bytes,
 ) {
@@ -1638,7 +1651,7 @@ priv fn shape_bytes_cached_into_inner(
     if cfg.show_flags {
         shaper.buffer.propagate_flags(mut buf)
     }
-    shaper.buffer.serialize_into(buf, font_data, cfg, mut out)
+    if write_text { shaper.buffer.serialize_into(buf, font_data, cfg, mut out) }
     if opts_hit && !cache_rebuilt {
         cfg.direction = orig_cfg_dir
         cache.raw_cfg = move cfg

@@ -1,0 +1,148 @@
+namespace sanguine
+
+pub const ITALIC: u8 = 1
+pub const BOLD: u8 = 2
+
+@derive(Copy, Eq)
+pub enum Kind { Body, Heading, Quote, Item }
+
+/// Text of one style: `text[start..end)`.
+@derive(Copy)
+pub struct Run { pub start: u64, pub end: u64, pub style: u8 }
+
+/// One paragraph: `runs[from..to)`.
+@derive(Copy)
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64 }
+
+/// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
+pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block> }
+
+@derive(Copy)
+priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool }
+
+priv struct Builder {
+    text: std.bytes.Bytes
+    runs: Vec<Run>
+    blocks: Vec<Block>
+    block_run: u64
+    space: bool
+}
+
+priv fn is_ws(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+priv fn is_block(n: [u8]) -> bool {
+    for t in ["p", "div", "body", "section", "article", "header", "footer", "blockquote", "li", "ul", "ol", "dl", "dt", "dd", "table", "tr", "td", "th", "figure", "figcaption", "pre", "hr", "nav", "aside", "main", "address"] {
+        if std.bytes.eq(n, t) { return true }
+    }
+    n.len == 2 && n[0] == 'h' && n[1] >= '1' && n[1] <= '6'
+}
+
+priv fn enter(parent: Open, n: [u8]) -> Open {
+    let o = parent
+    o.block = is_block(n)
+    if n.len == 2 && n[0] == 'h' && n[1] >= '1' && n[1] <= '6' {
+        o.kind = .Heading
+        o.level = n[1] - '0'
+    } else if std.bytes.eq(n, "blockquote") { o.kind = .Quote
+    } else if std.bytes.eq(n, "li") || std.bytes.eq(n, "dd") { o.kind = .Item
+    } else if std.bytes.eq(n, "i") || std.bytes.eq(n, "em") || std.bytes.eq(n, "cite") { o.style = o.style | ITALIC
+    } else if std.bytes.eq(n, "b") || std.bytes.eq(n, "strong") { o.style = o.style | BOLD
+    } else if std.bytes.eq(n, "head") || std.bytes.eq(n, "script") || std.bytes.eq(n, "style") || std.bytes.eq(n, "svg") { o.skip = true }
+    o
+}
+
+priv fn close_block(mut b: Builder, o: Open) {
+    b.space = false
+    // A trailing forced break adds an empty line, so drop it.
+    while b.runs.len() > b.block_run {
+        let r = b.runs[b.runs.len() - 1]
+        if r.end > r.start && b.text.view_of()[r.end - 1] == '\n' { r.end -= 1 }
+        if r.end > r.start {
+            b.runs[b.runs.len() - 1] = r
+            break
+        }
+        b.runs.truncate(b.runs.len() - 1)
+    }
+    if b.runs.len() > b.block_run {
+        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len() })
+    }
+    b.block_run = b.runs.len()
+}
+
+priv fn add_text(mut b: Builder, t: [u8], style: u8) {
+    let i: u64 = 0
+    let start = b.text.len()
+    let fresh = b.runs.len() == b.block_run
+    while i < t.len {
+        if is_ws(t[i]) {
+            b.space = true
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < t.len && !is_ws(t[j]) { j += 1 }
+        if b.space {
+            let empty = fresh && b.text.len() == start
+            let after_break = b.text.len() > 0 && b.text.view_of()[b.text.len() - 1] == '\n'
+            if !empty && !after_break { b.text.push_byte(' ') }
+            b.space = false
+        }
+        b.text.push_bytes(t[i..j])
+        i = j
+    }
+    let end = b.text.len()
+    if end == start { return }
+    let n = b.runs.len()
+    if n > b.block_run && b.runs[n - 1].style == style && b.runs[n - 1].end == start {
+        b.runs[n - 1].end = end
+    } else {
+        b.runs.push(Run { start, end, style })
+    }
+}
+
+/// Reads one XHTML file into paragraphs.
+pub fn Chapter.parse(raw: [u8]) -> Chapter fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(raw)
+    s.finish()
+    let b = Builder { text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false }
+    let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false }]
+    let scratch = std.bytes.Bytes.new()
+    loop {
+        match s.next()? {
+            .Token { token } => {
+                let top = stack[stack.len() - 1]
+                match token.kind {
+                    .Text => {
+                        if !top.skip {
+                            scratch.clear()
+                            xml.decode_into(token.content(s.buffer()), mut scratch)
+                            add_text(mut b, scratch.view_of(), top.style)
+                        }
+                    }
+                    .StartTag => {
+                        let o = enter(top, token.local(s.buffer()))
+                        if o.block { close_block(mut b, top) }
+                        stack.push(o)
+                    }
+                    .EndTag => {
+                        if top.block { close_block(mut b, top) }
+                        if stack.len() > 1 { stack.truncate(stack.len() - 1) }
+                    }
+                    .EmptyTag => {
+                        if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
+                            let at = b.text.len()
+                            b.text.push_byte('\n')
+                            b.space = false
+                            b.runs.push(Run { start: at, end: at + 1, style: top.style })
+                        } else if token.named(s.buffer(), "hr") { close_block(mut b, top) }
+                    }
+                    _ => {}
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    close_block(mut b, stack[0])
+    Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks }
+}

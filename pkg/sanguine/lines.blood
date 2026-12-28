@@ -1,0 +1,121 @@
+namespace sanguine
+
+/// One laid-out line. Lengths are in ems of its paragraph.
+@derive(Copy)
+pub struct Line {
+    pub para: u32
+    pub glyph: u32
+    pub glyph_end: u32
+    pub x: f32
+    pub width: f32
+    pub spaces: u32
+    /// Slack to share between the spaces; zero for a line that is not justified.
+    pub stretch: f32
+    /// `font + 1` when the line ends in a hyphen that is not in the text.
+    pub hyphen: u8
+    pub indent: f32
+}
+
+/// Scratch space for the line breaker.
+pub struct Breaker { cost: Vec<f64>, pred: Vec<u32>, chain: Vec<u32> }
+
+pub fn Breaker.new() -> Breaker { Breaker { cost: [], pred: [], chain: [] } }
+
+priv const HYPHEN_COST: f64 = 135.0
+priv const RUNT_COST: f64 = 100.0
+/// A line with no good break costs this much, so it is used only when there is no other way.
+priv const NO_FIT: f64 = 1.0e12
+/// Spaces grow by half or shrink by a third before a line counts as bad.
+priv const GROW: f32 = 0.5
+priv const SHRINK: f32 = 0.3333333
+/// A gap this many times the normal space looks worse than an uneven right edge.
+priv const MAX_GAP: f32 = 2.5
+
+/// Chooses the breaks for a whole paragraph so that the sum of its line costs is lowest.
+///
+/// `cost[k]` is the best cost of ending a line at stop `k - 1`; `cost[0]` is the paragraph start.
+pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, justify: bool, fonts: Fonts, mut b: Breaker, mut out: Vec<Line>) {
+    let para = p.paras[index]
+    let base = para.stop_from.to_u64()
+    let n = para.stop_to.to_u64() - base
+    let space = fonts.space[0]
+    b.cost.clear()
+    b.pred.clear()
+    b.cost.push(0.0)
+    b.pred.push(0)
+    let low: u64 = 0
+    for j in 0..n {
+        let e = p.stops[base + j]
+        let hyphen: f32 = if e.kind == .Hyphen { fonts.hyphen[e.font.to_u64()] } else { 0.0 }
+        let closes = e.kind == .Forced || e.kind == .End
+        let best = std.f64.INFINITY
+        let from: u64 = j
+        let k = low
+        while k <= j {
+            let sx: f32 = if k == 0 { 0.0 - indent } else { p.stops[base + k - 1].next_x }
+            let ss: u32 = if k == 0 { 0 } else { p.stops[base + k - 1].next_spaces }
+            let slack = width - (e.x + hyphen - sx)
+            let gaps = (e.spaces - ss).to_f32()
+            let r: f32 = 0.0
+            if slack < 0.0 {
+                let room = if justify { gaps * space * SHRINK } else { 0.0f32 }
+                if 0.0 - slack > room + 0.0001 {
+                    // Later stops are further right, so this start can never fit again.
+                    if k == low { low += 1 }
+                    k += 1
+                    continue
+                }
+                r = 0.0 - slack / room
+            } else if !closes {
+                r = if gaps > 0.0 { slack / (gaps * space * GROW) } else { 10.0f32 }
+            }
+            let rr = (if r > 10.0 { 10.0f32 } else { r }).to_f64()
+            let cost = 1.0 + 100.0 * rr * rr * rr
+            if e.kind == .Hyphen {
+                cost += HYPHEN_COST
+                if k > 0 && p.stops[base + k - 1].kind == .Hyphen { cost += HYPHEN_COST }
+            }
+            if e.kind == .End && k > 0 && gaps == 0.0 { cost += RUNT_COST }
+            let total = b.cost[k] + cost * cost
+            if total < best {
+                best = total
+                from = k
+            }
+            k += 1
+        }
+        if best == std.f64.INFINITY {
+            best = b.cost[j] + NO_FIT
+            from = j
+        }
+        b.cost.push(best)
+        b.pred.push(from.to_u32())
+        if closes || low > j + 1 { low = j + 1 }
+    }
+    b.chain.clear()
+    let at = n
+    while at > 0 {
+        b.chain.push(at.to_u32())
+        at = b.pred[at].to_u64()
+    }
+    let prev: u64 = 0
+    let i = b.chain.len()
+    while i > 0 {
+        i -= 1
+        let k = b.chain[i].to_u64()
+        let e = p.stops[base + k - 1]
+        let first = prev == 0
+        let sx: f32 = if first { 0.0 } else { p.stops[base + prev - 1].next_x }
+        let sg = if first { para.glyph } else { p.stops[base + prev - 1].next_glyph }
+        let ss: u32 = if first { 0 } else { p.stops[base + prev - 1].next_spaces }
+        let hy = e.kind == .Hyphen
+        let w = e.x - sx + (if hy { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+        let ind = if first { indent } else { 0.0f32 }
+        let slack = width - ind - w
+        let gaps = e.spaces - ss
+        let closes = e.kind == .Forced || e.kind == .End
+        let stretch: f32 = 0.0
+        if justify && gaps > 0 && (slack < 0.0 || (!closes && slack / gaps.to_f32() <= space * (MAX_GAP - 1.0))) { stretch = slack }
+        out.push(Line { para: index.to_u32(), glyph: sg, glyph_end: e.glyph, x: sx, width: w, spaces: gaps, stretch, hyphen: if hy { e.font + 1u8 } else { 0u8 }, indent: ind })
+        prev = k
+    }
+}

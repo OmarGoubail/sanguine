@@ -1,0 +1,94 @@
+namespace sanguine
+
+/// The book cannot be opened.
+pub struct BadBook { pub reason: str }
+
+/// An opened EPUB: the archive entries of its chapters, in reading order.
+pub struct Book { pub spine: Vec<u64> }
+
+priv fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    .None
+}
+
+/// Decodes `%20`-style escapes and drops any `#fragment`.
+priv fn href_path(href: str) -> str {
+    let b: [u8] = href
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '#' { break }
+        if b[i] == '%' && i + 2 < b.len {
+            if hex(b[i + 1]) is .Some(hi) {
+                if hex(b[i + 2]) is .Some(lo) {
+                    out.push_byte(hi * 16u8 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Reads the container and package files and resolves the spine.
+pub fn Book.open(archive: zip.Archive) -> Book fails { zip.Error, xml.Error, BadBook } {
+    let opts = zip.Options.default()
+    let index: Map<str, u64> = Map.new()
+    for i in 0..zip.Archive.entries(archive).len {
+        index.insert(zip.Archive.entries(archive)[i].path.clone(), i)
+    }
+    let .Some(container) = index.lookup("META-INF/container.xml") else {
+        fail BadBook { reason: "no META-INF/container.xml" }
+    }
+    let opf = ""
+    let s = xml.Scanner.new()
+    s.push(archive.bytes_at(container, opts)?)
+    s.finish()
+    loop {
+        match s.next()? {
+            .Token { token } => {
+                if opf.is_empty() && token.named(s.buffer(), "rootfile") {
+                    if token.attr(s.buffer(), "full-path") is .Some(a) { opf = a.value(s.buffer()) }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    let .Some(package) = index.lookup(opf) else { fail BadBook { reason: "no package file" } }
+    let base = std.path.parent(opf) ?? ""
+    let hrefs: Map<str, str> = Map.new()
+    let spine: Vec<u64> = []
+    let p = xml.Scanner.new()
+    p.push(archive.bytes_at(package, opts)?)
+    p.finish()
+    loop {
+        match p.next()? {
+            .Token { token } => {
+                if token.kind is .StartTag || token.kind is .EmptyTag {
+                    if token.named(p.buffer(), "item") {
+                        if token.attr(p.buffer(), "id") is .Some(id) {
+                            if token.attr(p.buffer(), "href") is .Some(href) {
+                                hrefs.insert(id.value(p.buffer()), href_path(href.value(p.buffer())))
+                            }
+                        }
+                    } else if token.named(p.buffer(), "itemref") {
+                        if token.attr(p.buffer(), "idref") is .Some(id) {
+                            if hrefs.lookup(id.value(p.buffer())) is .Some(href) {
+                                let path = if base.is_empty() { href } else { std.path.normalize(std.path.join(base, href)) }
+                                if index.lookup(path) is .Some(e) { spine.push(e) }
+                            }
+                        }
+                    }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    if spine.is_empty() { fail BadBook { reason: "no readable chapters" } }
+    Book { spine }
+}

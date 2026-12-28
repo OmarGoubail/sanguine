@@ -1,0 +1,91 @@
+namespace sanguine
+
+/// The reader's settings, in pixels.
+@derive(Copy)
+pub struct Settings {
+    pub width: u32
+    pub height: u32
+    pub margin: f32
+    pub size: f32
+    pub leading: f32 = 1.5
+    pub justify: bool = true
+}
+
+/// A line on a page, by its baseline.
+@derive(Copy)
+pub struct Placed { pub line: u32, pub x: f32, pub y: f32, pub size: f32 }
+
+@derive(Copy)
+pub struct Page { pub from: u32, pub to: u32 }
+
+/// A chapter laid out for one group of settings.
+pub struct Layout { pub lines: Vec<Line>, pub placed: Vec<Placed>, pub pages: Vec<Page> }
+
+priv fn scale(p: Para) -> f32 {
+    if p.kind != .Heading { return 1.0 }
+    if p.level <= 1u8 { 1.6 } else if p.level == 2u8 { 1.35 } else { 1.15 }
+}
+
+/// Breaks a prepared chapter into lines and pages.
+pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) -> Layout {
+    let lines: Vec<Line> = Vec.with_capacity(p.glyphs.len() / 40 + p.paras.len())
+    let placed: Vec<Placed> = Vec.with_capacity(p.glyphs.len() / 40 + p.paras.len())
+    let pages: Vec<Page> = []
+    let full = s.width.to_f32() - s.margin * 2.0
+    let bottom = s.height.to_f32() - s.margin
+    let body_step = s.size * s.leading
+    let y = s.margin
+    let page_from: u64 = 0
+    let after_heading = true
+    for i in 0..p.paras.len() {
+        let para = p.paras[i]
+        let size = s.size * scale(para)
+        let heading = para.kind == .Heading
+        let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
+        let wide = full - inset * (if para.kind == .Quote { 2.0f32 } else { 1.0f32 })
+        let indent = if para.kind == .Body && !after_heading { 1.5f32 } else { 0.0f32 }
+        let step = if heading { size * 1.25 } else { body_step }
+        let first = lines.len()
+        p.break_para(i, wide / size, indent, s.justify && !heading, fonts, mut b, mut lines)
+        let count = lines.len() - first
+        let fresh = placed.len() == page_from
+        let gap = if heading { body_step } else if after_heading && i > 0 { body_step * 0.5 } else { 0.0f32 }
+        if !fresh { y += gap }
+        // A heading stays with the first two lines after it.
+        let need = if heading { step * count.to_f32() + body_step * 2.5 } else { 0.0f32 }
+        if !fresh && heading && y + need > bottom {
+            pages.push(Page { from: page_from.to_u32(), to: placed.len().to_u32() })
+            page_from = placed.len()
+            y = s.margin
+        }
+        let done: u64 = 0
+        while done < count {
+            let room = ((bottom - y + 0.01) / step).to_i32_sat()
+            let fit: u64 = if room > 0 { room.to_u64() } else { 0 }
+            let left = count - done
+            let take = if fit < left { fit } else { left }
+            if take < left {
+                // Never leave one line of a paragraph alone on a page.
+                if left - take == 1 && take > 0 { take -= 1 }
+                if take == 1 && done == 0 && left > 1 { take = 0 }
+                if take == 0 && placed.len() == page_from { take = if fit > 0 { fit } else { 1 } }
+            }
+            for _ in 0..take {
+                let l = lines[first + done]
+                let x = s.margin + inset + l.indent * size
+                if heading { x = s.margin + (full - l.width * size) * 0.5 }
+                placed.push(Placed { line: (first + done).to_u32(), x, y: y + step * 0.5 + size * 0.33, size })
+                y += step
+                done += 1
+            }
+            if done < count {
+                pages.push(Page { from: page_from.to_u32(), to: placed.len().to_u32() })
+                page_from = placed.len()
+                y = s.margin
+            }
+        }
+        after_heading = heading
+    }
+    if placed.len() > page_from { pages.push(Page { from: page_from.to_u32(), to: placed.len().to_u32() }) }
+    Layout { lines: move lines, placed: move placed, pages: move pages }
+}

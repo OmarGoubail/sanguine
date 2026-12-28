@@ -1,0 +1,187 @@
+namespace sanguine
+
+/// A glyph with its position in the paragraph. Every length in this file is in ems, so nothing here
+/// depends on the font size, the page or the margins.
+@derive(Copy)
+pub struct Glyph { pub x: f32, pub dx: f32, pub dy: f32, pub id: u16, pub font: u8, pub space: bool }
+
+@derive(Copy, Eq)
+pub enum StopKind { Soft, Hyphen, Forced, End }
+
+/// A place where a line may end, and where the next line then starts.
+@derive(Copy)
+pub struct Stop {
+    pub x: f32
+    pub next_x: f32
+    pub glyph: u32
+    pub next_glyph: u32
+    pub spaces: u32
+    pub next_spaces: u32
+    pub kind: StopKind
+    pub font: u8
+}
+
+@derive(Copy)
+pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub stop_from: u32, pub stop_to: u32 }
+
+/// A chapter that is shaped and ready for line breaking at any size or width.
+pub struct Prepared { pub glyphs: Vec<Glyph>, pub stops: Vec<Stop>, pub paras: Vec<Para> }
+
+/// The four faces of a family, indexed by `ITALIC | BOLD`.
+pub struct Fonts {
+    pub data: Vec<Vec<u8>>
+    pub upem: Vec<f32>
+    pub space: Vec<f32>
+    pub hyphen: Vec<f32>
+    pub hyphen_id: Vec<u16>
+}
+
+/// Per-thread shaping state.
+pub struct Worker {
+    plans: Vec<shaper.shape.ShapePlanCache>
+    hypher: textbreak.Hypher
+    cps: Vec<u32>
+    marks: Vec<u8>
+    at: Vec<u64>
+    levels: Vec<u8>
+    points: Vec<u64>
+}
+
+pub fn Worker.new() -> Worker {
+    let plans: Vec<shaper.shape.ShapePlanCache> = []
+    for _ in 0u64..4u64 { plans.push(shaper.shape.ShapePlanCache {}) }
+    Worker { plans: move plans, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [] }
+}
+
+pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
+    let upem: Vec<f32> = []
+    let space: Vec<f32> = []
+    let hyphen: Vec<f32> = []
+    let hyphen_id: Vec<u16> = []
+    for i in 0..data.len() {
+        let .Some(face) = otf.Face.parse(data[i].view_of(), 0u32) else { fail BadBook { reason: "bad font" } }
+        let u = face.units_per_em().to_f32()
+        let plan = shaper.shape.ShapePlanCache {}
+        shaper.shape.shape_run("m", data[i].view_of(), [0x20u32, 0x2Du32], "", mut plan)
+        upem.push(u)
+        space.push(plan.scratch_buf.pos[0].x_advance.to_f32() / u)
+        hyphen.push(plan.scratch_buf.pos[1].x_advance.to_f32() / u)
+        hyphen_id.push(plan.scratch_buf.infos[1].glyph_id.to_u16())
+    }
+    Fonts { data: move data, upem: move upem, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id }
+}
+
+priv const DASH: u8 = 1
+priv const HYPHENATE: u8 = 2
+
+priv fn is_letter(c: u32) -> bool {
+    (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7)
+}
+
+/// Marks each codepoint that may start a line after a dash or a hyphenation point.
+priv fn mark_breaks(text: str, mut w: Worker) {
+    let n = w.cps.len()
+    w.marks.clear()
+    for _ in 0..n { w.marks.push(0) }
+    let i: u64 = 0
+    while i < n {
+        let c = w.cps[i]
+        if is_letter(c) {
+            let j = i + 1
+            while j < n && is_letter(w.cps[j]) { j += 1 }
+            if j - i >= 5 {
+                w.points.clear()
+                let end = if j < n { w.at[j] } else { w.at[n - 1] + (std.text.decode_char(text, w.at[n - 1])).len }
+                w.hypher.offsets(text, w.at[i], end, mut w.levels, mut w.points)
+                let k = i
+                for p in w.points {
+                    while k < j && w.at[k] < p { k += 1 }
+                    if k < j { w.marks[k] = HYPHENATE }
+                }
+            }
+            i = j
+            continue
+        }
+        if (c == 0x2D || c == 0x2010 || c == 0x2013 || c == 0x2014) && i > 0 && i + 1 < n {
+            let next = w.cps[i + 1]
+            let opens = next == 0x201C || next == 0x2018
+            if w.cps[i - 1] != 0x20 && (is_letter(next) || opens) { w.marks[i + 1] = DASH }
+        }
+        i += 1
+    }
+}
+
+/// Shapes a chapter and finds every place a line may end.
+pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
+    let glyphs: Vec<Glyph> = Vec.with_capacity(c.text.len() + 16)
+    let stops: Vec<Stop> = Vec.with_capacity(c.text.len() / 3 + 16)
+    let paras: Vec<Para> = Vec.with_capacity(c.blocks.len())
+    for b in c.blocks {
+        let first_glyph = glyphs.len().to_u32()
+        let first_stop = stops.len().to_u32()
+        let x: f32 = 0.0
+        let spaces: u32 = 0
+        let font: u8 = 0
+        w.cps.clear()
+        w.at.clear()
+        let from = c.runs[b.from].start
+        let to = c.runs[b.to - 1].end
+        let pos = from
+        while pos < to {
+            let d = std.text.decode_char(c.text, pos)
+            let c0: u32 = d.c
+            w.cps.push(c0)
+            w.at.push(pos)
+            pos += d.len
+        }
+        mark_breaks(c.text, mut w)
+        let cp: u64 = 0
+        for r in b.from..b.to {
+            let run = c.runs[r]
+            font = run.style
+            let f = font.to_u64()
+            let data = fonts.data[f].view_of()
+            let em = 1.0f32 / fonts.upem[f]
+            while cp < w.cps.len() && w.at[cp] < run.end {
+                if w.cps[cp] == 0x0A {
+                    let g = glyphs.len().to_u32()
+                    stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, kind: .Forced, font })
+                    cp += 1
+                    continue
+                }
+                let end = cp + 1
+                while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A { end += 1 }
+                shaper.shape.shape_run("f", data, w.cps.view_of()[cp..end], "", mut w.plans[f])
+                let n = w.plans[f].scratch_buf.infos.len()
+                let last: u64 = 0xFFFF_FFFF
+                for i in 0..n {
+                    let info = w.plans[f].scratch_buf.infos[i]
+                    let p = w.plans[f].scratch_buf.pos[i]
+                    let at = cp + info.cluster.to_u64()
+                    let g = glyphs.len().to_u32()
+                    let ch = w.cps[at]
+                    let nx = x + p.x_advance.to_f32() * em
+                    if at != last {
+                        let mark = w.marks[at]
+                        if ch == 0x20 {
+                            stops.push(Stop { x, next_x: nx, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, kind: .Soft, font })
+                        } else if mark != 0 {
+                            let kind: StopKind = if mark == HYPHENATE { .Hyphen } else { .Soft }
+                            stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, kind, font })
+                        }
+                    }
+                    last = at
+                    let space = ch == 0x20 || ch == 0xA0
+                    glyphs.push(Glyph { x, dx: p.x_offset.to_f32() * em, dy: p.y_offset.to_f32() * em, id: info.glyph_id.to_u16(), font, space })
+                    if space { spaces += 1 }
+                    x = nx
+                }
+                cp = end
+            }
+        }
+        let g = glyphs.len().to_u32()
+        stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, kind: .End, font })
+        paras.push(Para { kind: b.kind, level: b.level, glyph: first_glyph, stop_from: first_stop, stop_to: stops.len().to_u32() })
+    }
+    Prepared { glyphs: move glyphs, stops: move stops, paras: move paras }
+}

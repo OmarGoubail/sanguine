@@ -1,0 +1,13 @@
+Package {
+    name: "sanguine"
+    deps: [
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "shaper" }
+        Dep { name: "otf" }
+        Dep { name: "raster" }
+        Dep { name: "textbreak" }
+    ]
+    caps: []
+    test_caps: [.Fs]
+}

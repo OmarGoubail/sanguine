@@ -527,3 +527,13 @@ pub fn Hypher.hyphenate(h: Hypher, word: str) -> Vec<str> {
     }
     out
 }
+
+/// Appends the byte offsets where `text[start..end)` may be hyphenated. `levels` is scratch space.
+pub fn Hypher.offsets(h: Hypher, text: str, start: u64, end: u64, mut levels: Vec<u8>, mut out: Vec<u64>) {
+    levels.clear()
+    let (_, has_odd) = hypher_fill_levels_range(h.data.view_of(), h.left_min, h.right_min, text, start, end, mut levels)
+    if !has_odd { return }
+    for i in 0u64..levels.len() {
+        if levels[i] % 2u8 == 1u8 && start + i + 1u64 < end { out.push(start + i + 1u64) }
+    }
+}

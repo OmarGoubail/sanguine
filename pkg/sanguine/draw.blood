@@ -1,0 +1,87 @@
+namespace sanguine
+
+@derive(Copy)
+priv struct Bitmap { at: u64, left: i32, top: i32, width: u64, height: u64 }
+
+/// Drawn glyphs, reused between pages.
+pub struct GlyphCache { index: Map<u64, u64>, bitmaps: Vec<Bitmap>, coverage: Vec<u8> }
+
+pub fn GlyphCache.new() -> GlyphCache { GlyphCache { index: Map.new(), bitmaps: [], coverage: [] } }
+
+priv const PHASES: f32 = 4.0
+
+priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, font: u8, id: u16, size: f32, phase: u64) -> u64 {
+    let key = (font.to_u64() << 56) | ((size * 16.0).to_i32_sat().to_u64() << 24) | (id.to_u64() << 8) | phase
+    if c.index.lookup(key) is .Some(i) { return i }
+    let bm = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
+    if otf.Face.parse(fonts.data[font.to_u64()].view_of(), 0u32) is .Some(face) {
+        if raster.pg_rasterize(face, id, phase.to_f32() / PHASES, 0.0f32, size) is .Some(g) {
+            bm.left = g.left
+            bm.top = g.top
+            bm.width = g.width.to_u64()
+            bm.height = g.height.to_u64()
+            c.coverage.append_copy(g.coverage)
+        }
+    }
+    let i = c.bitmaps.len()
+    c.bitmaps.push(bm)
+    c.index.insert(key, i)
+    i
+}
+
+priv fn put(mut page: [u8], width: u64, height: u64, c: GlyphCache, which: u64, px: i64, py: i64) {
+    let b = c.bitmaps[which]
+    let cov = c.coverage.view_of()
+    for row in 0..b.height {
+        let y = py + b.top.to_i64() + row.to_i64()
+        if y < 0 || y >= height.to_i64() { continue }
+        let line = y.to_u64() * width
+        let src = b.at + row * b.width
+        for col in 0..b.width {
+            let a = cov[src + col].to_u32()
+            if a == 0 { continue }
+            let x = px + b.left.to_i64() + col.to_i64()
+            if x < 0 || x >= width.to_i64() { continue }
+            let d = line + x.to_u64()
+            page[d] = (page[d].to_u32() * (255u32 - a) / 255u32).to_u8()
+        }
+    }
+}
+
+/// Draws one page as 8-bit gray, black text on white.
+pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts, mut c: GlyphCache) -> Vec<u8> {
+    let w = s.width.to_u64()
+    let h = s.height.to_u64()
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    for _ in 0..w * h { out.push(255u8) }
+    let pg = l.pages[page]
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = l.placed[i]
+        let line = l.lines[at.line.to_u64()]
+        let gap = if line.spaces > 0 { line.stretch / line.spaces.to_f32() * at.size } else { 0.0f32 }
+        let extra: f32 = 0.0
+        for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
+            let gl = p.glyphs[g]
+            if gl.space {
+                extra += gap
+                continue
+            }
+            let x = at.x + (gl.x + gl.dx - line.x) * at.size + extra
+            place(mut out, w, h, mut c, fonts, gl.font, gl.id, at.size, x, at.y - gl.dy * at.size)
+        }
+        if line.hyphen > 0u8 {
+            let f = line.hyphen - 1u8
+            let x = at.x + (line.width - fonts.hyphen[f.to_u64()]) * at.size + extra
+            place(mut out, w, h, mut c, fonts, f, fonts.hyphen_id[f.to_u64()], at.size, x, at.y)
+        }
+    }
+    out
+}
+
+priv fn place(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, font: u8, id: u16, size: f32, x: f32, y: f32) {
+    let q = std.f32.floor(x * PHASES + 0.5)
+    let whole = std.f32.floor(q / PHASES)
+    let phase = (q - whole * PHASES).to_i32_sat().to_u64()
+    let which = c.find(fonts, font, id, size, phase)
+    put(mut out.items.slice_mut(0, w * h), w, h, c, which, whole.to_i32_sat().to_i64(), std.f32.floor(y + 0.5).to_i32_sat().to_i64())
+}
