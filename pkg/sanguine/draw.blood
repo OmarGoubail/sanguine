@@ -1,94 +1,251 @@
 namespace sanguine
 
+/// A drawn glyph: `coverage[at..]`, in rows of `width` rounded up to whole blocks.
 @derive(Copy)
 priv struct Bitmap { at: u64, left: i32, top: i32, width: u64, height: u64 }
 
+/// The drawn glyphs of one face at one size. `places[glyph * PHASES + phase]` is a place in `bitmaps` + 1, or 0.
+priv struct Sheet { font: u8, size: f32, places: Vec<u32> }
+
 /// Drawn glyphs, reused between pages.
-pub struct GlyphCache { index: Map<u64, u64>, bitmaps: Vec<Bitmap>, coverage: Vec<u8> }
+pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32> }
 
-pub fn GlyphCache.new() -> GlyphCache { GlyphCache { index: Map.new(), bitmaps: [], coverage: [] } }
+pub fn GlyphCache.new() -> GlyphCache { GlyphCache { sheets: [], bitmaps: [], coverage: [], curves: [], area: [] } }
 
-priv const PHASES: f32 = 4.0
+/// Glyphs are drawn at this many places between two pixels.
+priv const PHASES: u64 = 4
+/// Pixels blended at once.
+priv const BLOCK: u64 = 32
+/// The cache starts again when it holds more than this, so that many sizes cannot fill the memory.
+priv const FULL: u64 = 4000000
+/// A glyph wider or taller than this is not drawn.
+priv const MAX_SIDE: f32 = 4096.0
 
-priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, font: u8, id: u16, size: f32, phase: u64) -> u64 {
-    let key = (font.to_u64() << 56) | ((size * 16.0).to_i32_sat().to_u64() << 24) | (id.to_u64() << 8) | phase
-    if c.index.lookup(key) is .Some(i) { return i }
-    let bm = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
-    if otf.Face.parse(fonts.faces[font.to_u64()].data.view_of(), 0u32) is .Some(face) {
-        if raster.pg_rasterize(face, id, phase.to_f32() / PHASES, 0.0f32, size) is .Some(g) {
-            bm.left = g.left
-            bm.top = g.top
-            bm.width = g.width.to_u64()
-            bm.height = g.height.to_u64()
-            c.coverage.append_copy(g.coverage)
-        }
+/// The sheet for a face and size.
+priv fn GlyphCache.sheet(mut c: GlyphCache, fonts: Fonts, font: u8, size: f32) -> u64 {
+    for i in 0..c.sheets.len() {
+        if c.sheets[i].font == font && c.sheets[i].size == size { return i }
     }
-    let i = c.bitmaps.len()
-    c.bitmaps.push(bm)
-    c.index.insert(key, i)
-    i
+    c.sheets.push(Sheet { font, size, places: Vec.filled(fonts.faces[font.to_u64()].glyph_count() * PHASES, 0u32) })
+    c.sheets.len() - 1
 }
 
+/// Finds a drawn glyph, or draws it.
+priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, phase: u64) -> Bitmap {
+    let slot = id.to_u64() * PHASES + phase
+    let known = c.sheets[sheet].places[slot]
+    if known != 0 { return c.bitmaps[(known - 1).to_u64()] }
+    let bm = c.trace(fonts.faces[c.sheets[sheet].font.to_u64()], id, c.sheets[sheet].size, phase.to_f32() / PHASES.to_f32())
+    c.bitmaps.push(bm)
+    c.sheets[sheet].places[slot] = c.bitmaps.len().to_u32()
+    bm
+}
+
+/// Draws a glyph into `coverage` by the exact area that it covers of each pixel.
+priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, id: u16, size: f32, phase: f32) -> Bitmap {
+    let none = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
+    if !face.has_outlines() { return c.trace_other(face, id, size, phase) }
+    face.outline(id.to_u32(), mut c.curves)
+    if c.curves.is_empty() { return none }
+    let k = size / face.upem
+    let x_min = std.f32.INFINITY
+    let x_max = std.f32.NEG_INFINITY
+    let y_min = std.f32.INFINITY
+    let y_max = std.f32.NEG_INFINITY
+    for i in 0..c.curves.len() {
+        let q = c.curves[i]
+        let s = shape.Curve { x0: q.x0 * k + phase, y0: 0.0 - q.y0 * k, cx: q.cx * k + phase, cy: 0.0 - q.cy * k, x1: q.x1 * k + phase, y1: 0.0 - q.y1 * k }
+        c.curves[i] = s
+        x_min = std.f32.min(x_min, std.f32.min(s.x0, std.f32.min(s.cx, s.x1)))
+        x_max = std.f32.max(x_max, std.f32.max(s.x0, std.f32.max(s.cx, s.x1)))
+        y_min = std.f32.min(y_min, std.f32.min(s.y0, std.f32.min(s.cy, s.y1)))
+        y_max = std.f32.max(y_max, std.f32.max(s.y0, std.f32.max(s.cy, s.y1)))
+    }
+    let left = std.f32.floor(x_min)
+    let top = std.f32.floor(y_min)
+    let w = std.f32.ceil(x_max) - left
+    let h = std.f32.ceil(y_max) - top
+    if !(w > 0.0 && h > 0.0 && w <= MAX_SIDE && h <= MAX_SIDE) { return none }
+    let width = w.to_u64()
+    let height = h.to_u64()
+    // Two more columns catch what falls just past the right edge.
+    let stride = width + 2
+    c.area.clear()
+    for _ in 0..stride * height { c.area.push(0.0) }
+    for q in c.curves {
+        let ax = q.x0 - left
+        let ay = q.y0 - top
+        // A curve leaves its chord by a quarter of this, and by a quarter of that when cut in two.
+        let bend = std.f32.abs(q.x0 - 2.0 * q.cx + q.x1) + std.f32.abs(q.y0 - 2.0 * q.cy + q.y1)
+        let n = std.f32.ceil(std.f32.sqrt(bend * 5.0))
+        if n <= 1.0 {
+            edge(mut c.area, stride, w, h, ax, ay, q.x1 - left, q.y1 - top)
+            continue
+        }
+        let px = ax
+        let py = ay
+        for i in 1..=n.to_u64() {
+            let t = i.to_f32() / n
+            let u = 1.0f32 - t
+            let nx = u * u * q.x0 + 2.0 * u * t * q.cx + t * t * q.x1 - left
+            let ny = u * u * q.y0 + 2.0 * u * t * q.cy + t * t * q.y1 - top
+            edge(mut c.area, stride, w, h, px, py, nx, ny)
+            px = nx
+            py = ny
+        }
+    }
+    let pad = (BLOCK - width % BLOCK) % BLOCK
+    for y in 0..height {
+        let row: [f32] = c.area.view_of()[y * stride..y * stride + width]
+        let sum: f32 = 0.0
+        for x in 0..row.len {
+            sum += row[x]
+            c.coverage.push((std.f32.min(std.f32.abs(sum), 1.0) * 255.0 + 0.5).to_u8())
+        }
+        for _ in 0..pad { c.coverage.push(0) }
+    }
+    Bitmap { at: none.at, left: left.to_i32_sat(), top: top.to_i32_sat(), width, height }
+}
+
+/// Adds one straight edge. Each pixel it passes gets the area to the right of the edge, and the next pixel the rest,
+/// so a running sum along the row gives what is inside the glyph.
+priv fn edge(mut area: [f32], stride: u64, w: f32, h: f32, ax: f32, ay: f32, bx: f32, by: f32) {
+    if ay == by { return }
+    let down = ay < by
+    let sign: f32 = if down { 1.0 } else { -1.0 }
+    let x = if down { ax } else { bx }
+    let y = std.f32.max(if down { ay } else { by }, 0.0)
+    let bottom = std.f32.min(if down { by } else { ay }, h)
+    let slope = (bx - ax) / (by - ay)
+    let row = y.to_u64()
+    while y < bottom {
+        let next = std.f32.min(row.to_f32() + 1.0, bottom)
+        let to = x + (next - y) * slope
+        let lo = std.f32.max(std.f32.min(x, to), 0.0)
+        let hi = std.f32.min(std.f32.max(x, to), w)
+        let tall = (next - y) * sign
+        let col = std.f32.min(lo, w).to_u64()
+        let at = row * stride + col
+        if hi <= col.to_f32() + 1.0 {
+            let far = (lo + hi) * 0.5 - col.to_f32()
+            area[at] += tall * (1.0 - far)
+            area[at + 1] += tall * far
+        } else {
+            let per = tall / (hi - lo)
+            let from = lo
+            while from < hi {
+                let until = std.f32.min(col.to_f32() + 1.0, hi)
+                let part = (until - from) * per
+                let far = (from + until) * 0.5 - col.to_f32()
+                area[at] += part * (1.0 - far)
+                area[at + 1] += part * far
+                from = until
+                col += 1
+                at += 1
+            }
+        }
+        x = to
+        y = next
+        row += 1
+    }
+}
+
+/// Draws a glyph of a font with PostScript outlines, which our own reader does not know yet.
+priv fn GlyphCache.trace_other(mut c: GlyphCache, face: shape.Font, id: u16, size: f32, phase: f32) -> Bitmap {
+    let bm = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
+    let .Some(other) = otf.Face.parse(face.data.view_of(), 0u32) else { return bm }
+    let .Some(g) = raster.pg_rasterize(other, id, phase, 0.0f32, size) else { return bm }
+    bm.left = g.left
+    bm.top = g.top
+    bm.width = g.width.to_u64()
+    bm.height = g.height.to_u64()
+    for y in 0..bm.height {
+        for x in 0..bm.width { c.coverage.push(g.coverage[y * bm.width + x]) }
+        for _ in 0..(BLOCK - bm.width % BLOCK) % BLOCK { c.coverage.push(0) }
+    }
+    bm
+}
+
+/// Darkens the page where a glyph covers it. Two glyphs that share a pixel each take their part of it.
 @overflow(wrap)
-priv fn put(mut page: [u8], width: u64, height: u64, c: GlyphCache, which: u64, px: i64, py: i64) {
-    let b = c.bitmaps[which]
+priv fn put(mut page: [u8], width: u64, height: u64, coverage: [u8], b: Bitmap, px: i64, py: i64) {
     let left = px + b.left.to_i64()
     let top = py + b.top.to_i64()
-    let skip: u64 = if left < 0 { (0 - left).to_u64() } else { 0 }
-    let room = width.to_i64() - left
-    if room <= 0 { return }
-    let stop = if room.to_u64() < b.width { room.to_u64() } else { b.width }
-    if skip >= stop { return }
+    let stride = (b.width + BLOCK - 1) / BLOCK * BLOCK
+    if left >= 0 && top >= 0 && left.to_u64() + stride <= width && top.to_u64() + b.height <= height {
+        for row in 0..b.height {
+            let to = (top.to_u64() + row) * width + left.to_u64()
+            let from = b.at + row * stride
+            let done: u64 = 0
+            while done < stride {
+                let was = std.simd.u8x32.load_slice(page, to + done)
+                std.simd.u8x32.sat_sub(was, std.simd.u8x32.load_slice(coverage, from + done)).store_slice(mut page, to + done)
+                done += BLOCK
+            }
+        }
+        return
+    }
     for row in 0..b.height {
         let y = top + row.to_i64()
         if y < 0 || y >= height.to_i64() { continue }
-        let from = b.at + row * b.width
-        let src = c.coverage.view_of()[from + skip..from + stop]
-        let to = (y * width.to_i64() + left + skip.to_i64()).to_u64()
-        for i in 0..src.len {
-            let a = src[i].to_u32()
-            // `x * 32897 >> 23` is exactly `x / 255` for every product of two bytes.
-            if a != 0 { page[to + i] = ((page[to + i].to_u32() * (255u32 - a) * 32897u32) >> 23).to_u8() }
+        for col in 0..b.width {
+            let x = left + col.to_i64()
+            if x < 0 || x >= width.to_i64() { continue }
+            let at = y.to_u64() * width + x.to_u64()
+            let a = coverage[b.at + row * stride + col]
+            page[at] = if page[at] > a { page[at] - a } else { 0 }
         }
     }
 }
 
-/// Draws one page as 8-bit gray, black text on white.
-pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts, mut c: GlyphCache) -> Vec<u8> {
+/// Draws one page into `out` as 8-bit gray, black text on white. Pass the same buffer each time to save the memory work.
+pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts, mut c: GlyphCache, mut out: Vec<u8>) {
     let w = s.width.to_u64()
     let h = s.height.to_u64()
-    let out: Vec<u8> = Vec.with_capacity(w * h)
-    let blank: Vec<u8> = Vec.with_capacity(w)
-    for _ in 0..w { blank.push(255u8) }
-    for _ in 0..h { out.append_copy(blank) }
+    out.clear()
+    out.resize_u8(w * h, 255)
+    if c.coverage.len() > FULL {
+        c.sheets.clear()
+        c.bitmaps.clear()
+        c.coverage.clear()
+    }
+    let sheet: u64 = 0
     let pg = l.pages[page]
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = l.placed[i]
         let line = l.lines[at.line.to_u64()]
         let gap = if line.spaces > 0 { line.stretch / line.spaces.to_f32() * at.size } else { 0.0f32 }
+        let baseline = std.f32.floor(at.y + 0.5)
         let extra: f32 = 0.0
+        let pen: f32 = 0.0
+        let font: u8 = 255
         for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
-            let gl = p.glyphs[g]
-            if gl.space {
+            let gl = p.cell(g)
+            let from = pen
+            pen += gl.advance
+            if gl.space != .No {
                 extra += gap
                 continue
             }
-            let x = at.x + (gl.x + gl.dx - line.x) * at.size + extra
-            place(mut out, w, h, mut c, fonts, gl.font, gl.id, at.size, x, at.y - gl.dy * at.size)
+            if gl.font != font {
+                font = gl.font
+                sheet = c.sheet(fonts, font, at.size)
+            }
+            let y = if gl.dy == 0.0 { baseline } else { std.f32.floor(at.y - gl.dy * at.size + 0.5) }
+            place(mut out, w, h, mut c, fonts, sheet, gl.id, at.x + (from + gl.dx) * at.size + extra, y)
         }
         if line.hyphen > 0u8 {
             let f = line.hyphen - 1u8
             let x = at.x + (line.width - fonts.hyphen[f.to_u64()]) * at.size + extra
-            place(mut out, w, h, mut c, fonts, f, fonts.hyphen_id[f.to_u64()], at.size, x, at.y)
+            sheet = c.sheet(fonts, f, at.size)
+            place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
         }
     }
-    out
 }
 
-priv fn place(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, font: u8, id: u16, size: f32, x: f32, y: f32) {
-    let q = std.f32.floor(x * PHASES + 0.5)
-    let whole = std.f32.floor(q / PHASES)
-    let phase = (q - whole * PHASES).to_i32_sat().to_u64()
-    let which = c.find(fonts, font, id, size, phase)
-    put(mut out.items.slice_mut(0, w * h), w, h, c, which, whole.to_i32_sat().to_i64(), std.f32.floor(y + 0.5).to_i32_sat().to_i64())
+priv fn place(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, x: f32, y: f32) {
+    let q = std.f32.floor(x * PHASES.to_f32() + 0.5).to_i32_sat()
+    let b = c.find(fonts, sheet, id, (q & 3).to_u64())
+    if b.width == 0 { return }
+    put(mut out.items.slice_mut(0, w * h), w, h, c.coverage, b, (q >> 2).to_i64(), y.to_i32_sat().to_i64())
 }

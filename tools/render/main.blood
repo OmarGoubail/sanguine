@@ -12,14 +12,14 @@ priv fn line_rows(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, fon
             let l = laid[c].lines[i]
             let plain = true
             for g in l.glyph.to_u64()..l.glyph_end.to_u64() {
-                if ready[c].glyphs[g].font != 0u8 { plain = false }
+                if ready[c].cell(g).font != 0u8 { plain = false }
             }
             let last = i + 1 == laid[c].lines.len() || laid[c].lines[i + 1].para != l.para
             let closes = last
             let para = ready[c].paras[l.para.to_u64()]
-            for q in para.stop_from.to_u64()..para.stop_to.to_u64() {
-                let stop = ready[c].stops[q]
-                if stop.kind == .Forced && stop.glyph == l.glyph_end { closes = true }
+            for q in para.break_from.to_u64()..para.break_to.to_u64() {
+                // 2 marks a forced break.
+                if ready[c].breaks[q] == (l.glyph_end << 2 | 2) { closes = true }
             }
             let gap = if l.stretch != 0.0 { 1000.0f32 + l.stretch * 1000.0 / (l.spaces.to_f32() * fonts.space[0]) } else { 0.0f32 }
             out.push_str("${laid[c].placed[i].size.to_i32_sat()}\t${flag(plain)}\t${flag(l.hyphen > 0u8)}\t${flag(closes)}\t${gap.to_i32_sat()}\n")
@@ -51,16 +51,39 @@ priv fn first_page(path: str, s: sanguine.Settings, fonts: sanguine.Fonts, prefi
     let laid = ready.lay_out(s, fonts, mut breaker)
     let t2 = std.perf.now_ns()
     let cache = sanguine.GlyphCache.new()
-    let first = laid.draw(ready, 0, s, fonts, mut cache)
+    let page: Vec<u8> = []
+    laid.draw(ready, 0, s, fonts, mut cache, mut page)
     let t3 = std.perf.now_ns()
-    let second = laid.draw(ready, 1, s, fonts, mut cache)
+    if prefix != "-" { write_page("${prefix}first.pgm", page, s)? }
     let t4 = std.perf.now_ns()
-    std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t3, t4)}\n")?
+    laid.draw(ready, 1, s, fonts, mut cache, mut page)
+    let t5 = std.perf.now_ns()
+    std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t4, t5)}\n")?
     say_peak()?
-    if prefix != "-" {
-        write_page("${prefix}first.pgm", first, s)?
-        write_page("${prefix}second.pgm", second, s)?
+    if prefix != "-" { write_page("${prefix}second.pgm", page, s)? }
+}
+
+/// Draws `n` pages in a row from the middle of the book, as a reader who turns pages does.
+priv fn turn_pages(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, s: sanguine.Settings, fonts: sanguine.Fonts, n: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let cache = sanguine.GlyphCache.new()
+    let all: u64 = 0
+    for l in laid { all += l.pages.len() }
+    let skip = all / 2
+    let done: u64 = 0
+    let page: Vec<u8> = []
+    let t = std.perf.now_ns()
+    for c in 0..laid.len() {
+        for p in 0..laid[c].pages.len() {
+            if skip > 0 {
+                skip -= 1
+                continue
+            }
+            if done == n { break }
+            laid[c].draw(ready[c], p, s, fonts, mut cache, mut page)
+            done += 1
+        }
     }
+    std.sys.Stdio.write_out("$done turns ${ms(t, std.perf.now_ns())}\n")?
 }
 
 priv fn write_page(path: str, pixels: Vec<u8>, s: sanguine.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -113,15 +136,18 @@ pub fn main() -> u8 {
             let resized: u64 = 0
             for p in ready { resized += p.lay_out(bigger, fonts, mut breaker).pages.len() }
             std.sys.Stdio.write_out("font size change ${ms(b0, std.perf.now_ns())} pages $resized\n")?
+            turn_pages(ready, laid, s, fonts, 200)?
             say_peak()?
             if a[6] == "-" { return 0 }
             std.sys.Fs.write("${a[6]}lines.tsv", line_rows(ready, laid, fonts))?
             let cache = sanguine.GlyphCache.new()
+            let page: Vec<u8> = []
             for i in 7..a.len() {
                 let left = std.num.parse_u64(a[i])?
                 for c in 0..laid.len() {
                     if left < laid[c].pages.len() {
-                        write_page("${a[6]}${a[i]}.pgm", laid[c].draw(ready[c], left, s, fonts, mut cache), s)?
+                        laid[c].draw(ready[c], left, s, fonts, mut cache, mut page)
+                        write_page("${a[6]}${a[i]}.pgm", page, s)?
                         break
                     }
                     left -= laid[c].pages.len()

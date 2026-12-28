@@ -1,0 +1,160 @@
+namespace shape
+
+/// One piece of a glyph's edge in font units: a quadratic curve from `x0, y0` to `x1, y1`. A straight piece has its middle as control point.
+@derive(Copy)
+pub struct Curve { pub x0: f32, pub y0: f32, pub cx: f32, pub cy: f32, pub x1: f32, pub y1: f32 }
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32, on: bool }
+
+/// Moves a part of a composite glyph to its place.
+@derive(Copy)
+priv struct Move { xx: f32, yx: f32, xy: f32, yy: f32, x: f32, y: f32 }
+
+priv fn Move.of(m: Move, p: Point) -> Point { Point { x: m.xx * p.x + m.xy * p.y + m.x, y: m.yx * p.x + m.yy * p.y + m.y, on: p.on } }
+
+priv fn byte(d: [u8], at: u64) -> u32 { if at < d.len { d[at].to_u32() } else { 0 } }
+
+/// Whether the font keeps its outlines in the TrueType form, which is the only one read here.
+pub fn Font.has_outlines(f: Font) -> bool { f.glyf != 0 && f.loca != 0 }
+
+/// Lists the edge of a glyph. The list stays empty for a space.
+pub fn Font.outline(f: Font, g: u32, mut out: Vec<Curve>) {
+    out.clear()
+    let parts: u64 = 64
+    if f.has_outlines() { f.part(g, Move { xx: 1.0, yx: 0.0, xy: 0.0, yy: 1.0, x: 0.0, y: 0.0 }, 0, mut parts, mut out) }
+}
+
+/// Adds one glyph, or each part of a composite one. `parts` keeps a damaged font from nesting without end.
+priv fn Font.part(f: Font, g: u32, m: Move, depth: u64, mut parts: u64, mut out: Vec<Curve>) {
+    if parts == 0 || depth > 6 || g.to_u64() >= f.advances.len() { return }
+    parts -= 1
+    let d: [u8] = f.data
+    let i = g.to_u64()
+    let from = if f.long_loca { be32(d, f.loca + i * 4).to_u64() } else { be16(d, f.loca + i * 2).to_u64() * 2 }
+    let to = if f.long_loca { be32(d, f.loca + i * 4 + 4).to_u64() } else { be16(d, f.loca + i * 2 + 2).to_u64() * 2 }
+    if to <= from { return }
+    let at = f.glyf + from
+    let contours = be16s(d, at)
+    if contours >= 0 {
+        simple(d, at + 10, contours.to_u64(), m, mut out)
+        return
+    }
+    let p = at + 10
+    while true {
+        let flags = be16(d, p)
+        let part = be16(d, p + 2)
+        p += 4
+        let n = Move { xx: 1.0, yx: 0.0, xy: 0.0, yy: 1.0, x: 0.0, y: 0.0 }
+        // Parts placed by matching points instead of an offset are rare and stay where they are.
+        if (flags & 1) != 0 {
+            if (flags & 2) != 0 {
+                n.x = be16s(d, p).to_f32()
+                n.y = be16s(d, p + 2).to_f32()
+            }
+            p += 4
+        } else {
+            if (flags & 2) != 0 {
+                n.x = byte(d, p).to_u8().to_i8().to_f32()
+                n.y = byte(d, p + 1).to_u8().to_i8().to_f32()
+            }
+            p += 2
+        }
+        if (flags & 8) != 0 {
+            n.xx = be16s(d, p).to_f32() / 16384.0
+            n.yy = n.xx
+            p += 2
+        } else if (flags & 0x40) != 0 {
+            n.xx = be16s(d, p).to_f32() / 16384.0
+            n.yy = be16s(d, p + 2).to_f32() / 16384.0
+            p += 4
+        } else if (flags & 0x80) != 0 {
+            n.xx = be16s(d, p).to_f32() / 16384.0
+            n.yx = be16s(d, p + 2).to_f32() / 16384.0
+            n.xy = be16s(d, p + 4).to_f32() / 16384.0
+            n.yy = be16s(d, p + 6).to_f32() / 16384.0
+            p += 8
+        }
+        let there = m.of(Point { x: n.x, y: n.y, on: true })
+        f.part(part, Move {
+            xx: m.xx * n.xx + m.xy * n.yx, yx: m.yx * n.xx + m.yy * n.yx,
+            xy: m.xx * n.xy + m.xy * n.yy, yy: m.yx * n.xy + m.yy * n.yy,
+            x: there.x, y: there.y,
+        }, depth + 1, mut parts, mut out)
+        if (flags & 0x20) == 0 || parts == 0 { return }
+    }
+}
+
+/// Reads the closed contours of one glyph, from the list of contour ends at `at`.
+priv fn simple(d: [u8], at: u64, contours: u64, m: Move, mut out: Vec<Curve>) {
+    if contours == 0 { return }
+    let count = be16(d, at + (contours - 1) * 2).to_u64() + 1
+    let p = at + contours * 2
+    p += 2 + be16(d, p).to_u64()
+    if count > d.len { return }
+    let flags: Vec<u32> = Vec.with_capacity(count)
+    while flags.len() < count {
+        let flag = byte(d, p)
+        p += 1
+        let again: u32 = 1
+        if (flag & 8) != 0 {
+            again += byte(d, p)
+            p += 1
+        }
+        for _ in 0..again { if flags.len() < count { flags.push(flag) } }
+    }
+    let points: Vec<Point> = Vec.with_capacity(count)
+    let v: i32 = 0
+    for flag in flags {
+        v += delta(d, flag, 2, 16, mut p)
+        points.push(Point { x: v.to_f32(), y: 0.0, on: (flag & 1) != 0 })
+    }
+    v = 0
+    for i in 0..count {
+        v += delta(d, flags[i], 4, 32, mut p)
+        points[i].y = v.to_f32()
+        points[i] = m.of(points[i])
+    }
+    let first: u64 = 0
+    for c in 0..contours {
+        let end = be16(d, at + c * 2).to_u64() + 1
+        if end > count || end < first { return }
+        if end - first > 1 { contour(points.view_of()[first..end], mut out) }
+        first = end
+    }
+}
+
+/// The next coordinate step: one byte with a sign flag, two bytes, or none when it repeats the last.
+priv fn delta(d: [u8], flag: u32, short: u32, same: u32, mut p: u64) -> i32 {
+    if (flag & short) != 0 {
+        p += 1
+        let v = byte(d, p - 1).to_i32()
+        return if (flag & same) != 0 { v } else { 0 - v }
+    }
+    if (flag & same) != 0 { return 0 }
+    p += 2
+    be16s(d, p - 2)
+}
+
+priv fn middle(a: Point, b: Point) -> Point { Point { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, on: true } }
+
+/// Adds one closed contour. Between two control points in a row, the curve passes through their middle.
+priv fn contour(ps: [Point], mut out: Vec<Curve>) {
+    let last = ps[ps.len - 1]
+    let start = if ps[0].on { ps[0] } else if last.on { last } else { middle(ps[0], last) }
+    let at = start
+    let control: Option<Point> = .None
+    for i in 0..=ps.len {
+        let q = if i == ps.len { start } else { ps[i] }
+        if control is .Some(c) {
+            let to = if q.on { q } else { middle(c, q) }
+            out.push(Curve { x0: at.x, y0: at.y, cx: c.x, cy: c.y, x1: to.x, y1: to.y })
+            at = to
+        } else if q.on {
+            let c = middle(at, q)
+            if at.y != q.y { out.push(Curve { x0: at.x, y0: at.y, cx: c.x, cy: c.y, x1: q.x, y1: q.y }) }
+            at = q
+        }
+        control = if q.on { .None } else { .Some(q) }
+    }
+}

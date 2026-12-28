@@ -1,9 +1,23 @@
 namespace sanguine
 
-/// A glyph with its position in the paragraph. Every length in this file is in ems, so nothing here
-/// depends on the font size, the page or the margins.
+/// A glyph as it stands in the text: which one, how far it moves the pen and where it is drawn from the pen.
+/// Every length in this file is in ems, so nothing here depends on the font size, the page or the margins.
+///
+/// A chapter repeats a few hundred of these, so it keeps each one once and its text as numbers into that list.
 @derive(Copy)
-pub struct Glyph { pub x: f32, pub dx: f32, pub dy: f32, pub id: u16, pub font: u8, pub space: bool }
+pub struct Cell {
+    pub advance: f32
+    pub dx: f32
+    pub dy: f32
+    /// How far the glyph may stick out into the margin at the end of a line.
+    pub hang: f32
+    pub id: u16
+    pub font: u8
+    pub space: Space
+}
+
+@derive(Copy, Eq)
+pub enum Space { No, Fixed, Breaks }
 
 @derive(Copy, Eq)
 pub enum StopKind { Soft, Hyphen, Forced, End }
@@ -24,10 +38,61 @@ pub struct Stop {
 }
 
 @derive(Copy)
-pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub stop_from: u32, pub stop_to: u32 }
+pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32 }
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
-pub struct Prepared { pub glyphs: Vec<Glyph>, pub stops: Vec<Stop>, pub paras: Vec<Para> }
+pub struct Prepared {
+    pub cells: Vec<Cell>
+    /// The text, as places in `cells`.
+    pub glyphs: Vec<u16>
+    /// Where a line may end besides at a space: `glyph << 2 | kind`, before that glyph.
+    pub breaks: Vec<u32>
+    pub paras: Vec<Para>
+}
+
+priv const SOFT: u32 = 0
+priv const HYPHEN: u32 = 1
+priv const FORCED: u32 = 2
+
+pub fn Prepared.cell(p: Prepared, glyph: u64) -> Cell { p.cells[p.glyphs[glyph].to_u64()] }
+
+/// Lists every place where a line of the paragraph may end.
+@overflow(wrap)
+pub fn Prepared.stops(p: Prepared, para: Para, fonts: Fonts, mut out: Vec<Stop>) {
+    out.clear()
+    let glyphs: [u16] = p.glyphs.view_of()[para.glyph.to_u64()..para.glyph_end.to_u64()]
+    let breaks: [u32] = p.breaks.view_of()[para.break_from.to_u64()..para.break_to.to_u64()]
+    let cells: [Cell] = p.cells
+    let x: f32 = 0.0
+    let spaces: u32 = 0
+    let hang: f32 = 0.0
+    let font: u8 = 0
+    let next: u64 = 0
+    let g = para.glyph
+    let coming = if breaks.len > 0 { breaks[0] >> 2 } else { std.u32.MAX }
+    for i in 0..=glyphs.len {
+        while coming == g {
+            if i < glyphs.len { font = cells[glyphs[i].to_u64()].font }
+            let how = breaks[next] & 3
+            let kind: StopKind = if how == HYPHEN { .Hyphen } else if how == FORCED { .Forced } else { .Soft }
+            let far = if how == HYPHEN { fonts.hyphen[font.to_u64()] * HYPHEN_HANG } else { hang }
+            out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang: far, kind, font })
+            next += 1
+            coming = if next < breaks.len { breaks[next] >> 2 } else { std.u32.MAX }
+        }
+        if i == glyphs.len { break }
+        let c = glyphs[i].to_u64()
+        let end = x + cells[c].advance
+        if cells[c].space != .No {
+            if cells[c].space == .Breaks { out.push(Stop { x, next_x: end, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, hang, kind: .Soft, font }) }
+            spaces += 1
+        }
+        hang = cells[c].hang
+        x = end
+        g += 1
+    }
+    out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang, kind: .End, font })
+}
 
 /// The four faces of a family, indexed by `ITALIC | BOLD`.
 pub struct Fonts {
@@ -48,6 +113,49 @@ pub struct Worker {
     points: Vec<u64>
     words: Map<u64, HyphenWord>
     word_points: Vec<u8>
+    keys: Vec<Key>
+    /// A hash table over `keys`: place + 1, or 0 for an empty slot. Its length is a power of two.
+    slots: Vec<u16>
+    glyphs: Vec<u16>
+    breaks: Vec<u32>
+}
+
+/// What makes two cells the same, in font units.
+@derive(Copy, Eq)
+priv struct Key { id: u16, font: u8, space: Space, advance: i32, dx: i32, dy: i32, hang: f32 }
+
+/// The most cells a chapter can have. No real text comes near it; what is left over shows as a missing glyph.
+priv const MAX_CELLS: u64 = 65534
+
+@overflow(wrap)
+priv fn hash_key(k: Key) -> u64 {
+    let a = (k.id.to_u64() << 32) | k.advance.to_u32().to_u64()
+    let b = (k.dx.to_u32().to_u64() << 32) | (k.dy.to_u32().to_u64() << 8) | k.font.to_u64()
+    let h = (a ^ (b * 0xFF51_AFD7_ED55_8CCD)) * 0x9E37_79B9_7F4A_7C15
+    h ^ (h >> 32)
+}
+
+/// The place of a cell in `keys`, added when it is new.
+priv fn Worker.place(mut w: Worker, key: Key) -> u16 {
+    let k = key
+    if w.keys.len() == MAX_CELLS { k = Key { id: 0, font: 0, space: .No, advance: 0, dx: 0, dy: 0, hang: 0.0 } }
+    let mask = w.slots.len() - 1
+    let at = hash_key(k) & mask
+    while w.slots[at] != 0 {
+        if w.keys[(w.slots[at] - 1).to_u64()] == k { return w.slots[at] - 1 }
+        at = (at + 1) & mask
+    }
+    w.keys.push(k)
+    w.slots[at] = w.keys.len().to_u16()
+    if w.keys.len() * 2 > w.slots.len() {
+        w.slots = Vec.filled(w.slots.len() * 2, 0u16)
+        for i in 0..w.keys.len() {
+            let q = hash_key(w.keys[i]) & (w.slots.len() - 1)
+            while w.slots[q] != 0 { q = (q + 1) & (w.slots.len() - 1) }
+            w.slots[q] = (i + 1).to_u16()
+        }
+    }
+    (w.keys.len() - 1).to_u16()
 }
 
 /// Remembered hyphenation of one word: `word_points[at..at + count)`, as codepoint offsets.
@@ -57,7 +165,7 @@ priv struct HyphenWord { at: u32, count: u32 }
 pub fn Worker.new() -> Worker {
     let shapers: Vec<shape.Shaper> = []
     for _ in 0u64..4u64 { shapers.push(shape.Shaper.new()) }
-    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [] }
+    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [], keys: [], slots: Vec.filled(2048, 0u16), glyphs: [], breaks: [] }
 }
 
 pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
@@ -150,16 +258,14 @@ priv fn mark_breaks(text: str, mut w: Worker) {
 
 /// Shapes a chapter and finds every place a line may end.
 pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
-    let glyphs: Vec<Glyph> = Vec.with_capacity(c.text.len() + 16)
-    let stops: Vec<Stop> = Vec.with_capacity(c.text.len() / 3 + 16)
+    w.glyphs.clear()
+    w.breaks.clear()
+    w.keys.clear()
+    for i in 0..w.slots.len() { w.slots[i] = 0 }
     let paras: Vec<Para> = Vec.with_capacity(c.blocks.len())
     for b in c.blocks {
-        let first_glyph = glyphs.len().to_u32()
-        let first_stop = stops.len().to_u32()
-        let x: f32 = 0.0
-        let spaces: u32 = 0
-        let font: u8 = 0
-        let hang: f32 = 0.0
+        let first_glyph = w.glyphs.len().to_u32()
+        let first_break = w.breaks.len().to_u32()
         w.cps.clear()
         w.at.clear()
         let from = c.runs[b.from].start
@@ -176,13 +282,10 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
         let cp: u64 = 0
         for r in b.from..b.to {
             let run = c.runs[r]
-            font = run.style
-            let f = font.to_u64()
-            let em = 1.0f32 / fonts.faces[f].upem
+            let f = run.style.to_u64()
             while cp < w.cps.len() && w.at[cp] < run.end {
                 if w.cps[cp] == 0x0A {
-                    let g = glyphs.len().to_u32()
-                    stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang, kind: .Forced, font })
+                    w.breaks.push((w.glyphs.len().to_u32() << 2) | FORCED)
                     cp += 1
                     continue
                 }
@@ -193,32 +296,32 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                 for i in 0..w.shapers[f].cells.len() {
                     let cell = w.shapers[f].cells[i]
                     let at = cp + cell.cluster.to_u64()
-                    let g = glyphs.len().to_u32()
                     let ch = w.cps[at]
-                    let nx = x + cell.advance.to_f32() * em
-                    if at != last {
-                        let mark = w.marks[at]
-                        if ch == 0x20 {
-                            stops.push(Stop { x, next_x: nx, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, hang, kind: .Soft, font })
-                        } else if mark != 0 {
-                            let kind: StopKind = if mark == HYPHENATE { .Hyphen } else { .Soft }
-                            let out = if kind == .Hyphen { fonts.hyphen[f] * HYPHEN_HANG } else { hang }
-                            stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang: out, kind, font })
-                        }
+                    if at != last && ch != 0x20 && w.marks[at] != 0 {
+                        w.breaks.push((w.glyphs.len().to_u32() << 2) | (if w.marks[at] == HYPHENATE { HYPHEN } else { SOFT }))
                     }
                     last = at
-                    let space = ch == 0x20 || ch == 0xA0
-                    glyphs.push(Glyph { x, dx: cell.dx.to_f32() * em, dy: cell.dy.to_f32() * em, id: cell.id, font, space })
-                    if space { spaces += 1 }
-                    hang = (nx - x) * hang_share(ch)
-                    x = nx
+                    let space: Space = if ch == 0x20 { .Breaks } else if ch == 0xA0 { .Fixed } else { .No }
+                    let k = w.place(Key { id: cell.id, font: run.style, space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
+                    w.glyphs.push(k)
                 }
                 cp = end
             }
         }
-        let g = glyphs.len().to_u32()
-        stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang, kind: .End, font })
-        paras.push(Para { kind: b.kind, level: b.level, glyph: first_glyph, stop_from: first_stop, stop_to: stops.len().to_u32() })
+        paras.push(Para { kind: b.kind, level: b.level, glyph: first_glyph, glyph_end: w.glyphs.len().to_u32(), break_from: first_break, break_to: w.breaks.len().to_u32() })
     }
-    Prepared { glyphs: move glyphs, stops: move stops, paras: move paras }
+    let cells: Vec<Cell> = Vec.with_capacity(w.keys.len())
+    for k in w.keys {
+        let em = 1.0f32 / fonts.faces[k.font.to_u64()].upem
+        let advance = k.advance.to_f32() * em
+        cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
+    }
+    Prepared { cells: move cells, glyphs: exact(w.glyphs), breaks: exact(w.breaks), paras: move paras }
+}
+
+/// A copy that takes no more memory than it needs.
+priv fn exact<T: std.Copy>(v: Vec<T>) -> Vec<T> {
+    let out: Vec<T> = Vec.with_capacity(v.len())
+    out.append_copy(v)
+    out
 }

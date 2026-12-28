@@ -30,8 +30,8 @@ test "a damaged font never stops the program" (seed: u64) {
     provide { std.sys.Host } {
         let data = file()?
         let r = seed
-        let tables = ["cmap", "GSUB", "GPOS", "GDEF", "hmtx"]
-        let at = table(data, tables[next(mut r) % 5])
+        let tables = ["cmap", "GSUB", "GPOS", "GDEF", "hmtx", "glyf", "loca"]
+        let at = table(data, tables[next(mut r) % 7])
         for _ in 0..1 + next(mut r) % 40 {
             // Most of the damage goes where the counts and offsets are.
             let reach: u64 = if next(mut r) % 2 == 0 { 400 } else { 20000 }
@@ -43,6 +43,11 @@ test "a damaged font never stops the program" (seed: u64) {
         let text: Vec<u32> = []
         for _ in 0u64..60u64 { text.push(if next(mut r) % 5 == 0 { 0x300 + (next(mut r) % 40).to_u32() } else { 0x20 + (next(mut r) % 0x250).to_u32() }) }
         f.shape(text, mut s)
-        for c in s.cells { assert c.id.to_u64() < f.advances.len() }
+        let edges: Vec<Curve> = []
+        for c in s.cells {
+            assert c.id.to_u64() < f.advances.len()
+            f.outline(c.id.to_u32(), mut edges)
+        }
+        for g in 0u32..300u32 { f.outline(g, mut edges) }
     }
 }

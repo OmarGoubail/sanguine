@@ -34,6 +34,10 @@ pub struct Font {
     gpos: Rules
     /// Pairs from an old-style `kern` table, used when there are no GPOS rules.
     kern: u64
+    /// Where the outlines and the list of their offsets are; 0 when the font has none in this form.
+    glyf: u64
+    loca: u64
+    long_loca: bool
 }
 
 /// The file is not a font that can be shaped.
@@ -114,6 +118,9 @@ pub fn Font.load(move data: Vec<u8>) -> Font fails { BadFont } {
     let hmtx = table(d, "hmtx")
     let maxp = table(d, "maxp")
     let cmap = table(d, "cmap")
+    let glyf = table(d, "glyf")
+    let loca = table(d, "loca")
+    let long_loca = be16(d, head + 50) != 0
     let upem = be16(d, head + 18)
     let count = be16(d, maxp + 4).to_u64()
     if head == 0 || hhea == 0 || hmtx == 0 || maxp == 0 || cmap == 0 || upem == 0 || count == 0 { fail BadFont {} }
@@ -137,7 +144,7 @@ pub fn Font.load(move data: Vec<u8>) -> Font fails { BadFont } {
     let gsub = read_rules(d, table(d, "GSUB"), 7, count, SUBSTITUTIONS, mut subs)
     let gpos = read_rules(d, table(d, "GPOS"), 9, count, POSITIONS, mut subs)
     let kern = if gpos.lookups.is_empty() { old_kern(d, table(d, "kern")) } else { 0 }
-    Font { data: move data, upem: upem.to_f32(), letter_page: move letter_page, letters: move letters, advances: move advances, classes: move classes, mark_kinds: move mark_kinds, mark_sets, subs: move subs, gsub: move gsub, gpos: move gpos, kern }
+    Font { data: move data, upem: upem.to_f32(), letter_page: move letter_page, letters: move letters, advances: move advances, classes: move classes, mark_kinds: move mark_kinds, mark_sets, subs: move subs, gsub: move gsub, gpos: move gpos, kern, glyf, loca, long_loca }
 }
 
 /// The pairs of the first horizontal format 0 `kern` subtable.
@@ -219,6 +226,8 @@ pub fn Font.glyph(f: Font, c: u32) -> u32 {
 
 /// A glyph's advance in font units.
 pub fn Font.advance(f: Font, g: u32) -> i32 { if g.to_u64() < f.advances.len() { f.advances[g.to_u64()].to_i32() } else { 0 } }
+
+pub fn Font.glyph_count(f: Font) -> u64 { f.advances.len() }
 
 /// The features that ordinary horizontal text has on.
 priv const SUBSTITUTIONS: str = "rvrn ccmp locl rlig calt clig liga rclt "

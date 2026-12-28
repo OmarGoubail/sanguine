@@ -42,7 +42,7 @@ test "lines keep every glyph in order and stay inside the column" {
                     let px = l.placed[i].size
                     // Only a space may be dropped between two lines.
                     while next < line.glyph {
-                        assert ready.glyphs[next.to_u64()].space
+                        assert ready.cell(next.to_u64()).space != .No
                         next += 1
                     }
                     assert line.glyph == next
@@ -101,7 +101,7 @@ test "any chapter and any settings give pages with every glyph once" (seed: u64)
         let glyph: u32 = 0
         for line in l.lines {
             while glyph < line.glyph {
-                assert ready.glyphs[glyph.to_u64()].space
+                assert ready.cell(glyph.to_u64()).space != .No
                 glyph += 1
             }
             assert line.glyph == glyph && line.glyph_end >= glyph
@@ -115,6 +115,10 @@ test "any chapter and any settings give pages with every glyph once" (seed: u64)
         }
         assert placed.to_u64() == l.lines.len()
         let cache = GlyphCache.new()
-        for i in 0..std.num.min(l.pages.len(), 2) { assert l.draw(ready, i, s, fonts, mut cache).len() == s.width.to_u64() * s.height.to_u64() }
+        let page: Vec<u8> = []
+        for i in 0..std.num.min(l.pages.len(), 2) {
+            l.draw(ready, i, s, fonts, mut cache, mut page)
+            assert page.len() == s.width.to_u64() * s.height.to_u64()
+        }
     }
 }
