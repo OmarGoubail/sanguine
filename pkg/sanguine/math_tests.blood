@@ -111,6 +111,31 @@ test "a displayed piece too wide for the page shrinks to fit, but no smaller tha
     }
 }
 
+test "ruby readings survive on both sides of an inline formula" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<p><ruby>one<rt>first</rt></ruby> <math><mi>x</mi></math> <ruby>two<rt>second</rt></ruby></p>")?
+        let fonts = literata()?
+        let w = Worker.new()
+        let p = c.prepare(fonts, mut w)
+        assert p.maths.len() == 1 && p.rubies.len() == 2
+        assert p.rubies[0].glyph_end < p.rubies[1].glyph
+        for mark in p.rubies { assert mark.note_end > mark.note }
+        assert p.cell(p.rubies[1].glyph.to_u64()).id.to_u32() == fonts.faces[0].glyph(0x74)
+    }
+}
+
+test "a symbol from a CFF math face leaves ink on the page" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        fonts.add_math_face(cjk_face()?)?
+        let c = Chapter.parse("<p><math><mi>漢</mi></math></p>")?
+        let r = Reader.new(move c, move fonts, Settings { width: 300, height: 400, margin: 20.0, size: 36.0 })
+        let page: Vec<u8> = []
+        r.draw(mut page)
+        assert r.page_glyphs()[0].id != 0 && ink(page) > 20
+    }
+}
+
 test "a drawn fraction puts ink above and below its baseline, inline and displayed" {
     provide { std.sys.Host } {
         let c = Chapter.parse("<body><p>Then <math $MATH_NS><mfrac><mi>a</mi><mi>b</mi></mfrac></math> holds.</p><math $MATH_NS display=\"block\"><mfrac><mi>a</mi><mi>b</mi></mfrac></math></body>")?

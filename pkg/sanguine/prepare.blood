@@ -376,14 +376,16 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 let runs: Vec<Run> = [Run { start: 0, end: note.len(), style: ITALIC }]
                 bidi = shape_runs(note, runs, b.dir, c.face_map, fonts, mut w, track, .Some(mark), mut source)
             }
-        } else if has_math(c, b) {
-            p.math_sizes.push(shape_with_math(c, b, fonts, mut w, mut p, track, mut source))
-            math = p.math_sizes.len().to_u32()
         } else {
             let (ruby_lo, ruby_hi) = rubies_in(c, c.runs[b.from].start, c.runs[b.to - 1].end)
             w.src.clear()
             w.src_on = ruby_hi > ruby_lo
-            bidi = shape_runs(c.text, c.runs.view_of()[b.from..b.to], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            if has_math(c, b) {
+                p.math_sizes.push(shape_with_math(c, b, fonts, mut w, mut p, track, mut source))
+                math = p.math_sizes.len().to_u32()
+            } else {
+                bidi = shape_runs(c.text, c.runs.view_of()[b.from..b.to], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            }
             w.src_on = false
             if ruby_hi > ruby_lo { shape_rubies(c, b, ruby_lo, ruby_hi, fonts, mut w, mut p, base, first_glyph.to_u64(), first_break.to_u64()) }
         }

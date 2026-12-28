@@ -441,7 +441,7 @@ priv fn lay_out_table(p: Prepared, t: Table, cells: [TableCell], paras: [u64], w
         let left: f32 = 0.0
         let column = full
         if stacked {
-            if !first_in_row && stack_align(c, p.paras[paras[c.from - t.from]].look) == .Left {
+            if !first_in_row && c.from < c.to && stack_align(c, p.paras[paras[c.from - t.from]].look) == .Left {
                 left = STACK_INSET
                 column = full - STACK_INSET
             }

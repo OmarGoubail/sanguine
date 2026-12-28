@@ -143,6 +143,19 @@ test "cells sit in aligned columns and rows, with spans, and each glyph once" {
     }
 }
 
+test "empty cells keep their columns even when a narrow table stacks" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let breaker = Breaker.new()
+        let c = Chapter.parse("<table><tr><th>Name</th><th>Price</th></tr><tr><td/><td>Ten</td></tr><tr><td>VeryLongUnbreakableWordThatExceedsThePageWidth</td><td></td></tr></table>")?
+        let p = c.prepare(fonts, mut worker)
+        let l = p.lay_out(Settings { width: 140, height: 400, margin: 12.0, size: 19.0 }, fonts, mut breaker)
+        assert every_glyph_once(p, l)
+        assert c.table_cells.len() == 6 && c.table_cells[3].col == 1 && cell_text(c, 3) == "Ten"
+    }
+}
+
 test "a page too narrow for the columns stacks each row and keeps every line on the page" {
     provide { std.sys.Host } {
         let fonts = literata()?

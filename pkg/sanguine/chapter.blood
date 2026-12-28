@@ -517,7 +517,8 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         }
                         let source = picture_source(top, token, buf)
                         // Only an element that can show something needs its own declarations.
-                        let shows = source is .Some(_) || (!top.skip && (std.bytes.eq(name, "br") || std.bytes.eq(name, "hr") || (b.layout && at != NO_EL && is_block(name))))
+                        let cell = !top.skip && top.table != 0 && (std.bytes.eq(name, "td") || std.bytes.eq(name, "th"))
+                        let shows = cell || source is .Some(_) || (!top.skip && (std.bytes.eq(name, "br") || std.bytes.eq(name, "hr") || (b.layout && at != NO_EL && is_block(name))))
                         let d = if shows && (at != NO_EL || !inline.is_empty()) { resolve(styles, els, at, inline) } else { empty_decl() }
                         let hidden = top.note || !shows || hides(d, token, buf)
                         // An empty block such as `<div class="space"/>` still holds its margins apart.
@@ -530,6 +531,10 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         let _ = note_id(mut b, token, s.buffer())
                         if hidden {
                             // A hidden picture, line break or rule leaves no mark.
+                        } else if cell {
+                            let o = enter(top, name)
+                            enter_table(mut b.grid, mut o, top, token, buf, name, b.blocks.len())
+                            leave_table(mut b.grid, o, top, b.blocks.len())
                         } else if source is .Some(src) {
                             add_picture(mut b, top, src, alt_text(token, buf), picture_side(d, top.side))
                         } else if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {

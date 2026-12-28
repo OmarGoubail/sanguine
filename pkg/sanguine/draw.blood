@@ -41,12 +41,19 @@ priv const FULL: u64 = 4000000
 /// A glyph wider or taller than this is not drawn.
 priv const MAX_SIDE: f32 = 4096.0
 
+priv const MATH_BASE: u64 = READER_FACES + MAX_BOOK_FACES + MAX_FALLBACK_FACES
+
+priv fn draw_face(fonts: Fonts, font: u8) -> view shape.Font {
+    let i = font.to_u64()
+    if i >= MATH_BASE { fonts.math[i - MATH_BASE] } else { fonts.faces[i] }
+}
+
 /// The sheet for a face and size.
 priv fn GlyphCache.sheet(mut c: GlyphCache, fonts: Fonts, font: u8, size: f32) -> u64 {
     for i in 0..c.sheets.len() {
         if c.sheets[i].font == font && c.sheets[i].size == size { return i }
     }
-    c.sheets.push(Sheet { font, size, places: Vec.filled(fonts.faces[font.to_u64()].glyph_count() * PHASES, 0u32) })
+    c.sheets.push(Sheet { font, size, places: Vec.filled(draw_face(fonts, font).glyph_count() * PHASES, 0u32) })
     c.sheets.len() - 1
 }
 
@@ -58,7 +65,7 @@ priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, ph
     let slot = id.to_u64() * PHASES + phase
     let known = c.sheets[sheet].places[slot]
     if known != 0 { return c.bitmaps[(known - 1).to_u64()] }
-    let bm = c.trace(fonts.faces[c.sheets[sheet].font.to_u64()], c.sheets[sheet].font, id, c.sheets[sheet].size, phase.to_f32() / PHASES.to_f32())
+    let bm = c.trace(draw_face(fonts, c.sheets[sheet].font), c.sheets[sheet].font, id, c.sheets[sheet].size, phase.to_f32() / PHASES.to_f32())
     c.bitmaps.push(bm)
     c.sheets[sheet].places[slot] = c.bitmaps.len().to_u32()
     bm

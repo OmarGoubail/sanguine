@@ -192,6 +192,12 @@ priv fn shape_rubies(c: Chapter, b: Block, lo: u64, hi: u64, fonts: Fonts, mut w
         while g < n && w.src[g - first] < r.end { g += 1 }
         if g == g0 { continue }
         let g1 = g
+        // Formula cells have no text face to use for a reading.
+        if !c.pieces.is_empty() {
+            let formula = false
+            for q in g0..g1 { if w.keys[w.glyphs[q].to_u64()].font == MATH_FONT { formula = true; break } }
+            if formula { continue }
+        }
         w.note_cps.clear()
         let pos: u64 = 0
         while pos < r.text.len() {

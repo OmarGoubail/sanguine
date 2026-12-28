@@ -95,6 +95,7 @@ priv fn shape_with_math(c: Chapter, b: Block, fonts: Fonts, mut w: Worker, mut p
         // A line may break between two pieces of a formula, after the operator that ends the first.
         if piece.from > 0 && w.glyphs.len() > first { w.breaks.push((w.glyphs.len().to_u32() << 2) | SOFT) }
         w.glyphs.push(math_cell(mut w, k.to_u16()))
+        if w.src_on { w.src.push(run.start) }
         if track { source.push(run.start) }
         size.above = std.f32.max(size.above, p.maths[k].ascent)
         size.below = std.f32.max(size.below, p.maths[k].descent)
@@ -160,15 +161,16 @@ priv fn draw_math(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fo
             fill_curves(mut out, w, h, mut c)
             continue
         }
-        // Faces past the reader's four are the math faces, which draw from their outlines without the cache.
+        // Math faces have their own cache slots, separate from publisher and script faces.
         let extra = it.face.to_u64() >= READER_FACES
         if extra && it.face.to_u64() - READER_FACES >= fonts.math.len() { continue }
         if !extra && it.face.to_u64() >= fonts.faces.len() { continue }
         let face = if extra { fonts.math[it.face.to_u64() - READER_FACES] } else { fonts.faces[it.face.to_u64()] }
         let px = x + it.x * size
         let py = baseline - it.y * size
-        if !extra && ((it.sx == 1.0 && it.sy == 1.0) || !face.has_outlines()) {
-            let sheet = sheet_for(mut c, fonts, it.face, size * it.size)
+        if (!extra && it.sx == 1.0 && it.sy == 1.0) || !face.has_outlines() {
+            let slot = if extra { (MATH_BASE + it.face.to_u64() - READER_FACES).to_u8() } else { it.face }
+            let sheet = sheet_for(mut c, fonts, slot, size * it.size)
             place(mut out, w, h, mut c, fonts, sheet, it.id, px, std.f32.floor(py + 0.5))
             continue
         }
