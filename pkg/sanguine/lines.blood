@@ -105,12 +105,13 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
                 }
                 r = 0.0 - slack / room
             } else if !closes {
-                let room = gaps * space * GROW
+                let room = std.f32.max(gaps, 1.0) * space * GROW
                 // The letters stop moving apart at their limit, and then the spaces take the rest.
-                r = if gaps > 0.0 { std.f32.max(slack / (room + letters * LETTER_GROW), (slack - letters * LETTER_MOST) / room) } else { 10.0f32 }
+                r = std.f32.max(slack / (room + letters * LETTER_GROW), (slack - letters * LETTER_MOST) / room)
             }
-            let rr = (if r > 10.0 { 10.0f32 } else { r }).to_f64()
-            let cost = 1.0 + 100.0 * rr * rr * rr
+            // Past 10 the cost grows slowly: a hopeless line must still lose to a less hopeless one, but win over `NO_FIT`.
+            let rr = std.f32.min(r, 10.0).to_f64()
+            let cost = 1.0 + 100.0 * rr * rr * rr + 100.0 * (std.f32.min(r, 1000.0).to_f64() - rr)
             // Later starts make a shorter and looser line, so none of them can do better either.
             if slack >= 0.0 && !closes && least + cost * cost >= best { break }
             if e.kind == .Hyphen { cost += hyphen_cost + LADDER_COST * b.ladder[k] }

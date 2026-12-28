@@ -78,6 +78,18 @@ test "a narrow paragraph keeps a straight edge and does not stack hyphens" {
     }
 }
 
+test "a sentence a little too long for one line leaves its last word over, not its first" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let ready = Chapter.parse("<html><body><p>x</p><p>The fact was accordingly conveyed to Lavr\u{fa}shka.</p></body></html>")?.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        let l = ready.lay_out(Settings { width: 1236, height: 1648, margin: 96.0, size: 44.0 }, fonts, mut breaker)
+        assert l.lines.len() == 3
+        assert l.lines[1].width > l.lines[2].width
+    }
+}
+
 test "a heading breaks between words, and inside one only when it is wider than the page" {
     provide { std.sys.Host } {
         let fonts = literata()?
