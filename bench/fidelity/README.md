@@ -8,6 +8,7 @@ bench/fidelity/run.sh BOOK.epub...       # references, then these books
 OUT=build/fidelity-x BLAZE_BOOK_STYLES=0 bench/fidelity/run.sh
 python3 -I bench/fidelity/check.py score EXPECT.json OBS_DIR        # one book, one engine
 python3 -I bench/fidelity/check.py selftest EXPECT.json OBS_DIR     # damage a passing run; each damage must fail
+python3 -I bench/fidelity/harness_test.py                         # the harness on small books; a second or so
 ```
 
 `run.sh` checks that the reference books reproduce byte for byte. Sanguine must pass all reference checks. Both engines must pass the plain control. Each deliberate fault must fail its check. The report records real-book differences separately in `build/fidelity/summary.md` and `build/fidelity/report.txt`.
@@ -17,7 +18,7 @@ python3 -I bench/fidelity/check.py selftest EXPECT.json OBS_DIR     # damage a p
 | Source | Books | How |
 | --- | --- | --- |
 | `make_refs.py` writes the book and its expectations from one spec | `refs/*.epub` | Each paragraph starts with a token such as `K0204`. Each picture is one flat grey that text never fills, so the checker finds it by its grey and measures its shape. |
-| `expect_epub.py` reads the book's package, spine documents and nav or NCX | any EPUB | Tokens are words of 7 or more letters that occur once in the book, 25 per spine item. Links and TOC entries carry the unique word nearest the source and the target. Pictures carry their size and the tokens either side. |
+| `expect_epub.py` reads the book's package, spine documents and nav or NCX | any EPUB | Tokens are words of 7 or more letters that occur once in the book, 25 per spine item. A word runs on across inline tags such as `<a>` and `<em>`. Links and TOC entries carry the unique word nearest the source and the target, unless a picture of 64 pixels a side or more, or for a source the end of a table, comes between them. Pictures carry their size and the tokens either side. |
 
 `expect_epub.py --agree` derives expectations for each reference and compares its TOC rows, link targets and picture placements with the generator's. They agree on all five, which tests the deriver on books whose content is known.
 
@@ -37,11 +38,13 @@ python3 -I bench/fidelity/check.py selftest EXPECT.json OBS_DIR     # damage a p
 | Nonblank pages (`plain` only) | a page image is missing or lacks either dark pixels (below 128) or light pixels. This checks that the engine drew something, not that its glyphs are correct. |
 | Pictures | no region of the picture's grey (references), or no picture-like region and no page that matches the decoded picture (real books), on a page between the picture's neighbours |
 | TOC | an entry is missing, extra, at another depth, or lands on a page without its target token |
-| Links | the link does not move, lands in another spine item or on a page without the target token, or going back does not show the source token |
+| Links | the link is missing, does not move, lands in another spine item or on a page without the target token, or going back does not show the source token. A link to an anchor that ends its spine item may land at the start of the next one, on a page with that item's first token. |
 
 The **density rule** column applies `tools/bench`'s page check to every page: exit 0, and each page between 1% and 50% of pixels below 128. It is there for contrast. It fails Blaze's correct pages with light pictures, and it cannot see a lost picture lighter than mid-grey: `selftest` erases the 168-grey picture in `images` and the dark share stays at 9.470%.
 
 `selftest` damages Blaze's passing observations of each reference and checks that each damage fails: a page erased without changing its reported text, a lost page, a lost paragraph, a repeated page, two swapped pages, an erased, squashed or moved picture, a lost, flattened or misplaced TOC entry, a link that lands on its own page, and a return that stays at the note.
+
+`harness_test.py` checks the harness on small books whose layout is known. A link hidden by a class shifts no later link, Blaze's rewritten hrefs match, a word that ends a page with its own hyphen joins nothing, a word split by an inline tag is one word, and a large picture or a table ends a token's reach. Each case also damages its observation, such as a dropped or misplaced link, a repeated word or a lost half word, and the damage must fail.
 
 ## Probes and their output
 
@@ -63,4 +66,4 @@ An observation directory holds:
 | `links.tsv` | spine, ordinal, href, source page text file, moved (0 or 1), landed spine, landed page text file, page text file after going back |
 | `exit` | the probe's exit status |
 
-A link's ordinal counts `<a href>` elements in document order within its spine item. The probe opens each source page, follows the link and returns. It saves the text at each step. `SANGUINE_PROBE=other/probe` runs another build with the same arguments.
+A link's ordinal counts `<a href>` elements in document order within its spine item. Sanguine counts only the links it shows, so a link that the book hides with CSS moves the ordinals after it; Blaze counts every element. So `check.py` finds an expected link by its spine item, its fragment or outside URL, and how many earlier links of that item share it (`occurrence`). The probe opens each source page, follows the link and returns. It saves the text at each step. `SANGUINE_PROBE=other/probe` runs another build with the same arguments.
