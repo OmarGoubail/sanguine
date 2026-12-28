@@ -1,0 +1,558 @@
+namespace otf
+
+// WOFF 1.0 and WOFF2 web fonts, unpacked to the SFNT file that they hold.
+//
+// Every length comes from the file, so none is trusted: the caller names the most bytes the font may have, and
+// decoding fails with TooLarge before it would write more. Zlib and Brotli streams decode under exact bounds.
+// The result keeps the WOFF table order and sorts its table directory by tag. Font collections, WOFF2 transforms
+// other than the glyf, loca and hmtx ones of the specification, and the optional metadata and private blocks are
+// not read.
+
+/// Why a WOFF or WOFF2 file gave no font.
+@derive(Copy, Eq, Show)
+pub enum WebFontError {
+    /// The file breaks the format.
+    Malformed,
+    /// The font would have more bytes than the caller allows.
+    TooLarge,
+    /// A font collection, or a WOFF2 transform that the specification does not define.
+    Unsupported,
+}
+
+priv const WOFF1: u64 = 0x774F4646
+priv const WOFF2: u64 = 0x774F4632
+priv const TTCF: u64 = 0x74746366
+priv const GLYF: u64 = 0x676C7966
+priv const LOCA: u64 = 0x6C6F6361
+priv const HMTX: u64 = 0x686D7478
+priv const HEAD: u64 = 0x68656164
+priv const HHEA: u64 = 0x68686561
+priv const MAXP: u64 = 0x6D617870
+
+/// The tags that a WOFF2 table directory names by index, from the specification.
+priv const KNOWN_TAGS: [str; 63] = [
+    "cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ", "fpgm", "glyf", "loca", "prep", "CFF ",
+    "VORG", "EBDT", "EBLC", "gasp", "hdmx", "kern", "LTSH", "PCLT", "VDMX", "vhea", "vmtx", "BASE", "GDEF", "GPOS",
+    "GSUB", "EBSC", "JSTF", "MATH", "CBDT", "CBLC", "COLR", "CPAL", "SVG ", "sbix", "acnt", "avar", "bdat", "bloc",
+    "bsln", "cvar", "fdsc", "feat", "fmtx", "fvar", "gvar", "hsty", "just", "lcar", "mort", "morx", "opbd", "prop",
+    "trak", "Zapf", "Silf", "Glat", "Gloc", "Feat", "Sill",
+]
+
+/// Whether `data` starts with the signature of a WOFF or WOFF2 file.
+pub fn is_web_font(data: [u8]) -> bool {
+    if data.len() < 4 { return false }
+    let sig = word(data, 0)
+    sig == WOFF1 || sig == WOFF2
+}
+
+/// The SFNT font that a WOFF or WOFF2 file holds, of at most `max_out` bytes.
+pub fn decode_web_font(data: [u8], max_out: u64) -> Vec<u8> fails { WebFontError } {
+    if data.len() < 4 { fail .Malformed }
+    let sig = word(data, 0)
+    if sig == WOFF1 { return woff1(data, max_out)? }
+    if sig == WOFF2 { return woff2(data, max_out)? }
+    fail .Malformed
+}
+
+/// A big-endian 32-bit word at `at`, which the caller checked.
+priv fn word(d: [u8], at: u64) -> u64 {
+    (d[at].to_u64() << 24) | (d[at + 1].to_u64() << 16) | (d[at + 2].to_u64() << 8) | d[at + 3].to_u64()
+}
+
+/// Fails unless `n` bytes from `at` end at or before `end`.
+priv fn need(at: u64, n: u64, end: u64) fails { WebFontError } {
+    if n > end || at > end - n { fail .Malformed }
+}
+
+priv fn read8(d: [u8], mut at: u64, end: u64) -> u64 fails { WebFontError } {
+    need(at, 1, end)?
+    at += 1
+    d[at - 1].to_u64()
+}
+
+priv fn read16(d: [u8], mut at: u64, end: u64) -> u64 fails { WebFontError } {
+    need(at, 2, end)?
+    at += 2
+    (d[at - 2].to_u64() << 8) | d[at - 1].to_u64()
+}
+
+priv fn read32(d: [u8], mut at: u64, end: u64) -> u64 fails { WebFontError } {
+    need(at, 4, end)?
+    at += 4
+    word(d, at - 4)
+}
+
+/// A signed 16-bit value.
+priv fn read_i16(d: [u8], mut at: u64, end: u64) -> i64 fails { WebFontError } {
+    let v = read16(d, mut at, end)?.to_i64()
+    if v >= 32768 { v - 65536 } else { v }
+}
+
+/// A WOFF2 UIntBase128: at most five bytes, no leading zeros and no value past 32 bits.
+priv fn read_base128(d: [u8], mut at: u64, end: u64) -> u64 fails { WebFontError } {
+    let v: u64 = 0
+    for i in 0..5u64 {
+        let b = read8(d, mut at, end)?
+        if i == 0 && b == 0x80 { fail .Malformed }
+        if (v & 0xFE000000) != 0 { fail .Malformed }
+        v = (v << 7) | (b & 0x7F)
+        if (b & 0x80) == 0 { return v }
+    }
+    fail .Malformed
+}
+
+/// A WOFF2 255UInt16.
+priv fn read_255(d: [u8], mut at: u64, end: u64) -> u64 fails { WebFontError } {
+    let code = read8(d, mut at, end)?
+    if code == 253 { return read16(d, mut at, end)? }
+    if code == 255 { return 253 + read8(d, mut at, end)? }
+    if code == 254 { return 506 + read8(d, mut at, end)? }
+    code
+}
+
+priv fn put16(mut out: Vec<u8>, v: u64) {
+    out.push_byte(((v >> 8) & 0xFF).to_u8())
+    out.push_byte((v & 0xFF).to_u8())
+}
+
+priv fn put32(mut out: Vec<u8>, v: u64) {
+    put16(mut out, (v >> 16) & 0xFFFF)
+    put16(mut out, v & 0xFFFF)
+}
+
+/// Writes a signed value that fits 16 bits.
+priv fn put_i16(mut out: Vec<u8>, v: i64) {
+    put16(mut out, (if v < 0 { v + 65536 } else { v }).to_u64())
+}
+
+priv fn set32(mut out: Vec<u8>, at: u64, v: u64) {
+    out[at] = ((v >> 24) & 0xFF).to_u8()
+    out[at + 1] = ((v >> 16) & 0xFF).to_u8()
+    out[at + 2] = ((v >> 8) & 0xFF).to_u8()
+    out[at + 3] = (v & 0xFF).to_u8()
+}
+
+priv fn pad4(n: u64) -> u64 { (n + 3) & ~3u64 }
+
+/// Fails unless `out` may grow by `n` bytes within `max_out`.
+priv fn room(out: [u8], n: u64, max_out: u64) fails { WebFontError } {
+    if n > max_out || out.len() > max_out - n { fail .TooLarge }
+}
+
+/// Pads `out` with zeros to a multiple of four bytes.
+priv fn align4(mut out: Vec<u8>) {
+    while (out.len() & 3) != 0 { out.push_byte(0) }
+}
+
+/// Writes the SFNT header and an empty directory for `n` tables.
+priv fn sfnt_header(mut out: Vec<u8>, flavor: u64, n: u64) {
+    put32(mut out, flavor)
+    put16(mut out, n)
+    let selector: u64 = 0
+    while (2u64 << selector) <= n { selector += 1 }
+    let range = (1u64 << selector) * 16
+    put16(mut out, range)
+    put16(mut out, selector)
+    put16(mut out, n * 16 - range)
+    for _ in 0..n * 16 { out.push_byte(0) }
+}
+
+/// Fills directory row `row` for the table of `len` bytes at `offset`, which `out` already holds padded.
+priv fn sfnt_entry(mut out: Vec<u8>, row: u64, tag: u64, offset: u64, len: u64) {
+    let sum: u64 = 0
+    let at = offset
+    while at < offset + pad4(len) {
+        sum = (sum + word(out, at)) & 0xFFFFFFFF
+        at += 4
+    }
+    // The head checksum leaves out checkSumAdjustment.
+    if tag == HEAD && len >= 12 { sum = (sum + 0x100000000 - word(out, offset + 8)) & 0xFFFFFFFF }
+    let place = 12 + row * 16
+    set32(mut out, place, tag)
+    set32(mut out, place + 4, sum)
+    set32(mut out, place + 8, offset)
+    set32(mut out, place + 12, len)
+}
+
+/// WOFF 1.0: a header, a directory sorted by tag, and tables that are stored or zlib streams.
+priv fn woff1(d: [u8], max_out: u64) -> Vec<u8> fails { WebFontError } {
+    let end = d.len()
+    if end < 44 { fail .Malformed }
+    let flavor = word(d, 4)
+    if flavor == TTCF { fail .Unsupported }
+    let n = (d[12].to_u64() << 8) | d[13].to_u64()
+    if n == 0 { fail .Malformed }
+    need(44, n * 20, end)?
+    let total: u64 = 12 + n * 16
+    for i in 0..n {
+        total += pad4(word(d, 44 + i * 20 + 12))
+        if total > max_out { fail .TooLarge }
+    }
+    let out: Vec<u8> = Vec.with_capacity_u8(total)
+    sfnt_header(mut out, flavor, n)
+    for i in 0..n {
+        let row = 44 + i * 20
+        let tag = word(d, row)
+        let offset = word(d, row + 4)
+        let packed = word(d, row + 8)
+        let size = word(d, row + 12)
+        need(offset, packed, end)?
+        if packed > size { fail .Malformed }
+        let start = out.len()
+        if packed == size {
+            out.push_bytes(d[offset..offset + packed])
+        } else {
+            let options = std.compress.deflate.Options { max_out: size, size_hint: size }
+            let got = std.compress.deflate.inflate_zlib_into(d[offset..offset + packed], options, mut out) catch { _ => fail .Malformed }
+            if got != size { fail .Malformed }
+        }
+        align4(mut out)
+        sfnt_entry(mut out, i, tag, start, size)
+    }
+    out
+}
+
+/// One WOFF2 table: its tag, its length in the font, and where its bytes sit in the decompressed stream.
+@derive(Copy)
+priv struct Table { tag: u64, size: u64, at: u64, len: u64, transformed: bool }
+
+/// The table with tag `tag`, or the number of tables.
+priv fn find(tables: [Table], tag: u64) -> u64 {
+    for k in 0..tables.len() { if tables[k].tag == tag { return k } }
+    tables.len()
+}
+
+/// WOFF2: a header, a compact directory, one Brotli stream with every table, and transformed glyf, loca and hmtx.
+priv fn woff2(d: [u8], max_out: u64) -> Vec<u8> fails { WebFontError } {
+    let end = d.len()
+    if end < 48 { fail .Malformed }
+    let flavor = word(d, 4)
+    if flavor == TTCF { fail .Unsupported }
+    let n = (d[12].to_u64() << 8) | d[13].to_u64()
+    let packed = word(d, 20)
+    if n == 0 { fail .Malformed }
+    let tables: Vec<Table> = Vec.with_capacity(n)
+    let at: u64 = 48
+    let stream_len: u64 = 0
+    let font_len: u64 = 12 + n * 16
+    for _ in 0..n {
+        let flags = read8(d, mut at, end)?
+        let index = flags & 0x3F
+        let tag = if index == 63 { read32(d, mut at, end)? } else { word(KNOWN_TAGS[index], 0) }
+        let version = flags >> 6
+        let size = read_base128(d, mut at, end)?
+        // glyf and loca are transformed unless their version is 3; other tables only when it is not 0.
+        let transformed = if tag == GLYF || tag == LOCA { version == 0 } else { version != 0 }
+        if transformed && tag != GLYF && tag != LOCA && !(tag == HMTX && version == 1) { fail .Unsupported }
+        if (tag == GLYF || tag == LOCA) && version != 0 && version != 3 { fail .Unsupported }
+        let len = if transformed { read_base128(d, mut at, end)? } else { size }
+        if tag == LOCA && transformed && len != 0 { fail .Malformed }
+        tables.push(Table { tag, size, at: stream_len, len, transformed })
+        stream_len += len
+        // A rebuilt glyf table need not have its stated length, so only its rebuilding checks its size.
+        if tag != GLYF || !transformed { font_len += pad4(size) }
+        if stream_len > max_out || font_len > max_out { fail .TooLarge }
+    }
+    for k in 0..n { if find(tables, tables[k].tag) != k { fail .Malformed } }
+    // A transformed glyf comes before a transformed loca, and neither comes without the other. Encoders do not
+    // always put loca right after glyf.
+    let glyf_at = find(tables, GLYF)
+    let loca_at = find(tables, LOCA)
+    let glyf_moved = glyf_at < n && tables[glyf_at].transformed
+    let loca_moved = loca_at < n && tables[loca_at].transformed
+    if glyf_moved != loca_moved || (glyf_moved && loca_at < glyf_at) { fail .Malformed }
+    need(at, packed, end)?
+    let stream = brotli.decompress(d[at..at + packed], stream_len) catch { _ => fail .Malformed }
+    if stream.len() != stream_len { fail .Malformed }
+    let s: [u8] = stream
+
+    // The directory lists tables by tag; their data keeps the WOFF2 order.
+    let rows: Vec<u64> = Vec.filled(n, 0u64)
+    for k in 0..n {
+        let r: u64 = 0
+        for j in 0..n { if tables[j].tag < tables[k].tag { r += 1 } }
+        rows[k] = r
+    }
+    let out: Vec<u8> = Vec.with_capacity_u8(std.num.min(font_len, max_out))
+    sfnt_header(mut out, flavor, n)
+    let loca: Vec<u8> = []
+    let xmins: Vec<i16> = []
+    let glyphs_done = false
+    for k in 0..n {
+        let t = tables[k]
+        let start = out.len()
+        let size = t.size
+        if t.tag == GLYF && t.transformed {
+            let head = find(tables, HEAD)
+            if head == n || tables[head].transformed || tables[head].len < 54 { fail .Malformed }
+            let field = tables[head].at + 50
+            let long_loca = read16(s, mut field, tables[head].at + tables[head].len)?
+            glyf(s, t.at, t.at + t.len, long_loca, max_out, mut out, mut loca, mut xmins)?
+            glyphs_done = true
+            size = out.len() - start
+        } else if t.tag == LOCA && t.transformed {
+            if loca.len() != t.size { fail .Malformed }
+            room(out, loca.len(), max_out)?
+            out.push_bytes(loca)
+        } else if t.tag == HMTX && t.transformed {
+            if !glyphs_done { fail .Malformed }
+            hmtx(s, t, tables, xmins, max_out, mut out)?
+            size = out.len() - start
+        } else {
+            room(out, t.len, max_out)?
+            out.push_bytes(s[t.at..t.at + t.len])
+        }
+        room(out, pad4(out.len()) - out.len(), max_out)?
+        align4(mut out)
+        sfnt_entry(mut out, rows[k], t.tag, start, size)
+    }
+    out
+}
+
+/// Whether bit `i` of the bitmap at `at` is set, most significant bit first.
+priv fn bit(d: [u8], at: u64, i: u64) -> bool {
+    (d[at + i / 8] & (0x80u8 >> (i % 8).to_u8())) != 0u8
+}
+
+/// Rebuilds the glyf table from its WOFF2 transform at `s[from..to]` onto `out`, the matching loca table into
+/// `loca`, and each glyph's xMin into `xmins`. `long_loca` is the head table's indexToLocFormat.
+priv fn glyf(s: [u8], from: u64, to: u64, long_loca: u64, max_out: u64, mut out: Vec<u8>, mut loca: Vec<u8>, mut xmins: Vec<i16>) fails { WebFontError } {
+    let at = from
+    let _version = read16(s, mut at, to)?
+    let options = read16(s, mut at, to)?
+    let count = read16(s, mut at, to)?
+    let format = read16(s, mut at, to)?
+    if format != long_loca || format > 1 { fail .Malformed }
+    // Seven streams follow the header, then the overlap bitmap when option bit 0 is set.
+    let starts: Vec<u64> = []
+    let p = at + 28
+    for _ in 0..7u64 {
+        let n = read32(s, mut at, to)?
+        need(p, n, to)?
+        starts.push(p)
+        p += n
+    }
+    starts.push(p)
+    let bitmap = 4 * ((count + 31) / 32)
+    let overlap = if (options & 1) != 0 { need(p, bitmap, to)?; p } else { to }
+    let contours = starts[0]
+    let points = starts[1]
+    let flags = starts[2]
+    let glyph = starts[3]
+    let composite = starts[4]
+    let boxes = starts[5]
+    let code = starts[6]
+    if starts[6] - starts[5] < bitmap { fail .Malformed }
+    let box_bits = boxes
+    boxes += bitmap
+
+    let glyf_start = out.len()
+    let offsets: Vec<u64> = Vec.with_capacity(count + 1)
+    let xs: Vec<i64> = []
+    let ys: Vec<i64> = []
+    let on: Vec<bool> = []
+    let ends: Vec<u64> = []
+    let xbytes: Vec<u8> = []
+    let ybytes: Vec<u8> = []
+    for g in 0..count {
+        offsets.push(out.len() - glyf_start)
+        let nc = read_i16(s, mut contours, starts[1])?
+        let boxed = bit(s, box_bits, g)
+        if nc == 0 {
+            if boxed { fail .Malformed }
+            xmins.push(0)
+            continue
+        }
+        if nc < -1 { fail .Malformed }
+        if nc == -1 {
+            if !boxed { fail .Malformed }
+            // Walk the components to find their length and whether instructions follow.
+            let c = composite
+            let more = true
+            let instructed = false
+            while more {
+                let f = read16(s, mut c, starts[5])?
+                need(c, 2, starts[5])?
+                c += 2
+                let args: u64 = if (f & 0x0001) != 0 { 4 } else { 2 }
+                let scale: u64 = if (f & 0x0008) != 0 { 2 } else if (f & 0x0040) != 0 { 4 } else if (f & 0x0080) != 0 { 8 } else { 0 }
+                need(c, args + scale, starts[5])?
+                c += args + scale
+                if (f & 0x0100) != 0 { instructed = true }
+                more = (f & 0x0020) != 0
+            }
+            room(out, 10 + c - composite, max_out)?
+            put16(mut out, 0xFFFF)
+            need(boxes, 8, starts[6])?
+            xmins.push(read_i16(s, mut boxes, starts[6])?.to_i16())
+            out.push_bytes(s[boxes - 2..boxes + 6])
+            boxes += 6
+            out.push_bytes(s[composite..c])
+            composite = c
+            if instructed {
+                let n = read_255(s, mut glyph, starts[4])?
+                need(code, n, starts[7])?
+                room(out, 2 + n, max_out)?
+                put16(mut out, n)
+                out.push_bytes(s[code..code + n])
+                code += n
+            }
+        } else {
+            ends.clear()
+            let total: u64 = 0
+            for _ in 0..nc.to_u64() {
+                total += read_255(s, mut points, starts[2])?
+                if total == 0 || total > 65535 { fail .Malformed }
+                ends.push(total - 1)
+            }
+            xs.clear()
+            ys.clear()
+            on.clear()
+            let x: i64 = 0
+            let y: i64 = 0
+            for _ in 0..total {
+                let f = read8(s, mut flags, starts[3])?
+                let t = f & 0x7F
+                let dx: i64 = 0
+                let dy: i64 = 0
+                if t < 10 {
+                    dy = sign(t, ((t & 14) << 7) + read8(s, mut glyph, starts[4])?)
+                } else if t < 20 {
+                    dx = sign(t, (((t - 10) & 14) << 7) + read8(s, mut glyph, starts[4])?)
+                } else if t < 84 {
+                    let b0 = t - 20
+                    let b1 = read8(s, mut glyph, starts[4])?
+                    dx = sign(t, 1 + (b0 & 0x30) + (b1 >> 4))
+                    dy = sign(t >> 1, 1 + ((b0 & 0x0C) << 2) + (b1 & 0x0F))
+                } else if t < 120 {
+                    let b0 = t - 84
+                    dx = sign(t, 1 + ((b0 / 12) << 8) + read8(s, mut glyph, starts[4])?)
+                    dy = sign(t >> 1, 1 + (((b0 % 12) >> 2) << 8) + read8(s, mut glyph, starts[4])?)
+                } else if t < 124 {
+                    let b1 = read8(s, mut glyph, starts[4])?
+                    let b2 = read8(s, mut glyph, starts[4])?
+                    let b3 = read8(s, mut glyph, starts[4])?
+                    dx = sign(t, (b1 << 4) + (b2 >> 4))
+                    dy = sign(t >> 1, ((b2 & 0x0F) << 8) + b3)
+                } else {
+                    let a = read16(s, mut glyph, starts[4])?
+                    let b = read16(s, mut glyph, starts[4])?
+                    dx = sign(t, a)
+                    dy = sign(t >> 1, b)
+                }
+                x += dx
+                y += dy
+                if x < -32768 || x > 32767 || y < -32768 || y > 32767 { fail .Malformed }
+                xs.push(x)
+                ys.push(y)
+                on.push((f & 0x80) == 0)
+            }
+            let instructions = read_255(s, mut glyph, starts[4])?
+            need(code, instructions, starts[7])?
+            let x0: i64 = xs[0]
+            let y0: i64 = ys[0]
+            let x1: i64 = xs[0]
+            let y1: i64 = ys[0]
+            if boxed {
+                x0 = read_i16(s, mut boxes, starts[6])?
+                y0 = read_i16(s, mut boxes, starts[6])?
+                x1 = read_i16(s, mut boxes, starts[6])?
+                y1 = read_i16(s, mut boxes, starts[6])?
+            } else {
+                for i in 0..total {
+                    x0 = std.num.min(x0, xs[i])
+                    x1 = std.num.max(x1, xs[i])
+                    y0 = std.num.min(y0, ys[i])
+                    y1 = std.num.max(y1, ys[i])
+                }
+            }
+            xmins.push(x0.to_i16())
+            // Flags without repeats, then the x and y deltas in their shortest form.
+            xbytes.clear()
+            ybytes.clear()
+            room(out, 12 + nc.to_u64() * 2 + instructions + total, max_out)?
+            put_i16(mut out, nc)
+            put_i16(mut out, x0)
+            put_i16(mut out, y0)
+            put_i16(mut out, x1)
+            put_i16(mut out, y1)
+            for e in ends { put16(mut out, e) }
+            put16(mut out, instructions)
+            out.push_bytes(s[code..code + instructions])
+            code += instructions
+            let px: i64 = 0
+            let py: i64 = 0
+            for i in 0..total {
+                let f: u8 = if on[i] { 0x01 } else { 0x00 }
+                if i == 0 && overlap < to && bit(s, overlap, g) { f |= 0x40 }
+                f |= delta(xs[i] - px, 0x02, 0x10, mut xbytes)
+                f |= delta(ys[i] - py, 0x04, 0x20, mut ybytes)
+                px = xs[i]
+                py = ys[i]
+                out.push_byte(f)
+            }
+            room(out, xbytes.len() + ybytes.len(), max_out)?
+            out.push_bytes(xbytes)
+            out.push_bytes(ybytes)
+        }
+        room(out, pad4(out.len()) - out.len(), max_out)?
+        align4(mut out)
+    }
+    offsets.push(out.len() - glyf_start)
+    loca.clear()
+    for o in offsets {
+        if format == 1 {
+            put32(mut loca, o)
+        } else {
+            if o > 0x1FFFE { fail .Malformed }
+            put16(mut loca, o / 2)
+        }
+    }
+}
+
+/// A triplet's coordinate: `value`, negative unless bit 0 of `flag` is set.
+priv fn sign(flag: u64, value: u64) -> i64 {
+    if (flag & 1) != 0 { value.to_i64() } else { 0 - value.to_i64() }
+}
+
+/// Writes one coordinate delta as glyf stores it and returns its flag bits: `short` for one byte, `same` for a
+/// positive byte or a repeated coordinate.
+priv fn delta(v: i64, short: u8, same: u8, mut bytes: Vec<u8>) -> u8 {
+    if v == 0 { return same }
+    if v > -256 && v < 256 {
+        bytes.push_byte((if v < 0 { 0 - v } else { v }).to_u8())
+        return if v > 0 { short | same } else { short }
+    }
+    put_i16(mut bytes, v)
+    0
+}
+
+/// Rebuilds a transformed hmtx table onto `out`; left side bearings that the file leaves out are the glyph xMins.
+priv fn hmtx(s: [u8], t: Table, tables: [Table], xmins: [i16], max_out: u64, mut out: Vec<u8>) fails { WebFontError } {
+    let hhea = find(tables, HHEA)
+    let maxp = find(tables, MAXP)
+    if hhea == tables.len() || maxp == tables.len() || tables[hhea].transformed || tables[maxp].transformed { fail .Malformed }
+    let field = tables[hhea].at + 34
+    let metrics = read16(s, mut field, tables[hhea].at + tables[hhea].len)?
+    field = tables[maxp].at + 4
+    let count = read16(s, mut field, tables[maxp].at + tables[maxp].len)?
+    if count != xmins.len() || metrics == 0 || metrics > count { fail .Malformed }
+    room(out, metrics * 4 + (count - metrics) * 2, max_out)?
+    let end = t.at + t.len
+    let at = t.at
+    let flags = read8(s, mut at, end)?
+    if (flags & 0xFC) != 0 || (flags & 3) == 0 { fail .Malformed }
+    let widths = at
+    need(at, metrics * 2, end)?
+    at += metrics * 2
+    for g in 0..metrics {
+        let w = widths + g * 2
+        put16(mut out, read16(s, mut w, end)?)
+        let lsb = if (flags & 1) == 0 { read_i16(s, mut at, end)? } else { xmins[g].to_i64() }
+        put_i16(mut out, lsb)
+    }
+    for g in metrics..count {
+        let lsb = if (flags & 2) == 0 { read_i16(s, mut at, end)? } else { xmins[g].to_i64() }
+        put_i16(mut out, lsb)
+    }
+}
