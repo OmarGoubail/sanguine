@@ -1,0 +1,179 @@
+namespace session
+
+// One lifecycle of a reader, timed inside the process, for bench/session. It prints
+// `sample OP MICROSECONDS` for every timed operation, `text LABEL ...` with the page text the first time each
+// state shows, `mismatch LABEL ...` when a page that must come back does not, `unsupported OP ...`, and
+// `memory LABEL rss N kB peak N kB`. Every timed span ends after the page is drawn; copying fonts and reading
+// page text happen outside it.
+
+priv fn us(from: u64) -> u64 { (std.perf.now_ns() - from) / 1000 }
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+priv fn sample(op: str, from: u64) needs { std.sys.Stdio } fails { std.sys.IoError } { say("sample $op ${us(from)}")? }
+
+/// The page text the first time a state shows, as one line.
+priv fn text(label: str, r: sanguine.Reader, first: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if first { say("text $label ${r.page_text().replace("\n", " ")}")? }
+}
+
+/// Says when a page that must come back as it was has other pixels.
+priv fn same(label: str, page: Vec<u8>, open: Vec<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !std.bytes.eq(page, open) { say("mismatch $label the page differs from the open page")? }
+}
+
+/// Resident and peak memory of this process, from /proc/self/status.
+priv fn memory(label: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    // Without /proc, as on macOS, the report simply has no memory line.
+    let status = std.sys.Fs.read_text("/proc/self/status") catch {
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
+    }
+    let rss = ""
+    let peak = ""
+    for l in status.lines() {
+        if l.starts_with("VmRSS:") { rss = l[6..l.len()].trim().clone() }
+        if l.starts_with("VmHWM:") { peak = l[6..l.len()].trim().clone() }
+    }
+    say("memory $label rss $rss peak $peak")?
+}
+
+priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs } fails { std.sys.IoError, sanguine.BadBook } {
+    let data: Vec<Vec<u8>> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
+    sanguine.Fonts.load(move data)?
+}
+
+/// Open, then `k` rounds of each operation. Each round goes to another state and back, so every sample changes
+/// the page. The open page is the start of chapter `spine`; turn, jump, reopen and resize back must restore it.
+priv fn lifecycle(literata: sanguine.Fonts, other: sanguine.Fonts, base: sanguine.Settings, spine: u64, k: u64) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    say("scope Sanguine: parses the open chapter and shapes paragraphs near the page; jump and reopen parse the target chapter")?
+    let first_fonts = literata.clone()
+    let t0 = std.perf.now_ns()
+    let book = sanguine.Book.open()?
+    let r = book.read_at(move first_fonts, base, sanguine.Location { spine, offset: 0 })?
+    let open: Vec<u8> = []
+    r.draw(mut open)
+    sample("open", t0)?
+    if open.is_empty() { fail sanguine.BadBook { reason: "empty open page" } }
+    text("open", r, true)?
+    memory("open")?
+    let y = base.height.to_f32() * 0.45
+    let held = r.position(base.width.to_f32() * 0.5, y)
+    let saved = r.bookmark()
+    let page: Vec<u8> = []
+    for i in 0..k {
+        let t = std.perf.now_ns()
+        if !r.turn(book, false)? { fail sanguine.BadBook { reason: "no next page" } }
+        r.draw(mut page)
+        sample("turn", t)?
+        text("turn_next", r, i == 0)?
+        let b = std.perf.now_ns()
+        if !r.turn(book, true)? { fail sanguine.BadBook { reason: "no way back" } }
+        r.draw(mut page)
+        sample("turn", b)?
+        text("turn_back", r, i == 0)?
+        same("turn_back", page, open)?
+    }
+    for i in 0..k {
+        let t = std.perf.now_ns()
+        if !r.jump(book, 0, .None)? { fail sanguine.BadBook { reason: "no first chapter" } }
+        r.draw(mut page)
+        sample("jump", t)?
+        text("jump_away", r, i == 0)?
+        let b = std.perf.now_ns()
+        if !r.jump(book, spine, .None)? { fail sanguine.BadBook { reason: "no way back" } }
+        r.draw(mut page)
+        sample("jump", b)?
+        text("jump_back", r, i == 0)?
+        same("jump_back", page, open)?
+    }
+    let bigger = base
+    bigger.size = base.size + 4.0
+    for i in 0..k {
+        let t = std.perf.now_ns()
+        r.resize(bigger, held, y)
+        r.draw(mut page)
+        sample("resize", t)?
+        text("resize_bigger", r, i == 0)?
+        let b = std.perf.now_ns()
+        r.resize(base, held, y)
+        r.draw(mut page)
+        sample("resize", b)?
+        text("resize_back", r, i == 0)?
+        same("resize_back", page, open)?
+    }
+    let turned = base
+    turned.width = base.height
+    turned.height = base.width
+    for i in 0..k {
+        let t = std.perf.now_ns()
+        r.resize(turned, held, y)
+        r.draw(mut page)
+        sample("viewport", t)?
+        text("viewport_landscape", r, i == 0)?
+        let b = std.perf.now_ns()
+        r.resize(base, held, y)
+        r.draw(mut page)
+        sample("viewport", b)?
+        text("viewport_portrait", r, i == 0)?
+        same("viewport_portrait", page, open)?
+    }
+    for i in 0..k {
+        let noto = other.clone()
+        let t = std.perf.now_ns()
+        r.change_font(move noto, held, y)
+        r.draw(mut page)
+        sample("font", t)?
+        text("font_other", r, i == 0)?
+        let lit = literata.clone()
+        let b = std.perf.now_ns()
+        r.change_font(move lit, held, y)
+        r.draw(mut page)
+        sample("font", b)?
+        text("font_back", r, i == 0)?
+        same("font_back", page, open)?
+    }
+    for i in 0..k {
+        let lit = literata.clone()
+        let t = std.perf.now_ns()
+        let again = sanguine.Book.open()?.read_at(move lit, base, saved)?
+        again.draw(mut page)
+        sample("reopen", t)?
+        text("reopen", again, i == 0)?
+        same("reopen", page, open)?
+    }
+    say("unsupported reopen_cache Sanguine keeps no layout cache; reopen parses and lays out again")?
+    memory("end")?
+}
+
+/// session BOOK FONT_PREFIX OTHER_FONT_PREFIX WIDTH HEIGHT SIZE MARGIN SPINE ROUNDS
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        try {
+            let a = std.os.args()
+            if a.len() < 9 { return 1 }
+            let literata = family(a[1])?
+            let other = family(a[2])?
+            let s = sanguine.Settings {
+                width: std.num.parse_u64(a[3])?.to_u32(),
+                height: std.num.parse_u64(a[4])?.to_u32(),
+                size: std.num.parse_f64(a[5])?.to_f32(),
+                margin: std.num.parse_f64(a[6])?.to_f32(),
+            }
+            let spine = std.num.parse_u64(a[7])?
+            let k = std.num.parse_u64(a[8])?
+            provide { bookfile.Open(a[0]) } { lifecycle(literata, other, s, spine, k)? }
+            0
+        } catch {
+            sanguine.BadBook { reason } => {
+                std.sys.Stdio.eprintln("session failed: $reason")
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("session failed: check the arguments, the book and the fonts")
+                1
+            }
+        }
+    }
+}
