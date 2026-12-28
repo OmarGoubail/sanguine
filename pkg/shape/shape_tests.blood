@@ -48,6 +48,21 @@ test "Arabic joins letters and places vowel marks as HarfBuzz does" {
     }
 }
 
+test "Arabic context preserves run-relative clusters and joins alef only on its right" {
+    provide { std.sys.Host } {
+        let f = Font.load(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?)?
+        let s = Shaper.new()
+        // HarfBuzz 15.2.0, hb_buffer_add_utf8 on باب with byte offsets 0, 2, 4 and length 2.
+        let word: Vec<u32> = [0x628, 0x627, 0x628]
+        f.shape_run_in(word, 0, 1, true, mut s)
+        expect_cells(s, [323, 19], [0, 0], [0, 275], [70, -31, 0, 0])
+        f.shape_run_in(word, 1, 2, true, mut s)
+        expect_cells(s, [9], [0], [253], [0, 0])
+        f.shape_run_in(word, 2, 3, true, mut s)
+        expect_cells(s, [323, 14], [0, 0], [0, 772], [308, -31, 0, 0])
+    }
+}
+
 test "Persian text drops the non-joiner but keeps the letters apart" {
     provide { std.sys.Host } {
         let f = Font.load(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?)?

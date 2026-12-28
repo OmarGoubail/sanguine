@@ -23,9 +23,22 @@ pub fn Chapter.link_index(c: Chapter, offset: u64) -> Option<u64> {
 /// quarter of the type size, so a one-letter note reference is easy to hit.
 pub fn Reader.link_at(r: Reader, x: f32, y: f32) -> Option<Link> {
     if r.chapter.links.is_empty() { return .None }
+    // Pictures have zero-advance markers. Test their painted boxes before nearby text, including beside floats.
+    if !r.chapter.pictures.is_empty() {
+        for at in r.layout.placed {
+            let line = r.layout.lines[at.line.to_u64()]
+            let para = r.ready.paras[line.para.to_u64()]
+            if para.kind != .Picture || para.pw == 0 { continue }
+            let (left, top, w, h) = picture_bounds(para, at, r.settings)
+            if x < left.to_f32() || x >= left.to_f32() + w.to_f32() || y < top.to_f32() || y >= top.to_f32() + h.to_f32() { continue }
+            let .Some(k) = r.chapter.link_index(r.source[line.glyph.to_u64()]) else { return .None }
+            return .Some(r.chapter.links[k].clone())
+        }
+    }
     let .Some(at) = nearest(r, x, y) else { return .None }
     if std.f32.abs(at.y - at.size * 0.33 - y) > at.size { return .None }
     let line = r.layout.lines[at.line.to_u64()]
+    if r.ready.paras[line.para.to_u64()].pw > 0 { return .None }
     let pens: Vec<Pen> = []
     r.ready.pens(line, at, r.fonts, mut [], mut [], mut pens)
     let slop = at.size * 0.25

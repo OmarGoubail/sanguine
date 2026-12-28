@@ -6,6 +6,36 @@ namespace sanguine
 
 priv fn naskh_css() -> str { "@font-face { font-family: Naskh; src: url(../fonts/naskh.ttf); }\n.a { font-family: Naskh, serif }" }
 
+test "Arabic joining crosses emphasis in a shared fallback face and preserves lam alef" {
+    provide { std.sys.Host } {
+        let files: Vec<Vec<u8>> = []
+        for _ in 0..4 { files.push(test_face("FiraAscii-Regular")?) }
+        let fonts = Fonts.load(move files)?
+        fonts.add_fallback(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?)?
+        let c = Chapter.parse("<p>ب<strong>ب</strong></p><p>ل<strong>ا</strong></p>")?
+        let p = c.prepare(fonts, mut Worker.new())
+        // System HarfBuzz on the two unbroken words in Noto Naskh, reversed into logical storage order.
+        let ids: Vec<u16> = []
+        for k in 0..p.glyphs.len() { ids.push(p.cell(k).id) }
+        assert ids == [19u16, 323, 15, 323, 71, 10]
+    }
+}
+
+test "Arabic joining crosses real face changes but not nonjoiners or forced breaks" {
+    provide { std.sys.Host } {
+        let files: Vec<Vec<u8>> = []
+        for _ in 0..2 { files.push(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?) }
+        for _ in 0..2 { files.push(std.sys.Fs.read("bench/compat/fonts/arabic-Bold.ttf")?) }
+        let fonts = Fonts.load(move files)?
+        let c = Chapter.parse("<p>بَ<strong>ب</strong>ب</p><p>ب\u{200c}<strong>ب</strong></p><p>ب<br/>ب</p>")?
+        let p = c.prepare(fonts, mut Worker.new())
+        // Initial beh with fatha, bold medial beh, final beh; then two pairs of isolated forms.
+        let ids: Vec<u16> = []
+        for k in 0..p.glyphs.len() { ids.push(p.cell(k).id) }
+        assert ids == [19u16, 323, 380, 13, 298, 15, 323, 14, 323, 11, 298, 14, 323, 14, 323]
+    }
+}
+
 /// A book of `chapters` that links Naskh as a publisher face.
 priv fn naskh_book(chapters: [str]) -> zip.Archive needs { std.sys.Fs } fails { zip.Error, std.sys.IoError } {
     let a = zip.Archive.new()

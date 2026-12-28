@@ -2,6 +2,47 @@ namespace sanguine
 
 priv fn link_settings() -> Settings { Settings { width: 320, height: 400, margin: 16.0, size: 20.0 } }
 
+test "returning from a link preserves the short page before a cold jump on reversal" {
+    provide { std.sys.Host } {
+        let archive = zip.Archive.new()
+        archive.put("v.xhtml", "<body><p><a href=\"#end\">One</a><br/>Two<br/>Three<br/>Four<br/>Five<br/>Six<br/>Seven<br/>Eight</p><p id=\"end\">End</p></body>", .Deflated)?
+        let s = Settings { width: 320, height: 152, margin: 16.0, size: 20.0 }
+        provide { InMemory(archive) } {
+            let book = Book { spine: [0] }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 8 })?
+            assert r.back() && !r.contains(8)
+            let before = r.page_text()
+            let link = link_named(r, "#end")
+            assert r.follow(book, link)?
+            assert r.return_from_link(book)?
+            assert r.page_text() == before
+            assert r.forward() && r.bookmark().offset == 8
+            assert r.back() && r.page_text() == before
+            assert r.forward() && r.bookmark().offset == 8
+        }
+    }
+}
+
+test "a linked picture accepts touches across its box only" {
+    provide { std.sys.Host } {
+        let body = "<body><a href=\"#note\"><img src=\"q.png\"/></a><p id=\"note\">Note</p></body>"
+        let archive = book_of([("a.xhtml", body)], [("q.png", image.png_encode(quarter())?)], [])?
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, link_settings(), Location { spine: 0, offset: 0 })?
+            let pic = r.page_pictures()[0]
+            let x = pic.x.to_f32()
+            let y = pic.y.to_f32()
+            let .Some(link) = r.link_at(x + pic.w.to_f32() * 0.5, y + pic.h.to_f32() * 0.5) else { assert false; return }
+            assert link.href == "#note"
+            assert r.link_at(x + 1.0, y + 1.0) is .Some(_)
+            assert r.link_at(x - 1.0, y + pic.h.to_f32() * 0.5) is .None
+            assert r.follow(book, link)?
+            assert r.page_text() == "Note"
+        }
+    }
+}
+
 /// A book with notes: a long first chapter, a second chapter with an accented id, a notes file, and a damaged
 /// fourth chapter that fails its checksum when it is read.
 priv fn linked_archive() -> zip.Archive fails { zip.Error } {

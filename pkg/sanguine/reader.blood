@@ -18,6 +18,8 @@ pub struct Reader {
     priv cache: GlyphCache
     priv ready: Prepared
     priv source: Vec<u64>
+    /// Source byte of a forced blank line, which has no glyph in `source`.
+    priv blanks: Map<u64, u64> = Map.new()
     priv slots: Map<u64, u64>
     priv rows: Map<u64, Rows>
     /// The blocks with a float side, in order. Empty for most chapters, which then skip all float work.
@@ -96,7 +98,7 @@ pub fn Reader.bookmark(r: Reader) -> Location {
         let g = line.glyph.to_u64()
         while g + 1 < line.glyph_end.to_u64() && r.ready.cell(g).space == .Breaks { g += 1 }
         offset = r.source[g]
-    }
+    } else { offset = r.blank_position(0.0) }
     Location { spine: r.spine, offset }
 }
 
@@ -162,6 +164,7 @@ priv fn Reader.lines_for(mut r: Reader, i: u64) -> Rows {
     let after_table = i > 0 && r.chapter.blocks[i - 1].cell != 0
     let wrap = r.wrap_into(i)
     let rows = break_block(r.ready, at, after, after_table, r.chapter.continues(i), wrap, r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
+    r.mark_blanks(rows.first, i)
     r.rows.insert(i, rows)
     rows
 }
@@ -173,8 +176,44 @@ priv fn Reader.lay_out_table(mut r: Reader, cell: u32) {
     let paras: Vec<u64> = Vec.with_capacity(t.to - t.from)
     for k in t.from..t.to { paras.push(if r.chapter.blocks[k].cell != 0 { r.slot(k) } else { 0u64 }) }
     let out: Vec<RowOf> = []
+    let first = r.layout.lines.len()
     lay_out_table(r.ready, t, r.chapter.table_cells, paras, wrap, r.settings, r.fonts, mut r.breaker, mut r.layout, mut out)
+    r.mark_blanks(first, t.to - 1)
     for o in out { r.rows.insert(o.block, o.rows) }
+}
+
+/// Consecutive forced breaks share the following glyph. Walk back one newline per empty line.
+priv fn Reader.mark_blanks(mut r: Reader, first: u64, last_block: u64) {
+    let text: [u8] = r.chapter.text
+    let i = r.layout.lines.len()
+    let next: u64 = 0
+    let block = last_block
+    while i > first {
+        i -= 1
+        let l = r.layout.lines[i]
+        if l.glyph != l.glyph_end { continue }
+        if i + 1 == r.layout.lines.len() || r.layout.lines[i + 1].para != l.para {
+            // A piece can end just before a forced break at its seam. Table cells are broken in block order.
+            while block > 0 && r.slots.lookup(block) != .Some(l.para.to_u64()) { block -= 1 }
+            next = r.chapter.runs[r.chapter.blocks[block].to - 1].end
+            if next < text.len && text[next] == '\n' { r.blanks.insert(i, next) }
+            continue
+        }
+        if r.layout.lines[i + 1].glyph != r.layout.lines[i + 1].glyph_end {
+            next = r.source[l.glyph.to_u64()]
+        }
+        if next > 0 && text[next - 1] == '\n' {
+            next -= 1
+            r.blanks.insert(i, next)
+        }
+    }
+}
+
+priv fn Reader.line_start(r: Reader, i: u64) -> u64 {
+    let l = r.layout.lines[i]
+    if l.glyph == l.glyph_end && r.blanks.lookup(i) is .Some(byte) { return byte }
+    let g = l.glyph.to_u64()
+    if g < r.source.len() { r.source[g] } else { std.u64.MAX }
 }
 
 /// The table row line that holds byte `offset` of block `block`, which is in cell `cell`.
@@ -189,8 +228,7 @@ priv fn Reader.locate_cell(mut r: Reader, block: u64, cell: u32, offset: u64) ->
             let sl = r.layout.slices[q]
             if sl.cell != cell { continue }
             for j in 0..sl.count.to_u64() {
-                let g = r.layout.lines[sl.first.to_u64() + j].glyph.to_u64()
-                if g >= r.source.len() || r.source[g] > offset {
+                if r.line_start(sl.first.to_u64() + j) > offset {
                     if found { return best }
                     continue
                 }
@@ -252,7 +290,11 @@ priv fn show_page(mut r: Reader, start: Cursor, end: Cursor) {
     r.history.clear()
     r.earlier.clear()
     r.fill(start)
-    if r.end != end { r.before(end) }
+    if r.end != end {
+        // Forward must unwind this backward turn, not record start as a full page.
+        r.earlier.push(end)
+        r.before(end)
+    }
 }
 
 /// Makes `c` the current chapter, at spine index `spine`, and drops what belonged to the old one.
@@ -270,6 +312,7 @@ priv fn Reader.clear_window(mut r: Reader) {
     r.worker = Worker.new()
     r.ready = Prepared { cells: [], glyphs: [], breaks: [], paras: [] }
     r.source = []
+    r.blanks = Map.new()
     r.slots = Map.new()
     r.rows = Map.new()
     r.layout.lines = []
@@ -294,8 +337,7 @@ priv fn Reader.locate(mut r: Reader, offset: u64) -> Cursor {
     let rows = r.lines_for(lo)
     let line: u64 = 0
     while line + 1 < rows.count {
-        let g = r.layout.lines[rows.first + line + 1].glyph.to_u64()
-        if g >= r.source.len() || r.source[g] > offset { break }
+        if r.line_start(rows.first + line + 1) > offset { break }
         line += 1
     }
     Cursor { block: lo, line }
@@ -325,6 +367,7 @@ pub fn Reader.resize(mut r: Reader, s: Settings, offset: u64, y: f32) {
     r.settings = s
     r.layout.lines.clear()
     r.layout.slices.clear()
+    r.blanks.clear()
     r.rows.clear()
     if r.source.len() > 200000 { r.clear_window() }
     hold(mut r, offset, y)
@@ -389,9 +432,22 @@ priv fn nearest(r: Reader, x: f32, y: f32) -> Option<Placed> {
     nearest
 }
 
+priv fn Reader.blank_position(r: Reader, y: f32) -> u64 {
+    let best = std.f32.INFINITY
+    let offset: u64 = 0
+    for at in r.layout.placed {
+        let distance = std.f32.abs(at.y - at.size * 0.33 - y)
+        if distance >= best { continue }
+        let .Some(byte) = r.blanks.lookup(at.line.to_u64()) else { continue }
+        best = distance
+        offset = byte
+    }
+    offset
+}
+
 /// Resolve a touch to the source cluster drawn under it, from left to right as Layout.draw places them.
 pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
-    let .Some(at) = nearest(r, x, y) else { return 0 }
+    let .Some(at) = nearest(r, x, y) else { return r.blank_position(y) }
     let line = r.layout.lines[at.line.to_u64()]
     let pens: Vec<Pen> = []
     r.ready.pens(line, at, r.fonts, mut [], mut [], mut pens)
@@ -467,6 +523,7 @@ priv fn table_order(r: Reader) -> Vec<u64> {
 pub fn Reader.contains(r: Reader, offset: u64) -> bool {
     for at in r.layout.placed {
         let l = r.layout.lines[at.line.to_u64()]
+        if l.glyph == l.glyph_end && r.blanks.lookup(at.line.to_u64()) == .Some(offset) { return true }
         if l.glyph < l.glyph_end && r.source[l.glyph.to_u64()] <= offset && offset <= r.source[l.glyph_end.to_u64() - 1] { return true }
     }
     false
@@ -623,6 +680,14 @@ pub fn Reader.page_glyphs(r: Reader) -> Vec<PageGlyph> {
     out
 }
 
+priv fn picture_bounds(para: Para, at: Placed, s: Settings) -> (i64, i64, u32, u32) {
+    let (bw, bh) = picture_box(para, s)
+    let x = std.f32.floor(at.x + 0.5).to_i64()
+    let above = if float_box(para, s) is .Some(_) { 0.0f32 } else { picture_step(bh, s) * 0.5 }
+    let y = std.f32.floor(at.y - above - at.size * 0.33 + 0.5).to_i64()
+    (x, y, bw, bh)
+}
+
 pub fn Reader.page_pictures(r: Reader) -> Vec<PagePicture> {
     let out: Vec<PagePicture> = []
     if r.layout.pages.is_empty() { return out }
@@ -632,10 +697,7 @@ pub fn Reader.page_pictures(r: Reader) -> Vec<PagePicture> {
         let at = r.layout.placed[i]
         let para = r.ready.paras[r.layout.lines[at.line.to_u64()].para.to_u64()]
         if para.kind != .Picture || para.pw == 0 { continue }
-        let (bw, bh) = picture_box(para, s)
-        let x = std.f32.floor(at.x + 0.5).to_i64()
-        let above = if float_box(para, s) is .Some(_) { 0.0f32 } else { picture_step(bh, s) * 0.5 }
-        let y = std.f32.floor(at.y - above - at.size * 0.33 + 0.5).to_i64()
+        let (x, y, bw, bh) = picture_bounds(para, at, s)
         let index = (para.picture - 1).to_u64()
         if index >= r.chapter.pictures.len() { continue }
         let pic = r.chapter.pictures[index]

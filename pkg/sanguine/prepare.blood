@@ -461,6 +461,20 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
                     }
                     while w.shapers.len() <= f { w.shapers.push(shape.Shaper.new()) }
                 }
+                // Emphasis can resolve to the same fallback face. Shape through that boundary for
+                // substitutions such as lam-alef. Leave the plain reader's whole-run scan alone.
+                if bidi && end < w.cps.len() && w.at[end] == run.end && w.bidi[end - 1] % 2u8 == 1u8 {
+                    let level = w.bidi[end - 1]
+                    let j = r + 1
+                    while j < runs.len && end < w.cps.len() && w.bidi[end] == level && w.cps[end] != 0x0A {
+                        let next = runs[j]
+                        if next.scale != run.scale { break }
+                        let to = grapheme_after(text, w, end, next.end)
+                        if cover(fonts, face_of(next, face_map), next.style.to_u64(), w.cps.view_of()[end..to]) != f { break }
+                        end = to
+                        if end < w.cps.len() && w.at[end] >= next.end { j += 1 }
+                    }
+                }
                 let last: u64 = 0xFFFF_FFFF
                 let marked_space = false
                 // Each embedding level is shaped on its own. Right-to-left glyphs come back in drawing order and are kept in reading order.
@@ -470,7 +484,13 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
                     let stop = if bidi { a + 1 } else { end }
                     while stop < end && w.bidi[stop] == level { stop += 1 }
                     let back = level % 2u8 == 1u8
-                    fonts.faces[f].shape_run(w.cps.view_of()[a..stop], back, mut w.shapers[f])
+                    if back {
+                        let lo = a
+                        let hi = stop
+                        while lo > 0 && a - lo < 5 && w.bidi[lo - 1] == level { lo -= 1 }
+                        while hi < w.cps.len() && hi - stop < 5 && w.bidi[hi] == level { hi += 1 }
+                        fonts.faces[f].shape_run_in(w.cps.view_of()[lo..hi], a - lo, stop - lo, true, mut w.shapers[f])
+                    } else { fonts.faces[f].shape_run(w.cps.view_of()[a..stop], false, mut w.shapers[f]) }
                     let n = w.shapers[f].cells.len()
                     for k in 0..n {
                         let cell = w.shapers[f].cells[if back { n - 1 - k } else { k }]

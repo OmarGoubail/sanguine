@@ -236,6 +236,13 @@ priv const RTL_OPTIONS: str = "--direction=rtl --remove-default-ignorables --no-
 /// right-to-left text. Left-to-right text without Arabic or Indic characters takes the plain path.
 /// Splitting text into levels, mirroring the order of runs and ordering lines are the caller's work.
 pub fn Font.shape_run(f: Font, text: [u32], rtl: bool, mut s: Shaper) {
+    f.shape_run_in(text, 0, text.len, rtl, mut s)
+}
+
+/// Shapes only `line[start..end]`, with cluster numbers relative to `start`. Neighbours at the same
+/// embedding level inform Arabic joining across a font or size change without becoming glyphs.
+pub fn Font.shape_run_in(f: Font, line: [u32], start: u64, end: u64, rtl: bool, mut s: Shaper) {
+    let text = line[start..end]
     s.limited = false
     let complex = rtl
     if !complex {
@@ -256,16 +263,16 @@ pub fn Font.shape_run(f: Font, text: [u32], rtl: bool, mut s: Shaper) {
         let sc = script_part(text[i])
         if sc == 0 || sc == script { continue }
         if script != 0 {
-            f.shape_piece(text, from, i, script, rtl, mut s, mut pieces)
+            f.shape_piece(line, start, from, i, script, rtl, mut s, mut pieces)
             from = i
         }
         script = sc
     }
     if from == 0 {
-        f.shape_one(text, script, rtl, mut s)
+        f.shape_one(line, start, end, script, rtl, mut s)
         return
     }
-    f.shape_piece(text, from, text.len, script, rtl, mut s, mut pieces)
+    f.shape_piece(line, start, from, text.len, script, rtl, mut s, mut pieces)
     s.cells.clear()
     pieces.push(s.held.len())
     // Right-to-left text draws its last piece first.
@@ -275,10 +282,10 @@ pub fn Font.shape_run(f: Font, text: [u32], rtl: bool, mut s: Shaper) {
     }
 }
 
-/// Shapes `text[from..to)` and keeps its glyphs in `s.held`.
-priv fn Font.shape_piece(f: Font, text: [u32], from: u64, to: u64, script: u32, rtl: bool, mut s: Shaper, mut pieces: Vec<u64>) {
+/// Shapes the piece at `from..to` relative to the run start and keeps its glyphs in `s.held`.
+priv fn Font.shape_piece(f: Font, line: [u32], start: u64, from: u64, to: u64, script: u32, rtl: bool, mut s: Shaper, mut pieces: Vec<u64>) {
     pieces.push(s.held.len())
-    f.shape_one(text[from..to], script, rtl, mut s)
+    f.shape_one(line, start + from, start + to, script, rtl, mut s)
     for c in s.cells {
         let moved = c
         moved.cluster += from.to_u32()
@@ -286,11 +293,29 @@ priv fn Font.shape_piece(f: Font, text: [u32], from: u64, to: u64, script: u32, 
     }
 }
 
-priv fn Font.shape_one(f: Font, text: [u32], script: u32, rtl: bool, mut s: Shaper) {
+/// Bloodbuzz takes up to five context characters and consults the first non-transparent one.
+priv fn joins_into(neighbours: [u32], before: bool) -> bool {
+    for i in 0..std.num.min(neighbours.len, 5) {
+        let jt = bloodbuzz.arabic.joining_type(neighbours[if before { neighbours.len - 1 - i } else { i }])
+        if jt == bloodbuzz.arabic.JT_T { continue }
+        return jt == bloodbuzz.arabic.JT_D || jt == (if before { bloodbuzz.arabic.JT_L } else { bloodbuzz.arabic.JT_R })
+    }
+    false
+}
+
+priv fn Font.shape_one(f: Font, line: [u32], start: u64, end: u64, script: u32, rtl: bool, mut s: Shaper) {
+    let text = line[start..end]
     if !rtl && !is_complex_script(script) { return f.shape_plain(text, mut s) }
     s.out.clear()
     let data: [u8] = f.data
-    bloodbuzz.shape.shape_bytes_cached_into(f.key, data, text, if rtl { RTL_OPTIONS } else { LTR_OPTIONS }, mut s.plan, mut s.out)
+    let opts = if rtl { RTL_OPTIONS } else { LTR_OPTIONS }
+    if script == tag("Arab") {
+        // For Arabic only the neighbour's ability to join matters. Represent it by a ZWJ in
+        // context, never in the glyph input, so plan keys don't vary with every letter.
+        if joins_into(line[0..start], true) { opts.push(" --unicodes-before=200D") }
+        if joins_into(line[end..line.len], false) { opts.push(" --unicodes-after=200D") }
+    }
+    bloodbuzz.shape.shape_bytes_cached_into(f.key, data, text, opts, mut s.plan, mut s.out)
     s.cells.clear()
     s.limited = s.limited || s.plan.scratch_buf.limited
     let n = std.num.min(s.plan.scratch_buf.infos.len(), s.plan.scratch_buf.pos.len())

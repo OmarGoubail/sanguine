@@ -1,5 +1,26 @@
 namespace sanguine
 
+test "blank pages of forced breaks keep distinct bookmarks and touch anchors" {
+    provide { std.sys.Host } {
+        let src = "<body><p>One<br/>Two<br/>Three<br/>Four"
+        for _ in 0..13 { src.push("<br/>") }
+        src.push("End</p></body>")
+        let s = Settings { width: 320, height: 152, margin: 16.0, size: 20.0 }
+        let r = Reader.new(Chapter.parse(src)?, literata()?, s)
+        assert r.forward() && r.page_text() == ""
+        let mark = r.bookmark()
+        assert mark.offset == 19
+        let held = r.position(30.0, 91.0)
+        assert held == mark.offset + 2
+        assert r.forward() && r.bookmark().offset == mark.offset + 4
+        let reopened = Reader.open_at(Chapter.parse(src)?, literata()?, s, mark.offset)
+        assert reopened.bookmark() == mark
+        assert reopened.back() && reopened.contains(0)
+        r.resize(s, held, s.margin)
+        assert r.bookmark().offset == held
+    }
+}
+
 // Revisit a warmed size with no file service, new allocations or buffer clones.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn warm_resize(mut r: Reader, s: Settings, held: u64, mut pixels: Vec<u8>) {
