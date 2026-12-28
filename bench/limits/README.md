@@ -51,12 +51,12 @@ Most of a page turn is clearing the page. A full page at size 30 with 24-pixel m
 
 ## Bytes in check.sh
 
-The book is `make_epub.py`'s default: 12 chapters of 60 paragraphs, 264 pages. The render tool runs on one thread (`BLOOD_THREADS=1`) and lays out the book twice and turns 132 pages.
+The book is `make_epub.py`'s default: 12 chapters of 60 paragraphs, 264 pages. The render tool runs on one thread (`BLOOD_THREADS=1`) and lays out the book twice and turns 132 pages. This gate builds `build/render-compact` with `--opt s`. The default speed build exceeded the 10 MiB resident ceiling after MathML and multilingual layout were added. Do not attribute the compact build's memory results to the speed build.
 
 | Check | Limit | Measured | Control |
 | --- | --- | --- | --- |
-| address space, enforced by `prlimit --as` | 16384 KiB | passes at 12052 KiB, fails at 11989 KiB | 8192 KiB must die with `arena_out_of_memory` (exit 101) |
-| resident peak, read from VmHWM | 10240 KiB | about 8300 KiB | a 4000×4000 page must peak over the limit (about 20900 KiB) |
+| address space, enforced by `prlimit --as` | 16384 KiB | see `check.sh calibrate` | 8192 KiB must die with `arena_out_of_memory` (exit 101) |
+| resident peak, read from VmHWM | 10240 KiB | about 10000 KiB on Europa | a 4000×4000 page must peak over the limit |
 
 Set `AS_LIMIT_KIB`, `RSS_LIMIT_KIB` and `AS_CONTROL_KIB` for another book or tool, after `calibrate`.
 

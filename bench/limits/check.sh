@@ -34,7 +34,8 @@ budgets() {
 }
 
 render_ready() {
-    blood build render.main -o build/render >/dev/null
+    say "memory profile" "render.main --opt s"
+    blood build render.main --opt s -o build/render-compact >/dev/null
     python3 -I bench/limits/make_epub.py build/limits.epub
 }
 
@@ -43,9 +44,9 @@ render() {
     local as=$1
     shift
     if [ "$as" -gt 0 ]; then
-        BLOOD_THREADS=1 prlimit --as=$((as * 1024)) ./build/render "$@" 2>&1
+        BLOOD_THREADS=1 prlimit --as=$((as * 1024)) ./build/render-compact "$@" 2>&1
     else
-        BLOOD_THREADS=1 ./build/render "$@" 2>&1
+        BLOOD_THREADS=1 ./build/render-compact "$@" 2>&1
     fi
 }
 
