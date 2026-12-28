@@ -19,8 +19,8 @@ control-arabic-isolated	2	harness	fail	n/a	control	glyphs لا
 control-broken-picture	1	harness	fail	n/a	control	ink
 control-tofu	1	harness	fail	n/a	control	drawn سلام
 control-tofu	2	harness	fail	n/a	control	chars سلام
-css-at-rules	1	css-inheritance	fail	pass	catches	style Screenbold
-css-at-rules	2	css-inheritance	fail	pass	catches	style Supportsitalic
+css-at-rules	1	css-inheritance	pass	pass	passes	style Screenbold
+css-at-rules	2	css-inheritance	pass	pass	passes	style Supportsitalic
 css-at-rules	3	css-inheritance	pass	pass	passes	style Printonly
 css-descendant	1	css-inheritance	pass	pass	passes	style uprightword
 css-descendant	2	css-inheritance	pass	pass	passes	style slantedword
@@ -36,16 +36,16 @@ css-font-size	1	css-inheritance	pass	pass	passes	size baseline
 css-font-size	2	css-inheritance	pass	pass	passes	size Doubled
 css-font-size	3	css-inheritance	pass	pass	passes	size halfback
 css-font-size	4	css-inheritance	pass	pass	passes	size Smallprint
-css-generated	1	css-inheritance	fail	pass	catches	drawn Chapter One ends
-css-generated	2	css-inheritance	fail	pass	catches	drawn “hello there”
+css-generated	1	css-inheritance	pass	pass	passes	drawn Chapter One ends
+css-generated	2	css-inheritance	pass	pass	passes	drawn “hello there”
 css-inherit-control	1	css-inheritance	pass	pass	passes	style Underthe
 css-inherit-control	2	css-inheritance	pass	pass	passes	style quiet
 css-inherit-control	3	css-inheritance	pass	pass	passes	style Shouting
 css-inherit-control	4	css-inheritance	pass	pass	passes	style across
 css-inherit-control	5	css-inheritance	pass	pass	passes	style Plainclosing
-css-inherit-keyword	1	css-inheritance	fail	pass	catches	style inheritsupright
+css-inherit-keyword	1	css-inheritance	pass	pass	passes	style inheritsupright
 css-inherit-keyword	2	css-inheritance	pass	pass	passes	style heavyslant
-css-inherit-keyword	3	css-inheritance	fail	pass	catches	style resetflat
+css-inherit-keyword	3	css-inheritance	pass	pass	passes	style resetflat
 css-pre	1	css-inheritance	pass	pass	passes	above firstline / secondline
 css-pre	2	css-inheritance	pass	pass	passes	aligned firstline / secondline
 css-specificity-control	1	css-inheritance	pass	pass	passes	style Tagclass
@@ -58,9 +58,9 @@ css-style-element	3	css-inheritance	pass	pass	passes	style Quietwords
 css-text-align	1	css-inheritance	pass	pass	passes	centered Centred dedication
 css-text-align	2	css-inheritance	pass	pass	passes	right_edge Signed, the author
 css-text-align	3	css-inheritance	pass	pass	passes	x_between An ordinary
-css-text-transform	1	css-inheritance	fail	pass	catches	drawn SMALL WORDS GROW TALL
-css-text-transform	2	css-inheritance	fail	pass	catches	drawn Every Word Starts Big
-css-text-transform	3	css-inheritance	fail	pass	catches	drawn quiet now
+css-text-transform	1	css-inheritance	pass	pass	passes	drawn SMALL WORDS GROW TALL
+css-text-transform	2	css-inheritance	pass	pass	passes	drawn Every Word Starts Big
+css-text-transform	3	css-inheritance	pass	pass	passes	drawn quiet now
 fallback-combining-control	1	font-fallback	pass	n/a	passes	no_tofu
 fallback-combining-control	2	font-fallback	pass	pass	passes	drawn Precomposed café
 fallback-embedded-gap	1	font-fallback	pass	pass	passes	width iiiiiiiiiiii

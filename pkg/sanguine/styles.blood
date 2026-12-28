@@ -771,9 +771,14 @@ priv fn paren_close(t: [u8], open: u64) -> u64 {
 
 /// Whether the reader supports a `@supports` condition: a declaration it reads, or a selector it follows, joined
 /// by `not`, `and` and `or`. Anything else, such as a function it does not know, is false.
-priv fn Styles.supports(mut s: Styles, t: [u8]) -> bool {
+priv fn Styles.supports(mut s: Styles, t: [u8], depth: u64) -> Option<bool> {
+    // A depth limit invalidates the whole condition, even inside `not`.
+    if depth >= MOST_NESTING { return .None }
     let c = trimmed(t, 0, t.len)
-    if c.len > 4 && eq_lower(c[0..3], "not") && (is_ws(c[3]) || c[3] == '(') { return !s.supports(c[3..c.len]) }
+    if c.len > 4 && eq_lower(c[0..3], "not") && (is_ws(c[3]) || c[3] == '(') {
+        let .Some(value) = s.supports(c[3..c.len], depth + 1) else { return .None }
+        return .Some(!value)
+    }
     let result = false
     let joiner: u8 = 0
     let i: u64 = 0
@@ -784,14 +789,14 @@ priv fn Styles.supports(mut s: Styles, t: [u8]) -> bool {
         while open < c.len && c[open] != '(' && !is_ws(c[open]) { open += 1 }
         let head = c[i..open]
         if eq_lower(head, "and") || eq_lower(head, "or") {
-            if joiner != 0u8 && joiner != lower(head[0]) { return false }
+            if joiner != 0u8 && joiner != lower(head[0]) { return .None }
             joiner = lower(head[0])
             i = open
             continue
         }
-        if open >= c.len || c[open] != '(' { return false }
+        if open >= c.len || c[open] != '(' { return .None }
         let close = paren_close(c, open)
-        if close >= c.len { return false }
+        if close >= c.len { return .None }
         let inner = c[open + 1..close]
         let one = if head.is_empty() {
             let colon: u64 = 0
@@ -800,7 +805,10 @@ priv fn Styles.supports(mut s: Styles, t: [u8]) -> bool {
                 if inner[colon] == '(' { parens = true }
                 colon += 1
             }
-            if parens || colon == inner.len { s.supports(inner) } else { declarations(inner).sets != 0 }
+            if parens || colon == inner.len {
+                let .Some(value) = s.supports(inner, depth + 1) else { return .None }
+                value
+            } else { declarations(inner).sets != 0 }
         } else if eq_lower(head, "selector") {
             let probe = Styles.new()
             probe.selector(trimmed(inner, 0, inner.len), empty_decl(), 0) is .Some(_)
@@ -808,7 +816,7 @@ priv fn Styles.supports(mut s: Styles, t: [u8]) -> bool {
         result = if joiner == 'a' { result && one } else if joiner == 'o' { result || one } else { one }
         i = close + 1
     }
-    result
+    .Some(result)
 }
 
 /// Adds the rules of `c`, which is a stylesheet or the inside of a `@media` or `@supports` block `depth` deep.
@@ -825,19 +833,19 @@ priv fn Styles.add_rules(mut s: Styles, c: [u8], depth: u64) {
             continue
         }
         let close = open + 1
-        let depth: u64 = 1
-        while close < c.len && depth > 0 {
-            if c[close] == '{' { depth += 1 }
-            if c[close] == '}' { depth -= 1 }
+        let braces: u64 = 1
+        while close < c.len && braces > 0 {
+            if c[close] == '{' { braces += 1 }
+            if c[close] == '}' { braces -= 1 }
             close += 1
         }
-        let body_end = if depth == 0 { close - 1 } else { close }
+        let body_end = if braces == 0 { close - 1 } else { close }
         if !head.is_empty() && head[0] == '@' && eq_lower(head, "@font-face") { add_font_face(mut s, c[open + 1..body_end]) }
         if head.len >= 6 && eq_lower(head[0..6], "@media") && (head.len == 6 || !is_name(head[6])) && depth < MOST_NESTING {
             if media_matches(head[6..head.len]) { s.add_rules(c[open + 1..body_end], depth + 1) }
         }
         if head.len >= 9 && eq_lower(head[0..9], "@supports") && (head.len == 9 || !is_name(head[9])) && depth < MOST_NESTING {
-            if s.supports(head[9..head.len]) { s.add_rules(c[open + 1..body_end], depth + 1) }
+            if s.supports(head[9..head.len], 0) == .Some(true) { s.add_rules(c[open + 1..body_end], depth + 1) }
         }
         if !head.is_empty() && head[0] != '@' {
             let body = c[open + 1..body_end]

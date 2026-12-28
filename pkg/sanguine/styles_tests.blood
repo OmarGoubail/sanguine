@@ -350,6 +350,11 @@ test "rules inside @media for the screen and @supports the reader meets apply, a
     assert faces(c, 6) == "<i>g</i>"
     // A rule inside a block keeps its place in the order: the later plain rule still wins a tie.
     assert faces(styled("@media screen { p { font-style: italic } } p { font-style: normal }", "<p>x</p>")?, 0) == "x"
+    let nested = "p { font-weight: bold }"
+    for i in 0..8 { nested = "@media screen { $nested }" }
+    assert faces(styled(nested, "<p>x</p>")?, 0) == "<b>x</b>"
+    assert faces(styled("@supports (display: block) { $nested } p { font-style: italic }", "<p>x</p>")?, 0) == "<i>x</i>"
+    assert faces(styled("@supports ((((((((((display: block)))))))))) { p { font-weight: bold } }", "<p>x</p>")?, 0) == "x"
 }
 
 test "inherit takes the parent's face even on a tag that has its own, and initial resets it" {
