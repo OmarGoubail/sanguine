@@ -4,6 +4,8 @@ An EPUB engine written in Blood. `Book.read_at` parses the selected chapter and 
 
 `Reader.position` maps a touch to a UTF-8 byte in normalized chapter text. Use that byte for `resize` or `change_font`. Save `bookmark()` with the same book edition. `turn` crosses chapter boundaries. `count_job` is optional: call `count_step` once per idle opportunity until it returns false. A resize invalidates old counts. `page_count` counts the chapter from its start, independently of the current anchor.
 
+`Book.contents` reads the table of contents only when asked. It reads the EPUB 3 navigation document, or the EPUB 2 NCX when that is absent, broken or empty, and never a chapter. Each `TocEntry` has its label, its depth in document order and a `Target` with the spine index and decoded fragment. Headings without a target in the spine stay in the list. `render BOOK toc` prints them.
+
 It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. Linked stylesheets and inline attributes can set `font-style` and `font-weight`. Selectors support tags and classes. The reader controls font size and family. It does not yet handle full CSS, images, tables, links, embedded fonts or right-to-left text.
 
 | Package | Job |
@@ -30,6 +32,8 @@ blood build render.main -o build/render
 ./build/render BOOK.epub assets/fonts/Literata 740 1040 30 46 build/page- session PATH/NotoSerif
 # Uses every core; BLOOD_THREADS=1 keeps it to one.
 ./build/render BOOK.epub assets/fonts/Literata 1236 1648 44 96 build/page- 30
+# The table of contents: depth, spine index, fragment and label, after the bytes read.
+./build/render BOOK.epub toc
 
 # Against Kobalt's engine. BLAZE_SRC is a Blaze tree with a CMake build in out/.
 bench/blaze.sh BLAZE_SRC build/blaze

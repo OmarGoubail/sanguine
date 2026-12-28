@@ -202,13 +202,38 @@ priv layer CountReads: std.sys.Fs needs { std.sys.Fs, Reads } {
 /// Whether to read the whole archive into memory, as `SANGUINE_ARCHIVE=memory` asks, instead of one entry at a time.
 priv fn in_memory() -> bool needs { std.sys.Env } { (std.sys.Env.var("SANGUINE_ARCHIVE") ?? "") == "memory" }
 
+/// Prints the table of contents, one heading a line as depth, spine index, fragment and label, after the bytes read to
+/// open the book and to read the contents. Fails when the headings do not form a tree or point outside the spine.
+priv fn contents() needs { std.sys.Host, sanguine.Entries, Reads } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let book = sanguine.Book.open()?
+    let opened = Reads.total()
+    let toc = book.contents()?
+    std.sys.Stdio.write_out("open $opened bytes, contents ${Reads.total() - opened} bytes, ${toc.len()} headings, ${book.spine.len()} chapters\n")?
+    for i in 0..toc.len() {
+        let e = toc[i]
+        if (i == 0 && e.depth > 0) || (i > 0 && e.depth > toc[i - 1].depth + 1) { fail sanguine.BadBook { reason: "heading $i skips a level" } }
+        let place = if e.target is .Some(t) {
+            if t.spine >= book.spine.len() { fail sanguine.BadBook { reason: "heading $i outside the spine" } }
+            "${t.spine}\t${t.fragment ?? ""}"
+        } else { "-\t" }
+        std.sys.Stdio.write_out("${e.depth}\t$place\t${e.label}\n")?
+    }
+}
+
 /// render BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_PREFIX first|session OTHER_FONT|PAGE...
+/// render BOOK toc
 ///
 /// `-` as OUT_PREFIX writes no files. `first` only times the first pages; otherwise the whole book is laid out.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         try {
             let a = std.os.args()
+            if a.len() == 2 && a[1] == "toc" {
+                provide { Tally(), CountReads } {
+                    provide { bookfile.Open(a[0]) } { contents()? }
+                }
+                return 0
+            }
             let fonts = family(a[1])?
             let s = sanguine.Settings {
                 width: std.num.parse_u64(a[2])?.to_u32(),

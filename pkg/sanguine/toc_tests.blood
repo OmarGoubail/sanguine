@@ -1,0 +1,165 @@
+namespace sanguine
+
+/// Refuses to read the entries at the paths in `refused`, so a test fails when the code under it reads one.
+priv layer Refuse(refused: Vec<str>): Entries needs { Entries } {
+    fn find(path: str) -> Option<u64> { Entries.find(path) }
+    fn path(entry: u64) -> Option<str> { Entries.path(entry) }
+    fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } {
+        let path = Entries.path(entry) ?? ""
+        if refused.contains(path) { fail std.sys.io(std.sys.IoKind.Denied, path) }
+        Entries.read(entry)?
+    }
+}
+
+priv const CONTAINER: str = "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>"
+
+/// A book with chapters `text/one.xhtml`, `text/two part.xhtml` and `text/three.xhtml` and the extra files in `files`.
+/// `items` adds manifest items and `toc` is the spine's `toc` attribute.
+priv fn toc_book(items: str, toc: str, files: Vec<str>) -> zip.Archive fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", "application/epub+zip", .Stored)?
+    a.put("META-INF/container.xml", CONTAINER, .Deflated)?
+    let opf = "<package><manifest><item id=\"c1\" href=\"text/one.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"text/two%20part.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"text/three.xhtml\" media-type=\"application/xhtml+xml\"/>$items</manifest><spine$toc><itemref idref=\"c1\"/><itemref idref=\"c2\"/><itemref idref=\"c3\"/></spine></package>"
+    a.put("OEBPS/content.opf", opf, .Deflated)?
+    a.put("OEBPS/text/one.xhtml", "<html><body><h1 id=\"start\">One</h1></body></html>", .Deflated)?
+    a.put("OEBPS/text/two part.xhtml", "<html><body><h1 id=\"s 2\">Two</h1></body></html>", .Deflated)?
+    a.put("OEBPS/text/three.xhtml", "<html><body><h1>Three</h1></body></html>", .Deflated)?
+    let i: u64 = 0
+    while i + 1 < files.len() {
+        a.put("OEBPS/${files[i]}", files[i + 1], .Deflated)?
+        i += 2
+    }
+    a
+}
+
+priv fn chapters() -> Vec<str> { ["OEBPS/text/one.xhtml", "OEBPS/text/two part.xhtml", "OEBPS/text/three.xhtml"] }
+
+/// A nav with a landmarks list before the toc, nested headings, a heading without a link and links out of the spine.
+priv const NAV: str = """
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="landmarks"><ol><li><a epub:type="bodymatter" href="../text/three.xhtml">Landmark</a></li></ol></nav>
+<nav epub:type="toc" id="toc"><h1>Contents</h1>
+<ol>
+  <li><a href="../text/one.xhtml">  Part
+      <em>One</em> &amp; more</a>
+    <ol>
+      <li><a href="../text/two%20part.xhtml?v=1#s%202"><span>Two</span><img src="x.png" alt=" with picture"/></a></li>
+      <li><span>Unlinked group</span>
+        <ol><li><a href="../text/three.xhtml#end"><![CDATA[Three <deep>]]></a></li></ol>
+      </li>
+    </ol>
+  </li>
+  <li><a href="https://example.com/x.xhtml#a">Outside</a></li>
+  <li><a href="notes.xhtml#n1">Not in spine</a></li>
+  <li><a href="../text/one.xhtml#start" title="Titled"></a></li>
+</ol>
+</nav></body></html>
+"""
+
+test "the nav document gives labels, depths, chapters and decoded fragments in document order" {
+    let archive = toc_book("<item id=\"nav\" href=\"nav/toc.xhtml\" properties=\"scripted nav\" media-type=\"application/xhtml+xml\"/>", "", ["nav/toc.xhtml", NAV, "nav/notes.xhtml", "<html/>"])?
+    provide { InMemory(archive) } {
+        let book = provide { Refuse(["OEBPS/nav/toc.xhtml"]) } { Book.open()? }
+        assert book.nav.is_some() && book.ncx is .None
+        let toc = provide { Refuse(chapters()) } { book.contents()? }
+        assert toc.len() == 7
+        let want: [str] = ["Part One & more", "Two with picture", "Unlinked group", "Three <deep>", "Outside", "Not in spine", "Titled"]
+        let depths: [u64] = [0, 1, 1, 2, 0, 0, 0]
+        for i in 0..toc.len() {
+            assert toc[i].label == want[i]
+            assert toc[i].depth == depths[i]
+        }
+        assert toc[0].target == .Some(Target { spine: 0, fragment: .None })
+        assert toc[1].target == .Some(Target { spine: 1, fragment: .Some("s 2") })
+        assert toc[2].target is .None
+        assert toc[3].target == .Some(Target { spine: 2, fragment: .Some("end") })
+        assert toc[4].target is .None
+        assert toc[5].target is .None
+        assert toc[6].target == .Some(Target { spine: 0, fragment: .Some("start") })
+    }
+}
+
+priv const NCX: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+<head><meta name="dtb:uid" content="x"/></head>
+<docTitle><text>Book title</text></docTitle>
+<navMap>
+  <navPoint id="p1" playOrder="1"><navLabel><text>Chapter
+     One</text></navLabel><navLabel xml:lang="fr"><text>Chapitre un</text></navLabel><content src="text/one.xhtml"/>
+    <navPoint id="p2" playOrder="2"><navLabel><text>Section &#x2014; two</text></navLabel><content src="text/two%20part.xhtml#s%202"/>
+      <navPoint id="p3" playOrder="3"><navLabel><text>Deep</text></navLabel><content src="text/three.xhtml#x"/></navPoint>
+    </navPoint>
+  </navPoint>
+  <navPoint id="p4" playOrder="4"><navLabel><text>Back to three</text></navLabel><content src="text/three.xhtml"/></navPoint>
+</navMap>
+<pageList><pageTarget id="pg1" type="normal" value="1"><navLabel><text>Page 1</text></navLabel><content src="text/one.xhtml#pg1"/></pageTarget></pageList>
+</ncx>
+"""
+
+test "the NCX gives nested navigation points with labels, depths, chapters and decoded fragments" {
+    let archive = toc_book("<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>", " toc=\"ncx\"", ["toc.ncx", NCX])?
+    provide { InMemory(archive) } {
+        let book = provide { Refuse(["OEBPS/toc.ncx"]) } { Book.open()? }
+        assert book.nav is .None && book.ncx.is_some()
+        let toc = provide { Refuse(chapters()) } { book.contents()? }
+        assert toc.len() == 4
+        assert toc[0].label == "Chapter One" && toc[0].depth == 0 && toc[0].target == .Some(Target { spine: 0, fragment: .None })
+        assert toc[1].label == "Section \u{2014} two" && toc[1].depth == 1 && toc[1].target == .Some(Target { spine: 1, fragment: .Some("s 2") })
+        assert toc[2].label == "Deep" && toc[2].depth == 2 && toc[2].target == .Some(Target { spine: 2, fragment: .Some("x") })
+        assert toc[3].label == "Back to three" && toc[3].depth == 0 && toc[3].target == .Some(Target { spine: 2, fragment: .None })
+    }
+}
+
+priv const SMALL_NCX: str = "<ncx><navMap><navPoint><navLabel><text>From NCX</text></navLabel><content src=\"text/three.xhtml\"/></navPoint></navMap></ncx>"
+
+test "a broken, empty or missing nav document falls back to the NCX, and a book without either has no headings" {
+    let ncx_item = "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>"
+    let nav_item = "<item id=\"nav\" href=\"nav.xhtml\" properties=\"nav\"/>"
+    let navs: [str] = [
+        "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"text/one.xhtml\">One</a></li><li><a a=\"1\" a=\"2\">Two</a></li></ol></nav></body></html>",
+        "<html><body><nav epub:type=\"landmarks\"><ol><li><a href=\"text/one.xhtml\">One</a></li></ol></nav></body></html>",
+        "not xml at all <<",
+    ]
+    for nav in navs {
+        let archive = toc_book("$nav_item$ncx_item", "", ["nav.xhtml", nav.clone(), "toc.ncx", SMALL_NCX])?
+        provide { InMemory(archive) } {
+            let toc = Book.open()?.contents()?
+            assert toc.len() == 1 && toc[0].label == "From NCX" && toc[0].target == .Some(Target { spine: 2, fragment: .None })
+        }
+    }
+    // The manifest names a nav document that the archive lacks.
+    let absent = toc_book("$nav_item$ncx_item", "", ["toc.ncx", SMALL_NCX])?
+    provide { InMemory(absent) } {
+        let book = Book.open()?
+        assert book.nav is .None
+        assert book.contents()?.len() == 1
+    }
+    // Neither file, an NCX that breaks after its first point, and one with only a page list. The spine `toc` names no item.
+    let broken = "<ncx><navMap><navPoint><navLabel><text>X</text></navLabel><content src=\"text/one.xhtml\"/></navPoint><navPoint a=\"1\" a=\"2\"/></navMap></ncx>"
+    let pages = "<ncx><pageList><pageTarget><navLabel><text>1</text></navLabel><content src=\"text/one.xhtml\"/></pageTarget></pageList></ncx>"
+    let items: [str] = ["", ncx_item.clone(), ncx_item.clone()]
+    let files: [str] = ["", broken, pages]
+    for i in 0..items.len {
+        let archive = toc_book(items[i], " toc=\"missing\"", ["toc.ncx", files[i].clone()])?
+        provide { InMemory(archive) } { assert Book.open()?.contents()?.is_empty() }
+    }
+}
+
+test "a nav document whose lists skip a level still gives a tree, and reading it still fails on a failed read" {
+    let nav = "<html><body><nav epub:type=\"toc\"><ol><li><ol><li><ol><li><a href=\"text/two%20part.xhtml\">Deep first</a></li></ol></li></ol><a href=\"text/one.xhtml\">Late label</a></li><li><span>Top</span><ol><li><ol><li><a href=\"text/three.xhtml#\">Skipped</a></li></ol></li></ol></li></ol></nav></body></html>"
+    let archive = toc_book("<item id=\"nav\" href=\"nav.xhtml\" properties=\"nav\"/>", "", ["nav.xhtml", nav])?
+    provide { InMemory(archive) } {
+        let book = Book.open()?
+        let toc = book.contents()?
+        assert toc.len() == 3 && toc[0].label == "Deep first" && toc[0].depth == 0 && toc[0].target == .Some(Target { spine: 1, fragment: .None })
+        assert toc[1].label == "Top" && toc[1].depth == 0 && toc[1].target is .None
+        assert toc[2].label == "Skipped" && toc[2].depth == 1 && toc[2].target == .Some(Target { spine: 2, fragment: .None })
+        let denied = try { provide { Refuse(["OEBPS/nav.xhtml"]) } { book.contents()?.len() } } catch {
+            std.sys.IoError { .. } => 99,
+        }
+        assert denied == 99
+    }
+}

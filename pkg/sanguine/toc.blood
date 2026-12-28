@@ -1,0 +1,274 @@
+namespace sanguine
+
+// The table of contents, read only when a reader asks for it. `Book.open` notes which entries hold the EPUB 3
+// navigation document and the EPUB 2 NCX; this file reads one of them and never opens a chapter.
+
+/// One heading of a table of contents. The headings come in document order. `depth` is 0 at the top level, and a
+/// heading's sub-headings follow it at one level deeper. `target` is where the heading leads, as `Book.resolve` gives
+/// for a link. It is none for a heading without a link, a link out of the book, or a file outside the spine; such a
+/// heading stays in the list so that the tree keeps its shape.
+pub struct TocEntry { pub label: str, pub depth: u64, pub target: Option<Target> }
+
+/// The book's table of contents. The EPUB 3 navigation document comes first; the NCX is used when there is none, when
+/// it cannot be read or parsed, or when it has no headings. Empty when neither gives headings.
+pub fn Book.contents(book: Book) -> Vec<TocEntry> needs { Entries } fails { std.sys.IoError } {
+    let index: Map<u64, u64> = Map.new()
+    for i in 0..book.spine.len() {
+        if !index.contains(book.spine[i]) { index.insert(book.spine[i], i) }
+    }
+    if book.nav is .Some(nav) {
+        if navigation(nav, false, index)? is .Some(found) {
+            if !found.is_empty() { return found }
+        }
+    }
+    if book.ncx is .Some(ncx) {
+        if navigation(ncx, true, index)? is .Some(found) { return found }
+    }
+    []
+}
+
+/// The headings of one navigation file, or none when it cannot be read or parsed.
+priv fn navigation(entry: u64, ncx: bool, index: Map<u64, u64>) -> Option<Vec<TocEntry>> needs { Entries } fails { std.sys.IoError } {
+    let .Some(doc) = Entries.path(entry) else { return .None }
+    try {
+        let raw = Entries.read(entry)?
+        let found: Vec<TocEntry> = if ncx { ncx_entries(raw, doc, index)? } else { nav_entries(raw, doc, index)? }
+        .Some(found)
+    } catch {
+        std.sys.IoError { path, kind } => fail std.sys.io(kind, path),
+        // A damaged entry or broken XML spoils this file only: the caller tries the other one.
+        _ => .None,
+    }
+}
+
+/// Collapses runs of whitespace to one space and trims the ends.
+priv fn collapse(t: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(t.len)
+    let space = false
+    for b in t {
+        if is_ws(b) {
+            space = true
+            continue
+        }
+        if space && out.len() > 0 { out.push_byte(' ') }
+        space = false
+        out.push_byte(b)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Where `href`, as written in the navigation file at archive path `doc`, leads. The same rules as `Book.resolve`,
+/// but from a file that need not be in the spine.
+priv fn toc_target(doc: str, href: str, index: Map<u64, u64>) -> Option<Target> needs { Entries } {
+    let b: [u8] = href
+    if b.is_empty() || external(b) { return .None }
+    let hash: u64 = 0
+    while hash < b.len && b[hash] != '#' { hash += 1 }
+    let fragment: Option<str> = if hash + 1 < b.len { .Some(percent_decode(b, hash + 1, b.len)) } else { .None }
+    let path_end: u64 = 0
+    while path_end < hash && b[path_end] != '?' { path_end += 1 }
+    let path = if path_end == 0 { doc.clone() } else { stylesheet_path(doc, href) }
+    let .Some(entry) = Entries.find(path) else { return .None }
+    let .Some(spine) = index.lookup(entry) else { return .None }
+    .Some(Target { spine, fragment })
+}
+
+/// A heading for `label` that leads to `href`, as written in the navigation file at archive path `doc`.
+priv fn heading(label: [u8], depth: u64, doc: str, href: str, index: Map<u64, u64>) -> TocEntry needs { Entries } {
+    TocEntry { label: collapse(label), depth, target: toc_target(doc, href, index) }
+}
+
+priv fn add_label_text(mut label: std.bytes.Bytes, token: xml.Token, buf: [u8]) {
+    if token.kind is .Cdata { label.push_bytes(token.content(buf)) } else { xml.decode_into(token.content(buf), mut label) }
+}
+
+// What an open element is to the navigation document reader.
+priv const OTHER: u8 = 0
+priv const LIST: u8 = 1
+priv const ITEM: u8 = 2
+priv const NAMED_ITEM: u8 = 3
+priv const LABEL: u8 = 4
+
+/// The headings of the first `<nav epub:type="toc">`: each `<li>` gives the `<a>` or `<span>` that starts it, and its
+/// depth is the number of `<ol>` around it, less one.
+priv fn nav_entries(raw: [u8], doc: str, index: Map<u64, u64>) -> Vec<TocEntry> needs { Entries } fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(raw)
+    s.finish()
+    let out: Vec<TocEntry> = []
+    // The elements open inside the toc `<nav>`; empty until it opens.
+    let open: Vec<u8> = []
+    let inside = false
+    let lists: u64 = 0
+    // While a label is open: where it opened in `open`, its text and its target.
+    let at: u64 = 0
+    let label = std.bytes.Bytes.new()
+    let href = ""
+    let title = ""
+    loop {
+        match s.next()? {
+            .Token { token } => {
+                let buf = s.buffer()
+                match token.kind {
+                    .StartTag | .EmptyTag => {
+                        let empty = token.kind is .EmptyTag
+                        if !inside {
+                            if !empty && token.named(buf, "nav") {
+                                if token.attr(buf, "type") is .Some(t) {
+                                    if has_word(t.raw_value(buf), "toc") { inside = true }
+                                }
+                            }
+                            continue
+                        }
+                        let top = if open.is_empty() { OTHER } else { open[open.len() - 1] }
+                        let code = OTHER
+                        if at > 0 {
+                            // Inside a label only text and pictures count.
+                            if token.named(buf, "img") {
+                                if token.attr(buf, "alt") is .Some(alt) { xml.decode_into(alt.raw_value(buf), mut label) }
+                            }
+                        } else if token.named(buf, "ol") || token.named(buf, "ul") {
+                            // A label after an item's sub-list would follow its sub-headings, so it does not count.
+                            if top == ITEM { open[open.len() - 1] = NAMED_ITEM }
+                            code = LIST
+                        } else if token.named(buf, "li") {
+                            code = ITEM
+                        } else if top == ITEM && (token.named(buf, "a") || token.named(buf, "span")) {
+                            open[open.len() - 1] = NAMED_ITEM
+                            href = ""
+                            title = ""
+                            if token.named(buf, "a") {
+                                if token.attr(buf, "href") is .Some(h) { href = h.value(buf) }
+                                if token.attr(buf, "title") is .Some(h) { title = h.value(buf) }
+                            }
+                            label.clear()
+                            code = LABEL
+                        }
+                        if code == LABEL && empty {
+                            if title.is_empty() { out.push(heading(label.view_of(), nav_depth(out, lists), doc, href, index)) } else { out.push(heading(title, nav_depth(out, lists), doc, href, index)) }
+                            continue
+                        }
+                        if empty { continue }
+                        if code == LIST { lists += 1 }
+                        open.push(code)
+                        if code == LABEL { at = open.len() }
+                    }
+                    .EndTag => {
+                        if !inside { continue }
+                        if open.is_empty() { break }
+                        let code = open[open.len() - 1]
+                        open.truncate(open.len() - 1)
+                        if code == LIST && lists > 0 { lists -= 1 }
+                        if at > 0 && open.len() < at {
+                            at = 0
+                            let text = collapse(label.view_of())
+                            if text.is_empty() && !title.is_empty() { text = title.clone() }
+                            out.push(heading(text, nav_depth(out, lists), doc, href, index))
+                        }
+                    }
+                    .Text | .Cdata => {
+                        if at > 0 { add_label_text(mut label, token, buf) }
+                    }
+                    _ => {}
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    out
+}
+
+/// The depth of a heading inside `lists` lists, kept at most one below the heading before it so that the headings
+/// always form a tree.
+priv fn nav_depth(out: [TocEntry], lists: u64) -> u64 {
+    let d = if lists > 0 { lists - 1 } else { 0 }
+    if out.is_empty() { return 0 }
+    std.num.min(d, out[out.len() - 1].depth + 1)
+}
+
+/// One `<navPoint>` of an NCX that is still open.
+priv struct Point { label: std.bytes.Bytes, labelled: bool, src: str, written: bool }
+
+/// The headings of an NCX `<navMap>`: each `<navPoint>` gives its first `<navLabel>` and its `<content src>`, and its
+/// depth is the number of `<navPoint>` around it.
+priv fn ncx_entries(raw: [u8], doc: str, index: Map<u64, u64>) -> Vec<TocEntry> needs { Entries } fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(raw)
+    s.finish()
+    let out: Vec<TocEntry> = []
+    let points: Vec<Point> = []
+    let in_map = false
+    // 1 inside the open point's first `<navLabel>`, 2 inside its `<text>`.
+    let in_label: u8 = 0
+    loop {
+        match s.next()? {
+            .Token { token } => {
+                let buf = s.buffer()
+                match token.kind {
+                    .StartTag | .EmptyTag => {
+                        let empty = token.kind is .EmptyTag
+                        if token.named(buf, "navMap") {
+                            if !empty { in_map = true }
+                            continue
+                        }
+                        if !in_map { continue }
+                        if token.named(buf, "navPoint") {
+                            write_point(mut out, mut points, doc, index)
+                            points.push(Point { label: std.bytes.Bytes.new(), labelled: false, src: "", written: false })
+                            in_label = 0
+                            if empty {
+                                write_point(mut out, mut points, doc, index)
+                                points.truncate(points.len() - 1)
+                            }
+                        } else if points.is_empty() {
+                            continue
+                        } else if token.named(buf, "navLabel") && !points[points.len() - 1].labelled && !empty {
+                            in_label = 1
+                        } else if token.named(buf, "text") && in_label == 1 && !empty {
+                            in_label = 2
+                        } else if token.named(buf, "content") && in_label == 0 {
+                            if token.attr(buf, "src") is .Some(src) {
+                                let last = points.len() - 1
+                                if points[last].src.is_empty() { points[last].src = src.value(buf) }
+                            }
+                        }
+                    }
+                    .EndTag => {
+                        if !in_map { continue }
+                        if token.named(buf, "navMap") {
+                            in_map = false
+                        } else if token.named(buf, "navPoint") && !points.is_empty() {
+                            write_point(mut out, mut points, doc, index)
+                            points.truncate(points.len() - 1)
+                            in_label = 0
+                        } else if token.named(buf, "text") && in_label == 2 {
+                            in_label = 1
+                        } else if token.named(buf, "navLabel") && in_label > 0 {
+                            in_label = 0
+                            points[points.len() - 1].labelled = true
+                        }
+                    }
+                    .Text | .Cdata => {
+                        if in_label == 2 && !points.is_empty() {
+                            let last = points.len() - 1
+                            if !points[last].label.is_empty() { points[last].label.push_byte(' ') }
+                            add_label_text(mut points[last].label, token, buf)
+                        }
+                    }
+                    _ => {}
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    out
+}
+
+/// Writes the innermost open point once, before its sub-points.
+priv fn write_point(mut out: Vec<TocEntry>, mut points: Vec<Point>, doc: str, index: Map<u64, u64>) needs { Entries } {
+    if points.is_empty() { return }
+    let last = points.len() - 1
+    if points[last].written { return }
+    points[last].written = true
+    out.push(heading(points[last].label.view_of(), last, doc, points[last].src, index))
+}

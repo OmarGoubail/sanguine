@@ -3,8 +3,9 @@ namespace sanguine
 /// The book cannot be opened.
 pub struct BadBook { pub reason: str }
 
-/// An opened EPUB: the archive entries of its chapters, in reading order.
-pub struct Book { pub spine: Vec<u64> }
+/// An opened EPUB: the archive entries of its chapters, in reading order, and of its navigation files.
+/// `nav` is the EPUB 3 navigation document and `ncx` the EPUB 2 NCX; `Book.contents` reads them only when asked.
+pub struct Book { pub spine: Vec<u64>, pub nav: Option<u64> = .None, pub ncx: Option<u64> = .None }
 
 /// The archive that Book.open, Book.read_at and Reader.turn read entries from. Layout and drawing never read it.
 /// An entry's number is the one `find` gives and `path` names; `read` returns its verified bytes.
@@ -31,14 +32,12 @@ priv fn hex(b: u8) -> Option<u8> {
     .None
 }
 
-/// Decodes `%20`-style escapes and drops any `#fragment`.
-priv fn href_path(href: str) -> str {
-    let b: [u8] = href
-    let out = std.bytes.Bytes.with_capacity(b.len)
-    let i: u64 = 0
-    while i < b.len {
-        if b[i] == '#' { break }
-        if b[i] == '%' && i + 2 < b.len {
+/// Decodes `%20`-style escapes in `b[from..to)`.
+priv fn percent_decode(b: [u8], from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    let i = from
+    while i < to {
+        if b[i] == '%' && i + 2 < to {
             if hex(b[i + 1]) is .Some(hi) {
                 if hex(b[i + 2]) is .Some(lo) {
                     out.push_byte(hi * 16u8 + lo)
@@ -53,7 +52,48 @@ priv fn href_path(href: str) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-/// Reads the container and package files and resolves the spine.
+/// Decodes `%20`-style escapes and drops any `?query` or `#fragment`.
+priv fn href_path(href: str) -> str {
+    let b: [u8] = href
+    let end: u64 = 0
+    while end < b.len && b[end] != '#' && b[end] != '?' { end += 1 }
+    percent_decode(b, 0, end)
+}
+
+/// Where a link or a table of contents entry leads: a spine index and an element id, already percent-decoded.
+/// No fragment means the start of the chapter.
+@derive(Eq)
+pub struct Target { pub spine: u64, pub fragment: Option<str> }
+
+/// Whether `href` names a scheme, such as `https:` or `mailto:`, before any path.
+priv fn external(href: [u8]) -> bool {
+    for i in 0..href.len {
+        let c = href[i]
+        if c == ':' { return i > 0 }
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if !letter && !(i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) { return false }
+    }
+    false
+}
+
+/// The archive path of a manifest `href` in a package file whose directory is `base`.
+priv fn package_path(base: str, href: str) -> str {
+    if base.is_empty() { href.clone() } else { std.path.normalize(std.path.join(base, href)) }
+}
+
+/// Whether the space-separated `list` holds `word`.
+priv fn has_word(list: [u8], word: str) -> bool {
+    let i: u64 = 0
+    while i < list.len {
+        let j = i
+        while j < list.len && !is_ws(list[j]) { j += 1 }
+        if std.bytes.eq(list[i..j], word) { return true }
+        i = j + 1
+    }
+    false
+}
+
+/// Reads the container and package files, resolves the spine and notes the navigation files without reading them.
 pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error, BadBook } {
     let .Some(container) = Entries.find("META-INF/container.xml") else {
         fail BadBook { reason: "no META-INF/container.xml" }
@@ -76,6 +116,9 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
     let base = std.path.parent(opf) ?? ""
     let hrefs: Map<str, str> = Map.new()
     let spine: Vec<u64> = []
+    let nav: Option<u64> = .None
+    let ncx: Option<u64> = .None
+    let typed_ncx: Option<u64> = .None
     let p = xml.Scanner.new()
     p.push(Entries.read(package)?)
     p.finish()
@@ -86,14 +129,28 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
                     if token.named(p.buffer(), "item") {
                         if token.attr(p.buffer(), "id") is .Some(id) {
                             if token.attr(p.buffer(), "href") is .Some(href) {
-                                hrefs.insert(id.value(p.buffer()), href_path(href.value(p.buffer())))
+                                let path = href_path(href.value(p.buffer()))
+                                if nav.is_none() {
+                                    if token.attr(p.buffer(), "properties") is .Some(props) {
+                                        if has_word(props.raw_value(p.buffer()), "nav") { nav = Entries.find(package_path(base, path)) }
+                                    }
+                                }
+                                if typed_ncx.is_none() {
+                                    if token.attr(p.buffer(), "media-type") is .Some(media) {
+                                        if std.bytes.eq(media.raw_value(p.buffer()), "application/x-dtbncx+xml") { typed_ncx = Entries.find(package_path(base, path)) }
+                                    }
+                                }
+                                hrefs.insert(id.value(p.buffer()), path)
                             }
+                        }
+                    } else if token.named(p.buffer(), "spine") {
+                        if token.attr(p.buffer(), "toc") is .Some(id) {
+                            if hrefs.lookup(id.value(p.buffer())) is .Some(href) { ncx = Entries.find(package_path(base, href)) }
                         }
                     } else if token.named(p.buffer(), "itemref") {
                         if token.attr(p.buffer(), "idref") is .Some(id) {
                             if hrefs.lookup(id.value(p.buffer())) is .Some(href) {
-                                let path = if base.is_empty() { href } else { std.path.normalize(std.path.join(base, href)) }
-                                if Entries.find(path) is .Some(e) { spine.push(e) }
+                                if Entries.find(package_path(base, href)) is .Some(e) { spine.push(e) }
                             }
                         }
                     }
@@ -103,7 +160,7 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
         }
     }
     if spine.is_empty() { fail BadBook { reason: "no readable chapters" } }
-    Book { spine }
+    Book { spine, nav, ncx: if ncx.is_some() { ncx } else { typed_ncx } }
 }
 
 /// One book's most recent ordered stylesheet list. Adjacent chapters normally share it.
