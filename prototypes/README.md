@@ -1,5 +1,7 @@
 # Sanguine reading prototypes
 
+The current prototype is **Ink with the Blood theme**. Open `dist/ink.html` after the rebuild below. The library, queue and theme choices are local samples. The original comparison is still available in `dist/sanguine-prototypes.html`.
+
 Interactive design prototypes for a Sanguine reading app on iOS, Android and desktop. They compare two directions on the same book. The pages, the note and the contents come from the Sanguine engine. Library data, themes and system chrome are simulated. Nothing here changes the Sanguine app or engine.
 
 | | A · Ink | B · Paper |
@@ -21,8 +23,8 @@ Build `dist/sanguine-prototypes.html` (below) and open it in a browser. It is on
 You need Blood (toolchain 0.0.23), Python 3 with Pillow, a Sanguine Git checkout and the Noto Serif family.
 
 ```sh
-SANGUINE=~/dev/sanguine ./scripts/render.sh   # engine pages, notes and contents into work/out
-python3 -I scripts/build.py                    # dist/sanguine-prototypes.html
+./scripts/render.sh          # engine pages, notes and contents into work/out
+python3 -I scripts/build.py   # dist/ink.html and dist/sanguine-prototypes.html
 ```
 
 - `render.sh` extracts Sanguine commit `a7f5cf1` with `git archive` into `work/engine`, so it never writes to the checkout. Set `SANGUINE_REV` to render another commit.

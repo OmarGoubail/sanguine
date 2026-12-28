@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Renders every Sanguine page, note and contents list that the prototypes embed, into work/out.
 #
-# Needs Blood (toolchain 0.0.23), Python 3 with Pillow, and a Sanguine Git checkout in $SANGUINE.
+# Needs Blood (toolchain 0.0.23), Python 3 with Pillow, and the Sanguine Git history.
 # The script reads commit $SANGUINE_REV from that checkout with `git archive`; it never writes to it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SANGUINE=${SANGUINE:?set SANGUINE to a Sanguine Git checkout}
+SANGUINE=${SANGUINE:-$ROOT/..}
 SANGUINE_REV=${SANGUINE_REV:-a7f5cf1}
 NOTO_SERIF=${NOTO_SERIF:-/usr/share/fonts/noto/NotoSerif}
 WORK=$ROOT/work
@@ -17,10 +17,16 @@ for f in Regular Italic Bold BoldItalic; do
   [ -f "$NOTO_SERIF-$f.ttf" ] || { echo "missing $NOTO_SERIF-$f.ttf; set NOTO_SERIF to the file prefix" >&2; exit 1; }
 done
 
-# The engine at the pinned commit, with the prototype tool added as a workspace member.
+# Before the monorepo the engine occupied the repository root.
+tree=$SANGUINE_REV
+if git -C "$SANGUINE" cat-file -e "$tree:engine/workspace.blood" 2>/dev/null; then
+  tree=$tree:engine
+else
+  git -C "$SANGUINE" cat-file -e "$tree:workspace.blood"
+fi
 rm -rf "$ENGINE" "$OUT"
 mkdir -p "$ENGINE" "$OUT/r"
-git -C "$SANGUINE" archive "$SANGUINE_REV" | tar -x -C "$ENGINE"
+git -C "$SANGUINE" archive "$tree" | tar -x -C "$ENGINE"
 mkdir -p "$ENGINE/tools/proto" "$ENGINE/build"
 cp "$ROOT/engine-tool/main.blood" "$ROOT/engine-tool/package.blood" "$ENGINE/tools/proto/"
 (cd "$ENGINE" && blood build proto.main -o build/proto)
