@@ -369,10 +369,10 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         let root = std.bytes.eq(name, "html") || std.bytes.eq(name, "body")
                         if root && b.layout {
                             d.sets = d.sets & P_SIZE
-                            o.look = block_look(top.look, d, 1.0, false, false).look
+                            o.look = block_look(top.look, d, 1.0, 0).look
                         }
                         if o.block && b.layout && !o.skip && !root {
-                            let boxed = block_look(top.look, d, kind_scale(o.kind, o.level), std.bytes.eq(name, "blockquote"), std.bytes.eq(name, "li") || std.bytes.eq(name, "dd"))
+                            let boxed = block_look(top.look, d, kind_scale(o.kind, o.level), ua_sides(name))
                             o.look = boxed.look
                             let heading = is_heading(name)
                             o.after = boxed.bottom
@@ -421,7 +421,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             if b.layout && is_block(name) {
                                 let inline: [u8] = ""
                                 if token.attr(buf, "style") is .Some(a) { inline = a.raw_value(buf) }
-                                let boxed = block_look(top.look, resolve(styles, els, at, inline), 1.0, false, false)
+                                let boxed = block_look(top.look, resolve(styles, els, at, inline), 1.0, 0)
                                 close_block(mut b, top)
                                 add_space(mut b, boxed.top, asking(boxed.asks, ASKS_TOP, false))
                                 add_space(mut b, boxed.bottom, asking(boxed.asks, ASKS_BOTTOM, false))

@@ -727,7 +727,17 @@ priv struct Boxed { look: Look, top: Measure, bottom: Measure, asks: u8 }
 priv const ASKS_TOP: u8 = 1
 priv const ASKS_BOTTOM: u8 = 2
 
-priv fn block_look(parent: Look, d: Decl, default_size: f32, quote: bool, item: bool) -> Boxed {
+/// `block_look`'s `ua`: the element takes the browser's own side space of a quote, a list or a description.
+priv const UA_QUOTE: u8 = 1
+priv const UA_LIST: u8 = 2
+priv const UA_DD: u8 = 4
+
+/// Which of the browser's own side spaces an element named `n` takes.
+priv fn ua_sides(n: [u8]) -> u8 {
+    if std.bytes.eq(n, "blockquote") { UA_QUOTE } else if std.bytes.eq(n, "ul") || std.bytes.eq(n, "ol") { UA_LIST } else if std.bytes.eq(n, "dd") { UA_DD } else { 0 }
+}
+
+priv fn block_look(parent: Look, d: Decl, default_size: f32, ua: u8) -> Boxed {
     let lk = parent
     lk.before_em = 0.0
     lk.before_pct = 0.0
@@ -749,11 +759,14 @@ priv fn block_look(parent: Look, d: Decl, default_size: f32, quote: bool, item: 
         lk.indent_pct = m.pct
         lk.sets = lk.sets | LOOK_INDENT
     }
-    // The browser's own margins for quotes and list items, as the reader draws them without CSS.
-    let ua = Len { v: 1.5, unit: REM }
-    let ml = measure(if (d.sets & P_LEFT) != 0 { d.left } else if quote || item { ua } else { Len { v: 0.0, unit: REM } }, em)
-    let mr = measure(if (d.sets & P_RIGHT) != 0 { d.right } else if quote { ua } else { Len { v: 0.0, unit: REM } }, em)
-    let pl = if (d.sets & P_PAD_LEFT) != 0 { measure(d.pad_left, em) } else { Measure { em: 0.0, pct: 0.0 } }
+    // The browser's own side space, as wide as the reader's inset without CSS: margins of a quote and of a
+    // description, and the left padding of a list. The book's own value of that side replaces it.
+    let inset = Len { v: 1.5, unit: REM }
+    let zero = Len { v: 0.0, unit: REM }
+    let quote = (ua & UA_QUOTE) != 0
+    let ml = measure(if (d.sets & P_LEFT) != 0 { d.left } else if quote || (ua & UA_DD) != 0 { inset } else { zero }, em)
+    let mr = measure(if (d.sets & P_RIGHT) != 0 { d.right } else if quote { inset } else { zero }, em)
+    let pl = measure(if (d.sets & P_PAD_LEFT) != 0 { d.pad_left } else if (ua & UA_LIST) != 0 { inset } else { zero }, em)
     let pr = if (d.sets & P_PAD_RIGHT) != 0 { measure(d.pad_right, em) } else { Measure { em: 0.0, pct: 0.0 } }
     lk.left_em += ml.em + pl.em
     lk.left_pct += ml.pct + pl.pct
