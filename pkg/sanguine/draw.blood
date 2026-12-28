@@ -7,8 +7,28 @@ priv struct Bitmap { at: u64, left: i32, top: i32, width: u64, height: u64 }
 /// The drawn glyphs of one face at one size. `places[glyph * PHASES + phase]` is a place in `bitmaps` + 1, or 0.
 priv struct Sheet { font: u8, size: f32, places: Vec<u32> }
 
-/// Drawn glyphs, and the pictures of recent pages at their drawn size, reused between pages.
-pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32>, rasters: Vec<Raster>, levels: Vec<u8>, order: Vec<u32>, pens: Vec<Pen> }
+/// Drawn glyphs, and the pictures of recent pages at their drawn size, reused between pages. `outlines` holds, by
+/// face, what a face without TrueType outlines draws from.
+pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32>, rasters: Vec<Raster>, levels: Vec<u8>, order: Vec<u32>, pens: Vec<Pen>, outlines: Vec<Outlines> = [] }
+
+/// A face's `CFF ` table, read once when the face draws its first glyph: its indexes and lists, and where the table
+/// lies in the font file, `file[at..at + len]`, with no copy of the glyph programs. Without such a table, as for
+/// CFF2, each glyph reads the face. Like the sheets, it holds for the one `Fonts` that the cache draws.
+priv struct Outlines { read: bool, cff: Option<otf.Cff>, upem: u16, at: u64, len: u64 }
+
+/// Reads a face's `CFF ` table once.
+priv fn read_outlines(data: [u8]) -> Outlines {
+    let none = Outlines { read: true, cff: .None, upem: 0, at: 0, len: 0 }
+    let .Some(face) = otf.Face.parse(data, 0u32) else { return none }
+    for t in face.tables {
+        let at = t.offset.to_u64()
+        let len = t.len.to_u64()
+        if t.tag == otf.TAG_CFF && at <= data.len && len <= data.len - at {
+            return Outlines { read: true, cff: otf.parse_cff_unowned(data[at..at + len]), upem: face.units_per_em(), at, len }
+        }
+    }
+    none
+}
 
 pub fn GlyphCache.new() -> GlyphCache { GlyphCache { sheets: [], bitmaps: [], coverage: [], curves: [], area: [], rasters: [], levels: [], order: [], pens: [] } }
 
@@ -38,16 +58,16 @@ priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, ph
     let slot = id.to_u64() * PHASES + phase
     let known = c.sheets[sheet].places[slot]
     if known != 0 { return c.bitmaps[(known - 1).to_u64()] }
-    let bm = c.trace(fonts.faces[c.sheets[sheet].font.to_u64()], id, c.sheets[sheet].size, phase.to_f32() / PHASES.to_f32())
+    let bm = c.trace(fonts.faces[c.sheets[sheet].font.to_u64()], c.sheets[sheet].font, id, c.sheets[sheet].size, phase.to_f32() / PHASES.to_f32())
     c.bitmaps.push(bm)
     c.sheets[sheet].places[slot] = c.bitmaps.len().to_u32()
     bm
 }
 
 /// Draws a glyph into `coverage` by the exact area that it covers of each pixel.
-priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, id: u16, size: f32, phase: f32) -> Bitmap {
+priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, font: u8, id: u16, size: f32, phase: f32) -> Bitmap {
     let none = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
-    if !face.has_outlines() { return c.trace_other(face, id, size, phase) }
+    if !face.has_outlines() { return c.trace_other(face, font, id, size, phase) }
     face.outline(id.to_u32(), mut c.curves)
     if c.curves.is_empty() { return none }
     let k = size / face.upem
@@ -110,11 +130,26 @@ priv fn GlyphCache.trace(mut c: GlyphCache, face: shape.Font, id: u16, size: f32
     Bitmap { at: none.at, left: left.to_i32_sat(), top: top.to_i32_sat(), width, height }
 }
 
+/// `GlyphCache.trace_other` for the other files of the package.
+priv fn trace_cff(mut c: GlyphCache, face: shape.Font, font: u8, id: u16, size: f32, phase: f32) -> Bitmap { c.trace_other(face, font, id, size, phase) }
+
 /// Draws a glyph of a font with PostScript outlines, which our own reader does not know yet.
-priv fn GlyphCache.trace_other(mut c: GlyphCache, face: shape.Font, id: u16, size: f32, phase: f32) -> Bitmap {
+priv fn GlyphCache.trace_other(mut c: GlyphCache, face: shape.Font, font: u8, id: u16, size: f32, phase: f32) -> Bitmap {
     let bm = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
-    let .Some(other) = otf.Face.parse(face.data.view_of(), 0u32) else { return bm }
-    let .Some(g) = raster.pg_rasterize(other, id, phase, 0.0f32, size) else { return bm }
+    let f = font.to_u64()
+    while c.outlines.len() <= f { c.outlines.push(Outlines { read: false, cff: .None, upem: 0, at: 0, len: 0 }) }
+    if !c.outlines[f].read { c.outlines[f] = read_outlines(face.data.view_of()) }
+    let o = c.outlines[f]
+    let drawn: Option<raster.PgBitmap> = .None
+    if o.cff is .Some(cff) {
+        let data: [u8] = face.data.view_of()
+        let .Some(outline) = cff.outline_glyph_from(data[o.at..o.at + o.len], id) else { return bm }
+        drawn = raster.pg_rasterize_outline(outline, o.upem, phase, 0.0f32, size)
+    } else {
+        let .Some(other) = otf.Face.parse(face.data.view_of(), 0u32) else { return bm }
+        drawn = raster.pg_rasterize(other, id, phase, 0.0f32, size)
+    }
+    let .Some(g) = drawn else { return bm }
     bm.left = g.left
     bm.top = g.top
     bm.width = g.width.to_u64()

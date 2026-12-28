@@ -143,6 +143,10 @@ priv fn pg_builder_outline_var(face: otf.Face, gid: u16, variations: [(u32, f32)
             .None => return .None
         }
     }
+    Option.Some((outline.bbox, pg_segments(outline), face.units_per_em()))
+}
+
+priv fn pg_segments(outline: otf.GlyphOutline) -> Vec<PgSegment> {
     let b = pg_builder_new()
     for cmd in outline.path {
         match cmd {
@@ -193,7 +197,7 @@ priv fn pg_builder_outline_var(face: otf.Face, gid: u16, variations: [(u32, f32)
         }
     }
     pg_builder_close(mut b)
-    Option.Some((outline.bbox, move b.segments, face.units_per_em()))
+    move b.segments
 }
 
 priv struct PgCanvas {
@@ -405,9 +409,17 @@ pub fn pg_rasterize_var(
     variations: [(u32, f32)],
 ) -> Option<PgBitmap> {
     let loaded = pg_builder_outline_var(face.clone(), gid, variations)?
-    let bbox = loaded.0
-    let segments = loaded.1
-    let upem = loaded.2
+    pg_fill(loaded.0, loaded.1, loaded.2, x, y, size)
+}
+
+/// Draws an outline already read from its font, such as one from an `otf.Cff` parsed once, with the same result as
+/// `pg_rasterize` for the face that holds it.
+pub fn pg_rasterize_outline(outline: otf.GlyphOutline, upem: u16, x: f32, y: f32, size: f32) -> Option<PgBitmap> {
+    let bbox = outline.bbox
+    pg_fill(bbox, pg_segments(outline), upem, x, y, size)
+}
+
+priv fn pg_fill(bbox: otf.Rect, segments: Vec<PgSegment>, upem: u16, x: f32, y: f32, size: f32) -> Option<PgBitmap> {
     let s = size / upem.to_f32()
     let slack: f32 = 0.01f32
     let left = pg_f32_to_i32(std.f32.floor(x + s * bbox.x_min.to_f32() - slack))

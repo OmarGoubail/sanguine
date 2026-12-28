@@ -1,0 +1,53 @@
+namespace sanguine
+
+priv fn cff_subset() -> Fonts needs { std.sys.Fs } fails { std.sys.IoError, BadBook } {
+    let data: Vec<Vec<u8>> = []
+    for _ in 0..4 { data.push(std.sys.Fs.read("assets/fonts/test/NotoSerifJPSubset-Regular.ttf")?) }
+    Fonts.load(move data)?
+}
+
+test "a CFF face read once draws every glyph exactly as reading the face for each glyph does" {
+    provide { std.sys.Host } {
+        let fonts = cff_subset()?
+        let face = fonts.faces[0]
+        assert !face.has_outlines()
+        let c = GlyphCache.new()
+        let drawn: u64 = 0
+        for size in [11.0f32, 23.5f32, 46.0f32] {
+            for phase in [0.0f32, 0.25f32, 0.75f32] {
+                // The cache keeps one parsed table across glyphs, sizes and phases; each must match a fresh read.
+                for id in 1u16..face.glyph_count().to_u16() {
+                    let bm = trace_cff(mut c, face, 0, id, size, phase)
+                    let other = otf.Face.parse(face.data.view_of(), 0u32) ?? { assert false; return }
+                    let .Some(g) = raster.pg_rasterize(other, id, phase, 0.0f32, size) else {
+                        assert bm.width == 0
+                        continue
+                    }
+                    assert bm.left == g.left && bm.top == g.top && bm.width == g.width.to_u64() && bm.height == g.height.to_u64()
+                    let stride = (bm.width + BLOCK - 1) / BLOCK * BLOCK
+                    for y in 0..bm.height {
+                        for x in 0..bm.width { assert c.coverage[bm.at + y * stride + x] == g.coverage[y * bm.width + x] }
+                    }
+                    if bm.width > 0 { drawn += 1 }
+                }
+            }
+        }
+        assert drawn > 300
+        assert c.outlines.len() == 1 && c.outlines[0].cff is .Some(_)
+    }
+}
+
+test "a page in a CFF face draws the same through a cache that drew it before" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<html><body><p><ruby>\u{543e}\u{8f29}<rt>\u{308f}\u{304c}\u{306f}\u{3044}</rt></ruby>\u{306f}<ruby>\u{732b}<rt>\u{306d}\u{3053}</rt></ruby>\u{3067}\u{3042}\u{308b}\u{3002}\u{540d}\u{524d}\u{306f}\u{307e}\u{3060}\u{7121}\u{3044}\u{3002}</p></body></html>")?
+        let r = Reader.new(move c, cff_subset()?, Settings { width: 300, height: 200, margin: 12.0, size: 24.0 })
+        let first: Vec<u8> = []
+        let again: Vec<u8> = []
+        r.draw(mut first)
+        r.draw(mut again)
+        assert std.bytes.eq(first, again)
+        let dark: u64 = 0
+        for p in first { if p < 128 { dark += 1 } }
+        assert dark > 500
+    }
+}

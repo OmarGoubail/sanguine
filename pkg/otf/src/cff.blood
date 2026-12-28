@@ -632,6 +632,13 @@ priv fn cff_parse_fd_select(data: [u8], offset: u64, num_glyphs: u16) -> Option<
 }
 
 pub fn parse_cff(data: [u8]) -> Option<Cff> {
+    let c = parse_cff_unowned(data)?
+    c.data = std.slice.to_vec(data)
+    .Some(c)
+}
+
+/// Parses a `CFF ` table without copying it: `data` stays empty, so pass the table to `Cff.outline_glyph_from`.
+pub fn parse_cff_unowned(data: [u8]) -> Option<Cff> {
     if data.len() < 4u64 {
         return .None
     }
@@ -732,7 +739,6 @@ pub fn parse_cff(data: [u8]) -> Option<Cff> {
         let sel = cff_parse_fd_select(data, fd_select_off, num_glyphs)?
         cff.fd_privates = fds
         cff.fd_select = sel
-        cff.data = std.slice.to_vec(data)
         return .Some(cff)
     }
 
@@ -762,7 +768,6 @@ pub fn parse_cff(data: [u8]) -> Option<Cff> {
             cff.local_subrs = lpair.0
         }
     }
-    cff.data = std.slice.to_vec(data)
     .Some(cff)
 }
 
@@ -1787,9 +1792,11 @@ priv fn cff_exec(c: Cff, cff_data: [u8], data: [u8], depth: u8, mut st: CffState
     true
 }
 
-pub fn Cff.outline_glyph(c: Cff, gid: u16) -> Option<GlyphOutline> {
+pub fn Cff.outline_glyph(c: Cff, gid: u16) -> Option<GlyphOutline> { c.outline_glyph_from(c.data.view_of(), gid) }
+
+/// `Cff.outline_glyph` for a table parsed by `parse_cff_unowned`, given the `CFF ` table it was parsed from.
+pub fn Cff.outline_glyph_from(c: Cff, cff_data: [u8], gid: u16) -> Option<GlyphOutline> {
     let idx = gid.to_u64()
-    let cff_data: [u8] = c.data.view_of()
     let data: [u8] = cff_index_slice(cff_data, c.char_strings, idx)?
     let st = cff_state_new(c, gid, false, false)
     if !cff_exec(c, cff_data, data, 0u8, mut st) {

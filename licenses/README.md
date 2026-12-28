@@ -5,6 +5,7 @@
 | `pkg/otf`, `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | jmorrell/typst-blood | 60c2e16 | Apache-2.0, see its NOTICE |
 | `pkg/raster` | jmorrell/typst-blood, `pkg/render/src/pixglyph.blood` | 60c2e16 | Apache-2.0, see its NOTICE |
 | `assets/fonts/Literata-*` | The Literata Project | | SIL Open Font License 1.1 |
+| `assets/fonts/test/NotoSerifJPSubset-Regular.ttf` | A CID-keyed CFF subset of Noto Serif CJK JP (Adobe, Google), made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-NotoSerifCJK.txt` |
 | `assets/fonts/test/Fira*` | Subsets of Fira Sans (Mozilla, Telefonica, Carrois, bBox Type), made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-FiraSans.txt` |
 | `assets/fonts/test/Noto*` | Noto Sans Armenian, Noto Sans Georgian (Noto Project Authors), a subset of Noto Serif Armenian and a Han subset of Noto Sans CJK (Adobe), subsets made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-Noto.txt` |
 | `pkg/bloodbuzz` | jpowersdev/bloodbuzz, without `cli.blood` and `wasm.blood`, with `pkg/bloodbuzz/patches/` | bf21431 | MIT, `pkg/bloodbuzz/LICENSE` |
@@ -19,3 +20,6 @@
 | --- | --- |
 | `NotoNaskhArabic-Regular.ttf` | `6f0a92031367b2f5a2078fe9d24f3433122b61a0bad57c423aad8f3c39aa2e6e` |
 | `NotoSansDevanagari-Regular.ttf` | `4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313` |
+| `NotoSerifJPSubset-Regular.ttf` | `2f0d8791aa66d057767675bad92f9c1f7c2fd693444ae36cf88bb19aae6e9d96` |
+
+`pkg/otf` and `pkg/raster` have one local change each: a `CFF ` table can be parsed without copying it and drawn from an outline read once (`parse_cff_unowned`, `Cff.outline_glyph_from`, `pg_rasterize_outline`).
