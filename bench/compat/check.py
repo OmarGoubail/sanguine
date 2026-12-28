@@ -598,15 +598,54 @@ def check_no_tofu(d, c, ctx):
     raise Miss(f"{len(bad)} missing-glyph boxes drawn, first on {where([first])} in '{near}'{lacks}")
 
 
+# A glyph matches HarfBuzz's when it is the same glyph drawn at the same place: x and raise within POS_EM of an em.
+# Justified lines add up to LETTER_EM between letters (Sanguine's LETTER_MOST), so a word inside one may drift by
+# that much per base glyph from its first one. Order among glyphs drawn at one place is not visible, so it is not
+# compared; a mark that is missing, extra, moved or raised wrongly still fails.
+POS_EM = 0.03
+LETTER_EM = 0.012
+
+
+def hb_places(ref):
+    """HarfBuzz's glyphs as (gid, x, raise, advance) in ems, x from the pen at the left of the run."""
+    pen, out = 0, []
+    for g in ref["glyphs"]:
+        out.append((g["gid"], (pen + g["x_offset"]) / ref["upem"], g["y_offset"] / ref["upem"], g["x_advance"] / ref["upem"]))
+        pen += g["x_advance"]
+    return out
+
+
+def place_match(items, want, origin, size, drift):
+    """Pairs each HarfBuzz glyph with one drawn glyph at its place. Returns (unmatched HarfBuzz glyphs, used items)."""
+    used, missing = set(), []
+    bases = 0
+    for gid, x, y, adv in sorted(want, key=lambda w: w[1]):
+        tol = POS_EM + (LETTER_EM * bases if drift else 0.0)
+        best = None
+        for k, it in enumerate(items):
+            if k in used or it.gid != gid:
+                continue
+            dx = abs((it.x0 - origin) / size - x)
+            dy = abs(it.dy / size - y)
+            if dx <= tol and dy <= POS_EM and (best is None or dx < best[1]):
+                best = (k, dx)
+        if best is None:
+            missing.append((gid, x, y))
+        else:
+            used.add(best[0])
+        if adv > 0:
+            bases += 1
+    return missing, used
+
+
 def check_glyphs(d, c, ctx):
     ref = ctx["hb"].get(("glyphs", c["text"]))
     if ref is None:
         raise Broken("no HarfBuzz glyphs in refs/hb; run tools/ref.py")
-    want = [g["gid"] for g in ref["glyphs"]]
+    want = hb_places(ref)
     font_path = ctx["font_path"](c.get("font", "family:0"))
     names = GlyphNames.of(font_path) if font_path and os.path.exists(font_path) else None
-    nominal = {names.cmap.get(ord(ch)) for ch in c["text"]} if names else set()
-    best, score = None, -1
+    nm = names.name if names else (lambda g: f"gid{g}")
     lines = d.lines
     if d.items and d.items[0].rec is not None:
         recs = {}
@@ -614,43 +653,57 @@ def check_glyphs(d, c, ctx):
             if not it.hyphen:
                 recs.setdefault(it.rec, {"page": it.page, "items": []})["items"].append(it)
         lines = [dict(r, items=sorted(r["items"], key=lambda i: (i.x0, i.order))) for _, r in sorted(recs.items())]
-    if "line" in c:
-        first = [l for l in lines if l["page"] == lines[0]["page"]] if lines else []
-        if c["line"] >= len(first):
-            raise Miss(f"no line {c['line'] + 1} on the first page")
-        best, score = first[c["line"]], 1
-    for line in ([] if "line" in c else lines):
-        got = [i.gid for i in line["items"]]
-        s = len(set(got) & (set(want) | nominal))
-        if s > score:
-            best, score = line, s
-    if best is None or score <= 0:
-        raise Miss(f"no line draws the glyphs of '{c['text']}'")
-    faces = {i.face for i in best["items"]}
+    # The leftmost glyph with an advance anchors HarfBuzz's run on the page.
+    anchor = min((w for w in want if w[3] > 0), key=lambda w: w[1])
+
+    def describe_miss(items, missing, origin, size):
+        gid, x, y = missing[0]
+        same = [i for i in items if i.gid == gid]
+        if same:
+            k = min(same, key=lambda i: abs((i.x0 - origin) / size - x))
+            return (f"{nm(gid)} is drawn at x={(k.x0 - origin) / size:.3f} em raised {k.dy / size:.3f} em; HarfBuzz puts it at "
+                    f"x={x:.3f} em raised {y:.3f} em")
+        return f"{nm(gid)} is not drawn; HarfBuzz draws it at x={x:.3f} em raised {y:.3f} em"
+
+    if c.get("contains"):
+        near = None
+        for line in lines:
+            items = line["items"]
+            for a in items:
+                if a.gid != anchor[0]:
+                    continue
+                size = a.size
+                origin = a.x0 - anchor[1] * size
+                missing, used = place_match(items, want, origin, size, True)
+                if not missing:
+                    faces = {items[k].face for k in used}
+                    if font_path and faces != {font_path}:
+                        raise Miss(f"drawn with {', '.join(sorted(os.path.basename(f or '?') for f in faces))}; HarfBuzz shapes with {os.path.basename(font_path)}")
+                    return f"a line draws HarfBuzz's {len(want)} glyphs at HarfBuzz's places"
+                if near is None or len(missing) < near[0]:
+                    near = (len(missing), describe_miss(items, missing, origin, size))
+        raise Miss(f"no line draws HarfBuzz's {' '.join(nm(w[0]) for w in want)} at its places"
+                   + (f"; the closest misses {near[0]}: {near[1]}" if near else ""))
+    if "line" not in c:
+        raise Broken("a whole-line glyphs check needs `line`")
+    first = [l for l in lines if l["page"] == lines[0]["page"]] if lines else []
+    if c["line"] >= len(first):
+        raise Miss(f"no line {c['line'] + 1} on the first page")
+    items = first[c["line"]]["items"]
+    faces = {i.face for i in items}
     if font_path and faces != {font_path}:
         raise Miss(f"drawn with {', '.join(sorted(os.path.basename(f or '?') for f in faces))}; HarfBuzz shapes with {os.path.basename(font_path)}")
-    got_items = best["items"]
-    got = [i.gid for i in got_items]
-    nm = names.name if names else (lambda g: f"gid{g}")
-    if c.get("contains"):
-        n = len(want)
-        at = next((i for i in range(len(got) - n + 1) if got[i:i + n] == want), None)
-        if at is None:
-            raise Miss(f"the line does not draw HarfBuzz's {' '.join(nm(x) for x in want)}; it draws "
-                       f"{' '.join(nm(x) for x in got[:n + 4])} ...")
-        return f"the line draws HarfBuzz's {n} glyphs"
-    if got != want:
-        k = next((i for i in range(min(len(got), len(want))) if got[i] != want[i]), min(len(got), len(want)))
-        g = nm(got[k]) if k < len(got) else "nothing"
-        w = nm(want[k]) if k < len(want) else "nothing"
-        raise Miss(f"glyph {k + 1} of {len(want)} from the left is {g}; HarfBuzz draws {w}. Drawn: {' '.join(nm(x) for x in got[:12])}"
-                   f" | HarfBuzz: {' '.join(nm(x) for x in want[:12])}")
-    em = got_items[0].size
-    for i, g in zip(got_items, ref["glyphs"]):
-        want_dy = g["y_offset"] / ref["upem"] * em
-        if abs(i.dy - want_dy) > 0.05 * em:
-            raise Miss(f"{nm(i.gid)} is raised {i.dy:.1f} px; HarfBuzz raises it {want_dy:.1f} px")
-    return f"{len(want)} glyphs match HarfBuzz"
+    size = items[0].size
+    left = min((i.x0 for i in items if i.x1 - i.x0 > 0), default=items[0].x0)
+    origin = left - anchor[1] * size
+    missing, used = place_match(items, want, origin, size, False)
+    extra = [items[k] for k in range(len(items)) if k not in used]
+    if missing:
+        raise Miss(describe_miss(items, missing, origin, size) + f" ({len(missing)} of {len(want)} HarfBuzz glyphs not matched)")
+    if extra:
+        e = extra[0]
+        raise Miss(f"{len(extra)} glyphs drawn that HarfBuzz does not draw, first {nm(e.gid)} at x={(e.x0 - origin) / size:.3f} em")
+    return f"{len(want)} glyphs at HarfBuzz's places"
 
 
 class Broken(Exception):

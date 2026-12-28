@@ -1,0 +1,13 @@
+{
+  "title": "Unjoined letters do not pass as joined Arabic",
+  "feature": "harness",
+  "negative": true,
+  "family": "arabic",
+  "lang": "ar",
+  "progression": "rtl",
+  "about": "A negative control: the text is written in isolated presentation forms, so the font draws each letter alone. The glyphs checks expect HarfBuzz's joined forms of the same words and must fail, as they would for an engine that does not join.",
+  "checks": [
+    {"type": "glyphs", "text": "بيت", "direction": "rtl", "script": "Arab", "lang": "ar", "line": 0},
+    {"type": "glyphs", "text": "لا", "direction": "rtl", "script": "Arab", "lang": "ar", "line": 1}
+  ]
+}

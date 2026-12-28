@@ -47,7 +47,7 @@ Two rules stop a placeholder from passing as the real drawing:
 | Missing-glyph box (glyph 0) | `�` | It cannot match a character |
 | Crossed frame (failed decode) or light frame (not loaded) | A failed picture | Every `ink` and `ocr` check over that box fails, whatever its ink |
 
-`tools/selftest.py` proves both rules. It rewrites the probe output of every passing check in three ways: all glyphs become glyph 0, all pictures become crossed frames, or only `page_text` is left. It then requires every affected check to fail. Two negative-control cases add the same proof with real books: a broken PNG and Arabic set in Literata.
+`tools/selftest.py` proves both rules. It rewrites the probe output of every passing check in several ways: all glyphs become glyph 0, all pictures become crossed frames, only `page_text` is left, a mark is dropped, moved or raised, every second base moves 0.15 em, or each line is mirrored. It then requires every affected check to fail. Two negative-control cases add the same proof with real books: a broken PNG and Arabic set in Literata.
 
 Each case sets one reader family. `literata` is the app default. `dejavu` covers Latin, Hebrew and Arabic. `arabic`, `deva`, `tamil` and `cjk` are Noto subsets. A shaping test therefore does not depend on fallback.
 
@@ -60,7 +60,7 @@ Each case sets one reader family. `literata` is the app default. `dejavu` covers
 | `style`, `size` | The text is italic or bold, or has a size relative to the body | Chromium |
 | `same_line`, `above`, `apart`, `left_of`, `aligned`, `x_between`, `right_edge`, `centered`, `y_min` | Geometry: rows, columns, floats, scripts, ruby, alignment | Chromium |
 | `width` | The text's width in ems matches HarfBuzz in the named font, within 3 to 6 %. The check is broken when the reader font would match too | HarfBuzz and Chromium |
-| `glyphs` | A line draws HarfBuzz's glyph ids in visual order, with its raised marks | HarfBuzz |
+| `glyphs` | Each HarfBuzz glyph is drawn with the same glyph id at HarfBuzz's pen place: x and raise within 0.03 em (plus 0.012 em per base glyph of justification drift in `contains` mode). Order among glyphs at one place is not compared. Whole-line mode also fails on extra glyphs | HarfBuzz |
 | `no_tofu` | No missing-glyph box is drawn | Sanguine only |
 | `ink`, `ocr` | A painted picture covers the box, and it has ink or Tesseract reads the words | Chromium screenshot |
 
@@ -81,7 +81,7 @@ Locators such as `after` (start after this text) and `near` (find `b` after `a`)
 | indic | `indic-devanagari` (i-matra, conjunct, reph), `indic-tamil` (two-part vowels) | `mahabharata-devanagari` |
 | mathml | `math-scripts`, `math-fraction` (and `<annotation>`) | `linear-algebra-math`, `w3c-mathml` |
 | ruby | `ruby-latin`, `ruby-cjk` | `hefty-water-ruby` |
-| harness | `control-broken-picture`, `control-tofu`: negative controls that must fail | |
+| harness | `control-broken-picture`, `control-tofu`, `control-arabic-isolated` (isolated Arabic forms): negative controls that must fail | |
 
 `baseline.tsv` records each check at Sanguine `4e4ab10`, with the probe accessors added in `pkg/sanguine`.
 

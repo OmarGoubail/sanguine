@@ -19,7 +19,9 @@
       "direction": "rtl",
       "script": "Arab",
       "lang": "ar",
-      "line": 1
+      "line": 1,
+      "font": "family:2"
     }
-  ]
+  ],
+  "about": "The book's sheet makes h1 bold, so the second heading is shaped with the bold face."
 }
