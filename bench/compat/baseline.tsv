@@ -74,9 +74,9 @@ fallback-scripts	5	font-fallback	pass	pass	passes	drawn Hebrew
 float-dropcap	1	floats	pass	pass	passes	size O
 float-dropcap	2	floats	pass	pass	passes	left_of O / nceupon
 float-dropcap	3	floats	pass	pass	passes	x_between nceupon
-float-sidebar	1	floats	fail	pass	catches	same_line Sidebar / Mainbody
-float-sidebar	2	floats	fail	pass	catches	x_between Sidebar
-float-sidebar	3	floats	fail	pass	catches	left_of Mainbody / Sidebar
+float-sidebar	1	floats	pass	pass	passes	same_line Sidebar / Mainbody
+float-sidebar	2	floats	pass	pass	passes	x_between Sidebar
+float-sidebar	3	floats	pass	pass	passes	left_of Mainbody / Sidebar
 font-embedded-ttf	1	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii in the book font
 font-embedded-ttf	2	embedded-fonts	pass	pass	passes	drawn The reader font sets this line
 font-embedded-woff	1	embedded-fonts	pass	pass	passes	width iiiiiiiiiiii in the book font

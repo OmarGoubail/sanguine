@@ -78,17 +78,29 @@ priv fn finish_page(mut l: Layout) {
     if l.placed.len() > start.to_u64() { l.pages.push(Page { from: start, to: l.placed.len().to_u32() }) }
 }
 
-/// A floated picture that the next block starts beside. Its box, with the space under it, ends `reach` below the
-/// top of that block, and it takes `room` of the column's width, with its gutter, on side `side`.
+/// A float that the next block starts beside. Its box, with the space under it, ends `reach` below the top of
+/// that block, and it takes `room` of the column's width, with its gutter, on side `side`. `stack` says that a float
+/// left it just above, so a text float there may stand under it without moving the text that wraps them both.
 @derive(Copy)
-priv struct Wrap { reach: f32, room: f32, side: u8 }
+priv struct Wrap { reach: f32, room: f32, side: u8, stack: bool = false }
 
 priv const NO_WRAP: Wrap = Wrap { reach: 0.0, room: 0.0, side: 0 }
 
 /// What a floated picture leaves to the blocks after it, or `NO_WRAP` when it does not float at these settings.
 priv fn float_wrap(para: Para, s: Settings) -> Wrap {
     let .Some((bw, bh)) = float_box(para, s) else { return NO_WRAP }
-    Wrap { reach: picture_step(bh, s), room: bw.to_f32() + float_gutter(s), side: para.side }
+    Wrap { reach: picture_step(bh, s), room: bw.to_f32() + float_gutter(s), side: para.side, stack: true }
+}
+
+/// The width of the box of a text block that its CSS floats, or 0 when it has none. Like a picture, the box must
+/// leave a column of text beside it at least 8 ems and a third of the text column wide.
+priv fn text_float_width(para: Para, s: Settings) -> f32 {
+    if para.side == 0u8 || para.kind == .Picture { return 0.0 }
+    let column = s.width.to_f32() - s.margin * 2.0
+    let w = para.float_em * s.size + para.float_pct * column
+    let beside = column - w - float_gutter(s)
+    if w <= 0.0 || beside < s.size * 8.0 || beside < column / 3.0 { return 0.0 }
+    w
 }
 
 @derive(Copy)
@@ -106,9 +118,12 @@ priv struct Rows {
     shift: f32 = 0.0,
     rtl: bool = false,
     narrow: f32 = 0.0,
-    /// A floated picture: one line that takes no height, with a box `tall` pixels high from its top.
+    /// A float takes no height. A floated picture is one line with a box `tall` pixels high from its top. A text
+    /// float's lines stand `pitch` apart, `tall` in all, from `drop` below its top: under the floats it stacks on.
     float: bool = false,
     tall: f32 = 0.0,
+    pitch: f32 = 0.0,
+    drop: f32 = 0.0,
     /// The float that the next block starts beside.
     after: Wrap = NO_WRAP,
     /// A table caption or header row, kept with what follows like a heading.
@@ -146,12 +161,30 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
         // A picture on a line of its own starts below any float.
         return Rows { first, count: 1, size: s.size, step: picture_step(bh, s), gap: std.f32.max(s.size * s.leading * 0.5, wrap.reach), inset: 0.0, heading: false, cont: false, after_heading, joins: false, wide: s.width.to_f32() - 2.0 * s.margin, align: CENTRE }
     }
+    let box = text_float_width(para, s)
+    if box > 0.0 {
+        let first = lines.len()
+        let rows = break_text(p, i, after_heading, after_table, cont, wrap, box, s, fonts, mut b, mut lines)
+        if rows.float { return rows }
+        lines.truncate(first)
+    }
+    // A text block that would float but cannot here stands below any float, as a picture does, and leaves none.
+    let alone = para.side != 0u8 && para.kind != .Picture && wrap.side != 0u8
+    break_text(p, i, after_heading, after_table, cont, if alone { Wrap { reach: wrap.reach, room: std.f32.INFINITY, side: wrap.side } } else { wrap }, 0.0, s, fonts, mut b, mut lines)
+}
+
+/// Breaks a block of text. With `box` above 0 it is a float of that width, or a block of the column when its lines
+/// do not fit the box or the page.
+priv fn break_text(p: Prepared, i: u64, after_heading: bool, after_table: bool, cont: bool, wrap: Wrap, box: f32, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
+    let para = p.paras[i]
     let look = para.look
     let size = s.size * (if (look.sets & LOOK_SIZE) != 0 { look.size } else { kind_scale(para.kind, para.level) })
     let heading = para.kind == .Heading
     let note = para.kind == .Picture
     let display = para.kind == .Math
-    let full = s.width.to_f32() - s.margin * 2.0
+    let column = s.width.to_f32() - s.margin * 2.0
+    let floating = box > 0.0
+    let full = if floating { box } else { column }
     let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
     let right = if para.kind == .Quote { inset } else { 0.0f32 }
     if para.kind == .Item && para.rtl { right = inset; inset = 0.0 }
@@ -174,7 +207,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
     } else if look.align == .Center { CENTRE } else if look.align == .Right && !para.rtl { RIGHT }
     else if look.align == .Left && para.rtl { LEFT } else { FLUSH }
     // The reader's own indent is for running text, not for centred or end-aligned lines.
-    let indent = if para.kind == .Body && !after_heading && !after_table && !cont && align == FLUSH { 1.5f32 } else { 0.0f32 }
+    let indent = if para.kind == .Body && !after_heading && !after_table && !cont && align == FLUSH && !floating { 1.5f32 } else { 0.0f32 }
     if (look.sets & LOOK_INDENT) != 0 && !cont {
         // A hanging indent may reach back over the paragraph's inset, but not into the page margin.
         let want = (look.indent_em * s.size + look.indent_pct * wide) / size
@@ -197,7 +230,27 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
     }
     if after_table && !cont { gap = std.f32.max(gap, TABLE_GAP * s.size * s.leading) }
     let first = lines.len()
-    let justify = s.justify && !heading && !display && align == FLUSH
+    let justify = s.justify && !heading && !display && align == FLUSH && !floating
+    if floating {
+        p.break_para(i, wide / size, indent, justify, fonts, mut b, mut lines)
+        let count = lines.len() - first
+        let tall = count.to_f32() * step
+        let page = s.height.to_f32() - s.margin * 2.0
+        let fits = tall <= page
+        // Punctuation may hang into the gutter, as it hangs into the margin; a word too long for the box may not.
+        for k in first..lines.len() { if (lines[k].indent + lines[k].width) * size > wide + float_gutter(s) * 0.5 { fits = false } }
+        if !fits { return Rows { first, count, size, step, gap, inset, heading: false, cont, after_heading, joins: false, wide, align } }
+        // Under a float just above on the same side, or else below any float.
+        let stack = wrap.stack && wrap.side == para.side && wrap.reach + tall <= page
+        let drop = if stack { wrap.reach } else { 0.0f32 }
+        if !stack { gap = std.f32.max(gap, wrap.reach) }
+        let room = std.f32.max(if stack { wrap.room } else { 0.0f32 }, box + float_gutter(s))
+        let x = if para.side == FLOAT_RIGHT { column - box } else { 0.0f32 }
+        return Rows {
+            first, count, size, step: 0.0, gap, inset: x + inset, heading: false, cont, after_heading, joins: para.seam != .None, wide, align, rtl: para.rtl && look.align != .Left,
+            float: true, tall, pitch: step, drop, after: Wrap { reach: drop + tall, room, side: para.side, stack: true }, lift,
+        }
+    }
     if wide - wrap.room < size * 3.0 { gap = std.f32.max(gap, wrap.reach) }
     // Each line whose top is above the bottom of a float stands beside it. The rest take the whole column again.
     let beside: u64 = 0
@@ -235,10 +288,13 @@ priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, fro
             room -= rows.narrow
         }
         let x = left + l.indent * rows.size
+        // A float's lines leave `y` at its top.
+        let top = if rows.float { y + rows.drop + i.to_f32() * rows.pitch } else { y }
+        let step = if rows.float { rows.pitch } else { rows.step }
         if rows.align == CENTRE { x = left + (room - (l.indent + l.width) * rows.size) * 0.5 + l.indent * rows.size }
         if rows.align == RIGHT { x = left + room - l.width * rows.size }
         if rows.align == FLUSH && rows.rtl { x = left + room - (l.indent + l.width + l.stretch) * rows.size }
-        layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33 + rows.lift, size: rows.size })
+        layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: top + step * 0.5 + rows.size * 0.33 + rows.lift, size: rows.size })
         y += rows.step
     }
 }
@@ -279,17 +335,18 @@ priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, ski
     let body_step = s.size * s.leading
     let page_from = if layout.pages.is_empty() { 0u64 } else { layout.pages[layout.pages.len() - 1].to.to_u64() }
     if rows.float {
-        if skip > 0 { return .None }
+        // A float is placed whole, even from a cursor inside it.
         if layout.placed.len() != page_from {
             y += rows.gap
-            // A float leaves for the next page whole, so the text that wraps around it goes with it.
-            if y + rows.tall > bottom + 0.01 {
+            // A float leaves for the next page whole, so the text that wraps around it goes with it. A text float
+            // keeps its drop there, because the text after it wraps the whole stack it belongs to.
+            if y + rows.drop + rows.tall > bottom + 0.01 {
                 if single { return .Some(0) }
                 finish_page(mut layout)
                 y = s.margin
             }
         }
-        place_lines(rows, s, mut layout, mut y, 0, 1)
+        place_lines(rows, s, mut layout, mut y, 0, rows.count)
         return .None
     }
     if layout.placed.len() != page_from {

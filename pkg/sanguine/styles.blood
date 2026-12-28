@@ -91,6 +91,9 @@ priv const PCT: u8 = 2
 priv struct Decl {
     side: u8 = 0
     full: bool = false
+    /// `width` as a length, when `sized`; `auto` and other values leave it unsized.
+    sized: bool = false
+    width: Len = Len { v: 0.0, unit: EM }
     /// `display: none`.
     hide: bool = false
     /// The faces that `inherit` or `unset` take from the parent, among those `sets` names.
@@ -143,7 +146,10 @@ priv fn copy_prop(mut to: Decl, from: Decl, bit: u32) {
         to.on = (to.on - (to.on & f)) | (from.on & f)
         to.inh = (to.inh - (to.inh & f)) | (from.inh & f)
     } else if bit == P_FLOAT { to.side = from.side
-    } else if bit == P_WIDTH { to.full = from.full
+    } else if bit == P_WIDTH {
+        to.full = from.full
+        to.sized = from.sized
+        to.width = from.width
     } else if bit == P_DISPLAY { to.hide = from.hide
     } else if bit == P_TRANSFORM { to.case = from.case
     } else if bit == P_CONTENT { to.content = from.content
@@ -368,7 +374,12 @@ priv fn declarations(t: [u8]) -> Decl {
             } else if eq_lower(name, "display") {
                 if !v.is_empty() && claim(mut d, P_DISPLAY, important) { d.hide = eq_lower(v, "none") }
             } else if eq_lower(name, "width") {
-                if claim(mut d, P_WIDTH, important) { d.full = eq_lower(v, "100%") }
+                if claim(mut d, P_WIDTH, important) {
+                    d.full = eq_lower(v, "100%")
+                    let w = length(v)
+                    d.sized = w is .Some(_)
+                    d.width = w ?? Len { v: 0.0, unit: EM }
+                }
             } else if eq_lower(name, "text-align") {
                 let a: Option<Align> = if eq_lower(v, "left") || eq_lower(v, "start") { .Some(.Left)
                 } else if eq_lower(v, "center") { .Some(.Center)

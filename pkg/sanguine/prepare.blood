@@ -47,12 +47,12 @@ pub struct Stop {
 }
 
 /// A `.Picture` paragraph with a size `pw × ph` draws `pictures[picture - 1]`. One without a size shows its note as text.
-/// `side` is the block's float, and `cell` its table cell, as in Block.
+/// `side`, `float_em` and `float_pct` are the block's float, and `cell` its table cell, as in Block.
 @derive(Copy)
 pub struct Para {
     pub math: u32 = 0,
     pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam,
-    pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0, pub look: Look, pub side: u8 = 0,
+    pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0, pub look: Look, pub side: u8 = 0, pub float_em: f32 = 0.0, pub float_pct: f32 = 0.0,
     pub bidi: u32 = NO_BIDI, pub rtl: bool = false,
     pub ruby_from: u32 = 0, pub ruby_to: u32 = 0,
     pub cell: u32 = 0,
@@ -389,7 +389,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
             w.src_on = false
             if ruby_hi > ruby_lo { shape_rubies(c, b, ruby_lo, ruby_hi, fonts, mut w, mut p, base, first_glyph.to_u64(), first_break.to_u64()) }
         }
-        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side,
+        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side, float_em: b.float_em, float_pct: b.float_pct,
             look: if b.look == 0 { Look.plain() } else { c.looks[(b.look - 1).to_u64()] },
             ruby_from, ruby_to: p.rubies.len().to_u32(), cell: b.cell, math,
             bidi: if bidi is .Some(_) { (p.levels.len() + first_level).to_u32() } else { NO_BIDI }, rtl: bidi ?? false })

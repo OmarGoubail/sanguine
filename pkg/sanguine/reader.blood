@@ -63,7 +63,6 @@ pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settin
 
 priv fn floated_blocks(c: Chapter) -> Vec<u64> {
     let out: Vec<u64> = []
-    if c.pictures.is_empty() { return out }
     for i in 0..c.blocks.len() { if c.blocks[i].side != 0u8 { out.push(i) } }
     out
 }
@@ -251,12 +250,26 @@ priv fn Reader.wrap_into(mut r: Reader, i: u64) -> Wrap {
     }
     if lo == 0 { return NO_WRAP }
     let j = r.floats[lo - 1]
-    let wrap = float_wrap(r.ready.paras[r.slot(j)], r.settings)
+    let wrap = r.float_after(j)
     for k in j + 1..i {
         if wrap.side == 0u8 { break }
         wrap = r.lines_for(k).after
     }
     wrap
+}
+
+/// What float block `j` leaves to the block after it. A text float leaves the same whatever came before it, unless
+/// it stacks under the float just above it, so this looks back only along a run of floats.
+priv fn Reader.float_after(mut r: Reader, j: u64) -> Wrap {
+    let at = r.slot(j)
+    let para = r.ready.paras[at]
+    if para.kind == .Picture { return float_wrap(para, r.settings) }
+    if r.rows.lookup(j) is .Some(rows) { return rows.after }
+    if j > 0 && r.chapter.blocks[j - 1].side != 0u8 { return r.lines_for(j).after }
+    let scratch: Vec<Line> = []
+    let after = j == 0 || sets_off(r.chapter.blocks[j - 1].kind)
+    let after_table = j > 0 && r.chapter.blocks[j - 1].cell != 0
+    break_block(r.ready, at, after, after_table, r.chapter.continues(j), NO_WRAP, r.settings, r.fonts, mut r.breaker, mut scratch).after
 }
 
 priv fn Reader.fill(mut r: Reader, start: Cursor) {
@@ -336,7 +349,8 @@ priv fn Reader.locate(mut r: Reader, offset: u64) -> Cursor {
     if cell != 0 { return r.locate_cell(lo, cell, offset) }
     let rows = r.lines_for(lo)
     let line: u64 = 0
-    while line + 1 < rows.count {
+    // A float is placed whole, so a place inside it holds its first line.
+    while line + 1 < rows.count && !rows.float {
         if r.line_start(rows.first + line + 1) > offset { break }
         line += 1
     }
@@ -414,19 +428,21 @@ pub fn Reader.publisher_fonts(mut r: Reader, on: bool, offset: u64, y: f32) need
 }
 
 /// The placed line with glyphs whose middle is nearest to height `y`. Of the cells of a table row at that height,
-/// the one nearest to `x`.
+/// the one nearest to `x`. Beside a float, a line and the float's line count as one row within 0.6 em.
 priv fn nearest(r: Reader, x: f32, y: f32) -> Option<Placed> {
     let best = std.f32.INFINITY
     let best_across = std.f32.INFINITY
     let nearest: Option<Placed> = .None
     for at in r.layout.placed {
         let distance = std.f32.abs(at.y - at.size * 0.33 - y)
-        if distance > best + 0.01 { continue }
+        let band = if r.floats.is_empty() { 0.01f32 } else { at.size * 0.6 }
+        if distance > best + band { continue }
         let line = r.layout.lines[at.line.to_u64()]
         if line.glyph == line.glyph_end { continue }
         let right = at.x + line.width * at.size
         let across = if x < at.x { at.x - x } else if x > right { x - right } else { 0.0f32 }
-        if distance >= best - 0.01 && across >= best_across { continue }
+        let closer = band > 0.01 && across == best_across && distance < best
+        if distance >= best - band && across >= best_across && !closer { continue }
         best = distance
         best_across = across
         nearest = .Some(at)
@@ -572,7 +588,7 @@ priv fn Reader.before(mut r: Reader, end: Cursor) {
         let from = if i == start.block { start.line } else { 0u64 }
         let to = if i == last.block { last.line + 1 } else { rows.count }
         // The text above a float that would run off the bottom stays on the page before, and the page starts at it.
-        if rows.float && from < to && i != start.block && y + rows.tall > bottom + 0.01 {
+        if rows.float && from < to && i != start.block && y + rows.drop + rows.tall > bottom + 0.01 {
             r.layout.placed.clear()
             r.layout.strokes.clear()
             start = Cursor { block: i, line: 0 }

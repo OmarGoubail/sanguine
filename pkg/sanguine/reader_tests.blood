@@ -232,7 +232,16 @@ test "around floats a reader's turns, backward pages, count and resizes match th
                 assert pages <= all.pages.len() * 2
             }
             assert cold.start.block == 0 && cold.start.line == 0
+            // A place inside a sidebar opens the page that shows it, with the sidebar's paragraphs in order.
+            let c = plates()?
+            let text: [u8] = c.text
+            let aside = std.bytes.find(text, 0, text.len, "Aside 3") + 2
+            let inside = Reader.open_at(move c, literata()?, s, aside)
+            check_floats(inside.layout, inside.ready, 0, s, mut seen)
+            let shown: [u8] = inside.page_text()
+            let k = std.bytes.find(shown, 0, shown.len, "Aside 3")
+            assert inside.contains(aside) && k < shown.len && std.bytes.find(shown, k, shown.len, "It has a second") < shown.len
         }
-        assert seen.floats > 0 && seen.beside > 0 && seen.below > 0 && seen.alone > 0
+        assert seen.floats > 0 && seen.beside > 0 && seen.below > 0 && seen.alone > 0 && seen.texts > 0 && seen.texts_alone > 0
     }
 }

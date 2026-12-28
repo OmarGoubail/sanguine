@@ -15,10 +15,14 @@ pub enum Kind { Body, Heading, Quote, Item, Picture, Caption, Math }
 pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0, pub scale: f32 = 1.0 }
 
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
-/// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0. `cell` is one more than the
-/// index in `Chapter.table_cells` of the table cell that holds the block, or 0.
+/// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0. A text block outside a table
+/// floats too when the element that floats it sets a width: `float_em` reader ems plus `float_pct` of the column.
+/// `cell` is one more than the index in `Chapter.table_cells` of the table cell that holds the block, or 0.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0, pub dir: Dir = .Auto, pub cell: u32 = 0 }
+pub struct Block {
+    pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0, pub dir: Dir = .Auto, pub cell: u32 = 0,
+    pub float_em: f32 = 0.0, pub float_pct: f32 = 0.0,
+}
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
@@ -58,11 +62,11 @@ pub const PICTURE_MARK: str = "\u{fffc}"
 /// `after` is the space an element asks below it, and `asks` whether it asks any: `NO_SPACE`, `SPACE`, or
 /// `DEFAULT_SPACE` for a heading that leaves it to the browser. `el` is its place among the parsed elements and
 /// `last` its latest child there. `skip` drops text, as in `<head>` or a hidden element, and `pre` keeps its
-/// white space.
+/// white space. `float_em` and `float_pct` are the width of the element that sets `side`, or 0 when it sets none.
 @derive(Copy)
 priv struct Open {
     kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, bdo: u64 = 0, svg: bool = false, family: u8 = 0, pre: bool = false,
-    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto, scale: f32 = 1.0,
+    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, float_em: f32 = 0.0, float_pct: f32 = 0.0, dir: Dir = .Auto, scale: f32 = 1.0,
     role: u8 = 0, note: bool = false,
     table: u32 = 0, cell: u32 = 0, nested: bool = false, align: Align = .Auto, group: u32 = 0,
     /// `text-transform`, a `CASE_` value; `quotes`, a place in Styles.texts + 1 or 0 for the default marks; and
@@ -387,7 +391,10 @@ priv fn close_block(mut b: Builder, o: Open) {
             }
             if lk != Look.plain() { look = intern(mut b.looks, lk) }
         }
-        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look, dir: o.dir, cell: o.cell })
+        // Text floats only in a box of known width; one that would shrink to its text stays in the flow.
+        let floats = o.side != 0u8 && o.cell == 0 && (o.float_em > 0.0 || o.float_pct > 0.0)
+        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look, dir: o.dir, cell: o.cell,
+            side: if floats { o.side } else { 0u8 }, float_em: if floats { o.float_em } else { 0.0f32 }, float_pct: if floats { o.float_pct } else { 0.0f32 } })
     }
     b.block_run = b.runs.len()
 }
@@ -640,6 +647,11 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             o.svg = false
                         }
                         o.side = picture_side(d, top.side)
+                        if (d.sets & P_FLOAT) != 0 {
+                            let m = if d.sized { measure(d.width, if (top.look.sets & LOOK_SIZE) != 0 { top.look.size } else { 1.0f32 }) } else { Measure { em: 0.0, pct: 0.0 } }
+                            o.float_em = std.f32.max(m.em, 0.0)
+                            o.float_pct = std.f32.max(m.pct, 0.0)
+                        }
                         if o.block || std.bytes.eq(name, "html") {
                             if token.attr(buf, "dir") is .Some(attr) {
                                 let v = attr.raw_value(buf)
