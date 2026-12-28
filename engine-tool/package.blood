@@ -1,0 +1,10 @@
+Package {
+    name: "proto"
+    entry: "proto.main"
+    deps: [
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "sanguine" }
+        Dep { name: "bookfile", caps: [.Fs] }
+    ]
+}
