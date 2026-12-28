@@ -48,11 +48,30 @@ test "lines keep every glyph in order and stay inside the column" {
                     assert line.glyph == next
                     next = line.glyph_end
                     if width >= 480 {
-                        assert (line.indent + line.width + line.stretch) * px <= width.to_f32() - 40.0 + 0.1
+                        // A hyphen, comma or full stop may hang a little into the margin.
+                        assert (line.indent + line.width + line.stretch - 0.7 * fonts.hyphen[0]) * px <= width.to_f32() - 40.0 + 0.1
                     }
                 }
                 assert next.to_u64() == ready.glyphs.len()
             }
+        }
+    }
+}
+
+test "a narrow paragraph keeps a straight edge and does not stack hyphens" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let ready = Chapter.parse("<html><body><p>x</p><p>Nat\u{e1}sha\u{2019}s illness was so serious that, fortunately for her and for her parents, the consideration of all that had caused the illness, her conduct and the breaking off of her engagement, receded into the background. She was so ill that it was impossible for them to consider in how far she was to blame for what had happened.</p></body></html>")?.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        let l = ready.lay_out(Settings { width: 1236, height: 1648, margin: 96.0, size: 44.0 }, fonts, mut breaker)
+        let column: f32 = 1044.0 / 44.0
+        let stack: u64 = 0
+        for i in 1..l.lines.len() - 1 {
+            let line = l.lines[i]
+            assert line.indent + line.width + line.stretch >= column - 0.001
+            stack = if line.hyphen > 0u8 { stack + 1 } else { 0 }
+            assert stack <= 2
         }
     }
 }

@@ -6,13 +6,31 @@
 #include "textlang.h"
 #include "crengine.h"
 #include "koblaze.h"
+#include "lvrend.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 using C=std::chrono::steady_clock;
 static double us(C::time_point a,C::time_point b){return std::chrono::duration<double,std::micro>(b-a).count();}
-// drive BOOK FONTPREFIX W H SIZE MARGIN SPINE(-1 = whole book) OUT PAGE
+// One row per laid-out line for bench/score.py; an empty row ends a paragraph.
+static void lines(ldomNode*n,FILE*f){
+  if(n->isText()) return;
+  if(n->getRendMethod()==erm_final){
+    RenderRectAccessor r(n); LFormattedTextRef t; n->renderFinalBlock(t,&r,RENDER_RECT_HAS_FLAG(r,INNER_FIELDS_SET)?r.getInnerWidth():r.getWidth());
+    for(int i=0;i<t->GetLineCount();i++){
+      const formatted_line_t*l=t->GetLineInfo(i); if(!l->word_count) continue;
+      lString32 text; bool plain=true;
+      for(int k=0;k<l->word_count;k++){ const formatted_word_t&w=l->words[k]; if(w.flags&(LTEXT_WORD_IS_IMAGE|LTEXT_WORD_IS_INLINE_BOX|LTEXT_WORD_IS_PAD)){plain=false;continue;}
+        const src_text_fragment_t*s=t->GetSrcInfo(w.src_text_index); LVFont*q=(LVFont*)s->t.font; if(q->getItalic()||q->getWeight()>500) plain=false; text.append(s->t.text+w.t.start,w.t.len); }
+      const formatted_word_t&a=l->words[l->word_count-1]; std::string u=UnicodeToUtf8(text).c_str(); for(char&q:u) if((unsigned char)q<32) q=' ';
+      fprintf(f,"%d\t%d\t%d\t%d\t%d\t%s\n",(int)n->getFont()->getSize(),plain,(a.flags&LTEXT_WORD_CAN_HYPH_BREAK_LINE_AFTER)!=0,(a.flags&LTEXT_WORD_ENDS_PARAGRAPH)!=0,a.x+a.width+l->width_overflow-l->words[0].x,u.c_str());
+    }
+    fprintf(f,"\n"); return;
+  }
+  for(int i=0;i<(int)n->getChildCount();i++) lines(n->getChildNode(i),f);
+}
+// drive BOOK FONTPREFIX W H SIZE MARGIN SPINE(-1 = whole book) OUT PAGE [LINES]
 int main(int c,char**v){
   std::string font=v[2]; int w=atoi(v[3]),h=atoi(v[4]),size=atoi(v[5]),m=atoi(v[6]),spine=atoi(v[7]);
   InitFontManager(lString8());
@@ -40,5 +58,6 @@ int main(int c,char**v){
   auto t5=C::now(); d.Draw(b,false); auto t6=C::now();
   printf("pages %d | load %.0f us style+layout %.0f us draw %.0f us next draw %.0f us total %.0f us\n",d.getPageCount(),us(t0,t1),us(t1,t2),us(t3,t4),us(t5,t6),us(t0,t2)+us(t3,t4));
   if(v[8][0]!='-'){ d.goToPage(want); d.Draw(b,false); FILE*f=fopen(v[8],"wb"); fprintf(f,"P5 %d %d 255\n",w,h); for(int y=0;y<h;y++) fwrite(b.GetScanLine(y),1,w,f); fclose(f);}
+  if(c>10){ FILE*f=fopen(v[10],"w"); lines(d.getDocument()->getRootNode(),f); fclose(f); }
   if(spine<0){ d.setFontSize(size+4); auto a=C::now(); d.checkRender(); printf("font size change %.0f us pages %d\n",us(a,C::now()),d.getPageCount()); d.setFontSize(size); }
 }

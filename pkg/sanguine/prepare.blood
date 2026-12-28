@@ -17,6 +17,8 @@ pub struct Stop {
     pub next_glyph: u32
     pub spaces: u32
     pub next_spaces: u32
+    /// How far the last character of the line may stick out into the margin.
+    pub hang: f32
     pub kind: StopKind
     pub font: u8
 }
@@ -76,6 +78,17 @@ pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
     }
     Fonts { data: move data, upem: move upem, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id }
 }
+
+/// The share of a line's last character that hangs in the margin, so that the edge looks straight.
+priv fn hang_share(c: u32) -> f32 {
+    if c == 0x2C || c == 0x2E || c == 0x2D || c == 0x2010 { return HYPHEN_HANG }
+    if c == 0x3A || c == 0x3B || c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D || c == 0x22 || c == 0x27 { return 0.5 }
+    if c == 0x2013 || c == 0x2014 || c == 0x21 || c == 0x3F { return 0.2 }
+    0.0
+}
+
+/// The share of a line-end hyphen that hangs in the margin.
+priv const HYPHEN_HANG: f32 = 0.7
 
 priv const DASH: u8 = 1
 priv const HYPHENATE: u8 = 2
@@ -150,6 +163,7 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
         let x: f32 = 0.0
         let spaces: u32 = 0
         let font: u8 = 0
+        let hang: f32 = 0.0
         w.cps.clear()
         w.at.clear()
         let from = c.runs[b.from].start
@@ -173,7 +187,7 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
             while cp < w.cps.len() && w.at[cp] < run.end {
                 if w.cps[cp] == 0x0A {
                     let g = glyphs.len().to_u32()
-                    stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, kind: .Forced, font })
+                    stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang, kind: .Forced, font })
                     cp += 1
                     continue
                 }
@@ -192,23 +206,25 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                     if at != last {
                         let mark = w.marks[at]
                         if ch == 0x20 {
-                            stops.push(Stop { x, next_x: nx, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, kind: .Soft, font })
+                            stops.push(Stop { x, next_x: nx, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, hang, kind: .Soft, font })
                         } else if mark != 0 {
                             let kind: StopKind = if mark == HYPHENATE { .Hyphen } else { .Soft }
-                            stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, kind, font })
+                            let out = if kind == .Hyphen { fonts.hyphen[f] * HYPHEN_HANG } else { hang }
+                            stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang: out, kind, font })
                         }
                     }
                     last = at
                     let space = ch == 0x20 || ch == 0xA0
                     glyphs.push(Glyph { x, dx: p.x_offset.to_f32() * em, dy: p.y_offset.to_f32() * em, id: info.glyph_id.to_u16(), font, space })
                     if space { spaces += 1 }
+                    hang = (nx - x) * hang_share(ch)
                     x = nx
                 }
                 cp = end
             }
         }
         let g = glyphs.len().to_u32()
-        stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, kind: .End, font })
+        stops.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, hang, kind: .End, font })
         paras.push(Para { kind: b.kind, level: b.level, glyph: first_glyph, stop_from: first_stop, stop_to: stops.len().to_u32() })
     }
     Prepared { glyphs: move glyphs, stops: move stops, paras: move paras }

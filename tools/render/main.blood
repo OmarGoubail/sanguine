@@ -2,12 +2,72 @@ namespace render
 
 priv fn ms(from: u64, to: u64) -> str { "${(to - from) / 1000} us" }
 
-/// render BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_PREFIX [PAGE...]
+priv fn flag(on: bool) -> str { if on { "1" } else { "0" } }
+
+/// One row per line for bench/score.py: size, one upright face, hyphen, ends a paragraph or a forced break, gap in thousandths of a space or 0 when not justified.
+priv fn line_rows(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, fonts: sanguine.Fonts) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for c in 0..laid.len() {
+        for i in 0..laid[c].lines.len() {
+            let l = laid[c].lines[i]
+            let plain = true
+            for g in l.glyph.to_u64()..l.glyph_end.to_u64() {
+                if ready[c].glyphs[g].font != 0u8 { plain = false }
+            }
+            let last = i + 1 == laid[c].lines.len() || laid[c].lines[i + 1].para != l.para
+            let closes = last
+            let para = ready[c].paras[l.para.to_u64()]
+            for q in para.stop_from.to_u64()..para.stop_to.to_u64() {
+                let stop = ready[c].stops[q]
+                if stop.kind == .Forced && stop.glyph == l.glyph_end { closes = true }
+            }
+            let gap = if l.stretch != 0.0 { 1000.0f32 + l.stretch * 1000.0 / (l.spaces.to_f32() * fonts.space[0]) } else { 0.0f32 }
+            out.push_str("${laid[c].placed[i].size.to_i32_sat()}\t${flag(plain)}\t${flag(l.hyphen > 0u8)}\t${flag(closes)}\t${gap.to_i32_sat()}\n")
+            if last { out.push_byte('\n') }
+        }
+    }
+    out.into_vec()
+}
+
+/// Opens the file and draws the first two pages of the middle chapter: what a reader waits for.
+priv fn first_page(path: str, s: sanguine.Settings, fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let opts = zip.Options.default()
+    let t0 = std.perf.now_ns()
+    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, opts)?
+    let book = sanguine.Book.open(archive)?
+    let chapter = sanguine.Chapter.parse(archive.bytes_at(book.spine[book.spine.len() / 2], opts)?)?
+    let t1 = std.perf.now_ns()
+    let worker = sanguine.Worker.new()
+    let breaker = sanguine.Breaker.new()
+    let ready = chapter.prepare(fonts, mut worker)
+    let laid = ready.lay_out(s, fonts, mut breaker)
+    let t2 = std.perf.now_ns()
+    let cache = sanguine.GlyphCache.new()
+    let first = laid.draw(ready, 0, s, fonts, mut cache)
+    let t3 = std.perf.now_ns()
+    let second = laid.draw(ready, 1, s, fonts, mut cache)
+    let t4 = std.perf.now_ns()
+    std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t3, t4)}\n")?
+    if prefix != "-" {
+        write_page("${prefix}first.pgm", first, s)?
+        write_page("${prefix}second.pgm", second, s)?
+    }
+}
+
+priv fn write_page(path: str, pixels: Vec<u8>, s: sanguine.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("P5 ${s.width} ${s.height} 255\n")
+    out.push_bytes(pixels)
+    std.sys.Fs.write(path, out.into_vec())?
+}
+
+/// render BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_PREFIX first|PAGE...
+///
+/// `-` as OUT_PREFIX writes no files. `first` only times the first pages; otherwise the whole book is laid out.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
             let a = std.os.args()
-            let file = std.sys.Fs.read(a[0])?
             let data: Vec<Vec<u8>> = []
             for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("${a[1]}-$f.ttf")?) }
             let fonts = sanguine.Fonts.load(move data)?
@@ -17,94 +77,41 @@ pub fn main() -> u8 {
                 size: std.num.parse_f64(a[4])?.to_f32(),
                 margin: std.num.parse_f64(a[5])?.to_f32(),
             }
+            if a.len() > 7 && a[7] == "first" {
+                first_page(a[0], s, fonts, a[6])?
+                return 0
+            }
             let worker = sanguine.Worker.new()
             let breaker = sanguine.Breaker.new()
             let opts = zip.Options.default()
             let t0 = std.perf.now_ns()
-            let archive = zip.Archive.from_bytes_with(file, opts)?
+            let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, opts)?
             let book = sanguine.Book.open(archive)?
-            let t1 = std.perf.now_ns()
-            let chapters: Vec<sanguine.Chapter> = []
-            for e in book.spine { chapters.push(sanguine.Chapter.parse(archive.bytes_at(e, opts)?)?) }
-            let t2 = std.perf.now_ns()
             let ready: Vec<sanguine.Prepared> = []
-            for c in chapters { ready.push(c.prepare(fonts, mut worker)) }
-            let t3 = std.perf.now_ns()
             let laid: Vec<sanguine.Layout> = []
-            for p in ready { laid.push(p.lay_out(s, fonts, mut breaker)) }
-            let t4 = std.perf.now_ns()
-            let pages: u64 = 0
-            let lines: u64 = 0
-            for l in laid {
-                pages += l.pages.len()
-                lines += l.lines.len()
+            for e in book.spine {
+                let p = sanguine.Chapter.parse(archive.bytes_at(e, opts)?)?.prepare(fonts, mut worker)
+                laid.push(p.lay_out(s, fonts, mut breaker))
+                ready.push(move p)
             }
-            std.sys.Stdio.write_out("chapters ${chapters.len()} pages $pages lines $lines | open ${ms(t0, t1)} parse ${ms(t1, t2)} prepare ${ms(t2, t3)} layout ${ms(t3, t4)}\n")?
+            let t1 = std.perf.now_ns()
+            let pages: u64 = 0
+            for l in laid { pages += l.pages.len() }
+            std.sys.Stdio.write_out("chapters ${book.spine.len()} pages $pages | whole book ${ms(t0, t1)}\n")?
             let bigger = s
             bigger.size = s.size + 4.0
             let b0 = std.perf.now_ns()
             let resized: u64 = 0
             for p in ready { resized += p.lay_out(bigger, fonts, mut breaker).pages.len() }
             std.sys.Stdio.write_out("font size change ${ms(b0, std.perf.now_ns())} pages $resized\n")?
-            // The same preparation and layout on every core, a few chapters at a time.
-            let groups: Vec<u64> = []
-            let next: u64 = 0
-            while next < chapters.len() {
-                groups.push(next)
-                next += 8
-            }
-            let p0 = std.perf.now_ns()
-            let counts = provide { std.tasks.PoolTasks } {
-                std.tasks.par_map_dynamic(groups, 1) { g =>
-                    let w = sanguine.Worker.new()
-                    let br = sanguine.Breaker.new()
-                    let n: u64 = 0
-                    for i in g..std.num.min(g + 8, chapters.len()) {
-                        n += chapters[i].prepare(fonts, mut w).lay_out(s, fonts, mut br).pages.len()
-                    }
-                    n
-                }
-            }
-            let p1 = std.perf.now_ns()
-            let all: u64 = 0
-            for n in counts { all += n }
-            std.sys.Stdio.write_out("all cores: $all pages in ${ms(p0, p1)}\n")?
-            // What a reader waits for: open the file and draw the middle chapter's first page, with cold caches.
-            let f0 = std.perf.now_ns()
-            let cold = zip.Archive.from_bytes_with(file, opts)?
-            let again = sanguine.Book.open(cold)?
-            let mid = sanguine.Chapter.parse(cold.bytes_at(again.spine[again.spine.len() / 2], opts)?)?
-            let f1 = std.perf.now_ns()
-            let mid_worker = sanguine.Worker.new()
-            let mid_ready = mid.prepare(fonts, mut mid_worker)
-            let mid_laid = mid_ready.lay_out(s, fonts, mut breaker)
-            let f2 = std.perf.now_ns()
-            let first_cache = sanguine.GlyphCache.new()
-            let first = mid_laid.draw(mid_ready, 0, s, fonts, mut first_cache)
-            let f3 = std.perf.now_ns()
-            let second = mid_laid.draw(mid_ready, 1, s, fonts, mut first_cache)
-            let f4 = std.perf.now_ns()
-            std.sys.Stdio.write_out("first page ${ms(f0, f3)}: open ${ms(f0, f1)} layout ${ms(f1, f2)} draw ${ms(f2, f3)} | next page ${ms(f3, f4)} (${first.len() + second.len()} bytes)\n")?
-            if a[6] != "-" {
-                let out = std.bytes.Bytes.new()
-                out.push_str("P5 ${s.width} ${s.height} 255\n")
-                out.push_bytes(first)
-                std.sys.Fs.write("${a[6]}first.pgm", out.into_vec())?
-            }
+            if a[6] == "-" { return 0 }
+            std.sys.Fs.write("${a[6]}lines.tsv", line_rows(ready, laid, fonts))?
             let cache = sanguine.GlyphCache.new()
             for i in 7..a.len() {
-                let want = std.num.parse_u64(a[i])?
-                let left = want
+                let left = std.num.parse_u64(a[i])?
                 for c in 0..laid.len() {
                     if left < laid[c].pages.len() {
-                        let d0 = std.perf.now_ns()
-                        let px = laid[c].draw(ready[c], left, s, fonts, mut cache)
-                        let d1 = std.perf.now_ns()
-                        let out = std.bytes.Bytes.new()
-                        out.push_str("P5 ${s.width} ${s.height} 255\n")
-                        out.push_bytes(px)
-                        std.sys.Fs.write("${a[6]}$want.pgm", out.into_vec())?
-                        std.sys.Stdio.write_out("page $want draw ${ms(d0, d1)}\n")?
+                        write_page("${a[6]}${a[i]}.pgm", laid[c].draw(ready[c], left, s, fonts, mut cache), s)?
                         break
                     }
                     left -= laid[c].pages.len()
