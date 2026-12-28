@@ -1,5 +1,15 @@
+/// Compares our shaping with HarfBuzz, which is linked into this test tool only.
 Package {
     name: "shapecheck"
     entry: "shapecheck.main"
-    deps: [Dep { name: "shaper" }]
+    ffi: Ffi {
+        symbols: ["hb_*"]
+        linux: Link { libs: ["harfbuzz"] }
+    }
+    deps: [
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "shape" }
+        Dep { name: "sanguine" }
+    ]
 }

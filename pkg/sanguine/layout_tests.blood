@@ -75,3 +75,46 @@ test "a narrow paragraph keeps a straight edge and does not stack hyphens" {
         }
     }
 }
+
+@overflow(wrap)
+priv fn next(mut r: u64) -> u64 {
+    r = r * 6364136223846793005 + 1442695040888963407
+    r >> 33
+}
+
+test "any chapter and any settings give pages with every glyph once" (seed: u64) {
+    provide { std.sys.Host } {
+        let r = seed
+        let pieces = ["<p>", "</p>", "<h1>", "</h1>", "<i>", "</i>", "<b>", "</b>", "<br/>", "<blockquote>", "</blockquote>", "<li>", "</li>", "&amp;", "&#x301;", "&#0;", "&shy;", "\u{ad}", "\u{200c}", "\u{301}", "\u{2014}", "\u{a0}", " ", "\n", "office", "extraordinarily", "\u{1ec7}", "\u{5d0}", "\u{1f600}", "http://example.com/averylongaddress", "a", "-", "\u{201c}"]
+        let broken = ["<", ">", "&", "<!--", "-->", "<p", "&#xFFFFFFFF;"]
+        let source = "<html><body>"
+        for _ in 0..next(mut r) % 120 { source.push(pieces[next(mut r) % pieces.len()]) }
+        if seed % 4 == 3 { source.push(broken[next(mut r) % broken.len()]) }
+        source.push("</body></html>")
+        let chapter = Chapter.parse(source) catch { _ => return }
+        let fonts = literata()?
+        let worker = Worker.new()
+        let breaker = Breaker.new()
+        let ready = chapter.prepare(fonts, mut worker)
+        let s = Settings { width: (1 + next(mut r) % 700).to_u32(), height: (1 + next(mut r) % 700).to_u32(), margin: (next(mut r) % 60).to_f32(), size: (1 + next(mut r) % 90).to_f32(), justify: next(mut r) % 4 != 0 }
+        let l = ready.lay_out(s, fonts, mut breaker)
+        let glyph: u32 = 0
+        for line in l.lines {
+            while glyph < line.glyph {
+                assert ready.glyphs[glyph.to_u64()].space
+                glyph += 1
+            }
+            assert line.glyph == glyph && line.glyph_end >= glyph
+            glyph = line.glyph_end
+        }
+        assert glyph.to_u64() == ready.glyphs.len()
+        let placed: u32 = 0
+        for p in l.pages {
+            assert p.from == placed && p.to > p.from
+            placed = p.to
+        }
+        assert placed.to_u64() == l.lines.len()
+        let cache = GlyphCache.new()
+        for i in 0..std.num.min(l.pages.len(), 2) { assert l.draw(ready, i, s, fonts, mut cache).len() == s.width.to_u64() * s.height.to_u64() }
+    }
+}

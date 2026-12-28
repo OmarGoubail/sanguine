@@ -1,0 +1,340 @@
+namespace shape
+
+/// One OpenType lookup. Its subtables are `Font.subs[from..to)`, as offsets into the file.
+@derive(Copy)
+priv struct Lookup { kind: u16, flags: u16, mark_set: u32, from: u32, to: u32 }
+
+/// The lookups that shape text of one script, as places in `Rules.used`.
+priv struct Script { tag: u32, picks: Vec<u16> }
+
+/// The substitution (GSUB) or the position (GPOS) rules of a font.
+priv struct Rules {
+    lookups: Vec<Lookup>
+    /// The lookups that any script turns on, in the order they apply.
+    used: Vec<u16>
+    scripts: Vec<Script>
+    /// For each glyph, the `used` lookups that can start on it. Entry 63 and later share bit 63.
+    starts: Vec<u64>
+}
+
+/// A font file with everything that shaping needs in tables of our own.
+pub struct Font {
+    pub data: Vec<u8>
+    pub upem: f32
+    /// `letters[letter_page[c >> 8] * 256 + (c & 255)]` is the glyph of character `c`.
+    letter_page: Vec<u16>
+    letters: Vec<u16>
+    advances: Vec<u16>
+    /// 1 base, 2 ligature, 3 mark, 0 unknown.
+    classes: Vec<u8>
+    mark_kinds: Vec<u8>
+    mark_sets: u64
+    subs: Vec<u32>
+    gsub: Rules
+    gpos: Rules
+    /// Pairs from an old-style `kern` table, used when there are no GPOS rules.
+    kern: u64
+}
+
+/// The file is not a font that can be shaped.
+pub struct BadFont {}
+
+/// Reads past the end give zero, so a damaged font can give wrong glyphs and never stop the program.
+@inline
+priv fn be16(d: [u8], at: u64) -> u32 {
+    if at + 2 > d.len { return 0 }
+    (d[at].to_u32() << 8) | d[at + 1].to_u32()
+}
+
+priv fn be32(d: [u8], at: u64) -> u32 { (be16(d, at) << 16) | be16(d, at + 2) }
+
+@inline
+priv fn be16s(d: [u8], at: u64) -> i32 { be16(d, at).to_u16().to_i16().to_i32() }
+
+/// The offset stored at `at`, counted from `base`; 0 when absent.
+priv fn link(d: [u8], base: u64, at: u64) -> u64 {
+    let o = be16(d, at).to_u64()
+    if o == 0 { 0 } else { base + o }
+}
+
+/// The index of `g` in a coverage table, or `NONE`.
+priv fn covered(d: [u8], at: u64, g: u32) -> u32 {
+    if at == 0 { return NONE }
+    let ranges = be16(d, at) == 2
+    let step: u64 = if ranges { 6 } else { 2 }
+    let lo: u64 = 0
+    let hi = be16(d, at + 2).to_u64()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let e = at + 4 + mid * step
+        let first = be16(d, e)
+        let last = if ranges { be16(d, e + 2) } else { first }
+        if g < first { hi = mid } else if g > last { lo = mid + 1 } else {
+            return if ranges { be16(d, e + 4) + (g - first) } else { mid.to_u32() }
+        }
+    }
+    NONE
+}
+
+priv const NONE: u32 = 0xFFFF_FFFF
+
+/// The class of `g` in a class table; 0 when it is not listed.
+priv fn class_of(d: [u8], at: u64, g: u32) -> u32 {
+    if at == 0 { return 0 }
+    if be16(d, at) == 1 {
+        let first = be16(d, at + 2)
+        if g < first || g - first >= be16(d, at + 4) { return 0 }
+        return be16(d, at + 6 + (g - first).to_u64() * 2)
+    }
+    let lo: u64 = 0
+    let hi = be16(d, at + 2).to_u64()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let e = at + 4 + mid * 6
+        if g < be16(d, e) { hi = mid } else if g > be16(d, e + 2) { lo = mid + 1 } else { return be16(d, e + 4) }
+    }
+    0
+}
+
+priv fn tag(s: str) -> u32 { (s.byte(0).to_u32() << 24) | (s.byte(1).to_u32() << 16) | (s.byte(2).to_u32() << 8) | s.byte(3).to_u32() }
+
+priv fn table(d: [u8], name: str) -> u64 {
+    let want = tag(name)
+    for i in 0..be16(d, 4).to_u64() {
+        if be32(d, 12 + i * 16) == want { return be32(d, 20 + i * 16).to_u64() }
+    }
+    0
+}
+
+/// Reads a font file.
+pub fn Font.load(move data: Vec<u8>) -> Font fails { BadFont } {
+    let d: [u8] = data
+    let head = table(d, "head")
+    let hhea = table(d, "hhea")
+    let hmtx = table(d, "hmtx")
+    let maxp = table(d, "maxp")
+    let cmap = table(d, "cmap")
+    let upem = be16(d, head + 18)
+    let count = be16(d, maxp + 4).to_u64()
+    if head == 0 || hhea == 0 || hmtx == 0 || maxp == 0 || cmap == 0 || upem == 0 || count == 0 { fail BadFont {} }
+    let wide = std.num.max(be16(d, hhea + 34).to_u64(), 1)
+    let advances: Vec<u16> = Vec.with_capacity(count)
+    for g in 0..count { advances.push(be16(d, hmtx + std.num.min(g, wide - 1) * 4).to_u16()) }
+    let letter_page: Vec<u16> = []
+    let letters: Vec<u16> = []
+    read_letters(d, cmap, count, mut letter_page, mut letters)
+    let gdef = table(d, "GDEF")
+    let classes: Vec<u8> = Vec.with_capacity(count)
+    let mark_kinds: Vec<u8> = Vec.with_capacity(count)
+    let class_table = if gdef == 0 { 0 } else { link(d, gdef, gdef + 4) }
+    let kind_table = if gdef == 0 { 0 } else { link(d, gdef, gdef + 10) }
+    for g in 0..count {
+        classes.push(class_of(d, class_table, g.to_u32()).to_u8())
+        mark_kinds.push(class_of(d, kind_table, g.to_u32()).to_u8())
+    }
+    let mark_sets = if gdef != 0 && be16(d, gdef + 2) >= 2 { link(d, gdef, gdef + 12) } else { 0 }
+    let subs: Vec<u32> = []
+    let gsub = read_rules(d, table(d, "GSUB"), 7, count, SUBSTITUTIONS, mut subs)
+    let gpos = read_rules(d, table(d, "GPOS"), 9, count, POSITIONS, mut subs)
+    let kern = if gpos.lookups.is_empty() { old_kern(d, table(d, "kern")) } else { 0 }
+    Font { data: move data, upem: upem.to_f32(), letter_page: move letter_page, letters: move letters, advances: move advances, classes: move classes, mark_kinds: move mark_kinds, mark_sets, subs: move subs, gsub: move gsub, gpos: move gpos, kern }
+}
+
+/// The pairs of the first horizontal format 0 `kern` subtable.
+priv fn old_kern(d: [u8], at: u64) -> u64 {
+    if at == 0 || be16(d, at) != 0 { return 0 }
+    let sub = at + 4
+    for _ in 0..be16(d, at + 2).to_u64() {
+        if be16(d, sub + 4) == 1 { return sub + 6 }
+        sub += be16(d, sub + 2).to_u64()
+    }
+    0
+}
+
+/// Fills the character map from the best Unicode table in the font.
+priv fn read_letters(d: [u8], cmap: u64, count: u64, mut pages: Vec<u16>, mut out: Vec<u16>) {
+    for _ in 0u64..0x1100u64 { pages.push(0) }
+    for _ in 0u64..256u64 { out.push(0) }
+    let best: u64 = 0
+    let rank: u32 = 0
+    for i in 0..be16(d, cmap + 2).to_u64() {
+        let rec = cmap + 4 + i * 8
+        let platform = be16(d, rec)
+        let sub = cmap + be32(d, rec + 4).to_u64()
+        let format = be16(d, sub)
+        if platform != 0 && !(platform == 3 && (be16(d, rec + 2) == 1 || be16(d, rec + 2) == 10)) { continue }
+        let r: u32 = if format == 12 { 2 } else if format == 4 { 1 } else { 0 }
+        if r > rank {
+            rank = r
+            best = sub
+        }
+    }
+    // Ranges are sorted, so a damaged table cannot make these loops long.
+    let next: u32 = 0
+    if rank == 2 {
+        for i in 0..std.num.min(be32(d, best + 12).to_u64(), d.len / 12) {
+            let g = best + 16 + i * 12
+            let first = be32(d, g)
+            let last = be32(d, g + 4)
+            if last < first || first < next || last > 0x10FFFF || (last - first).to_u64() > count { continue }
+            next = last + 1
+            for c in first..=last { set_letter(mut pages, mut out, c, be32(d, g + 8) + (c - first), count) }
+        }
+    } else if rank == 1 {
+        let n = be16(d, best + 6).to_u64() / 2
+        let ends = best + 14
+        let starts = ends + n * 2 + 2
+        for i in 0..n {
+            let first = be16(d, starts + i * 2)
+            let last = be16(d, ends + i * 2)
+            let delta = be16(d, starts + (n + i) * 2)
+            let at = starts + (n * 2 + i) * 2
+            let range = be16(d, at).to_u64()
+            if last < first || first < next { continue }
+            next = last + 1
+            for c in first..=last {
+                let g = if range == 0 { c } else { be16(d, at + range + (c - first).to_u64() * 2) }
+                if g != 0 || range == 0 { set_letter(mut pages, mut out, c, (g + delta) & 0xFFFF, count) }
+            }
+        }
+    }
+}
+
+priv fn set_letter(mut pages: Vec<u16>, mut out: Vec<u16>, c: u32, g: u32, count: u64) {
+    if g == 0 || g.to_u64() >= count { return }
+    let p = (c >> 8).to_u64()
+    if pages[p] == 0 {
+        pages[p] = (out.len() / 256).to_u16()
+        for _ in 0u64..256u64 { out.push(0) }
+    }
+    out[pages[p].to_u64() * 256 + (c & 255).to_u64()] = g.to_u16()
+}
+
+/// The glyph of a character; 0 when the font has none.
+@inline
+pub fn Font.glyph(f: Font, c: u32) -> u32 {
+    if c > 0x10FFFF { return 0 }
+    f.letters[f.letter_page[(c >> 8).to_u64()].to_u64() * 256 + (c & 255).to_u64()].to_u32()
+}
+
+/// A glyph's advance in font units.
+pub fn Font.advance(f: Font, g: u32) -> i32 { if g.to_u64() < f.advances.len() { f.advances[g.to_u64()].to_i32() } else { 0 } }
+
+/// The features that ordinary horizontal text has on.
+priv const SUBSTITUTIONS: str = "rvrn ccmp locl rlig calt clig liga rclt "
+priv const POSITIONS: str = "abvm blwm mark mkmk dist kern "
+/// The scripts laid out here, each under its OpenType tag. The last one stands for every other script.
+priv const SCRIPTS: str = "latn grek cyrl armn geor DFLT "
+
+/// Reads a GSUB or GPOS table. `extension` is the lookup type that only points at another lookup.
+priv fn read_rules(d: [u8], at: u64, extension: u32, count: u64, features: str, mut subs: Vec<u32>) -> Rules {
+    let r = Rules { lookups: [], used: [], scripts: [], starts: [] }
+    if at == 0 { return r }
+    let list = link(d, at, at + 8)
+    let feature_list = link(d, at, at + 6)
+    let script_list = link(d, at, at + 4)
+    if list == 0 || feature_list == 0 || script_list == 0 { return r }
+    // Tables of a sound font never overlap, so their entries cannot outnumber its bytes.
+    let left = d.len
+    for i in 0..be16(d, list).to_u64() {
+        let l = link(d, list, list + 2 + i * 2)
+        let kind = be16(d, l)
+        let flags = be16(d, l + 2)
+        let n = be16(d, l + 4).to_u64()
+        let from = subs.len().to_u32()
+        for k in 0..n {
+            let s = link(d, l, l + 6 + k * 2)
+            if s == 0 || left == 0 { continue }
+            left -= 1
+            if be16(d, l) == extension {
+                kind = be16(d, s + 2)
+                s += be32(d, s + 4).to_u64()
+            }
+            if s < d.len { subs.push(s.to_u32()) }
+        }
+        let mark_set = if (flags & 16) != 0 { be16(d, l + 6 + n * 2) } else { NONE }
+        r.lookups.push(Lookup { kind: kind.to_u16(), flags: flags.to_u16(), mark_set, from, to: subs.len().to_u32() })
+    }
+    let picked: Vec<Vec<u16>> = []
+    for t in 0..SCRIPTS.len() / 5 {
+        let ids: Vec<u16> = []
+        let lang = find_script(d, script_list, tag(SCRIPTS[t * 5..t * 5 + 4]))
+        if lang != 0 {
+            let required = be16(d, lang + 2)
+            for k in 0..be16(d, lang + 4).to_u64() + 1 {
+                let which = if k == 0 { required } else { be16(d, lang + 4 + k * 2) }
+                if which == 0xFFFF { continue }
+                let rec = feature_list + 2 + which.to_u64() * 6
+                if k > 0 && !has_tag(features, be32(d, rec)) { continue }
+                let f = link(d, feature_list, rec + 4)
+                for q in 0..be16(d, f + 2).to_u64() {
+                    let id = be16(d, f + 4 + q * 2).to_u16()
+                    if left == 0 { break }
+                    left -= 1
+                    if id.to_u64() < r.lookups.len() && !ids.contains(id) { ids.push(id) }
+                }
+            }
+        }
+        for id in ids {
+            if !r.used.contains(id) { r.used.push(id) }
+        }
+        picked.push(move ids)
+    }
+    r.used.sort()
+    for _ in 0..count { r.starts.push(0) }
+    for i in 0..r.used.len() {
+        let bit = 1u64 << std.num.min(i, 63)
+        let l = r.lookups[r.used[i].to_u64()]
+        for s in l.from..l.to { mark_starts(d, subs[s.to_u64()].to_u64(), l.kind.to_u32(), extension == 7, bit, mut r.starts) }
+    }
+    for t in 0..picked.len() {
+        let picks: Vec<u16> = []
+        for i in 0..r.used.len() {
+            if picked[t].contains(r.used[i]) { picks.push(i.to_u16()) }
+        }
+        r.scripts.push(Script { tag: tag(SCRIPTS[t * 5..t * 5 + 4]), picks: move picks })
+    }
+    r
+}
+
+priv fn has_tag(list: str, want: u32) -> bool {
+    for i in 0..list.len() / 5 {
+        if tag(list[i * 5..i * 5 + 4]) == want { return true }
+    }
+    false
+}
+
+/// The default language system of a script, or of the font's fallback script.
+priv fn find_script(d: [u8], list: u64, want: u32) -> u64 {
+    for t in [want, tag("DFLT"), tag("dflt"), tag("latn")] {
+        for i in 0..be16(d, list).to_u64() {
+            let rec = list + 2 + i * 6
+            if be32(d, rec) == t {
+                let s = link(d, list, rec + 4)
+                return link(d, s, s)
+            }
+        }
+    }
+    0
+}
+
+/// Sets `bit` for every glyph that a subtable can start on.
+priv fn mark_starts(d: [u8], sub: u64, kind: u32, substitute: bool, bit: u64, mut starts: Vec<u64>) {
+    let chained = kind == (if substitute { 6u32 } else { 8u32 })
+    let context = kind == (if substitute { 5u32 } else { 7u32 })
+    let cov = link(d, sub, sub + 2)
+    if be16(d, sub) == 3 && context { cov = link(d, sub, sub + 6) }
+    if be16(d, sub) == 3 && chained { cov = link(d, sub, sub + 6 + be16(d, sub + 2).to_u64() * 2) }
+    if cov == 0 { return }
+    let ranges = be16(d, cov) == 2
+    let next: u32 = 0
+    for i in 0..be16(d, cov + 2).to_u64() {
+        let e = cov + 4 + i * (if ranges { 6u64 } else { 2u64 })
+        let first = be16(d, e)
+        let last = if ranges { be16(d, e + 2) } else { first }
+        // Ranges are sorted, so a damaged table cannot make this loop long.
+        if last < first || first < next || last.to_u64() >= starts.len() { continue }
+        next = last + 1
+        for g in first..=last { starts[g.to_u64()] |= bit }
+    }
+}

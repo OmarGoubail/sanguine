@@ -31,8 +31,7 @@ pub struct Prepared { pub glyphs: Vec<Glyph>, pub stops: Vec<Stop>, pub paras: V
 
 /// The four faces of a family, indexed by `ITALIC | BOLD`.
 pub struct Fonts {
-    pub data: Vec<Vec<u8>>
-    pub upem: Vec<f32>
+    pub faces: Vec<shape.Font>
     pub space: Vec<f32>
     pub hyphen: Vec<f32>
     pub hyphen_id: Vec<u16>
@@ -40,7 +39,7 @@ pub struct Fonts {
 
 /// Per-thread shaping state.
 pub struct Worker {
-    plans: Vec<shaper.shape.ShapePlanCache>
+    shapers: Vec<shape.Shaper>
     hypher: textbreak.Hypher
     cps: Vec<u32>
     marks: Vec<u8>
@@ -56,27 +55,24 @@ pub struct Worker {
 priv struct HyphenWord { at: u32, count: u32 }
 
 pub fn Worker.new() -> Worker {
-    let plans: Vec<shaper.shape.ShapePlanCache> = []
-    for _ in 0u64..4u64 { plans.push(shaper.shape.ShapePlanCache {}) }
-    Worker { plans: move plans, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [] }
+    let shapers: Vec<shape.Shaper> = []
+    for _ in 0u64..4u64 { shapers.push(shape.Shaper.new()) }
+    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [] }
 }
 
 pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
-    let upem: Vec<f32> = []
+    let faces: Vec<shape.Font> = []
     let space: Vec<f32> = []
     let hyphen: Vec<f32> = []
     let hyphen_id: Vec<u16> = []
-    for i in 0..data.len() {
-        let .Some(face) = otf.Face.parse(data[i].view_of(), 0u32) else { fail BadBook { reason: "bad font" } }
-        let u = face.units_per_em().to_f32()
-        let plan = shaper.shape.ShapePlanCache {}
-        shaper.shape.shape_run("m", data[i].view_of(), [0x20u32, 0x2Du32], "", mut plan)
-        upem.push(u)
-        space.push(plan.scratch_buf.pos[0].x_advance.to_f32() / u)
-        hyphen.push(plan.scratch_buf.pos[1].x_advance.to_f32() / u)
-        hyphen_id.push(plan.scratch_buf.infos[1].glyph_id.to_u16())
+    for file in move data {
+        let f = shape.Font.load(move file) catch { shape.BadFont {} => fail BadBook { reason: "bad font" } }
+        space.push(f.advance(f.glyph(0x20)).to_f32() / f.upem)
+        hyphen.push(f.advance(f.glyph(0x2D)).to_f32() / f.upem)
+        hyphen_id.push(f.glyph(0x2D).to_u16())
+        faces.push(move f)
     }
-    Fonts { data: move data, upem: move upem, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id }
+    Fonts { faces: move faces, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id }
 }
 
 /// The share of a line's last character that hangs in the margin, so that the edge looks straight.
@@ -182,8 +178,7 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
             let run = c.runs[r]
             font = run.style
             let f = font.to_u64()
-            let data = fonts.data[f].view_of()
-            let em = 1.0f32 / fonts.upem[f]
+            let em = 1.0f32 / fonts.faces[f].upem
             while cp < w.cps.len() && w.at[cp] < run.end {
                 if w.cps[cp] == 0x0A {
                     let g = glyphs.len().to_u32()
@@ -193,16 +188,14 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                 }
                 let end = cp + 1
                 while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A { end += 1 }
-                shaper.shape.shape_run("f", data, w.cps.view_of()[cp..end], "", mut w.plans[f])
-                let n = w.plans[f].scratch_buf.infos.len()
+                fonts.faces[f].shape(w.cps.view_of()[cp..end], mut w.shapers[f])
                 let last: u64 = 0xFFFF_FFFF
-                for i in 0..n {
-                    let info = w.plans[f].scratch_buf.infos[i]
-                    let p = w.plans[f].scratch_buf.pos[i]
-                    let at = cp + info.cluster.to_u64()
+                for i in 0..w.shapers[f].cells.len() {
+                    let c = w.shapers[f].cells[i]
+                    let at = cp + c.cluster.to_u64()
                     let g = glyphs.len().to_u32()
                     let ch = w.cps[at]
-                    let nx = x + p.x_advance.to_f32() * em
+                    let nx = x + c.advance.to_f32() * em
                     if at != last {
                         let mark = w.marks[at]
                         if ch == 0x20 {
@@ -215,7 +208,7 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                     }
                     last = at
                     let space = ch == 0x20 || ch == 0xA0
-                    glyphs.push(Glyph { x, dx: p.x_offset.to_f32() * em, dy: p.y_offset.to_f32() * em, id: info.glyph_id.to_u16(), font, space })
+                    glyphs.push(Glyph { x, dx: c.dx.to_f32() * em, dy: c.dy.to_f32() * em, id: c.id, font, space })
                     if space { spaces += 1 }
                     hang = (nx - x) * hang_share(ch)
                     x = nx

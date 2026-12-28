@@ -14,7 +14,7 @@ priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, font: u8, id: u16, size
     let key = (font.to_u64() << 56) | ((size * 16.0).to_i32_sat().to_u64() << 24) | (id.to_u64() << 8) | phase
     if c.index.lookup(key) is .Some(i) { return i }
     let bm = Bitmap { at: c.coverage.len(), left: 0, top: 0, width: 0, height: 0 }
-    if otf.Face.parse(fonts.data[font.to_u64()].view_of(), 0u32) is .Some(face) {
+    if otf.Face.parse(fonts.faces[font.to_u64()].data.view_of(), 0u32) is .Some(face) {
         if raster.pg_rasterize(face, id, phase.to_f32() / PHASES, 0.0f32, size) is .Some(g) {
             bm.left = g.left
             bm.top = g.top

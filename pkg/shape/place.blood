@@ -1,0 +1,115 @@
+namespace shape
+
+/// Adds a value record to a glyph and returns the bytes it takes.
+priv fn adjust(d: [u8], at: u64, format: u32, i: u64, mut s: Shaper) -> u64 {
+    let p = at
+    if (format & 1) != 0 {
+        s.cells[i].dx += be16s(d, p)
+        p += 2
+    }
+    if (format & 2) != 0 {
+        s.cells[i].dy += be16s(d, p)
+        p += 2
+    }
+    if (format & 4) != 0 { s.cells[i].advance += be16s(d, p) }
+    size_of_value(format)
+}
+
+priv fn size_of_value(format: u32) -> u64 { ((format & 0xFF).popcount() * 2).to_u64() }
+
+pub fn Font.single(f: Font, sub: u64, i: u64, mut s: Shaper) -> u64 {
+    let d: [u8] = f.data
+    let at = covered(d, link(d, sub, sub + 2), s.cells[i].id.to_u32())
+    if at == NONE { return NOWHERE }
+    let format = be16(d, sub + 4)
+    let p = if be16(d, sub) == 1 { sub + 6 } else { sub + 8 + at.to_u64() * size_of_value(format) }
+    adjust(d, p, format, i, mut s)
+    i + 1
+}
+
+/// Kerning between glyphs `i` and `j`.
+pub fn Font.pair(f: Font, sub: u64, i: u64, j: u64, mut s: Shaper) -> u64 {
+    let d: [u8] = f.data
+    let a = s.cells[i].id.to_u32()
+    let b = s.cells[j].id.to_u32()
+    let at = covered(d, link(d, sub, sub + 2), a)
+    if at == NONE { return NOWHERE }
+    let first = be16(d, sub + 4)
+    let second = be16(d, sub + 6)
+    let one = size_of_value(first)
+    let both = one + size_of_value(second)
+    let p: u64 = 0
+    if be16(d, sub) == 1 {
+        if at >= be16(d, sub + 8) { return NOWHERE }
+        let set = link(d, sub, sub + 10 + at.to_u64() * 2)
+        let lo: u64 = 0
+        let hi = be16(d, set).to_u64()
+        while lo < hi && p == 0 {
+            let mid = (lo + hi) / 2
+            let e = set + 2 + mid * (2 + both)
+            let have = be16(d, e)
+            if have == b { p = e + 2 } else if have < b { lo = mid + 1 } else { hi = mid }
+        }
+    } else if be16(d, sub) == 2 {
+        let x = class_of(d, link(d, sub, sub + 8), a)
+        let y = class_of(d, link(d, sub, sub + 10), b)
+        let across = be16(d, sub + 14)
+        if x < be16(d, sub + 12) && y < across { p = sub + 16 + (x * across + y).to_u64() * both }
+    }
+    if p == 0 { return NOWHERE }
+    adjust(d, p, first, i, mut s)
+    adjust(d, p + one, second, j, mut s)
+    if second != 0 { j + 1 } else { j }
+}
+
+/// Puts a mark on a base, on a part of a ligature or on another mark.
+pub fn Font.attach(f: Font, l: Lookup, sub: u64, i: u64, mut s: Shaper) -> u64 {
+    let d: [u8] = f.data
+    let kind = l.kind.to_u32()
+    let mark = covered(d, link(d, sub, sub + 2), s.cells[i].id.to_u32())
+    if mark == NONE { return NOWHERE }
+    let j = NOWHERE
+    if kind == 6 {
+        j = f.before(Lookup { kind: l.kind, flags: l.flags & 0xFFF0u16, mark_set: l.mark_set, from: 0, to: 0 }, i, s)
+        if j == NOWHERE || s.cells[j].class != 3u8 { return NOWHERE }
+        let x = s.cells[i]
+        let y = s.cells[j]
+        // Marks on different parts of a ligature do not stack.
+        let same = if x.lig == y.lig { x.lig == 0u8 || x.part == y.part } else { (x.lig > 0u8 && x.part == 0u8) || (y.lig > 0u8 && y.part == 0u8) }
+        if !same { return NOWHERE }
+    } else {
+        j = i
+        while j > 0 {
+            j -= 1
+            if s.cells[j].class == 3u8 { continue }
+            let later = s.cells[j].split && j > 0 && s.cells[j - 1].class != 3u8
+            if !later || covered(d, link(d, sub, sub + 4), s.cells[j].id.to_u32()) != NONE { break }
+        }
+        if j == i || s.cells[j].class == 3u8 { return NOWHERE }
+    }
+    let base = covered(d, link(d, sub, sub + 4), s.cells[j].id.to_u32())
+    if base == NONE { return NOWHERE }
+    let classes = be16(d, sub + 6).to_u64()
+    let marks = link(d, sub, sub + 8)
+    let bases = link(d, sub, sub + 10)
+    let record = marks + 2 + mark.to_u64() * 4
+    let class = be16(d, record).to_u64()
+    if mark >= be16(d, marks) || base >= be16(d, bases) || class >= classes { return NOWHERE }
+    let from = bases
+    let entry = bases + 2 + (base.to_u64() * classes + class) * 2
+    if kind == 5 {
+        from = link(d, bases, bases + 2 + base.to_u64() * 2)
+        let parts = be16(d, from).to_u64()
+        if parts == 0 { return NOWHERE }
+        let c = s.cells[i]
+        let part = if c.lig > 0u8 && c.lig == s.cells[j].lig && c.part > 0u8 { std.num.min(c.part.to_u64(), parts) } else { parts }
+        entry = from + 2 + ((part - 1) * classes + class) * 2
+    }
+    let there = link(d, from, entry)
+    let here = link(d, marks, record + 2)
+    if there == 0 || here == 0 { return NOWHERE }
+    s.cells[i].dx = be16s(d, there + 2) - be16s(d, here + 2)
+    s.cells[i].dy = be16s(d, there + 4) - be16s(d, here + 4)
+    s.cells[i].back = (i - j).to_u32()
+    i + 1
+}

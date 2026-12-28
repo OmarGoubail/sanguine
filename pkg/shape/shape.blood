@@ -1,0 +1,623 @@
+namespace shape
+
+/// One placed glyph, in font units.
+@derive(Copy)
+pub struct Cell {
+    pub id: u16
+    /// 1 base, 2 ligature, 3 mark, 0 unknown.
+    pub class: u8
+    /// Glyphs made from or attached inside one ligature share a number.
+    lig: u8
+    /// The part of that ligature that a mark sits on, from 1; 0 for the ligature itself.
+    part: u8
+    /// A zero-width non-joiner stood before this glyph, so no ligature may cross it.
+    wall: bool
+    /// A later glyph of several that replaced one. Marks sit on the first unless the font also places them on this one.
+    split: bool
+    /// The first character of the glyph's cluster.
+    pub cluster: u32
+    pub advance: i32
+    pub dx: i32
+    pub dy: i32
+    /// How many glyphs back a mark's base is; 0 when it is not attached.
+    back: u32
+}
+
+/// Working memory for shaping. Keep one for each thread and font.
+pub struct Shaper {
+    pub cells: Vec<Cell>
+    /// The places a rule matched.
+    spots: Vec<u32>
+    /// Recent answers of the pair lookups: `glyph << 48 | glyph << 32 | lookup << 16 | advance`.
+    pairs: Vec<u64>
+    next_lig: u8
+    /// Rule steps left for this text, so that a hostile font cannot run forever.
+    fuel: u64
+}
+
+priv const PAIR_SLOTS: u64 = 8192
+
+pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: Vec.filled(PAIR_SLOTS, std.u64.MAX), next_lig: 0, fuel: 0 } }
+
+/// The OpenType tag of a letter's script; 0 for characters that belong to no script.
+priv fn script_of(c: u32) -> u32 {
+    if c < 0x41 { return 0 }
+    if c < 0x2B0 {
+        let letter = (c >= 0x61 && c <= 0x7A) || (c <= 0x5A) || c == 0xAA || c == 0xBA || (c >= 0xC0 && c != 0xD7 && c != 0xF7)
+        return if letter { tag("latn") } else { 0 }
+    }
+    if c < 0x370 { return 0 }
+    if c < 0x400 || (c >= 0x1F00 && c < 0x2000) { return tag("grek") }
+    if c < 0x530 || (c >= 0xA640 && c < 0xA6A0) { return tag("cyrl") }
+    if c < 0x590 { return tag("armn") }
+    if (c >= 0x1E00 && c < 0x1F00) || (c >= 0x2C60 && c < 0x2C80) || (c >= 0xA720 && c < 0xA800) || (c >= 0xFB00 && c < 0xFB07) { return tag("latn") }
+    if c >= 0x10A0 && c < 0x1100 { return tag("geor") }
+    if (c >= 0x2000 && c < 0x2C00) || (c >= 0x3000 && c < 0x3005) || c >= 0xFE00 { return 0 }
+    tag("DFLT")
+}
+
+/// Characters that never show: joiners, direction marks, the soft hyphen and variation selectors.
+priv fn is_hidden(c: u32) -> bool {
+    if c < 0x2000 { return c == 0xAD || c == 0x34F || c == 0x61C || c == 0x180E }
+    (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || (c >= 0xE0000 && c < 0xE1000)
+}
+
+priv fn is_accent(c: u32) -> bool {
+    if c < 0x1AB0 { return (c >= 0x300 && c < 0x370) || (c >= 0x483 && c < 0x48A) }
+    c < 0x1B00 || (c >= 0x1DC0 && c < 0x1E00) || (c >= 0x20D0 && c < 0x20F1) || (c >= 0xFE20 && c < 0xFE30)
+}
+
+/// The width of a special space the font does not have, as a share of an em; 0 for other characters.
+priv fn space_share(c: u32) -> f32 {
+    if c == 0x2000 || c == 0x2002 { return 0.5 }
+    if c == 0x2001 || c == 0x2003 || c == 0x3000 { return 1.0 }
+    if c == 0x2004 { return 0.3333333 }
+    if c == 0x2005 { return 0.25 }
+    if c == 0x2006 { return 0.1666667 }
+    if c == 0x2009 { return 0.2 }
+    if c == 0x200A { return 0.0625 }
+    if c == 0x205F { return 0.2222222 }
+    0.0
+}
+
+/// The letter for a base and an accent, or 0.
+priv fn join(base: u32, accent: u32) -> u32 {
+    if base > 0xFFFF { return 0 }
+    let lo: u64 = 0
+    let hi = ACCENTED.len / 3
+    let want = (base << 16) | accent
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let have = (ACCENTED[mid * 3].to_u32() << 16) | ACCENTED[mid * 3 + 1].to_u32()
+        if have == want { return ACCENTED[mid * 3 + 2].to_u32() }
+        if have < want { lo = mid + 1 } else { hi = mid }
+    }
+    0
+}
+
+priv fn Font.cell(f: Font, id: u32, cluster: u64) -> Cell {
+    let g = if id.to_u64() < f.classes.len() { id } else { 0 }
+    Cell { id: g.to_u16(), class: f.classes[g.to_u64()], lig: 0, part: 0, wall: false, split: false, cluster: cluster.to_u32(), advance: 0, dx: 0, dy: 0, back: 0 }
+}
+
+/// Splits a letter into a base and accents, as far as the font has their glyphs. Adds nothing and returns false when it cannot.
+priv fn Font.split(f: Font, c: u32, shortest: bool, mut out: Vec<u32>) -> bool {
+    if c < 0xC0 || c >= 0x2000 { return false }
+    for i in 0..ACCENTED.len / 3 {
+        if ACCENTED[i * 3 + 2].to_u32() != c { continue }
+        let base = ACCENTED[i * 3].to_u32()
+        let accent = ACCENTED[i * 3 + 1].to_u32()
+        if accent != 0 && f.glyph(accent) == 0 { return false }
+        let whole = f.glyph(base) != 0
+        if (shortest && whole) || !f.split(base, shortest, mut out) {
+            if !whole { return false }
+            out.push(base)
+        }
+        if accent != 0 { out.push(accent) }
+        return true
+    }
+    false
+}
+
+/// Adds the glyph of one character. Special spaces and hyphens fall back to ordinary ones.
+priv fn Font.put(f: Font, c: u32, cluster: u64, mut s: Shaper) {
+    let g = f.glyph(c)
+    if g == 0 {
+        if c == 0xA0 || c == 0x202F || space_share(c) > 0.0 { g = f.glyph(0x20) }
+        if c == 0x2010 || c == 0x2011 {
+            g = f.glyph(0x2010)
+            if g == 0 { g = f.glyph(0x2D) }
+        }
+    }
+    s.cells.push(f.cell(g, cluster))
+}
+
+/// Turns characters into glyphs, joining an accent with the letter before it when the font has both as one.
+priv fn Font.map(f: Font, text: [u32], mut s: Shaper) {
+    let i: u64 = 0
+    let wall = false
+    let parts: Vec<u32> = []
+    let kept: Vec<u32> = []
+    while i < text.len {
+        let c = text[i]
+        if is_hidden(c) {
+            if c == 0x200C { wall = true }
+            i += 1
+            continue
+        }
+        let from = s.cells.len()
+        let end = i + 1
+        let walled = false
+        let accents = false
+        while end < text.len && (is_accent(text[end]) || text[end] == 0x200C || text[end] == 0x200D) {
+            walled = walled || text[end] == 0x200C
+            accents = accents || is_accent(text[end])
+            end += 1
+        }
+        parts.clear()
+        if !accents && (f.glyph(c) != 0 || !f.split(c, true, mut parts)) {
+            f.put(c, i, mut s)
+        } else {
+            if accents {
+                for k in i..end {
+                    if !f.split(text[k], false, mut parts) { parts.push(text[k]) }
+                }
+            }
+            // Accents go in canonical order after the letter.
+            for k in 2..parts.len() {
+                let at = k
+                while at > 1 && accent_order(parts[at]) != 0u8 && accent_order(parts[at - 1]) > accent_order(parts[at]) {
+                    let held = parts[at]
+                    parts[at] = parts[at - 1]
+                    parts[at - 1] = held
+                    at -= 1
+                }
+            }
+            kept.clear()
+            let base = parts[0]
+            let last: u8 = 0
+            let open = true
+            for k in 1..parts.len() {
+                let order = accent_order(parts[k])
+                let whole = if open && (kept.is_empty() || last < order) { join(base, parts[k]) } else { 0 }
+                if whole != 0 && f.glyph(whole) != 0 { base = whole } else {
+                    kept.push(parts[k])
+                    last = order
+                    // An accent without an order, such as a grapheme joiner, shuts the letter off from the rest.
+                    if order == 0u8 { open = false }
+                }
+            }
+            f.put(base, i, mut s)
+            for a in kept {
+                if !is_hidden(a) { f.put(a, i, mut s) }
+            }
+        }
+        if wall && from < s.cells.len() { s.cells[from].wall = true }
+        wall = walled
+        i = end
+    }
+}
+
+priv fn accent_order(c: u32) -> u8 {
+    if c < 0x300 || !is_accent(c) || c == 0x488 || c == 0x489 { return 0 }
+    if c < 0x370 { ACCENT_ORDER[(c - 0x300).to_u64()] } else { 230 }
+}
+
+/// Shapes one run of left-to-right text into `s.cells`.
+pub fn Font.shape(f: Font, text: [u32], mut s: Shaper) {
+    s.cells.clear()
+    s.next_lig = 0
+    s.fuel = 4096 + text.len * 8192
+    let script: u32 = 0
+    for c in text {
+        script = script_of(c)
+        if script != 0 { break }
+    }
+    f.map(text, mut s)
+    f.apply(f.gsub, script, true, mut s)
+    for i in 0..s.cells.len() {
+        let c = s.cells[i]
+        s.cells[i].advance = f.advances[c.id.to_u64()].to_i32()
+        let share = if c.cluster.to_u64() < text.len && (i == 0 || s.cells[i - 1].cluster != c.cluster) { space_share(text[c.cluster.to_u64()]) } else { 0.0f32 }
+        if share > 0.0 && f.glyph(text[c.cluster.to_u64()]) == 0 { s.cells[i].advance = (f.upem * share + 0.5).to_i32_sat() }
+    }
+    f.apply(f.gpos, script, false, mut s)
+    if f.kern != 0 { f.kern_pairs(mut s) }
+    // A mark takes no room of its own. Its offset so far is from its base, so take off the way back to it.
+    for i in 0..s.cells.len() {
+        if s.cells[i].class == 3u8 { s.cells[i].advance = 0 }
+        let back = s.cells[i].back.to_u64()
+        if back == 0 || back > i { continue }
+        let base = s.cells[i - back]
+        s.cells[i].dx += base.dx
+        s.cells[i].dy += base.dy
+        for k in i - back..i { s.cells[i].dx -= s.cells[k].advance }
+    }
+}
+
+priv fn Font.kern_pairs(f: Font, mut s: Shaper) {
+    let d: [u8] = f.data
+    let n = be16(d, f.kern).to_u64()
+    if s.cells.is_empty() { return }
+    for i in 0..s.cells.len() - 1 {
+        let want = (s.cells[i].id.to_u32() << 16) | s.cells[i + 1].id.to_u32()
+        let lo: u64 = 0
+        let hi = n
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let e = f.kern + 8 + mid * 6
+            let have = be32(d, e)
+            if have == want {
+                s.cells[i].advance += be16s(d, e + 4)
+                break
+            }
+            if have < want { lo = mid + 1 } else { hi = mid }
+        }
+    }
+}
+
+/// Runs a script's lookups over the text, each one from start to end.
+priv fn Font.apply(f: Font, r: Rules, script: u32, substitute: bool, mut s: Shaper) {
+    if r.scripts.is_empty() { return }
+    let which = r.scripts.len() - 1
+    for i in 0..which {
+        if r.scripts[i].tag == script { which = i }
+    }
+    let present = Font.present(r, s)
+    for pick in r.scripts[which].picks {
+        let bit = 1u64 << std.num.min(pick.to_u64(), 63)
+        if (present & bit) == 0 { continue }
+        let id = r.used[pick.to_u64()].to_u64()
+        let l = r.lookups[id]
+        let changed = false
+        let i: u64 = 0
+        while i < s.cells.len() {
+            let g = s.cells[i].id.to_u64()
+            if (r.starts[g] & bit) != 0 && !f.skips(l, s.cells[i]) {
+                let next = f.apply_at(r, id, i, substitute, 0, mut s)
+                if next != NOWHERE {
+                    // A rule that deleted the glyph leaves the next one here.
+                    i = next
+                    changed = true
+                    continue
+                }
+            }
+            i += 1
+        }
+        if changed && substitute { present = Font.present(r, s) }
+    }
+}
+
+priv fn Font.present(r: Rules, s: Shaper) -> u64 {
+    let all: u64 = 0
+    for c in s.cells { all |= r.starts[c.id.to_u64()] }
+    all
+}
+
+/// Whether a lookup looks past this glyph.
+@inline
+priv fn Font.skips(f: Font, l: Lookup, c: Cell) -> bool {
+    if l.flags == 0u16 { return false }
+    let flags = l.flags.to_u32()
+    if c.class == 1u8 { return (flags & 2) != 0 }
+    if c.class == 2u8 { return (flags & 4) != 0 }
+    if c.class != 3u8 { return false }
+    if (flags & 8) != 0 { return true }
+    if (flags & 16) != 0 {
+        if f.mark_sets == 0 || l.mark_set >= be16(f.data, f.mark_sets + 2) { return true }
+        let at = be32(f.data, f.mark_sets + 4 + l.mark_set.to_u64() * 4).to_u64()
+        return covered(f.data, f.mark_sets + at, c.id.to_u32()) == NONE
+    }
+    (flags >> 8) != 0 && f.mark_kinds[c.id.to_u64()].to_u32() != flags >> 8
+}
+
+/// The next glyph after `i` that the lookup sees, or the end.
+@inline
+pub fn Font.after(f: Font, l: Lookup, i: u64, s: Shaper) -> u64 {
+    let j = i + 1
+    while j < s.cells.len() && f.skips(l, s.cells[j]) { j += 1 }
+    j
+}
+
+/// The glyph before `i` that the lookup sees, or `NOWHERE`.
+pub fn Font.before(f: Font, l: Lookup, i: u64, s: Shaper) -> u64 {
+    let j = i
+    while j > 0 {
+        j -= 1
+        if !f.skips(l, s.cells[j]) { return j }
+    }
+    NOWHERE
+}
+
+priv const NOWHERE: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// Tries one lookup at glyph `i`. Returns where to go on, or `NOWHERE` when no rule matched.
+priv fn Font.apply_at(f: Font, r: Rules, id: u64, i: u64, substitute: bool, depth: u64, mut s: Shaper) -> u64 {
+    let l = r.lookups[id]
+    let d: [u8] = f.data
+    let kind = l.kind.to_u32()
+    if kind == 2 && !substitute { return f.kern_at(l, id, i, mut s) }
+    for q in l.from..l.to {
+        if s.fuel == 0 { return NOWHERE }
+        s.fuel -= 1
+        let sub = f.subs[q.to_u64()].to_u64()
+        let done = NOWHERE
+        if kind == (if substitute { 5u32 } else { 7u32 }) {
+            done = f.context(r, l, sub, i, substitute, false, depth, mut s)
+        } else if kind == (if substitute { 6u32 } else { 8u32 }) {
+            done = f.context(r, l, sub, i, substitute, true, depth, mut s)
+        } else if substitute {
+            done = f.substitute(l, sub, i, mut s)
+        } else if kind == 1 {
+            done = f.single(sub, i, mut s)
+        } else if kind == 4 || kind == 5 || kind == 6 {
+            done = f.attach(l, sub, i, mut s)
+        }
+        if done != NOWHERE { return done }
+    }
+    NOWHERE
+}
+
+/// Runs a pair lookup. Most pairs change only the first advance or nothing, and those answers are remembered.
+priv fn Font.kern_at(f: Font, l: Lookup, id: u64, i: u64, mut s: Shaper) -> u64 {
+    let j = f.after(l, i, s)
+    if j >= s.cells.len() { return NOWHERE }
+    let a = s.cells[i]
+    let b = s.cells[j]
+    let key = (a.id.to_u64() << 48) | (b.id.to_u64() << 32) | (id << 16)
+    let slot = pair_slot(key)
+    let known = s.pairs[slot]
+    if (known ^ key) < 0x10000 {
+        if known.to_u16() == NO_PAIR { return NOWHERE }
+        s.cells[i].advance += known.to_u16().to_i16().to_i32()
+        return j
+    }
+    let done = NOWHERE
+    for q in l.from..l.to {
+        done = f.pair(f.subs[q.to_u64()].to_u64(), i, j, mut s)
+        if done != NOWHERE { break }
+    }
+    let change = s.cells[i].advance - a.advance
+    if done == NOWHERE { s.pairs[slot] = key | NO_PAIR.to_u64() } else if done == j && s.cells[i].dx == a.dx && s.cells[i].dy == a.dy && change.to_i16().to_i32() == change && change.to_u16() != NO_PAIR {
+        s.pairs[slot] = key | change.to_u16().to_u64()
+    }
+    done
+}
+
+/// An advance no font uses, for a pair without a rule.
+priv const NO_PAIR: u16 = 0x8000
+
+@overflow(wrap) @inline
+priv fn pair_slot(key: u64) -> u64 { (key * 0x9E37_79B9_7F4A_7C15) >> 51 }
+
+/// Single, multiple and ligature substitution.
+priv fn Font.substitute(f: Font, l: Lookup, sub: u64, i: u64, mut s: Shaper) -> u64 {
+    let d: [u8] = f.data
+    let kind = l.kind.to_u32()
+    let g = s.cells[i].id.to_u32()
+    let at = covered(d, link(d, sub, sub + 2), g)
+    if at == NONE { return NOWHERE }
+    if kind == 1 {
+        let to: u32 = 0
+        if be16(d, sub) == 1 { to = (g + be16(d, sub + 4)) & 0xFFFF } else {
+            if at >= be16(d, sub + 4) { return NOWHERE }
+            to = be16(d, sub + 6 + at.to_u64() * 2)
+        }
+        f.become(i, to, mut s)
+        return i + 1
+    }
+    if kind == 2 {
+        if at >= be16(d, sub + 4) { return NOWHERE }
+        let list = link(d, sub, sub + 6 + at.to_u64() * 2)
+        let n = be16(d, list).to_u64()
+        let old = s.cells[i]
+        if n == 0 {
+            s.cells.remove_copy(i) ?? old
+            return i
+        }
+        f.become(i, be16(d, list + 2), mut s)
+        for k in 1..n {
+            let c = f.cell(be16(d, list + 2 + k * 2), old.cluster.to_u64())
+            c.split = true
+            s.cells.insert_copy(i + k, c) ?? ()
+        }
+        return i + n
+    }
+    if kind != 4 || at >= be16(d, sub + 4) { return NOWHERE }
+    let set = link(d, sub, sub + 6 + at.to_u64() * 2)
+    for k in 0..be16(d, set).to_u64() {
+        if s.fuel == 0 { return NOWHERE }
+        s.fuel -= 1
+        let lig = link(d, set, set + 2 + k * 2)
+        let n = be16(d, lig + 2).to_u64()
+        let last = i
+        let fits = n > 0
+        for m in 1..n {
+            last = f.after(l, last, s)
+            if last >= s.cells.len() || s.cells[last].wall || s.cells[last].id.to_u32() != be16(d, lig + 2 + m * 2) {
+                fits = false
+                break
+            }
+        }
+        if fits { return f.ligate(l, i, last, n, be16(d, lig), mut s) }
+    }
+    NOWHERE
+}
+
+priv fn Font.become(f: Font, i: u64, to: u32, mut s: Shaper) {
+    let g: u64 = if to.to_u64() < f.classes.len() { to.to_u64() } else { 0 }
+    s.cells[i].id = g.to_u16()
+    s.cells[i].class = f.classes[g]
+}
+
+/// Replaces `n` glyphs from `i` to `last` with one, and remembers which part each mark between them sits on.
+priv fn Font.ligate(f: Font, l: Lookup, i: u64, last: u64, n: u64, to: u32, mut s: Shaper) -> u64 {
+    let all_marks = s.cells[i].class == 3u8
+    let first = s.cells[i]
+    let lig = first.lig
+    if n > 1 && !all_marks {
+        s.next_lig = if s.next_lig == 255u8 { 1 } else { s.next_lig + 1 }
+        lig = s.next_lig
+    }
+    let part: u8 = 1
+    let tail = s.cells[last].cluster
+    let k = i + 1
+    let left = last - i
+    while left > 0 {
+        left -= 1
+        s.cells[k].cluster = first.cluster
+        if f.skips(l, s.cells[k]) {
+            if !all_marks {
+                s.cells[k].lig = lig
+                s.cells[k].part = part
+            }
+            k += 1
+        } else {
+            let gone = s.cells[k]
+            s.cells.remove_copy(k) ?? gone
+            part = if part < 255u8 { part + 1 } else { part }
+        }
+    }
+    let rest = k
+    while rest < s.cells.len() && s.cells[rest].cluster == tail {
+        s.cells[rest].cluster = first.cluster
+        rest += 1
+    }
+    // Marks after the last part belong to it.
+    if !all_marks && n > 1 {
+        let m = k
+        while m < s.cells.len() && s.cells[m].class == 3u8 {
+            s.cells[m].lig = lig
+            s.cells[m].part = part
+            m += 1
+        }
+        s.cells[i].lig = lig
+        s.cells[i].part = 0
+    }
+    f.become(i, to, mut s)
+    i + 1
+}
+
+/// Whether a glyph matches a rule's entry: a glyph id, a class or a coverage table.
+@inline
+priv fn Font.fits(f: Font, how: u32, base: u64, value: u32, g: u32) -> bool {
+    if how == 1 { return g == value }
+    if how == 2 { return class_of(f.data, base, g) == value }
+    value != 0 && covered(f.data, base + value.to_u64(), g) != NONE
+}
+
+/// Contextual rules: when the glyphs around `i` match, other lookups run on some of them.
+priv fn Font.context(f: Font, r: Rules, l: Lookup, sub: u64, i: u64, substitute: bool, chained: bool, depth: u64, mut s: Shaper) -> u64 {
+    let d: [u8] = f.data
+    let how = be16(d, sub)
+    let g = s.cells[i].id.to_u32()
+    if how == 3 {
+        if chained { return f.rule(r, l, sub + 2, how, sub, sub, sub, 0, i, substitute, true, depth, mut s) }
+        return f.rule(r, l, sub + 2, how, sub, sub, sub, 0, i, substitute, false, depth, mut s)
+    }
+    if how != 1 && how != 2 { return NOWHERE }
+    let at = covered(d, link(d, sub, sub + 2), g)
+    if at == NONE { return NOWHERE }
+    let head = sub + 4
+    let behind: u64 = 0
+    let input: u64 = 0
+    let ahead: u64 = 0
+    if how == 2 {
+        if chained {
+            behind = link(d, sub, sub + 4)
+            input = link(d, sub, sub + 6)
+            ahead = link(d, sub, sub + 8)
+            head = sub + 10
+        } else {
+            input = link(d, sub, sub + 4)
+            head = sub + 6
+        }
+        at = class_of(d, input, g)
+    }
+    if at >= be16(d, head) { return NOWHERE }
+    let set = link(d, sub, head + 2 + at.to_u64() * 2)
+    if set == 0 { return NOWHERE }
+    for k in 0..be16(d, set).to_u64() {
+        let done = f.rule(r, l, link(d, set, set + 2 + k * 2), how, behind, input, ahead, 1, i, substitute, chained, depth, mut s)
+        if done != NOWHERE { return done }
+    }
+    NOWHERE
+}
+
+/// Tests one contextual rule at `i` and runs its lookups. `implied` is 1 when the rule leaves out the first glyph.
+priv fn Font.rule(f: Font, r: Rules, l: Lookup, rule: u64, how: u32, behind: u64, input: u64, ahead: u64, implied: u64, i: u64, substitute: bool, chained: bool, depth: u64, mut s: Shaper) -> u64 {
+    if s.fuel == 0 || depth > 5 { return NOWHERE }
+    s.fuel -= 1
+    let d: [u8] = f.data
+    let p = rule
+    let from = s.spots.len()
+    if chained {
+        let n = be16(d, p).to_u64()
+        let j = i
+        for k in 0..n {
+            j = f.before(l, j, s)
+            if j == NOWHERE || !f.fits(how, behind, be16(d, p + 2 + k * 2), s.cells[j].id.to_u32()) { return NOWHERE }
+        }
+        p += 2 + n * 2
+    }
+    let n = be16(d, p).to_u64()
+    p += 2
+    // A plain rule stores its lookup count before the glyphs.
+    let runs: u64 = 0
+    if !chained {
+        runs = be16(d, p).to_u64()
+        p += 2
+    }
+    if n == 0 { return NOWHERE }
+    let j = i
+    for k in 0..n {
+        if k > 0 { j = f.after(l, j, s) }
+        let known = k == 0 && implied == 1
+        if j >= s.cells.len() || (!known && !f.fits(how, input, be16(d, p + (k - implied) * 2), s.cells[j].id.to_u32())) {
+            s.spots.truncate(from)
+            return NOWHERE
+        }
+        s.spots.push(j.to_u32())
+    }
+    p += (n - implied) * 2
+    let end = j + 1
+    if chained {
+        let m = be16(d, p).to_u64()
+        for k in 0..m {
+            j = f.after(l, j, s)
+            if j >= s.cells.len() || !f.fits(how, ahead, be16(d, p + 2 + k * 2), s.cells[j].id.to_u32()) {
+                s.spots.truncate(from)
+                return NOWHERE
+            }
+        }
+        p += 2 + m * 2
+        runs = be16(d, p).to_u64()
+        p += 2
+    }
+    for k in 0..runs {
+        let which = be16(d, p + k * 4).to_u64()
+        let id = be16(d, p + k * 4 + 2).to_u64()
+        if from + which >= s.spots.len() || id >= r.lookups.len() { continue }
+        let at = s.spots[from + which].to_u64()
+        let was = s.cells.len()
+        if at >= was || f.skips(r.lookups[id], s.cells[at]) { continue }
+        if f.apply_at(r, id, at, substitute, depth + 1, mut s) == NOWHERE { continue }
+        let now = s.cells.len()
+        // Keep the remaining spots on their glyphs after some were added or removed.
+        if now > was {
+            let more = now - was
+            for q in from + which + 1..s.spots.len() { s.spots[q] += more.to_u32() }
+            for q in 1..=more { s.spots.insert_copy(from + which + q, (at + q).to_u32()) ?? () }
+            end += more
+        } else if now < was {
+            let less = was - now
+            for _ in 0..less {
+                if from + which + 1 < s.spots.len() { s.spots.remove_copy(from + which + 1) ?? 0 }
+            }
+            for q in from + which + 1..s.spots.len() { s.spots[q] -= std.num.min(less.to_u32(), s.spots[q]) }
+            end = if end > at + less { end - less } else { at + 1 }
+        }
+    }
+    s.spots.truncate(from)
+    std.num.max(end, i + 1)
+}
