@@ -10,7 +10,8 @@
 #      SANGUINE_PROBE (default build/fidelity-probe; any program with the probe's arguments and output).
 # Writes OUT (default build/fidelity): refs/, expect/, obs/ENGINE/BOOK/, results/ENGINE-BOOK.json, report.txt,
 # summary.md, selftest.txt and wave2.tsv. Exits 1 when the references do not reproduce, the deriver
-# disagrees with the generator, the plain control fails on an engine, or a self-test damage passes.
+# disagrees with the generator, the plain control fails on an engine, a self-test damage passes, or
+# harness_test.py finds the harness misreading a small book.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 here=bench/fidelity
@@ -79,6 +80,8 @@ for e in "$here"/refs/*.expect.json; do
     echo "== $name" >>"$out/selftest.txt"
     python3 -I "$here/check.py" selftest "$e" "$out/obs/blaze/$name" >>"$out/selftest.txt" || { echo "FAIL: a damage to $name passed"; fail=1; }
 done
+echo "== harness" >>"$out/selftest.txt"
+python3 -I "$here/harness_test.py" >>"$out/selftest.txt" || { echo "FAIL: the harness misreads a small book"; fail=1; }
 python3 -I "$here/check.py" summary "$out"/results/sanguine-*.json "$out"/results/blaze-*.json >"$out/summary.md"
 echo; cat "$out/selftest.txt"; echo; column -t -s $'\t' "$out/wave2.tsv"; echo; cat "$out/summary.md"
 exit $fail

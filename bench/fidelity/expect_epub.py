@@ -14,9 +14,13 @@ Only words in scripts that separate words with spaces count, since Japanese or C
 none. Images under 64 pixels a side are counted in small_images and not checked. Text inside SVG is drawn as a picture, so an inline SVG is expected as a picture and its text is
 not expected as page text; an image in the spine is expected as a picture too. Links (default 40,
 sampled through the book) carry the last unique word in the 25 before the
-link and the first unique word in the 12 after the target, when there are such words. Images (default 30) carry their size and the sampled tokens either side.
+link and the first unique word in the 12 after the target, when there are such words. A picture of 64
+pixels a side or more can fill the rest of a page, so neither word reaches past one; nor does a source
+word reach back into a table or across a horizontal rule. A link to an anchor that ends its spine item may also land at the start of
+the next item (or_next, with that item's next_token). Images (default 30) carry their size and the sampled
+tokens either side.
 
-The tokens ignore CSS: text that the book hides with a class shows up as an expected word. check.py
+The tokens ignore CSS: text or a link that the book hides with a class shows up as expected. check.py
 prints each failure, so read them before blaming an engine.
 """
 import io
@@ -32,10 +36,18 @@ from html.parser import HTMLParser
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 SKIP = {"head", "script", "style", "title"}
+# Text runs on across these tags, so `<a>Manifestation</a>s` is one word, as a reader shows it.
+INLINE = {"a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins",
+          "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var"}
 WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 # Tokens come only from scripts that put spaces between words (Latin, Greek, Cyrillic, Hebrew, Arabic);
 # a run of Japanese is a whole sentence.
 SPACED = re.compile(r"^[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff]+$")
+
+
+def words(text):
+    # Soft hyphens and zero-width spaces sit inside words.
+    return WORD.findall(text.replace("\u00ad", "").replace("\u200b", ""))
 
 
 class Doc(HTMLParser):
@@ -44,27 +56,40 @@ class Doc(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.words, self.ids, self.links, self.images = [], {}, [], []
+        self.source_breaks = []  # section dividers and table ends
         self.stack = []  # (tag, hides, in svg)
         self.hidden = 0
         self.svg = 0  # text inside SVG is drawn as a picture, not as page text
+        self.run = ""  # visible text since the last tag that parts words
+
+    def flush(self):
+        self.words += words(self.run)
+        self.run = ""
 
     def start(self, tag, attrs, closes):
+        if tag not in INLINE:
+            self.flush()
+        # A tag inside a word, as in `<a>Manifestation</a>s`, sits at that word.
+        begun = words(self.run)
+        at = len(self.words) + len(begun) - (1 if begun and WORD.match(self.run.replace("\u00ad", "")[-1:]) else 0)
         a = dict(attrs)
         hides = tag in SKIP or "hidden" in a or re.search(r"display\s*:\s*none", a.get("style") or "") is not None
         for key in ("id", "name") if tag == "a" else ("id",):
             if a.get(key) and a[key] not in self.ids:
-                self.ids[a[key]] = len(self.words)
+                self.ids[a[key]] = at
         if not self.hidden and not hides:
+            if tag == "hr":
+                self.source_breaks.append(at)
             if tag == "a" and a.get("href"):
-                self.links.append((a["href"], len(self.words)))
+                self.links.append((a["href"], at))
             if tag == "img" and a.get("src"):
-                self.images.append((a["src"], len(self.words), a.get("alt") or ""))
+                self.images.append((a["src"], at, a.get("alt") or ""))
             if tag == "image":
                 src = a.get("xlink:href") or a.get("href")
                 if src:
-                    self.images.append((src, len(self.words), ""))
+                    self.images.append((src, at, ""))
             elif tag == "svg" and not self.svg:
-                self.images.append((None, len(self.words), ""))
+                self.images.append((None, at, ""))
         if not closes and tag not in VOID:
             self.stack.append((tag, hides, tag == "svg"))
             self.hidden += hides
@@ -77,6 +102,10 @@ class Doc(HTMLParser):
         self.start(tag, attrs, True)
 
     def handle_endtag(self, tag):
+        if tag not in INLINE:
+            self.flush()
+        if tag == "table" and not self.hidden:
+            self.source_breaks.append(len(self.words))
         for i in range(len(self.stack) - 1, -1, -1):
             if self.stack[i][0] == tag:
                 for _, hides, svg in self.stack[i:]:
@@ -87,15 +116,22 @@ class Doc(HTMLParser):
 
     def handle_data(self, data):
         if not self.hidden and not self.svg:
-            # Soft hyphens and zero-width spaces sit inside words.
-            self.words += WORD.findall(data.replace("\u00ad", "").replace("\u200b", ""))
+            self.run += data
 
 
 def parse(raw):
     d = Doc()
     d.feed(raw.decode("utf-8", "replace"))
     d.close()
+    d.flush()
     return d
+
+
+def link_key(href):
+    """An outside URL whole, otherwise the decoded fragment; check.py finds an engine's link by the same key."""
+    if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", href):
+        return href
+    return urllib.parse.unquote(href.partition("#")[2])
 
 
 def resolve(base, href):
@@ -238,6 +274,27 @@ def main():
             docs[p] = d
         else:
             docs[p] = parse(z.read(p)) if p in names else parse(b"")
+    from PIL import Image
+
+    def size(path):
+        """A picture's pixel size; None when it is missing or PIL cannot read it, such as an SVG file."""
+        if path not in names or kinds.get(path) == "image/svg+xml":
+            return None
+        try:
+            return Image.open(io.BytesIO(z.read(path))).size
+        except Exception:
+            return None
+
+    # Where in each spine item a picture big enough to fill a page sits. An icon under 64 pixels a side cannot;
+    # an inline SVG or a picture of unknown size may.
+    plates = {}
+    for p in spine:
+        plates[p] = []
+        for src, at, _ in docs[p].images:
+            path = resolve(p, src)[0] if src else None
+            wh = size(path) if path else None
+            if (path is None or path in names) and (wh is None or min(wh) >= 64):
+                plates[p].append(at)
     counts = {}
     for d in docs.values():
         for w in d.words:
@@ -246,13 +303,15 @@ def main():
     def unique(w):
         return len(w) >= 7 and SPACED.match(w) is not None and counts[w.lower()] == 1
 
-    # A target's token must sit near the anchor, or it may fall on the next page.
+    # A target's token must sit near the anchor, or it may fall on the next page. A picture after the anchor
+    # can fill the rest of the page, so the token comes before any picture.
     def after(path, frag, reach=12):
         d = docs[path]
         at = d.ids.get(frag, 0) if frag else 0
         if frag and frag not in d.ids:
             return None
-        return next((w for w in d.words[at:at + reach] if unique(w)), None)
+        end = min([at + reach] + [k for k in plates[path] if k >= at])
+        return next((w for w in d.words[at:end] if unique(w)), None)
 
     exp = {"book": book.rsplit("/", 1)[-1], "epub": os.path.abspath(book), "version": version, "spine": spine, "text": [], "images": [],
            "missing_images": [], "links": [], "toc": None, "derived": True}
@@ -266,15 +325,25 @@ def main():
         exp["text"] += [{"spine": i, "token": w} for _, w in picks]
 
     # Links, sampled through the book.
-    every = [(i, p, k, href, at) for i, p in enumerate(spine) for k, (href, at) in enumerate(docs[p].links)]
+    # `occurrence` counts the earlier links of the spine item with the same key, by which check.py finds this one.
+    every = []
+    for i, p in enumerate(spine):
+        occurrences = {}
+        for k, (href, at) in enumerate(docs[p].links):
+            key = link_key(href)
+            n = occurrences.get(key, 0)
+            every.append((i, p, k, href, at, n))
+            occurrences[key] = n + 1
     step = max(1, len(every) // most_links)
-    for i, p, k, href, at in every[::step][:most_links]:
+    for i, p, k, href, at, occurrence in every[::step][:most_links]:
         d = docs[p]
-        before = [w for w in d.words[max(0, at - 25):at] if unique(w)]
+        # A picture or a table between the source token and the link can fill the rest of a page.
+        start = max([at - 25] + [x for x in d.source_breaks + plates[p] if x <= at])
+        before = [w for w in d.words[max(0, start):at] if unique(w)]
         source = before[-1] if before else None
         path, frag = resolve(p, href)
-        e = {"spine": i, "ordinal": k, "href": href, "kind": "", "source_token": source, "target_spine": None,
-             "fragment": frag, "target_token": None}
+        e = {"spine": i, "ordinal": k, "occurrence": occurrence, "href": href, "kind": "", "source_token": source,
+             "target_spine": None, "fragment": frag, "target_token": None}
         if path is None:
             e["kind"] = "external"
         elif path not in spine:
@@ -283,10 +352,14 @@ def main():
             e["kind"] = "broken"
         else:
             e.update(kind="internal", target_spine=spine.index(path), target_token=after(path, frag))
+            t = docs[path]
+            end = t.ids[frag] if frag else 0
+            if end == len(t.words) and not any(x >= end for x in plates[path]) and e["target_spine"] + 1 < len(spine):
+                # Nothing shows after the anchor, so a reader may show the start of the next spine item.
+                e.update(or_next=True, next_token=after(spine[e["target_spine"] + 1], None))
         exp["links"].append(e)
 
     # Images in the spine documents, with the sampled tokens either side.
-    from PIL import Image
     for i, p in enumerate(spine):
         for k, (src, at, alt) in enumerate(docs[p].images):
             if len(exp["images"]) >= most_images:

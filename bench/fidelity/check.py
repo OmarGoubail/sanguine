@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 
 import numpy as np
 
@@ -71,8 +72,10 @@ def load_obs(d):
             text = "\n".join(raw[x:y].decode("utf-8", "replace") for x, y in zip(cuts, cuts[1:]))
         # A page ends inside a word when that word is hyphenated across the turn. Blaze then drops the
         # hyphen and ends the text with a letter; Sanguine's next page starts at a byte inside the word.
+        # Neither page text holds a hyphen the engine added, so a page that ends with one ends with the
+        # book's own hyphen, as in "tomb-" before "stones", and the next page starts a word.
         if len(f) >= 6:
-            open_tail = re.search(r"[^\W\d_]-?$", text) is not None
+            open_tail = re.search(r"[^\W\d_]$", text) is not None
             cut_head = False
         else:
             open_tail = False
@@ -88,7 +91,7 @@ def load_obs(d):
         # A page that ends a paragraph also ends with a letter, but the next page then starts a new one.
         elif a.get("open_tail") and a["spine"] == b["spine"] and b["norm"][:1].islower():
             head, _, rest = b["norm"].partition(" ")
-            a["norm"] = a["norm"].rstrip("-") + head
+            a["norm"] = a["norm"] + head
             b["norm"] = rest
     obs = {"pages": pages, "toc": None, "links": None, "exit": 0, "dir": d}
     if os.path.exists(os.path.join(d, "exit")):
@@ -372,6 +375,33 @@ def check_toc(exp, obs):
     return passed, len(want), fails
 
 
+def link_key(href):
+    """What both probes keep of an href: an outside URL whole, otherwise its decoded fragment. Blaze rewrites
+    an internal href to `#_doc_fragment_N_ FRAGMENT`, or `#_doc_fragment_N` without a fragment, and puts the
+    document's folder before a `mailto:` URL, as in `EPUB/mailto:corporate@oreilly.com`."""
+    m = re.match(r"(?:[^/:#]+/)*([a-zA-Z][a-zA-Z0-9+.-]*:.*)$", href)
+    if m:
+        return m.group(1)
+    m = re.match(r"#_doc_fragment_\d+(?:_ (.*))?$", href)
+    if m:
+        return m.group(1) or ""
+    return urllib.parse.unquote(href.partition("#")[2])
+
+
+def find_link(exp, obs, e):
+    """The engine's (spine, ordinal) for an expected link, or None. Ordinals cannot match directly: Sanguine
+    lists only the links it shows, so a link the book hides with CSS shifts the later ones, while Blaze lists
+    every <a href>. So a link is the n-th one in its spine item with its key, where n counts the book's links
+    (`occurrence`, from expect_epub.py) or, for a reference that lists all its links, the expected ones."""
+    key = link_key(e["href"])
+    n = e.get("occurrence")
+    if n is None:
+        n = sum(1 for x in exp["links"] if x["spine"] == e["spine"] and x["ordinal"] < e["ordinal"]
+                and link_key(x["href"]) == key)
+    seen = sorted(k for k, g in obs["links"].items() if k[0] == e["spine"] and link_key(g["href"]) == key)
+    return seen[n] if n < len(seen) else None
+
+
 def check_links(exp, obs):
     want = exp["links"]
     if obs["links"] is None:
@@ -379,7 +409,8 @@ def check_links(exp, obs):
     fails, passed = [], 0
     for e in want:
         name = "link %d.%d %s" % (e["spine"], e["ordinal"], e["href"])
-        g = obs["links"].get((e["spine"], e["ordinal"]))
+        k = find_link(exp, obs, e)
+        g = obs["links"][k] if k is not None else None
         if g is None:
             fails.append("%s: not found" % name)
             continue
@@ -394,6 +425,10 @@ def check_links(exp, obs):
         else:
             if not g["moved"]:
                 problems.append("did not move")
+            elif e.get("or_next") and g["spine"] == e["target_spine"] + 1:
+                # The anchor ends its spine item, so the start of the next one is where it leads.
+                if e.get("next_token") and not has(g["landed"], e["next_token"]):
+                    problems.append("landed page lacks %s" % e["next_token"])
             elif g["spine"] != e["target_spine"]:
                 problems.append("landed on spine %s, wanted %d" % (g["spine"], e["target_spine"]))
             if e.get("target_token") and not has(g["landed"], e["target_token"]):
@@ -562,12 +597,13 @@ def selftest(exp, obs):
         expect_fail("land TOC entry %r on the first page" % m["toc"][k]["label"], "toc", m)
     if "links" in base and base["links"]["passed"] > 0 and obs["links"]:
         e = next(e for e in exp["links"] if e["target_token"])
+        k = find_link(exp, obs, e)
         m = copy.deepcopy(obs)
-        g = m["links"][(e["spine"], e["ordinal"])]
+        g = m["links"][k]
         g["landed"] = g["source"]
         expect_fail("land %s on its own page" % e["href"], "links", m)
         m = copy.deepcopy(obs)
-        g = m["links"][(e["spine"], e["ordinal"])]
+        g = m["links"][k]
         g["back"] = g["landed"]
         expect_fail("return from %s to the note" % e["href"], "links", m)
     return bad
