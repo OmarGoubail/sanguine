@@ -21,6 +21,8 @@ pub struct Page { pub from: u32, pub to: u32 }
 /// A chapter laid out for one group of settings.
 pub struct Layout { pub lines: Vec<Line>, pub placed: Vec<Placed>, pub pages: Vec<Page> }
 
+priv fn holds(k: Kind) -> bool { k == .Heading || k == .Picture }
+
 priv fn scale(p: Para) -> f32 {
     if p.kind != .Heading { return 1.0 }
     if p.level <= 1u8 { 1.6 } else if p.level == 2u8 { 1.35 } else { 1.15 }
@@ -32,10 +34,12 @@ pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) 
     let l = Layout { lines: Vec.with_capacity(capacity), placed: Vec.with_capacity(capacity), pages: [] }
     let y = s.margin
     let group = Headings { pending: [], height: 0.0 }
+    let wrap = NO_WRAP
     for i in 0..p.paras.len() {
         let after_heading = i == 0 || p.paras[i - 1].kind == .Heading
-        let rows = break_block(p, i, after_heading, i > 0 && p.paras[i - 1].seam != .None, s, fonts, mut b, mut l.lines)
-        let more = rows.heading && i + 1 < p.paras.len() && p.paras[i + 1].kind == .Heading
+        let rows = break_block(p, i, after_heading, i > 0 && p.paras[i - 1].seam != .None, wrap, s, fonts, mut b, mut l.lines)
+        wrap = rows.after
+        let more = rows.heading && i + 1 < p.paras.len() && holds(p.paras[i + 1].kind)
         let _ = place_group(mut group, rows, more, s, mut l, mut y, Cursor { block: i, line: 0 }, false)
     }
     finish_page(mut l)
@@ -45,6 +49,19 @@ pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) 
 priv fn finish_page(mut l: Layout) {
     let start = if l.pages.is_empty() { 0u32 } else { l.pages[l.pages.len() - 1].to }
     if l.placed.len() > start.to_u64() { l.pages.push(Page { from: start, to: l.placed.len().to_u32() }) }
+}
+
+/// A floated picture that the next block starts beside. Its box, with the space under it, ends `reach` below the
+/// top of that block, and it takes `room` of the column's width, with its gutter, on side `side`.
+@derive(Copy)
+priv struct Wrap { reach: f32, room: f32, side: u8 }
+
+priv const NO_WRAP: Wrap = Wrap { reach: 0.0, room: 0.0, side: 0 }
+
+/// What a floated picture leaves to the blocks after it, or `NO_WRAP` when it does not float at these settings.
+priv fn float_wrap(para: Para, s: Settings) -> Wrap {
+    let .Some((bw, bh)) = float_box(para, s) else { return NO_WRAP }
+    Wrap { reach: picture_step(bh, s), room: bw.to_f32() + float_gutter(s), side: para.side }
 }
 
 @derive(Copy)
@@ -57,17 +74,34 @@ priv struct Rows {
     joins: bool,
     /// Each line is centered: a picture, or the note that stands for one.
     centered: bool,
+    /// The first `beside` lines stand beside a float: `narrow` shorter, and moved right by `shift`.
+    beside: u64 = 0,
+    shift: f32 = 0.0,
+    narrow: f32 = 0.0,
+    /// A floated picture: one line that takes no height, with a box `tall` pixels high from its top.
+    float: bool = false,
+    tall: f32 = 0.0,
+    /// The float that the next block starts beside.
+    after: Wrap = NO_WRAP,
 }
 
-/// `cont` says that this block carries on the paragraph of the block before it.
-priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
+/// `cont` says that this block carries on the paragraph of the block before it, and `wrap` is the float it starts
+/// beside. Neither depends on where the block falls on a page, so every path that lays out pages breaks it alike.
+priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: Wrap, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
     let para = p.paras[i]
     if para.kind == .Picture && para.pw > 0 {
         // A picture is one row as tall as its box, which never splits: an empty page always has room for it.
         let (bw, bh) = picture_box(para, s)
         let first = lines.len()
         lines.push(Line { para: i.to_u32(), glyph: para.glyph, glyph_end: para.glyph_end, width: bw.to_f32() / s.size, spaces: 0, stretch: 0.0, hyphen: 0, indent: 0.0 })
-        return Rows { first, count: 1, size: s.size, step: picture_step(bh, s), gap: s.size * s.leading * 0.5, inset: 0.0, heading: false, cont: false, after_heading, joins: false, centered: true }
+        let after = float_wrap(para, s)
+        if after.side != 0u8 {
+            // A float takes no height: the next blocks start at its top, beside it. It starts below an earlier float.
+            let x = if para.side == FLOAT_RIGHT { s.width.to_f32() - s.margin * 2.0 - bw.to_f32() } else { 0.0f32 }
+            return Rows { first, count: 1, size: s.size, step: 0.0, gap: wrap.reach, inset: x, heading: false, cont: false, after_heading, joins: false, centered: false, float: true, tall: bh.to_f32(), after }
+        }
+        // A picture on a line of its own starts below any float.
+        return Rows { first, count: 1, size: s.size, step: picture_step(bh, s), gap: std.f32.max(s.size * s.leading * 0.5, wrap.reach), inset: 0.0, heading: false, cont: false, after_heading, joins: false, centered: true }
     }
     let size = s.size * scale(para)
     let heading = para.kind == .Heading
@@ -78,16 +112,41 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, s: Set
     let step = if heading { size * 1.25 } else { s.size * s.leading }
     let gap = if cont { 0.0f32 } else if heading || note { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
     let first = lines.len()
-    p.break_para(i, wide / size, indent, s.justify && !heading && !note, fonts, mut b, mut lines)
-    Rows { first, count: lines.len() - first, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, centered: note }
+    let justify = s.justify && !heading && !note
+    // Each line whose top is above the bottom of a float stands beside it. The rest take the whole column again.
+    let beside: u64 = 0
+    while step > 0.0 && gap + beside.to_f32() * step < wrap.reach - 0.01 { beside += 1 }
+    if beside == 0 {
+        p.break_para(i, wide / size, indent, justify, fonts, mut b, mut lines)
+    } else {
+        p.break_para(i, std.f32.max(wide - wrap.room, size) / size, indent, justify, fonts, mut b, mut lines)
+        if lines.len() - first > beside {
+            let resume = lines[first + beside].glyph
+            lines.truncate(first + beside)
+            p.break_rest(i, resume, wide / size, justify, fonts, mut b, mut lines)
+        }
+    }
+    let count = lines.len() - first
+    let reach = wrap.reach - gap - count.to_f32() * step
+    let after = if reach > 0.01 { Wrap { reach, room: wrap.room, side: wrap.side } } else { NO_WRAP }
+    Rows {
+        first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, centered: note,
+        beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after,
+    }
 }
 
 priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
     let full = s.width.to_f32() - s.margin * 2.0
     for i in from..to {
         let l = layout.lines[rows.first + i]
-        let x = s.margin + rows.inset + l.indent * rows.size
-        if rows.heading || rows.centered { x = s.margin + (full - l.width * rows.size) * 0.5 }
+        let left = s.margin
+        let room = full
+        if i < rows.beside {
+            left += rows.shift
+            room -= rows.narrow
+        }
+        let x = left + rows.inset + l.indent * rows.size
+        if rows.heading || rows.centered { x = left + (room - l.width * rows.size) * 0.5 }
         layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
         y += rows.step
     }
@@ -106,7 +165,7 @@ priv fn place_group(mut h: Headings, rows: Rows, more: bool, s: Settings, mut la
     }
     let grouped = !h.pending.is_empty()
     if grouped {
-        h.height += rows.gap + rows.step * rows.count.to_f32()
+        h.height += rows.gap + std.f32.max(rows.tall, rows.step * rows.count.to_f32())
         for i in 0..h.pending.len() {
             let title = h.pending[i]
             h.height -= title.gap + title.step * title.count.to_f32()
@@ -128,6 +187,20 @@ priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, ski
     let bottom = s.height.to_f32() - s.margin
     let body_step = s.size * s.leading
     let page_from = if layout.pages.is_empty() { 0u64 } else { layout.pages[layout.pages.len() - 1].to.to_u64() }
+    if rows.float {
+        if skip > 0 { return .None }
+        if layout.placed.len() != page_from {
+            y += rows.gap
+            // A float leaves for the next page whole, so the text that wraps around it goes with it.
+            if y + rows.tall > bottom + 0.01 {
+                if single { return .Some(0) }
+                finish_page(mut layout)
+                y = s.margin
+            }
+        }
+        place_lines(rows, s, mut layout, mut y, 0, 1)
+        return .None
+    }
     if layout.placed.len() != page_from {
         y += rows.gap
         // A three-line paragraph cannot split into two lines and a widow.

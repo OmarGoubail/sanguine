@@ -65,7 +65,18 @@ pub fn Prepared.spread(p: Prepared, line: Line, fonts: Fonts) -> Spread {
 ///
 /// `starts[k]` is the start after stop `k - 1`, and `pred[k]` the start of the best line that ends at that stop.
 pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, justify: bool, fonts: Fonts, mut b: Breaker, mut out: Vec<Line>) {
-    let para = p.paras[index]
+    p.break_lines(p.paras[index], index, width, indent, justify, fonts, mut b, mut out)
+}
+
+/// Breaks the rest of a paragraph from `glyph`, where one of its lines starts, as if it started there.
+pub fn Prepared.break_rest(p: Prepared, index: u64, glyph: u32, width: f32, justify: bool, fonts: Fonts, mut b: Breaker, mut out: Vec<Line>) {
+    let rest = p.paras[index]
+    rest.glyph = glyph
+    while rest.break_from < rest.break_to && p.breaks[rest.break_from.to_u64()] >> 2 <= glyph { rest.break_from += 1 }
+    p.break_lines(rest, index, width, 0.0, justify, fonts, mut b, mut out)
+}
+
+priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, indent: f32, justify: bool, fonts: Fonts, mut b: Breaker, mut out: Vec<Line>) {
     p.stops(para, fonts, mut b.stops)
     let n = b.stops.len()
     let space = fonts.space[0]

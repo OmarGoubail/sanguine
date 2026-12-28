@@ -4,8 +4,13 @@ namespace sanguine
 // already has. Only `font-style` and `font-weight` count, so the reader's size and family stay the reader's.
 
 /// Which of `ITALIC | BOLD` a declaration block names in `sets`, and which of those it turns on in `on`.
+/// `side` is the block's `float`: 0 when it has none, else `FLOAT_LEFT`, `FLOAT_RIGHT` or `FLOAT_NONE`.
 @derive(Copy)
-priv struct Decl { sets: u8, on: u8, important: u8 }
+priv struct Decl { sets: u8, on: u8, important: u8, side: u8 = 0 }
+
+pub const FLOAT_LEFT: u8 = 1
+pub const FLOAT_RIGHT: u8 = 2
+priv const FLOAT_NONE: u8 = 3
 
 priv fn set_face(mut d: Decl, face: u8, on: bool, important: bool) {
     if !important && (d.important & face) != 0u8 { return }
@@ -21,7 +26,7 @@ priv struct Rule { tag: str, classes: Vec<str>, decl: Decl, rank: u64 }
 /// left out, and so are rules inside at-rules such as `@media`.
 /// `faces` and `fonts` are the `@font-face` rules and the rules that set `font-family`; `names` the families the
 /// faces declare, in lower case. fontface.blood reads them.
-pub struct Styles { priv rules: Vec<Rule>, priv faces: Vec<FontFace>, priv names: Vec<str>, priv fonts: Vec<FontRule> }
+pub struct Styles { priv rules: Vec<Rule>, priv faces: Vec<FontFace>, priv names: Vec<str>, priv fonts: Vec<FontRule>, priv floats: bool = false }
 
 pub fn Styles.new() -> Styles { Styles { rules: [], faces: [], names: [], fonts: [] } }
 
@@ -44,6 +49,8 @@ priv fn trimmed(t: [u8], from: u64, to: u64) -> [u8] {
 /// Font style and weight from declarations such as `font-style: italic; font-weight: 700`. A later one wins.
 priv fn declarations(t: [u8]) -> Decl {
     let d = Decl { sets: 0, on: 0, important: 0 }
+    // A box as wide as its column floats beside nothing, so `width: 100%` turns its float off.
+    let full = false
     let i: u64 = 0
     while i < t.len {
         let end = i
@@ -65,10 +72,15 @@ priv fn declarations(t: [u8]) -> Decl {
                 let heavy = eq_lower(v, "bold") || eq_lower(v, "bolder") || (v.len == 3 && v[0] >= '6' && v[0] <= '9' && v[1] == '0' && v[2] == '0')
                 let light = eq_lower(v, "normal") || eq_lower(v, "lighter") || (v.len == 3 && v[0] >= '1' && v[0] <= '5' && v[1] == '0' && v[2] == '0')
                 if heavy || light { set_face(mut d, BOLD, heavy, important) }
-            }
+            } else if eq_lower(name, "float") {
+                if eq_lower(v, "left") || eq_lower(v, "inline-start") { d.side = FLOAT_LEFT
+                } else if eq_lower(v, "right") || eq_lower(v, "inline-end") { d.side = FLOAT_RIGHT
+                } else if eq_lower(v, "none") { d.side = FLOAT_NONE }
+            } else if eq_lower(name, "width") { full = eq_lower(v, "100%") }
         }
         i = end + 1
     }
+    if full && d.side != 0u8 { d.side = FLOAT_NONE }
     d
 }
 
@@ -133,7 +145,8 @@ pub fn Styles.add(mut s: Styles, css: [u8]) {
         if !head.is_empty() && head[0] != '@' {
             add_font_rules(mut s, head, c[open + 1..body_end])
             let decl = declarations(c[open + 1..body_end])
-            if decl.sets != 0u8 {
+            if decl.side != 0u8 { s.floats = true }
+            if decl.sets != 0u8 || decl.side != 0u8 {
                 let a: u64 = 0
                 while a <= head.len {
                     let z = a
@@ -200,6 +213,36 @@ priv fn element_style(s: Styles, token: xml.Token, buf: [u8], tag: [u8], style: 
     if token.attr(buf, "class") is .Some(a) { c = a.raw_value(buf) }
     resolve_style(s, tag, c, i, style)
 }
+
+/// The `float` of the element that `token` opens: its own declaration, or else `side`, its parent's. A picture
+/// inside a floated wrapper such as `<figure>` floats with it. The inline style wins, and `!important` is ignored.
+priv fn element_side(s: Styles, token: xml.Token, buf: [u8], tag: [u8], side: u8) -> u8 {
+    let inline = token.attr(buf, "style")
+    if !s.floats && inline is .None { return side }
+    let out = side
+    let best: u64 = 0
+    if s.floats {
+        let c: [u8] = ""
+        if token.attr(buf, "class") is .Some(a) { c = a.raw_value(buf) }
+        for r in s.rules {
+            if r.decl.side == 0u8 || (!r.tag.is_empty() && !std.bytes.eq(tag, r.tag)) { continue }
+            let all = true
+            for k in r.classes { if !has_class(c, k) { all = false } }
+            if all && r.rank + 1 > best {
+                best = r.rank + 1
+                out = r.decl.side
+            }
+        }
+    }
+    if inline is .Some(a) {
+        let d = declarations(a.raw_value(buf))
+        if d.side != 0u8 { out = d.side }
+    }
+    out
+}
+
+/// Whether `side` floats a picture, and to which side: `FLOAT_LEFT`, `FLOAT_RIGHT` or 0.
+pub fn floats_to(side: u8) -> u8 { if side == FLOAT_LEFT || side == FLOAT_RIGHT { side } else { 0u8 } }
 
 /// The `href` of each stylesheet that a chapter links, in document order and as written, without alternate
 /// sheets. `stylesheet_path` turns each into an archive path.

@@ -138,3 +138,77 @@ test "turns load only the chapter they enter and a failed turn keeps the page" {
         }
     }
 }
+
+test "around floats a reader's turns, backward pages, count and resizes match the full layout and never cover text" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = plates()?.prepare(fonts, mut w)
+        p.pictures = move plates()?.pictures
+        let cache = GlyphCache.new()
+        let expected: Vec<u8> = []
+        let actual: Vec<u8> = []
+        let seen = FloatSeen { floats: 0, alone: 0, beside: 0, below: 0 }
+        let all_settings = [
+            Settings { width: 700, height: 900, margin: 24.0, size: 20.0 },
+            Settings { width: 480, height: 420, margin: 16.0, size: 16.0 },
+            Settings { width: 330, height: 560, margin: 12.0, size: 24.0 },
+            Settings { width: 1236, height: 1648, margin: 96.0, size: 44.0 },
+        ]
+        for s in all_settings {
+            let all = p.lay_out(s, fonts, mut b)
+            let r = Reader.new(plates()?, literata()?, s)
+            // Counting shapes what the reader has not, so it must carry each float to the blocks after it too.
+            let fresh = r.count_job()
+            while r.count_step(mut fresh) {}
+            assert r.page_count() == .Some(all.pages.len())
+            for i in 0..all.pages.len() {
+                if i > 0 { assert r.forward() }
+                r.draw(mut actual)
+                all.draw(p, i, s, fonts, mut cache, mut expected)
+                assert std.bytes.eq(actual, expected)
+                check_floats(r.layout, r.ready, 0, s, mut seen)
+            }
+            assert !r.forward()
+            for n in 1..all.pages.len() {
+                assert r.back()
+                r.draw(mut actual)
+                all.draw(p, all.pages.len() - n - 1, s, fonts, mut cache, mut expected)
+                assert std.bytes.eq(actual, expected)
+            }
+            let job = r.count_job()
+            while r.count_step(mut job) {}
+            assert r.page_count() == .Some(all.pages.len())
+            // Resize around a word in the middle, then walk away from it both ways: backward pages are built
+            // from their end, so their floats must still fit.
+            for _ in 0..all.pages.len() / 2 { assert r.forward() }
+            let held = r.position(s.width.to_f32() * 0.5, s.height.to_f32() * 0.5)
+            for t in all_settings {
+                r.resize(t, held, t.height.to_f32() * 0.5)
+                assert r.contains(held)
+                check_floats(r.layout, r.ready, 0, t, mut seen)
+                for _ in 0..4 {
+                    if !r.back() { break }
+                    check_floats(r.layout, r.ready, 0, t, mut seen)
+                }
+                for _ in 0..8 {
+                    if !r.forward() { break }
+                    check_floats(r.layout, r.ready, 0, t, mut seen)
+                }
+            }
+            // From a cold open at the end, every backward page reaches the start.
+            let c = plates()?
+            let last = c.text.len() - 1
+            let cold = Reader.open_at(move c, literata()?, s, last)
+            let pages: u64 = 1
+            while cold.back() {
+                check_floats(cold.layout, cold.ready, 0, s, mut seen)
+                pages += 1
+                assert pages <= all.pages.len() * 2
+            }
+            assert cold.start.block == 0 && cold.start.line == 0
+        }
+        assert seen.floats > 0 && seen.beside > 0 && seen.below > 0 && seen.alone > 0
+    }
+}

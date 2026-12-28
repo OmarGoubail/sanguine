@@ -246,6 +246,20 @@ pub fn picture_box(para: Para, s: Settings) -> (u32, u32) {
 /// The room a picture takes: its box and half a line below it.
 pub fn picture_step(box_h: u32, s: Settings) -> f32 { box_h.to_f32() + s.size * s.leading * 0.5 }
 
+/// The white space between a floated picture and the text beside it: one em.
+priv fn float_gutter(s: Settings) -> f32 { s.size }
+
+/// The box of a picture that floats at these settings, or `.None`. A float must leave a column of text beside
+/// it at least 8 ems and a third of the text column wide, so on a narrow page it stands on its own line instead.
+priv fn float_box(para: Para, s: Settings) -> Option<(u32, u32)> {
+    if para.side == 0u8 || para.kind != .Picture || para.pw == 0 { return .None }
+    let (bw, bh) = picture_box(para, s)
+    let column = s.width.to_f32() - s.margin * 2.0
+    let beside = column - bw.to_f32() - float_gutter(s)
+    if beside < s.size * 8.0 || beside < column / 3.0 { return .None }
+    .Some((bw, bh))
+}
+
 /// A picture drawn at one size, as 8-bit gray. `ok` is false when it would not decode, and then it has no pixels.
 priv struct Raster { entry: u64, w: u32, h: u32, ok: bool, pixels: Vec<u8> }
 
@@ -411,7 +425,9 @@ pub fn Layout.draw_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pict
         if para.kind != .Picture || para.pw == 0 { continue }
         let (bw, bh) = picture_box(para, s)
         let x = std.f32.floor(at.x + 0.5).to_i64()
-        let y = std.f32.floor(at.y - picture_step(bh, s) * 0.5 - at.size * 0.33 + 0.5).to_i64()
+        // A floated picture's row takes no height, so its line stands at the top of the box.
+        let above = if float_box(para, s) is .Some(_) { 0.0f32 } else { picture_step(bh, s) * 0.5 }
+        let y = std.f32.floor(at.y - above - at.size * 0.33 + 0.5).to_i64()
         let index = (para.picture - 1).to_u64()
         let all = out.items.slice_mut(0, w * h)
         let entry = if index < pictures.len { pictures[index].entry ?? std.u64.MAX } else { std.u64.MAX }

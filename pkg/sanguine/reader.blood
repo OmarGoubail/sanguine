@@ -20,6 +20,8 @@ pub struct Reader {
     priv source: Vec<u64>
     priv slots: Map<u64, u64>
     priv rows: Map<u64, Rows>
+    /// The blocks with a float side, in order. Empty for most chapters, which then skip all float work.
+    priv floats: Vec<u64>
     priv group: Headings
     priv layout: Layout
     priv start: Cursor
@@ -50,10 +52,18 @@ pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settin
         group: Headings { pending: [], height: 0.0 },
         worker: Worker.new(), breaker: Breaker.new(), cache: GlyphCache.new(),
         ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, source: [], slots: Map.new(),
-        layout: Layout { lines: [], placed: [], pages: [] }, rows: Map.new(), start: first, end: first, history: [], earlier: [], shaped: 0,
+        layout: Layout { lines: [], placed: [], pages: [] }, rows: Map.new(), floats: [], start: first, end: first, history: [], earlier: [], shaped: 0,
     }
+    r.floats = floated_blocks(r.chapter)
     r.resize(settings, offset, settings.margin)
     r
+}
+
+priv fn floated_blocks(c: Chapter) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if c.pictures.is_empty() { return out }
+    for i in 0..c.blocks.len() { if c.blocks[i].side != 0u8 { out.push(i) } }
+    out
 }
 
 pub fn Book.read_at(book: Book, move fonts: Fonts, s: Settings, at: Location) -> Reader needs { Entries } fails { BadBook, zip.Error, std.sys.IoError, xml.Error } {
@@ -136,9 +146,29 @@ priv fn Reader.lines_for(mut r: Reader, i: u64) -> Rows {
     if r.rows.lookup(i) is .Some(rows) { return rows }
     let at = r.slot(i)
     let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
-    let rows = break_block(r.ready, at, after, r.chapter.continues(i), r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
+    let wrap = r.wrap_into(i)
+    let rows = break_block(r.ready, at, after, r.chapter.continues(i), wrap, r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
     r.rows.insert(i, rows)
     rows
+}
+
+/// The float that block `i` starts beside, as a layout from the chapter start would find it. It comes from the
+/// last float before `i`, and the blocks between them, which never run past one page below that float.
+priv fn Reader.wrap_into(mut r: Reader, i: u64) -> Wrap {
+    let lo: u64 = 0
+    let hi = r.floats.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if r.floats[mid] < i { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return NO_WRAP }
+    let j = r.floats[lo - 1]
+    let wrap = float_wrap(r.ready.paras[r.slot(j)], r.settings)
+    for k in j + 1..i {
+        if wrap.side == 0u8 { break }
+        wrap = r.lines_for(k).after
+    }
+    wrap
 }
 
 priv fn Reader.fill(mut r: Reader, start: Cursor) {
@@ -152,7 +182,7 @@ priv fn Reader.fill(mut r: Reader, start: Cursor) {
     for i in start.block..r.chapter.blocks.len() {
         let rows = r.lines_for(i)
         let skip = if i == start.block { start.line } else { 0u64 }
-        let more = rows.heading && i + 1 < r.chapter.blocks.len() && r.chapter.blocks[i + 1].kind == .Heading
+        let more = rows.heading && i + 1 < r.chapter.blocks.len() && holds(r.chapter.blocks[i + 1].kind)
         if place_group(mut r.group, rows, more, r.settings, mut r.layout, mut y, Cursor { block: i, line: skip }, true) is .Some(end) {
             r.end = end
             break
@@ -183,6 +213,7 @@ priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) needs { Entrie
     }
     r.chapter = move c
     r.spine = spine
+    r.floats = floated_blocks(r.chapter)
     r.clear_window()
     let _ = r.count.request()
 }
@@ -225,7 +256,8 @@ priv fn Reader.above(mut r: Reader, target: Cursor, room: f32) -> Cursor {
     let left = room
     while left > 0.0 {
         let rows = r.lines_for(start.block)
-        let take = std.num.min(start.line, ((left + 0.01) / rows.step).to_i32_sat().to_u64())
+        // A float takes no height of its own.
+        let take = if rows.step > 0.0 { std.num.min(start.line, ((left + 0.01) / rows.step).to_i32_sat().to_u64()) } else { start.line }
         start.line -= take
         left -= take.to_f32() * rows.step
         if start.line > 0 || start.block == 0 || left <= rows.gap { break }
@@ -383,18 +415,25 @@ priv fn Reader.before(mut r: Reader, end: Cursor) {
     last.line -= 1
     let step = r.lines_for(last.block).step
     let start = r.above(last, r.settings.height.to_f32() - 2.0 * r.settings.margin - step)
-    r.start = start
     r.end = end
     r.layout.placed.clear()
     r.layout.pages.clear()
     let y = r.settings.margin
+    let bottom = r.settings.height.to_f32() - r.settings.margin
     for i in start.block..=last.block {
         let rows = r.lines_for(i)
         if i != start.block { y += rows.gap }
         let from = if i == start.block { start.line } else { 0u64 }
         let to = if i == last.block { last.line + 1 } else { rows.count }
+        // The text above a float that would run off the bottom stays on the page before, and the page starts at it.
+        if rows.float && from < to && i != start.block && y + rows.tall > bottom + 0.01 {
+            r.layout.placed.clear()
+            start = Cursor { block: i, line: 0 }
+            y = r.settings.margin
+        }
         place_lines(rows, r.settings, mut r.layout, mut y, from, to)
     }
+    r.start = start
     finish_page(mut r.layout)
 }
 

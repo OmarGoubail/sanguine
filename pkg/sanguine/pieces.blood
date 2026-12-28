@@ -105,7 +105,7 @@ priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
         }
         let first = runs.len()
         let _ = clip_runs(c.runs, r, b.to, start, to, mut runs)
-        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture })
+        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, side: b.side })
     }
     c.runs = move runs
     c.blocks = move blocks

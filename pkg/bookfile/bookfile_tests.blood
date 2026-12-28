@@ -226,3 +226,95 @@ test "a note in a book file previews, follows and returns, and reads only the no
         }
     }
 }
+
+/// Text that deflate cannot shrink much, so its packed bytes run far past the start of the file.
+priv fn noise(n: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(n)
+    let x: u64 = 0x9E37_79B9_7F4A_7C15
+    for _ in 0..n {
+        x = (x ^ (x << 13)) & 0xFFFF_FFFF_FFFF_FFFF
+        x = x ^ (x >> 7)
+        x = (x ^ (x << 17)) & 0xFFFF_FFFF_FFFF_FFFF
+        out.push_byte('a' + (x % 26).to_u8())
+    }
+    out.into_vec()
+}
+
+test "a head reads only the start of a stored entry, and inflates only the start of a deflated one" {
+    let archive = sample()?
+    let text = noise(BIG)
+    archive.put("OEBPS/big.txt", text, .Deflated)?
+    let bytes = zip.Archive.to_bytes(archive)
+    let run = std.bytes.Bytes.new()
+    for _ in 0..64 { run.push_byte(0xabu8) }
+    let stored = find(bytes, run.into_vec())
+    let packed = find(bytes, "OEBPS/big.txt")
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/book.epub", bytes)?
+        // Everything after the first 8 KiB of either entry's bytes is fenced off, up to the next local header.
+        provide { Fence(stored + 8192, packed - 64) } {
+            provide { Fence(packed + 8192, bytes.len() - 4096) } {
+                provide { Open("/book.epub") } {
+                    let head = sanguine.Entries.head(4, 4096)?
+                    assert head.len() == 4096 && head[0] == 0xabu8 && head[4095] == 0xabu8
+                    let big = sanguine.Entries.find("OEBPS/big.txt") ?? 0
+                    let start = sanguine.Entries.head(big, 3000)?
+                    assert std.bytes.eq(start, text.view_of()[0..3000])
+                    // The controls: a whole read of either entry reaches the fence.
+                    let whole: Option<Vec<u8>> = try sanguine.Entries.read(4)
+                    assert whole is .None
+                    let all: Option<Vec<u8>> = try sanguine.Entries.read(big)
+                    assert all is .None
+                }
+            }
+        }
+        provide { Open("/book.epub") } {
+            // A head longer than its entry is the whole entry.
+            let chapter = sanguine.Entries.find("OEBPS/a one.xhtml") ?? 0
+            assert std.bytes.eq(sanguine.Entries.head(chapter, BIG)?, sanguine.Entries.read(chapter)?)
+        }
+    }
+}
+
+test "a stored picture that fails its checksum gets its box from the head and a crossed frame when it loads" {
+    provide { std.sys.Host } {
+        let w: u32 = 120
+        let h: u32 = 60
+        let px: Vec<u8> = []
+        for _ in 0..w * h {
+            px.push(0)
+            px.push(0)
+            px.push(0)
+            px.push(255)
+        }
+        let png = image.png_encode(image.Image { w, h, pixels: move px })?
+        let a = zip.Archive.new()
+        a.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"c.opf\"/></rootfiles></container>", .Deflated)?
+        a.put("c.opf", "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>", .Deflated)?
+        a.put("a.xhtml", "<body><p><img src=\"black.png\"/></p></body>", .Deflated)?
+        a.put("black.png", png, .Stored)?
+        let bytes = zip.Archive.to_bytes(a)
+        let at = find(bytes, "IDAT")
+        bytes[at + 8] = bytes[at + 8] ^ 0x55u8
+        let fonts = fonts()?
+        let s = sanguine.Settings { width: 300, height: 300, margin: 20.0, size: 20.0 }
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("/crc.epub", bytes)?
+            provide { Open("/crc.epub") } {
+            let book = sanguine.Book.open()?
+            let r = book.read_at(move fonts, s, sanguine.Location { spine: 0, offset: 0 })?
+            let page: Vec<u8> = []
+            r.draw(mut page)
+            let frame: u64 = 0
+            let black: u64 = 0
+            for p in page {
+                if p == 96u8 { frame += 1 }
+                if p < 64u8 { black += 1 }
+            }
+            // A black picture would darken the box. A checksum failure leaves only the frame and its cross.
+            assert frame > 300 && black == 0
+            assert !r.load_pictures()?
+            }
+        }
+    }
+}

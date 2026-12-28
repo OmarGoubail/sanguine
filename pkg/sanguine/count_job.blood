@@ -7,6 +7,7 @@ pub struct CountJob {
     priv block: u64
     priv closed: u64
     priv y: f32
+    priv wrap: Wrap
     priv group: Headings
     priv layout: Layout
     priv worker: Worker
@@ -16,7 +17,7 @@ pub struct CountJob {
 
 pub fn Reader.count_job(mut r: Reader) -> CountJob {
     CountJob {
-        ticket: r.count.request(), block: 0, closed: 0, y: r.settings.margin, group: Headings { pending: [], height: 0.0 },
+        ticket: r.count.request(), block: 0, closed: 0, y: r.settings.margin, wrap: NO_WRAP, group: Headings { pending: [], height: 0.0 },
         layout: Layout { lines: [], placed: [], pages: [] }, worker: Worker.new(),
         ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, breaker: Breaker.new(),
     }
@@ -44,9 +45,10 @@ pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
             let source: Vec<u64> = []
             shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut job.worker, mut job.ready, false, mut source)
             let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
-            break_block(job.ready, 0, after, r.chapter.continues(i), r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
+            break_block(job.ready, 0, after, r.chapter.continues(i), job.wrap, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
         }
-        let more = block.heading && i + 1 < r.chapter.blocks.len() && r.chapter.blocks[i + 1].kind == .Heading
+        job.wrap = block.after
+        let more = block.heading && i + 1 < r.chapter.blocks.len() && holds(r.chapter.blocks[i + 1].kind)
         let _ = place_group(mut job.group, block, more, r.settings, mut job.layout, mut job.y, Cursor { block: i, line: 0 }, false)
         job.block += 1
         job.closed += job.layout.pages.len()

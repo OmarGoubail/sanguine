@@ -152,3 +152,125 @@ test "any chapter and any settings give pages with every glyph once" (seed: u64)
         }
     }
 }
+
+/// Paragraphs around pictures that float left, float right from a `<figure>`, float from an inline style, do not float
+/// because they are as wide as the column, and stand alone. Every picture is ready to draw at a size it has by its turn.
+priv fn plates() -> Chapter fails { xml.Error } {
+    let styles = Styles.new()
+    styles.add(".fl { float: left } figure.fr { float: right } .full { float: left; width: 100% }")
+    let words = "The members gathered around the table and listened to the speaker, while outside the window the street was quiet and the afternoon light fell across the room. "
+    let text = "<html><body><h1>Plates</h1>"
+    for i in 0..6 {
+        text.push("<p>$words$words</p><img class=\"fl\" src=\"l$i.png\"/><p>$words$words$words$words</p><p>$words</p>")
+        text.push("<figure class=\"fr\"><img src=\"r$i.png\"/></figure><h2>Part $i</h2><p>$words$words$words</p>")
+        text.push("<p><img src=\"s$i.png\" style=\"float: left\"/>$words</p><figure class=\"full\"><img src=\"w$i.png\"/></figure><p>$words$words</p><img src=\"c$i.png\"/><p>$words</p>")
+    }
+    text.push("</body></html>")
+    let c = Chapter.parse_styled(text, styles)?
+    let sizes: [u32] = [150, 220, 120, 160, 200, 90, 90, 140, 170, 110]
+    for k in 0..c.pictures.len() {
+        c.pictures[k].shown = .Ready
+        c.pictures[k].width = sizes[k % 5 * 2]
+        c.pictures[k].height = sizes[k % 5 * 2 + 1]
+    }
+    c
+}
+
+@derive(Copy)
+priv struct Rect { x: f32, y: f32, w: f32, h: f32 }
+
+/// What `check_floats` found: floats drawn, pictures that would float but stand alone at these settings,
+/// justified lines narrowed beside a float, and justified lines at full width below one.
+@derive(Copy)
+priv struct FloatSeen { floats: u64, alone: u64, beside: u64, below: u64 }
+
+/// Checks one page: each float lies inside the page, no text line's ink crosses a float's box, a justified line
+/// beside one is narrowed by its width and gutter, and one wholly below it takes the full column again.
+priv fn check_floats(l: Layout, p: Prepared, page: u64, s: Settings, mut seen: FloatSeen) needs { std.test.Asserts } {
+    let pg = l.pages[page]
+    let column = s.width.to_f32() - 2.0 * s.margin
+    let boxes: Vec<Rect> = []
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = l.placed[i]
+        let para = p.paras[l.lines[at.line.to_u64()].para.to_u64()]
+        if para.kind != .Picture || para.pw == 0 { continue }
+        let (bw, bh) = picture_box(para, s)
+        if float_box(para, s) is .Some(_) {
+            let r = Rect { x: at.x, y: at.y - at.size * 0.33, w: bw.to_f32(), h: bh.to_f32() }
+            assert r.y >= s.margin - 0.5 && r.y + r.h <= s.height.to_f32() - s.margin + 0.5
+            assert r.x >= s.margin - 0.5 && r.x + r.w <= s.width.to_f32() - s.margin + 0.5
+            assert std.f32.abs(r.x - s.margin) < 0.5 || std.f32.abs(r.x + r.w - (s.width.to_f32() - s.margin)) < 0.5
+            boxes.push(r)
+            seen.floats += 1
+        } else if para.side != 0u8 { seen.alone += 1 }
+    }
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = l.placed[i]
+        let line = l.lines[at.line.to_u64()]
+        let para = p.paras[line.para.to_u64()]
+        if para.kind == .Picture && para.pw > 0 { continue }
+        let left = at.x
+        let right = at.x + (line.width + line.stretch) * at.size
+        let used = (line.indent + line.width + line.stretch) * at.size
+        let justified = line.stretch != 0.0 && para.kind == .Body
+        let top = at.y - at.size * 0.8
+        let bottom = at.y + at.size * 0.25
+        let row_top = at.y - at.size * 0.33 - s.size * s.leading * 0.5
+        let crossing = false
+        let covered = false
+        let cleared = false
+        for b in boxes {
+            let reach = b.y + picture_step(b.h.to_u32(), s)
+            if bottom > b.y && top < b.y + b.h {
+                crossing = true
+                assert right <= b.x + 0.5 || left >= b.x + b.w - 0.5
+                if justified { assert used <= column - b.w - s.size + 0.5 * s.size }
+            }
+            if row_top >= reach - 0.5 { cleared = true } else if bottom > b.y { covered = true }
+        }
+        if justified && crossing { seen.beside += 1 }
+        if justified && cleared && !covered {
+            assert std.f32.abs(used - column) <= 0.5 * s.size
+            seen.below += 1
+        }
+    }
+}
+
+test "pictures float to the side their CSS names, text wraps beside them without touching them, and takes the full column below" {
+    provide { std.sys.Host } {
+        let c = plates()?
+        let sides: Vec<u8> = []
+        for b in c.blocks { if b.kind == .Picture { sides.push(b.side) } }
+        assert sides.len() == 30
+        for k in 0..sides.len() { assert sides[k] == [FLOAT_LEFT, FLOAT_RIGHT, FLOAT_LEFT, 0u8, 0u8][k % 5] }
+        let fonts = literata()?
+        let worker = Worker.new()
+        let ready = c.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        let seen = FloatSeen { floats: 0, alone: 0, beside: 0, below: 0 }
+        for width in [320u32, 480u32, 700u32, 1236u32] {
+            for size in [16.0f32, 22.0f32, 30.0f32] {
+                for height in [500u32, 1100u32] {
+                    let s = Settings { width, height, margin: 20.0, size }
+                    let l = ready.lay_out(s, fonts, mut breaker)
+                    let next: u32 = 0
+                    for line in l.lines {
+                        while next < line.glyph {
+                            assert ready.cell(next.to_u64()).space != .No
+                            next += 1
+                        }
+                        assert line.glyph == next
+                        next = line.glyph_end
+                    }
+                    assert next.to_u64() == ready.glyphs.len()
+                    let before = seen
+                    for page in 0..l.pages.len() { check_floats(l, ready, page, s, mut seen) }
+                    // On the narrowest page every picture stands alone; elsewhere the three floats of each part float.
+                    if width == 320 && size == 30.0 { assert seen.floats == before.floats && seen.alone == before.alone + 18 }
+                    if width >= 700 { assert seen.floats == before.floats + 18 }
+                }
+            }
+        }
+        assert seen.beside > 0 && seen.below > 0 && seen.alone > 0
+    }
+}

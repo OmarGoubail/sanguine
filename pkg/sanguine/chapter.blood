@@ -12,8 +12,9 @@ pub enum Kind { Body, Heading, Quote, Item, Picture }
 pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0 }
 
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
+/// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0 }
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub side: u8 = 0 }
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
@@ -30,8 +31,9 @@ pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, 
 pub const PICTURE_MARK: str = "\u{fffc}"
 
 /// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
+/// `side` is the element's `float`, which the pictures inside it take.
 @derive(Copy)
-priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0 }
+priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0, side: u8 = 0 }
 
 priv struct Builder {
     text: std.bytes.Bytes
@@ -141,14 +143,14 @@ priv fn picture_source(top: Open, token: xml.Token, buf: [u8]) -> Option<str> {
 }
 
 /// Ends the paragraph in progress and adds a picture block. Text after it starts a new paragraph of the same kind.
-priv fn add_picture(mut b: Builder, top: Open, src: str, alt: str) {
+priv fn add_picture(mut b: Builder, top: Open, src: str, alt: str, side: u8) {
     close_block(mut b, top)
     settle(mut b)
     let at = b.text.len()
     b.text.push_str(PICTURE_MARK)
     b.runs.push(Run { start: at, end: b.text.len(), style: 0 })
     b.pictures.push(Picture.unloaded(src, alt))
-    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32() })
+    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32(), side: floats_to(side) })
     b.block_run = b.runs.len()
     b.space = false
 }
@@ -248,9 +250,10 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             o.style = element_style(styles, token, s.buffer(), name, o.style)
                             if fonted { o.family = element_family(styles, token, s.buffer(), name, o.family) }
                         }
+                        if !o.skip || o.svg { o.side = element_side(styles, token, s.buffer(), name, o.side) }
                         if o.block { close_block(mut b, top) }
                         o.id = note_id(mut b, token, s.buffer())
-                        if picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer())) }
+                        if picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer()), o.side) }
                         if !o.skip && std.bytes.eq(name, "a") {
                             if token.attr(s.buffer(), "href") is .Some(href) {
                                 b.waiting_links.push(b.links.len())
@@ -265,7 +268,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         if top.svg && stack.len() > 1 && !stack[stack.len() - 2].skip && before_svg == b.pictures.len() {
                             let end = token.start
                             while end < raw.len && raw[end] != '>' { end += 1 }
-                            add_picture(mut b, stack[stack.len() - 2], "", "SVG")
+                            add_picture(mut b, stack[stack.len() - 2], "", "SVG", top.side)
                             if end < raw.len && end >= svg_start && end - svg_start < svg.Limits.standard().max_bytes {
                                 let data = raw[svg_start..end + 1]
                                 vector_size(mut b.pictures[before_svg], data)
@@ -282,7 +285,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                     .EmptyTag => {
                         let _ = note_id(mut b, token, s.buffer())
                         if picture_source(top, token, s.buffer()) is .Some(src) {
-                            add_picture(mut b, top, src, alt_text(token, s.buffer()))
+                            add_picture(mut b, top, src, alt_text(token, s.buffer()), element_side(styles, token, s.buffer(), token.local(s.buffer()), top.side))
                         } else if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
                             let at = b.text.len()
                             b.text.push_byte('\n')
