@@ -31,6 +31,11 @@ footer button{text-decoration:underline;padding:6px}
 .palette button span{font: bold 24px var(--serif);letter-spacing:-1.5px}
 .palette button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
 .palette button[aria-pressed=true]:after{content:'';position:absolute;right:4px;top:4px;border-top:9px solid;border-left:9px solid transparent}
+.palette [data-arg=Blood]{grid-column:1/-1;height:44px;justify-content:center;gap:12px}
+.t-Blood .mast h1,.t-Blood .section,.t-Blood .hot,.t-Blood .nh .t,.t-Blood .studio h2,.t-Blood .snav:before{color:var(--red)}
+.t-Blood .solid,.t-Blood .snav [aria-pressed=true],.t-Blood .meter i,.t-Blood .strip i,.t-Blood .bar .tab[aria-selected=true],.t-Blood .opts button[aria-pressed=true]{background:var(--red);color:var(--paper)}
+.t-Blood .resume .jacket{color:var(--red);border-color:currentColor}
+.t-Blood .lineband{border-color:var(--red)}
 .studio .row{min-height:58px}.studio .row .lbl{width:75px}.studio .opts button{min-height:40px;font-weight:600}
 .studio .row:last-child{min-height:46px;justify-content:space-between;font:12px var(--mono)}
 .studio .row:last-child button{text-decoration:underline;padding:10px 0}
@@ -87,10 +92,11 @@ const DATA = /*data*/null;
 /*reader*/
 // Can the same Ink controls serve a bright screen, a dim room and a monochrome reader?
 const colors = {
+  Blood:['#fff8f0','#261518','#991b32'],
   Ink:['#ffffff','#101010'], Linen:['#f6e7c9','#392416'], Sage:['#d8e6d7','#142f28'],
   Slate:['#dfe8f5','#152d50'], Ember:['#311a19','#ffd6b6'], Night:['#111519','#e0e5ea']
 };
-const defaults = {rules:'Bold', corners:'Soft', progress:'Pages', turns:'Right', tone:'Full'};
+const defaults = {theme:'Blood',rules:'Bold', corners:'Soft', progress:'Pages', turns:'Right', tone:'Full'};
 // Three ways to browse the same sample: a reading desk, a cover wall or a compact index.
 const jackets=[['War and','Peace'],['Moby-Dick'],['Anna','Karenina'],['Dubliners'],['Middlemarch'],['Bleak House'],['The Brothers','Karamazov'],['Pride and','Prejudice']];
 function jacket(b){
@@ -134,7 +140,7 @@ class Ink extends App {
     if(s.order==='Progress')books.sort((a,b)=>b.p-a.p);
     return `<div class="catalog">${books.length} ${books.length===1?'book':'books'}<button data-act="clear">Show all</button></div>${!books.length?'No books match.':s.libView==='grid'?`<div class="covers">${books.map(cover).join('')}</div>`:books.map(row).join('')}`;
   }
-  swatches(){return Object.entries(colors).map(([name,[bg,fg]])=>`<button data-act="theme" data-arg="${name}" aria-pressed="${this.s.theme===name}" style="background:${bg};color:${fg}"><span>Aa</span>${name}</button>`).join('')}
+  swatches(){return Object.entries(colors).map(([name,[bg,fg,accent]])=>`<button data-act="theme" data-arg="${name}" aria-pressed="${this.s.theme===name}" style="background:${accent||bg};color:${accent?bg:fg}"><span>Aa</span>${name}</button>`).join('')}
   back(how){
     if(this.s.screen==='library'){
       if(this.s.detail||this.s.panel)return this.act('dismiss');
@@ -168,7 +174,7 @@ class Ink extends App {
     }
     if(a==='read')s.detail=null;
     if (Object.hasOwn(defaults,a)) return this.set({[a]:arg});
-    if (a==='restore') return this.set({...defaults,theme:'Ink'});
+    if (a==='restore') return this.set(defaults);
     if (a==='read') return this.set({screen:'reader',chrome:false,panel:null,note:false,followed:false,toast:null});
     super.act(a,arg);
   }
@@ -191,7 +197,8 @@ class Ink extends App {
     screen.querySelectorAll('.tools select').forEach(el=>el.onchange=()=>this.set({[el.getAttribute('aria-label')]:el.value}));
     const search=screen.querySelector('.tools input');
     if(search)search.oninput=()=>{s.query=search.value;screen.querySelector('.bodylib').innerHTML=this.results()};
-    const [bg,fg]=colors[s.theme] || colors.Ink;
+    const [bg,fg,accent]=colors[s.theme] || colors.Blood;
+    screen.style.setProperty('--red',accent||fg);
     const rgb=[1,3,5].map((i,k)=>{
       const paper=parseInt(bg.slice(i,i+2),16),ink=parseInt(fg.slice(i,i+2),16);
       const value=s.tone==='Soft'?Math.round(.8*ink+.2*paper):ink;
@@ -216,7 +223,7 @@ function build(reset=false){
   const host=document.createElement('div');device.replaceChildren(host);
   device.className='device '+plat;
   const anchor=reader?.cfg().pages[reader.s.page].offset || 0;
-  const state=reset||!reader?{...defaults,theme:'Ink',screen:'library',libView:'home',queue:['mid','bleak']}:{...reader.s,toast:null};
+  const state=reset||!reader?{...defaults,screen:'library',libView:'home',queue:['mid','bleak']}:{...reader.s,toast:null};
   if(reader)clearTimeout(reader.tt);
   reader=new Ink(host,'A',plat,plat);
   Object.assign(reader.s,state);
