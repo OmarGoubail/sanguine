@@ -42,7 +42,7 @@ priv fn canvas(width: u64, height: u64, limits: Limits) -> Canvas {
 }
 
 /// Counts work against the limit.
-priv fn Canvas.charge(mut c: Canvas, n: u64) fails { Error } {
+priv fn charge(mut c: Canvas, n: u64) fails { Error } {
     c.work = if n > std.u64.MAX - c.work { std.u64.MAX } else { c.work + n }
     if c.work > c.max_work { fail Error.TooLarge { limit: .Work } }
 }
@@ -106,7 +106,7 @@ priv fn Canvas.cut(mut c: Canvas, p: Point, q: Point, down: bool, w: f64) fails 
         if midx >= w { continue }
         let x0 = if midx <= 0.0 { 0.0 } else { std.f64.clamp(s.x, 0.0, w) }
         let x1 = if midx <= 0.0 { 0.0 } else { std.f64.clamp(e.x, 0.0, w) }
-        c.charge(std.f64.ceil(e.y - s.y).to_u64() + std.f64.ceil(std.f64.abs(x1 - x0)).to_u64() + 2)?
+        charge(mut c, std.f64.ceil(e.y - s.y).to_u64() + std.f64.ceil(std.f64.abs(x1 - x0)).to_u64() + 2)?
         c.hold(1)?
         c.edges.push(if down { Edge { x0, y0: s.y, x1, y1: e.y } } else { Edge { x0: x1, y0: e.y, x1: x0, y1: s.y } })
     }
@@ -141,7 +141,7 @@ priv fn fill_edges(mut c: Canvas, even_odd: bool, gray: f64, alpha: f64) fails {
         return
     }
     let stride = width + 2
-    c.charge(stride * height)?
+    charge(mut c, stride * height)?
     c.area.clear()
     for _ in 0..stride * height { c.area.push(0.0f32) }
     let wf = width.to_f32()
@@ -179,7 +179,7 @@ priv fn fill_edges(mut c: Canvas, even_odd: bool, gray: f64, alpha: f64) fails {
             }
             x += 1
         }
-        if x > stride { c.charge(x - stride)? }
+        if x > stride { charge(mut c, x - stride)? }
     }
 }
 
@@ -224,7 +224,7 @@ priv fn flatten(cmds: [Cmd], m: Matrix, margin: f64, mut c: Canvas) -> Vec<Poly>
                 )
                 let n = if off { 1.0 } else { std.f64.clamp(std.f64.ceil(std.f64.sqrt(0.75 * bend / TOLERANCE)), 1.0, MOST_LINES) }
                 let count = if std.f64.is_finite(n) { n.to_u64() } else { 1 }
-                c.charge(count)?
+                charge(mut c, count)?
                 c.hold(count)?
                 for i in 1..count {
                     let t = i.to_f64() / count.to_f64()
@@ -249,6 +249,27 @@ priv fn flatten(cmds: [Cmd], m: Matrix, margin: f64, mut c: Canvas) -> Vec<Poly>
     }
     if !cur.pts.is_empty() { polys.push(move cur) }
     polys
+}
+
+/// Collects the edges of loose quadratic pieces, such as glyph outlines, cut finely enough for `m`.
+priv fn fill_quads(quads: [Quad], m: Matrix, mut c: Canvas) fails { Error } {
+    for q in quads {
+        let d0 = apply(m, q.p0)
+        let d1 = apply(m, q.c)
+        let d2 = apply(m, q.p1)
+        let bend = std.f64.hypot(d0.x - 2.0 * d1.x + d2.x, d0.y - 2.0 * d1.y + d2.y)
+        let n = std.f64.clamp(std.f64.ceil(std.f64.sqrt(bend / (4.0 * TOLERANCE))), 1.0, MOST_LINES)
+        let count = if std.f64.is_finite(n) { n.to_u64() } else { 1 }
+        charge(mut c, count)?
+        let at = d0
+        for i in 1..=count {
+            let t = i.to_f64() / count.to_f64()
+            let u = 1.0 - t
+            let p = Point { x: u * u * d0.x + 2.0 * u * t * d1.x + t * t * d2.x, y: u * u * d0.y + 2.0 * u * t * d1.y + t * t * d2.y }
+            c.add(at, p)?
+            at = p
+        }
+    }
 }
 
 /// Collects the edges that fill `polys`, each closed by a line back to its start.
@@ -454,7 +475,7 @@ priv fn stroke_polys(polys: [Poly], pen: Pen, m: Matrix, mut c: Canvas) fails { 
                 done += left
                 let p = mid(a, b, done / len)
                 cur.push(p)
-                c.charge(1)?
+                charge(mut c, 1)?
                 if on {
                     stroke_run(cur, false, true, pen, m, mut pts, mut scratch, mut c)?
                     cur.clear()

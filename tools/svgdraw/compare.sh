@@ -4,6 +4,8 @@
 # difference magnified four times.
 #
 # usage: SCALE=K tools/svgdraw/compare.sh OUT FILE.svg...   (SCALE, 1 by default, multiplies each file's own size)
+# With SVGDRAW_FONT=PREFIX, svgdraw sets labels in PREFIX-Regular.ttf and its styles, and librsvg gets the same
+# faces for every family.
 # A drawing passes when its mean difference is under 1.5 and under 1% of its pixels differ by more than 64.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -11,6 +13,18 @@ out=$1
 shift
 mkdir -p "$out"
 blood build svgdraw.main -o build/svgdraw >/dev/null
+if [ -n "${SVGDRAW_FONT:-}" ]; then
+    family=$(fc-scan --format '%{family[0]}' "$SVGDRAW_FONT-Regular.ttf")
+    dir=$(cd "$(dirname "$SVGDRAW_FONT")" && pwd)
+    mkdir -p "$out/fc"
+    cat >"$out/fc/fonts.conf" <<EOF
+<?xml version="1.0"?>
+<fontconfig><dir>$dir</dir><cachedir>$PWD/$out/fc/cache</cachedir>
+<match target="pattern"><edit name="family" mode="assign" binding="strong"><string>$family</string></edit></match>
+</fontconfig>
+EOF
+    export FONTCONFIG_FILE=$PWD/$out/fc/fonts.conf
+fi
 for f in "$@"; do
     n=$(basename "$f" .svg)
     if ! ./build/svgdraw "$f" "$out/$n.pgm" "${SCALE:-1}" >"$out/$n.txt" 2>&1; then
@@ -21,7 +35,7 @@ for f in "$@"; do
     w=${size% *}
     h=${size#* }
     rsvg-convert -w "$w" -h "$h" -b white "$f" -o "$out/$n.rsvg.png" 2>/dev/null || { echo "$n: librsvg failed"; continue; }
-    python3 -I - "$out/$n" "$(tail -n +2 "$out/$n.txt" | tr '\n' ' ')" <<'PY'
+    python3 -I - "$out/$n" "$(tail -n +2 "$out/$n.txt" | grep -v '^  label' | tr '\n' ' ')" <<'PY'
 import sys
 import numpy as np
 from PIL import Image

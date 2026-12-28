@@ -1,10 +1,10 @@
 namespace svg
 
-priv fn draw(source: str, width: u64, height: u64) -> Picture fails { Error } { render(source, width, height, Limits.standard())? }
+priv fn draw(source: str, width: u64, height: u64) -> Picture fails { Error } { render(source, width, height, Limits.standard(), [])? }
 
 /// Why `render` refused, or none when it drew.
 priv fn refusal(source: [u8], width: u64, height: u64, limits: Limits) -> Option<Error> {
-    match try render(source, width, height, limits) {
+    match try render(source, width, height, limits, []) {
         .Ok(_) => .None,
         .Err(e) => .Some(e),
     }
@@ -123,6 +123,10 @@ test "elements count as SVG by their namespace, not their prefix" {
     let p = draw("<s:svg xmlns:s='http://www.w3.org/2000/svg' width='4' height='4'><s:rect width='2' height='4'/><g xmlns='http://www.w3.org/2000/svg'><rect x='2' width='2' height='4'/></g></s:svg>", 4, 4)?
     assert at(p, 0, 0) == 0 && at(p, 3, 0) == 0
     assert refusal("<svg xmlns='urn:not-svg' width='4' height='4'/>", 4, 4, Limits.standard()) == .Some(Error.NotSvg)
+    // Illustrator names the namespace through an entity of the document type.
+    let named = draw("<!DOCTYPE svg [ <!ENTITY ns_flows \"urn:x\"> <!ENTITY ns_svg \"http://www.w3.org/2000/svg\"> ]><svg xmlns='&ns_svg;' width='4' height='4'><rect width='4' height='4'/></svg>", 4, 4)?
+    assert at(named, 2, 2) == 0
+    assert refusal("<!DOCTYPE svg [ <!ENTITY ns_svg \"urn:x\"> ]><svg xmlns='&ns_svg;' width='4' height='4'/>", 4, 4, Limits.standard()) == .Some(Error.NotSvg)
 }
 
 test "broken path and point data draw up to the fault" {
@@ -236,7 +240,7 @@ test "mutated and truncated documents draw or fail, and never trap" {
                 _ => { let _ = edited.remove(i) ?? 0u8 },
             }
         }
-        match try render(edited, 40, 30, Limits.standard()) {
+        match try render(edited, 40, 30, Limits.standard(), []) {
             .Ok(p) => {
                 assert p.gray.len() == 1200
                 drawn += 1
@@ -246,4 +250,91 @@ test "mutated and truncated documents draw or fail, and never trap" {
     }
     // Most edits land in attribute values and still draw.
     assert drawn > 500
+}
+
+priv fn literata() -> Vec<shape.Font> needs { std.sys.Fs } fails { std.sys.IoError, shape.BadFont } {
+    let faces: Vec<shape.Font> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { faces.push(shape.Font.load(std.sys.Fs.read("assets/fonts/Literata-$f.ttf")?)?) }
+    faces
+}
+
+/// Gray taken out of the paper inside a box of the picture.
+priv fn ink(p: Picture, x0: u64, y0: u64, x1: u64, y1: u64) -> u64 {
+    let total: u64 = 0
+    for y in y0..y1 {
+        for x in x0..x1 { total += (255 - at(p, x, y)).to_u64() }
+    }
+    total
+}
+
+test "a text label is set in the given faces at its baseline and listed" {
+    provide { std.sys.Host } {
+        let faces = literata()?
+        let p = render(doc(200, 60, "<g transform='translate(10 0)'><text x='20' y='40' font-size='24'>Hello</text></g>"), 200, 60, Limits.standard(), faces)?
+        assert p.is_exact() && p.labels.len() == 1
+        let l = p.labels[0]
+        assert l.text == "Hello" && l.x == 30.0 && l.baseline == 40.0 && l.size == 24.0 && l.width > 40.0 && l.width < 80.0
+        let right = (l.x + l.width).to_u64() + 2
+        assert ink(p, 30, 22, right, 40) > 20000
+        // Nothing before the pen, nothing far below the baseline, nothing past the line's end.
+        assert ink(p, 0, 0, 29, 60) == 0 && ink(p, 0, 46, 200, 60) == 0 && ink(p, right, 0, 200, 60) == 0
+    }
+}
+
+test "text-anchor moves a label by its own length" {
+    provide { std.sys.Host } {
+        let faces = literata()?
+        let p = render(doc(200, 120, "<text x='100' y='30'>Anchor</text><text x='100' y='60' text-anchor='middle'>Anchor</text><text x='100' y='90' style='text-anchor:end'>Anchor</text>"), 200, 120, Limits.standard(), faces)?
+        let w = p.labels[0].width
+        assert p.labels[1].width == w && p.labels[2].width == w
+        assert p.labels[0].x == 100.0 && p.labels[1].x == 100.0 - w / 2.0 && p.labels[2].x == 100.0 - w
+    }
+}
+
+test "white space collapses across a label's spans, and a bold span takes the bold face" {
+    provide { std.sys.Host } {
+        let faces = literata()?
+        let p = render(doc(300, 50, "<text x='5' y='30' font-size='20'>  one\n\t<tspan font-weight='bold'>  two </tspan>  three  </text>"), 300, 50, Limits.standard(), faces)?
+        assert p.is_exact() && p.labels[0].text == "one two three"
+        let plain = render(doc(300, 50, "<text x='5' y='30' font-size='20'>one two three</text>"), 300, 50, Limits.standard(), faces)?
+        assert p.labels[0].width > plain.labels[0].width
+        assert ink(p, 0, 0, 300, 50) > ink(plain, 0, 0, 300, 50)
+    }
+}
+
+test "a label scales with the view box and keeps its fill" {
+    provide { std.sys.Host } {
+        let faces = literata()?
+        let p = render("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 25'><text x='0' y='20' font-size='10' fill='#808080'>Grey</text></svg>", 400, 100, Limits.standard(), faces)?
+        assert p.labels[0].size == 40.0 && p.labels[0].baseline == 80.0
+        let darkest: u8 = 255
+        for v in p.gray { darkest = std.num.min(darkest, v) }
+        assert darkest == 128
+    }
+}
+
+test "text that is more than a plain horizontal label is left out whole and noted" {
+    provide { std.sys.Host } {
+        let faces = literata()?
+        let cases = [
+            "<text x='5' y='30' transform='rotate(10)'>Turned</text>",
+            "<text x='5' y='30'>A <tspan x='50'>placed</tspan> span</text>",
+            "<text x='5 15 25' y='30'>Per glyph</text>",
+            "<text x='5' y='30' rotate='20'>Rotated glyphs</text>",
+            "<text x='5' y='30'><textPath href='#p'>On a path</textPath></text>",
+            "<text x='5' y='30' writing-mode='tb'>Down</text>",
+            "<text x='5' y='30' style='baseline-shift: super'>Raised</text>",
+            "<text x='5' y='30'>שלום</text>",
+            "<text x='5' y='30'>漢字</text>",
+            "<text x='5' y='30' stroke='black'>Outlined</text>",
+        ]
+        for body in cases {
+            let p = render(doc(200, 50, body), 200, 50, Limits.standard(), faces)?
+            assert left_out(p) == [Feature.Text] && p.labels.is_empty() && ink(p, 0, 0, 200, 50) == 0
+        }
+        let none = render(doc(200, 50, "<text x='5' y='30'>No faces</text>"), 200, 50, Limits.standard(), [])?
+        assert left_out(none) == [Feature.Text]
+        let capped = render(doc(200, 50, "<text x='5' y='20'>abc</text><text x='5' y='40'>def</text>"), 200, 50, Limits { max_text: 4 }, faces)?
+        assert left_out(capped) == [Feature.Text] && capped.labels.len() == 1 && capped.labels[0].text == "abc"
+    }
 }

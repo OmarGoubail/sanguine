@@ -207,6 +207,32 @@ test "inline and linked vectors draw at page size without reusing the previous c
     }
 }
 
+test "an SVG label draws in the reader's face, and a label it cannot draw crosses the picture out" {
+    provide { std.sys.Host, Counter() } {
+        let label = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\"><title>Tip</title><text x=\"10\" y=\"35\" font-size=\"30\">Label</text></svg>"
+        let turned = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\"><text x=\"10\" y=\"35\" font-size=\"30\" transform=\"rotate(5)\">Label</text></svg>"
+        let archive = book_of([("a.xhtml", "<body>$label</body>"), ("b.xhtml", "<body>$turned</body>")], [], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 400, height: 500, margin: 20.0, size: 16.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            for i in 0..2u64 {
+                if i != 0 { assert r.turn(book, false)? }
+                let .Some(box) = box_on_page(r) else { assert false; return }
+                let (x, y, w, h) = box
+                let page: Vec<u8> = []
+                r.draw(mut page)
+                let darkest: u8 = 255
+                for dy in 8..h.to_i64() - 8 {
+                    for dx in 10..w.to_i64() / 2 { darkest = std.num.min(darkest, gray_at(page, s, x + dx, y + dy)) }
+                }
+                // The crossed frame is a mid gray on the box's edge; the label is black inside it.
+                if i == 0 { assert darkest < 32 && gray_at(page, s, x, y) == 255 } else { assert gray_at(page, s, x, y) == 96 }
+            }
+        }
+    }
+}
+
 test "a picture keeps its shape, order and place on the page across resizes" {
     provide { std.sys.Host, Counter() } {
         let body = "<body><p>Before the picture, a line of words that the reader sees first.</p><p><img src=\"q.png\" alt=\"Quarter\"/></p><p>After.</p></body>"
@@ -419,7 +445,7 @@ test "reader pages with pictures match the whole-chapter layout, and a warm pict
             for i in 0..all[0].pages.len() {
                 if i > 0 { assert r.turn(book, false)? }
                 r.draw(mut actual)
-                if all[0].load_pictures(ready[0], i, s, ready[0].pictures, mut cache)? > 0 { pictured += 1 }
+                if all[0].load_pictures(ready[0], i, s, fonts, ready[0].pictures, mut cache)? > 0 { pictured += 1 }
                 all[0].draw(ready[0], i, s, fonts, mut cache, mut expected)
                 assert std.bytes.eq(actual, expected)
                 if box_on_page(r) is .Some(b) {

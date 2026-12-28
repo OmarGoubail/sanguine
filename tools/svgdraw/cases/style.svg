@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="80mm" height="40mm" viewBox="0 0 80 40">
+  <!-- comment -->
+  <inkscape:thing><rect width="80" height="40" fill="red"/></inkscape:thing>
+  <g style="fill:#333;stroke:black;stroke-width:0.5" color="#999">
+    <rect x="2" y="2" width="20" height="15"/>
+    <rect x="25" y="2" width="20" height="15" style="fill: currentColor ; stroke:none"/>
+    <rect x="48" y="2" width="20" height="15" fill="inherit" display="none"/>
+    <rect x="48" y="20" width="20" height="15" visibility="hidden"/>
+    <g visibility="hidden"><rect x="2" y="20" width="20" height="15" visibility="visible" fill="#666"/></g>
+    <rect x="25" y="20" width="20" height="15" style="fill:none !important;stroke-width:2px"/>
+  </g>
+  <title>A test</title>
+  <defs><rect id="r" width="80" height="40" fill="red"/></defs>
+</svg>

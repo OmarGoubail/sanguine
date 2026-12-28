@@ -1,6 +1,7 @@
-/// Draws SVG illustrations in grayscale: sizes and view boxes, transforms, paths, basic shapes, fills and strokes.
-/// Text, images, references, stylesheets, gradients, clipping, masks, filters and markers are left out, and each
-/// `Picture` lists what it left out, so a caller can tell a faithful drawing from a partial one.
+/// Draws SVG illustrations in grayscale: sizes and view boxes, transforms, paths, basic shapes, fills, strokes and
+/// one-line horizontal text labels in the faces the caller gives. Images, references, stylesheets, gradients,
+/// clipping, masks, filters, markers and text that needs more than a plain label are left out, and each `Picture`
+/// lists what it left out, so a caller can tell a faithful drawing from a partial one.
 namespace svg
 
 /// Bounds on one drawing. A drawing that would pass one fails `Error.TooLarge` instead.
@@ -21,6 +22,8 @@ pub struct Limits {
     pub max_work: u64 = 400_000_000
     /// Points and edges that one shape may hold at once, about 32 bytes each.
     pub max_held: u64 = 4_000_000
+    /// Characters drawn as text. Text past this is left out.
+    pub max_text: u64 = 4096
 }
 
 pub fn Limits.standard() -> Limits { Limits {} }
@@ -44,6 +47,8 @@ pub enum Error {
 /// Content that a drawing left out or drew only approximately.
 @derive(Copy, Eq, Show)
 pub enum Feature {
+    /// Text that is not a plain horizontal label, text past `Limits.max_text`, characters the faces lack, or any
+    /// text when no faces were given. Such a label is left out whole.
     Text
     Image
     Use
@@ -73,9 +78,13 @@ pub enum Feature {
 @derive(Copy, Eq, Show)
 pub struct Issue { pub feature: Feature, pub at: u64 }
 
+/// A label that a drawing set as text, for callers that report, search or select it, in picture pixels: where its
+/// baseline starts, how long it is, and its font size.
+pub struct TextLine { pub text: str, pub x: f64, pub baseline: f64, pub width: f64, pub size: f64 }
+
 /// A drawing: `width * height` gray bytes, rows top to bottom, 0 black and 255 white, painted over white.
-/// `issues` is empty when nothing was left out.
-pub struct Picture { pub width: u64, pub height: u64, pub gray: Vec<u8>, pub issues: Vec<Issue> }
+/// `issues` is empty when nothing was left out. `labels` lists the text it drew, in document order.
+pub struct Picture { pub width: u64, pub height: u64, pub gray: Vec<u8>, pub issues: Vec<Issue>, pub labels: Vec<TextLine> }
 
 /// Whether the drawing left nothing out.
 pub fn Picture.is_exact(p: Picture) -> bool { p.issues.is_empty() }
@@ -84,7 +93,7 @@ pub fn Picture.is_exact(p: Picture) -> bool { p.issues.is_empty() }
 pub struct ViewBox { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
 
 /// The size that the root `svg` element asks for, in CSS pixels. A side given as a percentage, or not at all, is none.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Dimensions { pub width: Option<f64>, pub height: Option<f64>, pub view_box: Option<ViewBox> }
 
 /// The size to lay out when the page sets none: the given sides, a missing side from the view box's ratio, and
@@ -174,6 +183,7 @@ pub fn dimensions(source: [u8]) -> Dimensions fails { Error } {
     let s = xml.Scanner.new()
     s.push(source)
     s.finish()
+    let entities: Vec<Vec<u8>> = []
     loop {
         let step = match try s.next() {
             .Ok(v) => v,
@@ -181,9 +191,10 @@ pub fn dimensions(source: [u8]) -> Dimensions fails { Error } {
         }
         match step {
             .Token { token } => {
+                if token.kind is .Declaration { svg_entities(token.content(s.buffer()), mut entities) }
                 if token.kind is .StartTag || token.kind is .EmptyTag {
                     let own: Vec<(Vec<u8>, bool)> = []
-                    declared(token, s.buffer(), mut own)
+                    declared(token, s.buffer(), entities, mut own)
                     let prefix = token.prefix(s.buffer())
                     let svg = prefix.len() == 0
                     for d in own {
@@ -224,6 +235,12 @@ priv struct Style {
     dashes: Vec<f64>
     dash_offset: f64
     visible: bool
+    font_size: f64
+    bold: bool
+    italic: bool
+    anchor: Anchor
+    /// False under a text property that labels do not follow, such as vertical writing or a baseline shift.
+    plain_text: bool
 }
 
 priv fn Style.initial() -> Style {
@@ -242,6 +259,11 @@ priv fn Style.initial() -> Style {
         dashes: []
         dash_offset: 0.0
         visible: true
+        font_size: 16.0
+        bold: false
+        italic: false
+        anchor: .Start
+        plain_text: true
     }
 }
 
@@ -265,6 +287,10 @@ priv struct Geometry {
     y2: Option<str>
     points: Option<str>
     d: Option<str>
+    dx: Option<str>
+    dy: Option<str>
+    /// Whether the element has `rotate`, `textLength` or `lengthAdjust`, which labels do not follow.
+    glyph_placement: bool
 }
 
 /// What an element's own attributes say.
@@ -276,6 +302,16 @@ priv struct Walk {
     stack: Vec<Frame>
     /// The namespace prefixes that open elements declare, innermost last.
     bindings: Vec<Binding>
+    /// Entities that the document type binds to the SVG namespace.
+    entities: Vec<Vec<u8>>
+    /// The text element being read, if any.
+    label: Option<Label>
+    shaper: shape.Shaper
+    curves: Vec<shape.Curve>
+    /// Characters drawn as text so far, and how many may be.
+    text: u64
+    max_text: u64
+    labels: Vec<TextLine>
     /// The width and height that percentages refer to, in user units.
     vw: f64
     vh: f64
@@ -287,11 +323,43 @@ priv struct Binding { prefix: Vec<u8>, svg: bool, depth: u64 }
 
 priv const SVG_NAMESPACE: str = "http://www.w3.org/2000/svg"
 
+/// Adds the names of the entities that a document type declaration binds to the SVG namespace, as Illustrator
+/// writes `xmlns="&ns_svg;"`. Other entities are not expanded.
+priv fn svg_entities(decl: [u8], mut out: Vec<Vec<u8>>) {
+    let at: u64 = 0
+    let n = decl.len()
+    while at < n {
+        let found = decl.find(at, n, "<!ENTITY")
+        if found >= n { return }
+        at = found + 8
+        skip_space(decl, mut at)
+        let start = at
+        while at < n && !is_space(decl[at]) { at += 1 }
+        let name = decl[start..at]
+        skip_space(decl, mut at)
+        if at >= n || (decl[at] != '"' && decl[at] != '\'') { continue }
+        let quote = decl[at]
+        let end = decl.find_byte(at + 1, n, quote)
+        if end < n && std.bytes.eq(decl[at + 1..end], SVG_NAMESPACE) && name.len() > 0 && name[0] != '%' { out.push(name.to_vec()) }
+        at = end
+    }
+}
+
+/// Whether a namespace attribute names SVG, directly or through one of `entities`.
+priv fn names_svg(raw: [u8], entities: [Vec<u8>]) -> bool {
+    if std.bytes.eq(raw, SVG_NAMESPACE) { return true }
+    if raw.len() < 3 || raw[0] != '&' || raw[raw.len() - 1] != ';' { return false }
+    for e in entities {
+        if std.bytes.eq(e, raw[1..raw.len() - 1]) { return true }
+    }
+    false
+}
+
 /// The prefixes that the `xmlns` attributes of `t` declare, each with whether it names SVG.
-priv fn declared(t: xml.Token, buf: [u8], mut out: Vec<(Vec<u8>, bool)>) {
+priv fn declared(t: xml.Token, buf: [u8], entities: [Vec<u8>], mut out: Vec<(Vec<u8>, bool)>) {
     let it = t.attrs(buf)
     while it.next(buf) is .Some(a) {
-        let svg = std.bytes.eq(a.value(buf), SVG_NAMESPACE)
+        let svg = names_svg(a.raw_value(buf), entities)
         if std.bytes.eq(a.qualified(buf), "xmlns") {
             out.push(([], svg))
         } else if std.bytes.eq(a.prefix(buf), "xmlns") {
@@ -303,7 +371,7 @@ priv fn declared(t: xml.Token, buf: [u8], mut out: Vec<(Vec<u8>, bool)>) {
 /// Opens the namespace declarations of an element about to be pushed.
 priv fn Walk.bind(mut w: Walk, t: xml.Token, buf: [u8]) {
     let own: Vec<(Vec<u8>, bool)> = []
-    declared(t, buf, mut own)
+    declared(t, buf, w.entities, mut own)
     let depth = w.stack.len()
     for d in move own { w.bindings.push(Binding { prefix: d.0, svg: d.1, depth }) }
 }
@@ -333,13 +401,14 @@ priv fn Walk.note(mut w: Walk, feature: Feature, at: u64) {
 }
 
 /// Draws an SVG document into a `width` by `height` picture. The view box, or else the document's own size, is
-/// fitted to the picture as `preserveAspectRatio` says.
-pub fn render(source: [u8], width: u64, height: u64, limits: Limits) -> Picture fails { Error } {
+/// fitted to the picture as `preserveAspectRatio` says. Text labels are set in `faces`: Regular, Italic, Bold and
+/// BoldItalic, as the reader has them. With no faces, every label is left out.
+pub fn render(source: [u8], width: u64, height: u64, limits: Limits, faces: [shape.Font]) -> Picture fails { Error } {
     if source.len() > limits.max_bytes { fail Error.TooLarge { limit: .Bytes } }
     if width == 0 || height == 0 { fail Error.Empty }
     if width > limits.max_side || height > limits.max_side { fail Error.TooLarge { limit: .Side } }
     if width * height > limits.max_pixels { fail Error.TooLarge { limit: .Pixels } }
-    let w = Walk { canvas: canvas(width, height, limits), issues: [], stack: [], bindings: [], vw: width.to_f64(), vh: height.to_f64() }
+    let w = Walk { canvas: canvas(width, height, limits), issues: [], stack: [], bindings: [], entities: [], label: .None, shaper: shape.Shaper.new(), curves: [], text: 0, max_text: limits.max_text, labels: [], vw: width.to_f64(), vh: height.to_f64() }
     let s = xml.Scanner.new()
     s.push(source)
     s.finish()
@@ -354,6 +423,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits) -> Picture 
         match step {
             .Token { token } => {
                 let buf = s.buffer()
+                if token.kind is .Declaration && !started { svg_entities(token.content(buf), mut w.entities) }
                 if token.kind is .StartTag || token.kind is .EmptyTag {
                     elements += 1
                     if elements > limits.max_elements { fail Error.TooLarge { limit: .Elements } }
@@ -361,7 +431,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits) -> Picture 
                     w.bind(token, buf)
                     if !started {
                         if !w.is_svg(token.prefix(buf)) { fail Error.NotSvg }
-                        w.begin(read_root(token, buf)?, token, buf)?
+                        w.begin(read_root(token, buf)?, token, buf)
                         started = true
                     } else {
                         w.open(token, buf)?
@@ -370,6 +440,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits) -> Picture 
                     if token.kind is .EmptyTag {
                         let _ = w.stack.pop() ?? Frame { name: [], style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true }
                         w.unbind()
+                        w.close_label(faces)?
                         if w.stack.is_empty() { ended = true }
                     }
                 } else if token.kind is .EndTag {
@@ -377,18 +448,21 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits) -> Picture 
                     if n == 0 || !std.bytes.eq(w.stack[n - 1].name, token.qualified(buf)) { fail Error.Malformed { at: token.start } }
                     let _ = w.stack.pop() ?? Frame { name: [], style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true }
                     w.unbind()
+                    w.close_label(faces)?
                     if w.stack.is_empty() { ended = true }
+                } else if token.kind is .Text || token.kind is .Cdata {
+                    w.characters(token, buf)
                 }
             },
             .NeedMore | .Eof => break,
         }
     }
     if !started || !ended { fail Error.Malformed { at: source.len() } }
-    Picture { width, height, gray: move w.canvas.gray, issues: move w.issues }
+    Picture { width, height, gray: move w.canvas.gray, issues: move w.issues, labels: move w.labels }
 }
 
 /// Opens the root element: maps its view box onto the picture.
-priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) fails { Error } {
+priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) {
     let pw = w.canvas.width.to_f64()
     let ph = w.canvas.height.to_f64()
     let (iw, ih) = root.dims.size()
@@ -415,8 +489,6 @@ priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) fails { Err
     w.stack.push(Frame { name, style: move e.style, matrix: times(matrix, e.own), opacity: e.opacity, hidden: hidden || !e.shown })
 }
 
-priv const SILENT: str = " defs title desc metadata symbol clipPath mask pattern marker linearGradient radialGradient filter script animate animateTransform animateMotion animateColor set mpath cursor view font font-face glyph missing-glyph hkern vkern color-profile "
-
 /// Whether `name` is one of the space-separated words in `list`.
 priv fn listed(list: str, name: [u8]) -> bool {
     let at: u64 = 0
@@ -434,15 +506,21 @@ priv fn Walk.open(mut w: Walk, t: xml.Token, buf: [u8]) fails { Error } {
     let top = w.stack.len() - 1
     let skip = w.stack[top].hidden || !w.is_svg(t.prefix(buf))
     let local = t.local(buf)
+    if w.label.is_some() {
+        w.open_in_label(t, buf, move name, skip)
+        return
+    }
+    if !skip && std.bytes.eq(local, "text") {
+        w.open_label(t, buf, move name)
+        return
+    }
     let shape = listed(" path rect circle ellipse line polyline polygon ", local)
     let container = std.bytes.eq(local, "g") || std.bytes.eq(local, "a")
     if skip || !(shape || container) {
         // A stylesheet anywhere, even among definitions, may restyle what is drawn.
         if std.bytes.eq(local, "style") && w.is_svg(t.prefix(buf)) { w.note(.Stylesheet, t.start) }
         if !skip {
-            let missing: Option<Feature> = if std.bytes.eq(local, "text") {
-                .Some(.Text)
-            } else if std.bytes.eq(local, "image") {
+            let missing: Option<Feature> = if std.bytes.eq(local, "image") {
                 .Some(.Image)
             } else if std.bytes.eq(local, "use") {
                 .Some(.Use)
@@ -524,7 +602,7 @@ priv fn Walk.read(mut w: Walk, t: xml.Token, buf: [u8], move parent: Style) -> E
         own: identity()
         opacity: 1.0
         shown: true
-        geometry: Geometry { x: .None, y: .None, width: .None, height: .None, rx: .None, ry: .None, cx: .None, cy: .None, r: .None, x1: .None, y1: .None, x2: .None, y2: .None, points: .None, d: .None }
+        geometry: Geometry { x: .None, y: .None, width: .None, height: .None, rx: .None, ry: .None, cx: .None, cy: .None, r: .None, x1: .None, y1: .None, x2: .None, y2: .None, points: .None, d: .None, dx: .None, dy: .None, glyph_placement: false }
     }
     let css: Option<str> = .None
     let it = t.attrs(buf)
@@ -566,6 +644,12 @@ priv fn Walk.read(mut w: Walk, t: xml.Token, buf: [u8], move parent: Style) -> E
             e.geometry.x2 = .Some(value)
         } else if std.bytes.eq(key, "y2") {
             e.geometry.y2 = .Some(value)
+        } else if std.bytes.eq(key, "dx") {
+            e.geometry.dx = .Some(value)
+        } else if std.bytes.eq(key, "dy") {
+            e.geometry.dy = .Some(value)
+        } else if std.bytes.eq(key, "rotate") || std.bytes.eq(key, "textLength") || std.bytes.eq(key, "lengthAdjust") {
+            e.geometry.glyph_placement = true
         } else {
             w.property(mut e, key, value, a.name_start)
         }
@@ -653,8 +737,43 @@ priv fn Walk.property(mut w: Walk, mut e: Element, key: [u8], raw: [u8], at: u64
         if !std.bytes.eq(value, "none") { w.note(.Filter, at) }
     } else if listed(" marker marker-start marker-mid marker-end ", key) {
         if !std.bytes.eq(value, "none") { w.note(.Marker, at) }
+    } else if std.bytes.eq(key, "font-size") {
+        if font_size(value, e.style.font_size) is .Some(v) { e.style.font_size = v } else { ok = false }
+    } else if std.bytes.eq(key, "font-weight") {
+        let at_num: u64 = 0
+        if std.bytes.eq(value, "bold") || std.bytes.eq(value, "bolder") {
+            e.style.bold = true
+        } else if std.bytes.eq(value, "normal") || std.bytes.eq(value, "lighter") {
+            e.style.bold = false
+        } else if number(value, mut at_num) is .Some(v) {
+            e.style.bold = v >= 600.0
+        } else {
+            ok = false
+        }
+    } else if std.bytes.eq(key, "font-style") {
+        e.style.italic = std.bytes.eq(value, "italic") || std.bytes.eq(value, "oblique")
+    } else if std.bytes.eq(key, "text-anchor") {
+        if std.bytes.eq(value, "start") { e.style.anchor = .Start } else if std.bytes.eq(value, "middle") { e.style.anchor = .Middle } else if std.bytes.eq(value, "end") { e.style.anchor = .End } else { ok = false }
+    } else if listed(" writing-mode direction unicode-bidi letter-spacing word-spacing baseline-shift dominant-baseline alignment-baseline text-decoration glyph-orientation-vertical font-variant font-stretch font ", key) {
+        let ordinary = listed(" normal auto horizontal-tb lr lr-tb ltr none baseline alphabetic 0 0px ", value)
+        if !ordinary { e.style.plain_text = false }
     }
     if !ok { w.note(.BadValue, at) }
+}
+
+/// A `font-size`, in user units, against the parent's size for percentages, ems and the relative keywords.
+priv fn font_size(value: [u8], parent: f64) -> Option<f64> {
+    let keywords: [(str, f64); 7] = [("xx-small", 9.0), ("x-small", 10.0), ("small", 13.0), ("medium", 16.0), ("large", 18.0), ("x-large", 24.0), ("xx-large", 32.0)]
+    for (word, size) in keywords {
+        if std.bytes.eq(value, word) { return .Some(size) }
+    }
+    if std.bytes.eq(value, "smaller") { return .Some(parent / 1.2) }
+    if std.bytes.eq(value, "larger") { return .Some(parent * 1.2) }
+    let at: u64 = 0
+    let v = number(value, mut at)?
+    let unit = value[at..value.len()]
+    let size = if is_word(unit, "em") { v * parent } else if is_word(unit, "ex") { v * parent / 2.0 } else { length(value, parent)? }
+    if size >= 0.0 && std.f64.is_finite(size) { .Some(size) } else { .None }
 }
 
 /// What 100% of a length means when it is neither across nor down.
@@ -758,4 +877,141 @@ priv fn Walk.outline(mut w: Walk, kind: [u8], g: Geometry, at: u64) -> Outline {
     }
     if std.bytes.eq(kind, "polygon") && !cmds.is_empty() { cmds.push(.Close) }
     Outline { cmds, broken }
+}
+
+/// One coordinate of a label: a single length, or none when missing. A list of several makes the label not plain.
+priv fn Walk.coordinate(mut w: Walk, raw: Option<str>, percent: f64, mut plain: bool, at: u64) -> f64 {
+    let .Some(s) = raw else { return 0.0 }
+    let v: Vec<f64> = []
+    let whole = numbers(s, mut v)
+    if whole && v.len() > 1 {
+        plain = false
+        return 0.0
+    }
+    w.size(raw, percent, 0.0, at)
+}
+
+/// Opens a `text` element: starts a label at its position.
+priv fn Walk.open_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>) {
+    let top = w.stack.len() - 1
+    let parent = w.stack[top].style.clone()
+    let matrix = w.stack[top].matrix
+    let opacity = w.stack[top].opacity
+    let e = w.read(t, buf, move parent)
+    if !e.shown {
+        w.stack.push(Frame { name, style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true })
+        return
+    }
+    let plain = e.style.plain_text && !e.geometry.glyph_placement
+    let vw = w.vw
+    let vh = w.vh
+    let x = w.coordinate(e.geometry.x, vw, mut plain, t.start) + w.coordinate(e.geometry.dx, vw, mut plain, t.start)
+    let y = w.coordinate(e.geometry.y, vh, mut plain, t.start) + w.coordinate(e.geometry.dy, vh, mut plain, t.start)
+    if e.opacity < 1.0 && e.style.stroke != .Nothing { w.note(.GroupOpacity, t.start) }
+    w.label = .Some(Label { depth: w.stack.len(), at: t.start, x, y, anchor: e.style.anchor, matrix: times(matrix, e.own), opacity: opacity * e.opacity, runs: [], plain })
+    w.stack.push(Frame { name, style: move e.style, matrix: times(matrix, e.own), opacity: opacity * e.opacity, hidden: false })
+}
+
+/// Opens an element inside a label. A `tspan` without positions restyles what it holds. Titles and descriptions
+/// hold nothing to draw. Anything else makes the label more than a plain one.
+priv fn Walk.open_in_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>, skip: bool) {
+    let top = w.stack.len() - 1
+    let local = t.local(buf)
+    let quiet = skip || std.bytes.eq(local, "title") || std.bytes.eq(local, "desc") || std.bytes.eq(local, "metadata")
+    if quiet || !std.bytes.eq(local, "tspan") {
+        if !quiet { w.unplain() }
+        w.stack.push(Frame { name, style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true })
+        return
+    }
+    let parent = w.stack[top].style.clone()
+    let matrix = w.stack[top].matrix
+    let opacity = w.stack[top].opacity
+    let e = w.read(t, buf, move parent)
+    let g = e.geometry
+    let placed = g.x.is_some() || g.y.is_some() || g.dx.is_some() || g.dy.is_some() || g.glyph_placement
+    if placed || !e.style.plain_text || e.opacity < 1.0 || e.own != identity() { w.unplain() }
+    w.stack.push(Frame { name, style: move e.style, matrix, opacity, hidden: !e.shown })
+}
+
+/// Marks the open label as more than a plain one.
+priv fn Walk.unplain(mut w: Walk) {
+    let label = std.mem.replace(mut w.label, .None)
+    if label is .Some(_) {
+        let .Some(l) = move label else { return }
+        l.plain = false
+        w.label = .Some(move l)
+    }
+}
+
+/// Adds character data to the open label, unless it sits in an element that draws nothing.
+priv fn Walk.characters(mut w: Walk, t: xml.Token, buf: [u8]) {
+    let n = w.stack.len()
+    if n == 0 || w.label.is_none() || w.stack[n - 1].hidden { return }
+    let raw = t.content(buf)
+    let text = if t.kind is .Cdata { raw.to_vec() } else { std.bytes.of_str(xml.decode(raw)) }
+    let style = w.stack[n - 1].style.clone()
+    let taken = std.mem.replace(mut w.label, .None)
+    let .Some(l) = move taken else { return }
+    add_text(mut l, text, style, n - 1)
+    w.label = .Some(move l)
+}
+
+/// Draws the open label once its `text` element has closed, or notes why it is left out.
+priv fn Walk.close_label(mut w: Walk, faces: [shape.Font]) fails { Error } {
+    let open = if w.label is .Some(l) { l.depth == w.stack.len() } else { false }
+    if !open { return }
+    let taken = std.mem.replace(mut w.label, .None)
+    let .Some(l) = move taken else { return }
+    let count = collapse(mut l)
+    // A label that is not plain may keep its characters in what was skipped, such as a text path.
+    if !l.plain {
+        w.note(.Text, l.at)
+        return
+    }
+    if count == 0 { return }
+    w.text = w.text + count
+    if faces.is_empty() || w.text > w.max_text {
+        w.note(.Text, l.at)
+        return
+    }
+    // Glyph outlines leave out pieces that are flat in the font, which a turn or a slant would show.
+    if l.matrix.b != 0.0 || l.matrix.c != 0.0 {
+        w.note(.Text, l.at)
+        return
+    }
+    // Glyph outlines are filled, not stroked, so a stroked label is left out rather than drawn without its stroke.
+    for r in l.runs {
+        if r.style.width > 0.0 && r.style.stroke != .Nothing {
+            w.note(.Text, l.at)
+            return
+        }
+    }
+    let shaped = shape_label(l, faces, mut w.shaper, mut w.curves, mut w.canvas)?
+    let .Some(shaped) = move shaped else {
+        w.note(.Text, l.at)
+        return
+    }
+    let outlines = move shaped.quads
+    let text = ""
+    for r in l.runs {
+        for ch in r.chars {
+            if std.text.Char.check(ch) is .Some(c) { std.text.push_char(mut text, c) }
+        }
+    }
+    let start = apply(l.matrix, Point { x: shaped.left, y: l.y })
+    let size = if l.runs.is_empty() { 0.0 } else { l.runs[0].style.font_size * std.f64.abs(l.matrix.d) }
+    w.labels.push(TextLine { text, x: start.x, baseline: start.y, width: shaped.width * std.f64.abs(l.matrix.a), size })
+    for i in 0..l.runs.len() {
+        let style = l.runs[i].style.clone()
+        if !style.visible || outlines[i].is_empty() { continue }
+        let .Some(fill) = w.resolve(style.fill, style.color, l.at) else { continue }
+        w.canvas.held = 0
+        fill_quads(outlines[i], l.matrix, mut w.canvas)?
+        fill_edges(mut w.canvas, false, fill.gray, fill.alpha * style.fill_opacity * l.opacity)?
+        if w.canvas.lost {
+            w.canvas.lost = false
+            w.canvas.edges.clear()
+            w.note(.OutOfRange, l.at)
+        }
+    }
 }

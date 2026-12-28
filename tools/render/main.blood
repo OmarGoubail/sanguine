@@ -91,7 +91,7 @@ priv fn turn_pages(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, s:
                 continue
             }
             if done == n { break }
-            let _ = laid[c].load_pictures(ready[c], p, s, ready[c].pictures, mut cache)?
+            let _ = laid[c].load_pictures(ready[c], p, s, fonts, ready[c].pictures, mut cache)?
             laid[c].draw(ready[c], p, s, fonts, mut cache, mut page)
             done += 1
         }
@@ -336,7 +336,7 @@ pub fn main() -> u8 {
                 let left = std.num.parse_u64(a[i])?
                 for c in 0..laid.len() {
                     if left < laid[c].pages.len() {
-                        let _ = provide { sanguine.InMemory(archive) } { laid[c].load_pictures(ready[c], left, s, ready[c].pictures, mut cache)? }
+                        let _ = provide { sanguine.InMemory(archive) } { laid[c].load_pictures(ready[c], left, s, fonts, ready[c].pictures, mut cache)? }
                         laid[c].draw(ready[c], left, s, fonts, mut cache, mut page)
                         cache.leave_chapter(ready[c].pictures)
                         write_page("${a[6]}${a[i]}.pgm", page, s)?

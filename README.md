@@ -24,6 +24,7 @@ A reader can add up to four script fallback faces with `Fonts.add_fallback`, in 
 | `pkg/bookfile` | Reads the ZIP directory and selected records. Blood's `zip` checks and decompresses each selected record. |
 | `pkg/shape` | Reads fonts, chooses and places glyphs |
 | `pkg/bloodbuzz` | Shapes Arabic and Indic text for `pkg/shape` |
+| `pkg/svg` | Draws SVG illustrations and reports unsupported features |
 | `pkg/otf`, `pkg/raster` | Font files, glyph shapes |
 | `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | Hyphenation and Unicode data |
 
@@ -33,8 +34,11 @@ The reader still parses the selected chapter in full. It splits paragraphs above
 
 `pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` shapes left-to-right Latin, Greek, Cyrillic, Armenian and Georgian itself. It sends Arabic, the nine Indic scripts from Devanagari to Malayalam, and every right-to-left run to `pkg/bloodbuzz`, a port of HarfRust. `Font.shape_run` takes one run of one direction and gives glyphs in drawing order. The reader does not yet split paragraphs by direction, so Arabic shows joined but from left to right. Our patch to bloodbuzz bounds its work and the growth of the text by the length of the input, so a hostile font gives partly shaped glyphs, not a hang; `Shaper.limited` reports it. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
 
+`svg.render` draws paths, shapes, fills, strokes and horizontal text in the reader faces. `Picture.labels` records the labels. Unsupported features include text on a path, rotated labels, right-to-left or Indic labels, gradients, clipping and filters. `Picture.issues` identifies omissions. The reader marks incomplete images with a cross.
+
 ```sh
-blood check && blood test pkg/shape pkg/sanguine pkg/bookfile
+blood check && blood test pkg/shape pkg/sanguine pkg/bookfile pkg/svg
+SVGDRAW_FONT=assets/fonts/Literata SCALE=2 tools/svgdraw/compare.sh build/svg tools/svgdraw/cases/*.svg
 # Blood's verify package is a test-only dependency. The parser tape runs in the VM.
 blood test tools/countcheck && tools/countcheck/mutate.sh
 bench/limits/check.sh

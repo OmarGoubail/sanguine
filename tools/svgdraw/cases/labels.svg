@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="260" viewBox="0 0 400 260" font-family="Literata">
+  <line x1="200" y1="0" x2="200" y2="260" stroke="#bbb"/>
+  <text x="200" y="40" font-size="28" text-anchor="start">Start here</text>
+  <text x="200" y="80" font-size="28" text-anchor="middle">Middle</text>
+  <text x="200" y="120" font-size="28" text-anchor="end">End there</text>
+  <text x="10" y="165" font-size="24">Plain <tspan font-weight="bold">bold</tspan> and <tspan font-style="italic" fill="#666">grey italic</tspan>.</text>
+  <g transform="translate(30 240) rotate(-8)"><text font-size="1.5em" fill="#333">Turned label</text></g>
+  <text x="250" y="230" style="font-size: 18px; font-weight: 700">Styled 700</text>
+</svg>

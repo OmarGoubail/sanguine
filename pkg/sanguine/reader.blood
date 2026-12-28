@@ -83,7 +83,7 @@ pub fn Book.read_at(book: Book, move fonts: Fonts, s: Settings, at: Location) ->
 /// page should show its pictures: `draw` reads nothing, and shows a picture it does not have as a light frame.
 pub fn Reader.load_pictures(mut r: Reader) -> bool needs { Entries } fails { std.sys.IoError } {
     if r.chapter.pictures.is_empty() || r.layout.pages.is_empty() { return false }
-    r.layout.load_pictures(r.ready, 0, r.settings, r.chapter.pictures, mut r.cache)? > 0
+    r.layout.load_pictures(r.ready, 0, r.settings, r.fonts, r.chapter.pictures, mut r.cache)? > 0
 }
 /// What the publisher fonts of this reader cost so far.
 pub fn Reader.font_use(r: Reader) -> FontUse { r.fonts.usage() }

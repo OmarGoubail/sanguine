@@ -498,17 +498,17 @@ priv fn path_data(s: [u8]) -> Outline {
         }
         let v: [f64; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         let wanted: u64 = if kind == 'm' || kind == 'l' || kind == 't' { 2 } else if kind == 'h' || kind == 'v' { 1 } else if kind == 'c' { 6 } else if kind == 'a' { 7 } else { 4 }
-        let ok = true
-        for i in 0..wanted {
+        let ok = for i in 0..wanted {
             if i > 0 { skip_separator(s, mut at) }
-            if kind == 'a' && (i == 3 || i == 4) {
-                if flag(s, mut at) is .Some(f) { v[i] = if f { 1.0 } else { 0.0 } } else { ok = false; break }
-            } else if number(s, mut at) is .Some(x) {
-                v[i] = x
+            let read: Option<f64> = if kind == 'a' && (i == 3 || i == 4) {
+                if flag(s, mut at) is .Some(f) { .Some(if f { 1.0 } else { 0.0 }) } else { .None }
             } else {
-                ok = false
-                break
+                number(s, mut at)
             }
+            let .Some(x) = read else { break false }
+            v[i] = x
+        } else {
+            true
         }
         if !ok {
             broken = true

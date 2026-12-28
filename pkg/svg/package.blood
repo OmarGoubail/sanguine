@@ -4,6 +4,8 @@ Package {
     deps: [
         Dep { name: "xml", source: .Blood }
         Dep { name: "raster" }
+        Dep { name: "shape" }
     ]
     caps: []
+    test_caps: [.Fs]
 }

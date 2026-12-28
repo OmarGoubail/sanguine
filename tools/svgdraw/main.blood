@@ -2,7 +2,8 @@ namespace svgdraw
 
 /// svgdraw IN.svg OUT.pgm [SCALE | WIDTH HEIGHT]
 ///
-/// Draws IN at WIDTH by HEIGHT pixels, or at its own size times SCALE (1 by default), into a binary PGM. Prints the size the document asks
+/// Draws IN at WIDTH by HEIGHT pixels, or at its own size times SCALE (1 by default), into a binary PGM. Text labels
+/// use the faces PREFIX-Regular.ttf to PREFIX-BoldItalic.ttf when SVGDRAW_FONT=PREFIX, and are left out otherwise. Prints the size the document asks
 /// for, the time taken and what the drawing left out. Exits 2 when the document cannot be drawn.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
@@ -13,6 +14,17 @@ pub fn main() -> u8 {
                 return 2
             }
             let source = std.sys.Fs.read(a[0])?
+            let faces: Vec<shape.Font> = []
+            if std.sys.Env.var("SVGDRAW_FONT") is .Some(prefix) {
+                for f in ["Regular", "Italic", "Bold", "BoldItalic"] {
+                    let loaded = try shape.Font.load(std.sys.Fs.read("$prefix-$f.ttf")?)
+                    let .Ok(face) = move loaded else {
+                        std.sys.Stdio.eprintln("$prefix-$f.ttf: not a font")
+                        return 2
+                    }
+                    faces.push(move face)
+                }
+            }
             let dims = try svg.dimensions(source)
             let (w, h) = if a.len() == 4 {
                 (std.num.parse_u64(a[2])?, std.num.parse_u64(a[3])?)
@@ -24,7 +36,7 @@ pub fn main() -> u8 {
                 (300u64, 150u64)
             }
             let t0 = std.perf.now_ns()
-            let drawn = try svg.render(source, w, h, svg.Limits.standard())
+            let drawn = try svg.render(source, w, h, svg.Limits.standard(), faces)
             let t1 = std.perf.now_ns()
             match drawn {
                 .Err(e) => {
@@ -39,6 +51,7 @@ pub fn main() -> u8 {
                     let size = if dims is .Ok(d) { "${d.size()}" } else { "?" }
                     std.sys.Stdio.write_out("${a[0]}: ${w}x$h asks $size in ${(t1 - t0) / 1000} us exact ${p.is_exact()}\n")?
                     for i in p.issues { std.sys.Stdio.write_out("  left out ${i.feature} at byte ${i.at}\n")? }
+                    for l in p.labels { std.sys.Stdio.write_out("  label '${l.text}' at ${l.x},${l.baseline} width ${l.width} size ${l.size}\n")? }
                     0
                 },
             }

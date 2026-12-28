@@ -274,9 +274,11 @@ priv fn jpeg_eighths(w: u32, h: u32, bw: u32, bh: u32) -> u32 {
 }
 
 /// Checks a whole file against the size that layout used, decodes it and scales it into its box on white paper.
-priv fn decode_picture(p: Picture, data: [u8], bw: u32, bh: u32, mut out: Vec<u8>) fails { image.Error } {
+/// SVG text labels use the reader's four faces.
+priv fn decode_picture(p: Picture, data: [u8], bw: u32, bh: u32, fonts: Fonts, mut out: Vec<u8>) fails { image.Error } {
     if p.vector {
-        let rendered: Option<svg.Picture> = try svg.render(data, bw.to_u64(), bh.to_u64(), svg.Limits.standard())
+        let reader_faces = fonts.faces.view_of()[0..std.num.min(4u64, fonts.faces.len())]
+        let rendered: Option<svg.Picture> = try svg.render(data, bw.to_u64(), bh.to_u64(), svg.Limits.standard(), reader_faces)
         let .Some(pic) = move rendered else { fail image.Error.Malformed }
         if !pic.is_exact() { fail image.Error.Malformed }
         out = move pic.gray
@@ -332,7 +334,7 @@ priv fn GlyphCache.keep(mut c: GlyphCache, move r: Raster) {
 
 /// Reads, checks and decodes the pictures of one page that the cache does not hold yet, and returns how many.
 /// A file that fails its checksum, its size or its decode is kept as a failure and drawn as a crossed frame.
-pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pictures: [Picture], mut c: GlyphCache) -> u64 needs { Entries } fails { std.sys.IoError } {
+pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts, pictures: [Picture], mut c: GlyphCache) -> u64 needs { Entries } fails { std.sys.IoError } {
     if page >= l.pages.len() { return 0 }
     let loaded: u64 = 0
     let pg = l.pages[page]
@@ -348,7 +350,7 @@ pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pict
         let pixels: Vec<u8> = []
         let ok = false
         if !pic.inline_svg.is_empty() {
-            let done: Option<()> = try decode_picture(pic, pic.inline_svg, bw, bh, mut pixels)
+            let done: Option<()> = try decode_picture(pic, pic.inline_svg, bw, bh, fonts, mut pixels)
             ok = done is .Some(_)
         } else {
             let read: Option<Vec<u8>> = try { .Some(Entries.read(entry)?) } catch {
@@ -356,7 +358,7 @@ pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pict
                 _ => .None,
             }
             if read is .Some(data) {
-                let done: Option<()> = try decode_picture(pic, data, bw, bh, mut pixels)
+                let done: Option<()> = try decode_picture(pic, data, bw, bh, fonts, mut pixels)
                 ok = done is .Some(_)
             }
         }

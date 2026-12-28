@@ -1,0 +1,151 @@
+namespace svg
+
+// Text labels: one horizontal line per `text` element, in the reader's own faces. A label that asks for more, such
+// as glyph positions, a path, vertical writing, a baseline shift or a script that needs reordering, is left out
+// whole and noted, so that a caller never shows a label drawn wrongly.
+
+@derive(Copy, Eq, Show)
+priv enum Anchor { Start, Middle, End }
+
+/// Characters from one element of a label, with that element's style.
+priv struct Run { chars: Vec<u32>, style: Style, depth: u64 }
+
+/// A `text` element being read.
+priv struct Label {
+    /// The place of the text element's frame in the stack.
+    depth: u64
+    at: u64
+    x: f64
+    y: f64
+    anchor: Anchor
+    matrix: Matrix
+    opacity: f64
+    runs: Vec<Run>
+    /// False once the label asks for something that is not drawn here.
+    plain: bool
+}
+
+/// Adds character data that the element at `depth` holds.
+priv fn add_text(mut l: Label, text: [u8], style: Style, depth: u64) {
+    let chars: Vec<u32> = []
+    let decoded = std.text.from_utf8_lossy(text)
+    for c in decoded.chars() {
+        let cp: u32 = c
+        chars.push(cp)
+    }
+    let n = l.runs.len()
+    if n > 0 && l.runs[n - 1].depth == depth {
+        for c in chars { l.runs[n - 1].chars.push(c) }
+    } else {
+        l.runs.push(Run { chars, style: style.clone(), depth })
+    }
+}
+
+/// Collapses white space across the whole label, as `xml:space="default"` does: line breaks go, tabs become
+/// spaces, runs of spaces become one, and the label loses spaces at either end.
+priv fn collapse(mut l: Label) -> u64 {
+    let kept: u64 = 0
+    let space = true
+    for r in mut l.runs {
+        let out: Vec<u32> = []
+        for c in r.chars {
+            if c == '\n' || c == '\r' { continue }
+            let ch: u32 = if c == '\t' { 32 } else { c }
+            if ch == ' ' {
+                if space { continue }
+                space = true
+            } else {
+                space = false
+            }
+            out.push(ch)
+        }
+        kept += out.len()
+        r.chars = move out
+    }
+    // The last space of the label.
+    let i = l.runs.len()
+    while i > 0 {
+        i -= 1
+        let n = l.runs[i].chars.len()
+        if n == 0 { continue }
+        if l.runs[i].chars[n - 1] == ' ' {
+            let _ = l.runs[i].chars.pop() ?? 0u32
+            kept -= 1
+        }
+        break
+    }
+    kept
+}
+
+/// Whether `c` belongs to a script that needs ordering or joining that labels do not do: Hebrew, Arabic, Syriac,
+/// Thaana, N'Ko and the Indic scripts.
+priv fn is_complex(c: u32) -> bool {
+    (c >= 0x0590 && c <= 0x0DFF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF) || c == 0x200F || (c >= 0x202A && c <= 0x202E)
+}
+
+/// The reader face for a style: Regular, Italic, Bold and BoldItalic, in that order.
+priv fn face_of(style: Style, faces: [shape.Font]) -> u64 {
+    let i: u64 = (if style.bold { 2 } else { 0 }) + (if style.italic { 1 } else { 0 })
+    if i < faces.len() { i } else { 0 }
+}
+
+/// A placed glyph: its face, its id and its origin on the baseline, in user units from the label's start.
+@derive(Copy)
+priv struct Placed { face: u64, id: u16, x: f64, dy: f64, k: f64 }
+
+/// A quadratic piece of a glyph's outline in user space. Glyph outlines leave out flat pieces, so they are filled
+/// as loose edges, never as closed paths.
+@derive(Copy)
+priv struct Quad { p0: Point, c: Point, p1: Point }
+
+/// A shaped label: the glyph outline of each run in user space, and where the line starts and how long it is.
+priv struct Shaped { quads: Vec<Vec<Quad>>, left: f64, width: f64 }
+
+/// Shapes a label, or returns none when a run needs what labels do not do. Work is counted through `c`.
+priv fn shape_label(l: Label, faces: [shape.Font], mut shaper: shape.Shaper, mut curves: Vec<shape.Curve>, mut c: Canvas) -> Option<Shaped> fails { Error } {
+    if faces.is_empty() { return .None }
+    let placed: Vec<Vec<Placed>> = []
+    let pen: f64 = 0.0
+    for r in l.runs {
+        let f = face_of(r.style, faces)
+        let face = faces[f]
+        let glyphs: Vec<Placed> = []
+        for ch in r.chars {
+            if is_complex(ch) { return .None }
+            if ch != ' ' && ch != 0xA0 && face.glyph(ch) == 0 { return .None }
+        }
+        if !r.chars.is_empty() {
+            face.shape(r.chars, mut shaper)
+            let k = r.style.font_size / face.upem.to_f64()
+            for cell in shaper.cells {
+                glyphs.push(Placed { face: f, id: cell.id, x: pen + cell.dx.to_f64() * k, dy: cell.dy.to_f64() * k, k })
+                pen += cell.advance.to_f64() * k
+            }
+        }
+        placed.push(move glyphs)
+    }
+    let shift = match l.anchor {
+        .Start => 0.0,
+        .Middle => 0.0 - pen / 2.0,
+        .End => 0.0 - pen,
+    }
+    let out: Vec<Vec<Quad>> = []
+    for glyphs in placed {
+        let quads: Vec<Quad> = []
+        for g in glyphs {
+            faces[g.face].outline(g.id.to_u32(), mut curves)
+            charge(mut c, curves.len())?
+            let ox = l.x + shift + g.x
+            let oy = l.y - g.dy
+            for q in curves {
+                quads.push(Quad {
+                    p0: Point { x: ox + q.x0.to_f64() * g.k, y: oy - q.y0.to_f64() * g.k }
+                    c: Point { x: ox + q.cx.to_f64() * g.k, y: oy - q.cy.to_f64() * g.k }
+                    p1: Point { x: ox + q.x1.to_f64() * g.k, y: oy - q.y1.to_f64() * g.k }
+                })
+            }
+        }
+        out.push(move quads)
+    }
+    .Some(Shaped { quads: out, left: l.x + shift, width: pen })
+}
