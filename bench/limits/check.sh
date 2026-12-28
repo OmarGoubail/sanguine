@@ -34,8 +34,8 @@ budgets() {
 }
 
 render_ready() {
-    say "memory profile" "render.main --opt s"
-    blood build render.main --opt s -o build/render-compact >/dev/null
+    say "memory profile" "render.main --opt z"
+    blood build render.main --opt z -o build/render-compact >/dev/null
     python3 -I bench/limits/make_epub.py build/limits.epub
 }
 

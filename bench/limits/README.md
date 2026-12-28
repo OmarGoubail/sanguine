@@ -51,7 +51,7 @@ Most of a page turn is clearing the page. A full page at size 30 with 24-pixel m
 
 ## Bytes in check.sh
 
-The book is `make_epub.py`'s default: 12 chapters of 60 paragraphs, 264 pages. The render tool runs on one thread (`BLOOD_THREADS=1`) and lays out the book twice and turns 132 pages. This gate builds `build/render-compact` with `--opt s`. The default speed build exceeded the 10 MiB resident ceiling after MathML and multilingual layout were added. Do not attribute the compact build's memory results to the speed build.
+The book is `make_epub.py`'s default: 12 chapters of 60 paragraphs, 264 pages. The render tool runs on one thread (`BLOOD_THREADS=1`) and lays out the book twice and turns 132 pages. This gate builds `build/render-compact` with `--opt z`. The default speed build exceeded 10 MiB after MathML and multilingual layout were added. With SVG gradients, `--opt s` also exceeded the limit in repeated runs. Use `--opt z` for the smallest executable at some cost to layout speed. Do not attribute the compact build's memory results to the speed build.
 
 | Check | Limit | Measured | Control |
 | --- | --- | --- | --- |
