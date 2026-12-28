@@ -261,12 +261,21 @@ priv fn mark_breaks(text: str, mut w: Worker) {
 
 /// Shapes a chapter and finds every place a line may end.
 pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
-    w.glyphs.clear()
-    w.breaks.clear()
     w.keys.clear()
     for i in 0..w.slots.len() { w.slots[i] = 0 }
-    let paras: Vec<Para> = Vec.with_capacity(c.blocks.len())
-    for b in c.blocks {
+    let p = Prepared { cells: [], glyphs: [], breaks: [], paras: Vec.with_capacity(c.blocks.len()) }
+    let source: Vec<u64> = []
+    shape_blocks(c, c.blocks, fonts, mut w, mut p, false, mut source)
+    p
+}
+
+/// The interactive reader appends blocks in demand order. The bulk renderer skips the source map.
+priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, mut p: Prepared, track: bool, mut source: Vec<u64>) {
+    w.glyphs.clear()
+    w.breaks.clear()
+    let base = p.glyphs.len().to_u32()
+    let stops = p.breaks.len().to_u32()
+    for b in blocks {
         let first_glyph = w.glyphs.len().to_u32()
         let first_break = w.breaks.len().to_u32()
         w.cps.clear()
@@ -307,24 +316,20 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
                     let space: Space = if ch == 0x20 { .Breaks } else if ch == 0xA0 { .Fixed } else { .No }
                     let k = w.place(Key { id: cell.id, font: run.style, space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
                     w.glyphs.push(k)
+                    if track { source.push(w.at[at]) }
                 }
                 cp = end
             }
         }
-        paras.push(Para { kind: b.kind, level: b.level, glyph: first_glyph, glyph_end: w.glyphs.len().to_u32(), break_from: first_break, break_to: w.breaks.len().to_u32() })
+        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32() })
     }
-    let cells: Vec<Cell> = Vec.with_capacity(w.keys.len())
-    for k in w.keys {
+    for i in p.cells.len()..w.keys.len() {
+        let k = w.keys[i]
         let em = 1.0f32 / fonts.faces[k.font.to_u64()].upem
         let advance = k.advance.to_f32() * em
-        cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
+        p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
     }
-    Prepared { cells: move cells, glyphs: exact(w.glyphs), breaks: exact(w.breaks), paras: move paras }
-}
-
-/// A copy that takes no more memory than it needs.
-priv fn exact<T: std.Copy>(v: Vec<T>) -> Vec<T> {
-    let out: Vec<T> = Vec.with_capacity(v.len())
-    out.append_copy(v)
-    out
+    p.glyphs.append_copy(w.glyphs)
+    if base == 0 { p.breaks.append_copy(w.breaks) }
+    else { for mark in w.breaks { p.breaks.push(mark + (base << 2)) } }
 }

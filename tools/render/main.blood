@@ -38,27 +38,28 @@ priv fn say_peak() needs { std.sys.Host } fails { std.sys.IoError } {
 }
 
 /// Opens the file and draws the first two pages of the middle chapter: what a reader waits for.
-priv fn first_page(path: str, s: sanguine.Settings, fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+priv fn first_page(path: str, s: sanguine.Settings, move fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
     let opts = zip.Options.default()
     let t0 = std.perf.now_ns()
     let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, opts)?
     let book = sanguine.Book.open(archive)?
     let chapter = sanguine.Chapter.parse(archive.bytes_at(book.spine[book.spine.len() / 2], opts)?)?
     let t1 = std.perf.now_ns()
-    let worker = sanguine.Worker.new()
-    let breaker = sanguine.Breaker.new()
-    let ready = chapter.prepare(fonts, mut worker)
-    let laid = ready.lay_out(s, fonts, mut breaker)
+    let blocks = chapter.blocks.len()
+    let reader = sanguine.Reader.new(move chapter, move fonts, s)
     let t2 = std.perf.now_ns()
-    let cache = sanguine.GlyphCache.new()
     let page: Vec<u8> = []
-    laid.draw(ready, 0, s, fonts, mut cache, mut page)
+    reader.draw(mut page)
     let t3 = std.perf.now_ns()
+    if page.is_empty() { fail sanguine.BadBook { reason: "no text in the middle chapter" } }
+    let shaped = reader.shaped
     if prefix != "-" { write_page("${prefix}first.pgm", page, s)? }
     let t4 = std.perf.now_ns()
-    laid.draw(ready, 1, s, fonts, mut cache, mut page)
+    if !reader.forward() { fail sanguine.BadBook { reason: "no second page in the middle chapter" } }
+    reader.draw(mut page)
     let t5 = std.perf.now_ns()
     std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t4, t5)}\n")?
+    std.sys.Stdio.write_out("blocks shaped $shaped of $blocks on first page, ${reader.shaped} through second\n")?
     say_peak()?
     if prefix != "-" { write_page("${prefix}second.pgm", page, s)? }
 }
@@ -110,7 +111,7 @@ pub fn main() -> u8 {
                 margin: std.num.parse_f64(a[5])?.to_f32(),
             }
             if a.len() > 7 && a[7] == "first" {
-                first_page(a[0], s, fonts, a[6])?
+                first_page(a[0], s, move fonts, a[6])?
                 return 0
             }
             let opts = zip.Options.default()

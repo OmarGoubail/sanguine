@@ -28,64 +28,86 @@ priv fn scale(p: Para) -> f32 {
 
 /// Breaks a prepared chapter into lines and pages.
 pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) -> Layout {
-    let lines: Vec<Line> = Vec.with_capacity(p.glyphs.len() / 40 + p.paras.len())
-    let placed: Vec<Placed> = Vec.with_capacity(p.glyphs.len() / 40 + p.paras.len())
-    let pages: Vec<Page> = []
+    let capacity = p.glyphs.len() / 40 + p.paras.len()
+    let l = Layout { lines: Vec.with_capacity(capacity), placed: Vec.with_capacity(capacity), pages: [] }
+    let y = s.margin
+    for i in 0..p.paras.len() {
+        let after_heading = i == 0 || p.paras[i - 1].kind == .Heading
+        let rows = break_block(p, i, after_heading, s, fonts, mut b, mut l.lines)
+        let _ = place_block(rows, s, mut l, mut y, 0, false)
+    }
+    finish_page(mut l)
+    l
+}
+
+priv fn finish_page(mut l: Layout) {
+    let start = if l.pages.is_empty() { 0u32 } else { l.pages[l.pages.len() - 1].to }
+    if l.placed.len() > start.to_u64() { l.pages.push(Page { from: start, to: l.placed.len().to_u32() }) }
+}
+
+@derive(Copy)
+priv struct Rows { first: u64, count: u64, size: f32, step: f32, gap: f32, inset: f32, heading: bool }
+
+priv fn break_block(p: Prepared, i: u64, after_heading: bool, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
+    let para = p.paras[i]
+    let size = s.size * scale(para)
+    let heading = para.kind == .Heading
+    let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
+    let wide = s.width.to_f32() - s.margin * 2.0 - inset * (if para.kind == .Quote { 2.0f32 } else { 1.0f32 })
+    let indent = if para.kind == .Body && !after_heading { 1.5f32 } else { 0.0f32 }
+    let step = if heading { size * 1.25 } else { s.size * s.leading }
+    let gap = if heading { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
+    let first = lines.len()
+    p.break_para(i, wide / size, indent, s.justify && !heading, fonts, mut b, mut lines)
+    Rows { first, count: lines.len() - first, size, step, gap, inset, heading }
+}
+
+priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
     let full = s.width.to_f32() - s.margin * 2.0
+    for i in from..to {
+        let l = layout.lines[rows.first + i]
+        let x = s.margin + rows.inset + l.indent * rows.size
+        if rows.heading { x = s.margin + (full - l.width * rows.size) * 0.5 }
+        layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
+        y += rows.step
+    }
+}
+
+/// A one-page request returns the first line not placed, relative to this paragraph.
+priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, skip: u64, single: bool) -> Option<u64> {
     let bottom = s.height.to_f32() - s.margin
     let body_step = s.size * s.leading
-    let y = s.margin
-    let page_from: u64 = 0
-    let after_heading = true
-    for i in 0..p.paras.len() {
-        let para = p.paras[i]
-        let size = s.size * scale(para)
-        let heading = para.kind == .Heading
-        let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
-        let wide = full - inset * (if para.kind == .Quote { 2.0f32 } else { 1.0f32 })
-        let indent = if para.kind == .Body && !after_heading { 1.5f32 } else { 0.0f32 }
-        let step = if heading { size * 1.25 } else { body_step }
-        let first = lines.len()
-        p.break_para(i, wide / size, indent, s.justify && !heading, fonts, mut b, mut lines)
-        let count = lines.len() - first
-        let fresh = placed.len() == page_from
-        let gap = if heading { body_step } else if after_heading && i > 0 { body_step * 0.5 } else { 0.0f32 }
-        if !fresh { y += gap }
+    let page_from = if layout.pages.is_empty() { 0u64 } else { layout.pages[layout.pages.len() - 1].to.to_u64() }
+    if layout.placed.len() != page_from {
+        y += rows.gap
         // A heading stays with the first two lines after it.
-        let need = if heading { step * count.to_f32() + body_step * 2.5 } else { 0.0f32 }
-        if !fresh && heading && y + need > bottom {
-            pages.push(Page { from: page_from.to_u32(), to: placed.len().to_u32() })
-            page_from = placed.len()
+        if rows.heading && y + (rows.step * rows.count.to_f32() + body_step * 2.5) > bottom {
+            if single { return .Some(0) }
+            finish_page(mut layout)
+            page_from = layout.placed.len()
             y = s.margin
         }
-        let done: u64 = 0
-        while done < count {
-            let room = ((bottom - y + 0.01) / step).to_i32_sat()
-            let fit: u64 = if room > 0 { room.to_u64() } else { 0 }
-            let left = count - done
-            let take = if fit < left { fit } else { left }
-            if take < left {
-                // Never leave one line of a paragraph alone on a page.
-                if left - take == 1 && take > 0 { take -= 1 }
-                if take == 1 && done == 0 && left > 1 { take = 0 }
-                if take == 0 && placed.len() == page_from { take = if fit > 0 { fit } else { 1 } }
-            }
-            for _ in 0..take {
-                let l = lines[first + done]
-                let x = s.margin + inset + l.indent * size
-                if heading { x = s.margin + (full - l.width * size) * 0.5 }
-                placed.push(Placed { line: (first + done).to_u32(), x, y: y + step * 0.5 + size * 0.33, size })
-                y += step
-                done += 1
-            }
-            if done < count {
-                pages.push(Page { from: page_from.to_u32(), to: placed.len().to_u32() })
-                page_from = placed.len()
-                y = s.margin
-            }
-        }
-        after_heading = heading
     }
-    if placed.len() > page_from { pages.push(Page { from: page_from.to_u32(), to: placed.len().to_u32() }) }
-    Layout { lines: move lines, placed: move placed, pages: move pages }
+    let done = skip
+    while done < rows.count {
+        let room = ((bottom - y + 0.01) / rows.step).to_i32_sat()
+        let fit: u64 = if room > 0 { room.to_u64() } else { 0 }
+        let left = rows.count - done
+        let take = std.num.min(fit, left)
+        if take < left {
+            // Never leave one line of a paragraph alone on a page.
+            if left - take == 1 && take > 0 { take -= 1 }
+            if take == 1 && done == 0 && left > 1 { take = 0 }
+            if take == 0 && layout.placed.len() == page_from { take = if fit > 0 { fit } else { 1 } }
+        }
+        place_lines(rows, s, mut layout, mut y, done, done + take)
+        done += take
+        if done < rows.count {
+            if single { return .Some(done) }
+            finish_page(mut layout)
+            page_from = layout.placed.len()
+            y = s.margin
+        }
+    }
+    .None
 }

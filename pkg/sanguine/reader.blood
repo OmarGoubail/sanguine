@@ -1,0 +1,243 @@
+namespace sanguine
+
+@derive(Copy)
+priv struct Cursor { block: u64, line: u64 }
+
+/// A chapter session. Only the caller that opens the chapter needs file access.
+pub struct Reader {
+    chapter: Chapter
+    fonts: Fonts
+    settings: Settings
+    worker: Worker
+    breaker: Breaker
+    cache: GlyphCache
+    ready: Prepared
+    source: Vec<u64>
+    slots: Map<u64, u64>
+    rows: Map<u64, Rows>
+    layout: Layout
+    start: Cursor
+    end: Cursor
+    history: Vec<Cursor>
+    earlier: Vec<Cursor>
+    /// Total paragraphs shaped since opening, including any reshaped after eviction.
+    pub shaped: u64
+}
+
+pub fn Reader.new(move chapter: Chapter, move fonts: Fonts, settings: Settings) -> Reader {
+    Reader.open_at(move chapter, move fonts, settings, 0)
+}
+
+/// Offset is a UTF-8 byte in Chapter.text, not a glyph number or an XHTML offset.
+pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settings, offset: u64) -> Reader {
+    let first = Cursor { block: 0, line: 0 }
+    let r = Reader {
+        chapter: move chapter, fonts: move fonts, settings,
+        worker: Worker.new(), breaker: Breaker.new(), cache: GlyphCache.new(),
+        ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, source: [], slots: Map.new(),
+        layout: Layout { lines: [], placed: [], pages: [] }, rows: Map.new(), start: first, end: first, history: [], earlier: [], shaped: 0,
+    }
+    r.resize(settings, offset, settings.margin)
+    r
+}
+
+priv fn Reader.slot(mut r: Reader, i: u64) -> u64 {
+    if r.slots.lookup(i) is .Some(at) { return at }
+    let at = r.ready.paras.len()
+    shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut r.worker, mut r.ready, true, mut r.source)
+    r.slots.insert(i, at)
+    r.shaped += 1
+    at
+}
+
+priv fn Reader.lines_for(mut r: Reader, i: u64) -> Rows {
+    if r.rows.lookup(i) is .Some(rows) { return rows }
+    let at = r.slot(i)
+    let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
+    let rows = break_block(r.ready, at, after, r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
+    r.rows.insert(i, rows)
+    rows
+}
+
+priv fn Reader.fill(mut r: Reader, start: Cursor) {
+    r.start = start
+    r.layout.placed.clear()
+    r.layout.pages.clear()
+    let y = r.settings.margin
+    r.end = Cursor { block: r.chapter.blocks.len(), line: 0 }
+    for i in start.block..r.chapter.blocks.len() {
+        let rows = r.lines_for(i)
+        let skip = if i == start.block { start.line } else { 0u64 }
+        if place_block(rows, r.settings, mut r.layout, mut y, skip, true) is .Some(line) {
+            r.end = Cursor { block: i, line }
+            break
+        }
+    }
+    finish_page(mut r.layout)
+}
+
+priv fn Reader.clear_window(mut r: Reader) {
+    r.worker = Worker.new()
+    r.ready = Prepared { cells: [], glyphs: [], breaks: [], paras: [] }
+    r.source = []
+    r.slots = Map.new()
+    r.rows = Map.new()
+    r.layout.lines = []
+}
+
+/// Find the line containing the source byte without laying out earlier paragraphs.
+priv fn Reader.locate(mut r: Reader, offset: u64) -> Cursor {
+    let lo: u64 = 0
+    let hi = r.chapter.blocks.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if r.chapter.runs[r.chapter.blocks[mid].from].start <= offset { lo = mid } else { hi = mid }
+    }
+    let rows = r.lines_for(lo)
+    let line: u64 = 0
+    while line + 1 < rows.count {
+        let g = r.layout.lines[rows.first + line + 1].glyph.to_u64()
+        if g >= r.source.len() || r.source[g] > offset { break }
+        line += 1
+    }
+    Cursor { block: lo, line }
+}
+
+/// Walk up only as far as the available space above the held line.
+priv fn Reader.above(mut r: Reader, target: Cursor, room: f32) -> Cursor {
+    let start = target
+    let left = room
+    while left > 0.0 {
+        let rows = r.lines_for(start.block)
+        let take = std.num.min(start.line, ((left + 0.01) / rows.step).to_i32_sat().to_u64())
+        start.line -= take
+        left -= take.to_f32() * rows.step
+        if start.line > 0 || start.block == 0 || left <= rows.gap { break }
+        let previous = r.lines_for(start.block - 1)
+        if left + 0.01 < rows.gap + previous.step { break }
+        left -= rows.gap
+        start = Cursor { block: start.block - 1, line: previous.count }
+    }
+    start
+}
+
+pub fn Reader.resize(mut r: Reader, s: Settings, offset: u64, y: f32) {
+    r.settings = s
+    r.history.clear()
+    r.earlier.clear()
+    r.layout.lines.clear()
+    r.rows = Map.new()
+    if r.source.len() > 200000 { r.clear_window() }
+    if r.chapter.blocks.is_empty() { return }
+    let target = r.locate(offset)
+    let rows = r.lines_for(target.block)
+    let start = r.above(target, std.f32.min(y, s.height.to_f32() - s.margin) - s.margin - rows.step * 0.5 - rows.size * 0.33)
+    r.fill(start)
+    // Widow and heading rules can push the held line onto the next page.
+    if r.end.block < target.block || (r.end.block == target.block && r.end.line <= target.line) { r.fill(target) }
+}
+
+pub fn Reader.change_font(mut r: Reader, move fonts: Fonts, offset: u64, y: f32) {
+    r.fonts = move fonts
+    r.cache = GlyphCache.new()
+    r.clear_window()
+    let s = r.settings
+    r.resize(s, offset, y)
+}
+
+/// Resolve a touch to the source cluster using the same spacing as Layout.draw.
+pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
+    let best = std.f32.INFINITY
+    let offset: u64 = 0
+    for at in r.layout.placed {
+        let distance = std.f32.abs(at.y - at.size * 0.33 - y)
+        if distance >= best { continue }
+        let line = r.layout.lines[at.line.to_u64()]
+        if line.glyph == line.glyph_end { continue }
+        best = distance
+        let spread = r.ready.spread(line, r.fonts)
+        let pen = at.x
+        for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
+            let gl = r.ready.cell(g)
+            if gl.space != .No { pen += spread.gap * at.size }
+            else if gl.is_letter() && g > line.glyph.to_u64() { pen += spread.letter * at.size }
+            pen += gl.advance * at.size
+            offset = r.source[g]
+            if pen > x { break }
+        }
+    }
+    offset
+}
+
+pub fn Reader.contains(r: Reader, offset: u64) -> bool {
+    for at in r.layout.placed {
+        let l = r.layout.lines[at.line.to_u64()]
+        if l.glyph < l.glyph_end && r.source[l.glyph.to_u64()] <= offset && offset <= r.source[l.glyph_end.to_u64() - 1] { return true }
+    }
+    false
+}
+
+pub fn Reader.forward(mut r: Reader) -> bool {
+    if r.end.block == r.chapter.blocks.len() { return false }
+    let next = r.end
+    if r.source.len() > 200000 && next.block != r.start.block { r.clear_window() }
+    if r.earlier.is_empty() { r.history.push(r.start) }
+    else {
+        r.earlier.truncate(r.earlier.len() - 1)
+        if !r.earlier.is_empty() {
+            let end = r.earlier[r.earlier.len() - 1]
+            r.before(end)
+            return true
+        }
+    }
+    r.fill(next)
+    true
+}
+
+/// Before a cold jump there is no known page start. Fit whole lines backwards,
+/// keeping the join exact even if the normal widow rule would move it.
+priv fn Reader.before(mut r: Reader, end: Cursor) {
+    let last = end
+    while last.line == 0 && last.block > 0 {
+        last.block -= 1
+        last.line = r.lines_for(last.block).count
+    }
+    if last.line == 0 { return }
+    last.line -= 1
+    let step = r.lines_for(last.block).step
+    let start = r.above(last, r.settings.height.to_f32() - 2.0 * r.settings.margin - step)
+    r.start = start
+    r.end = end
+    r.layout.placed.clear()
+    r.layout.pages.clear()
+    let y = r.settings.margin
+    for i in start.block..=last.block {
+        let rows = r.lines_for(i)
+        if i != start.block { y += rows.gap }
+        let from = if i == start.block { start.line } else { 0u64 }
+        let to = if i == last.block { last.line + 1 } else { rows.count }
+        place_lines(rows, r.settings, mut r.layout, mut y, from, to)
+    }
+    finish_page(mut r.layout)
+}
+
+pub fn Reader.back(mut r: Reader) -> bool {
+    if r.start.block == 0 && r.start.line == 0 { return false }
+    if r.history.is_empty() {
+        let end = r.start
+        if r.source.len() > 200000 && end.line == 0 { r.clear_window() }
+        r.earlier.push(end)
+        r.before(end)
+        return true
+    }
+    let prev = r.history[r.history.len() - 1]
+    r.history.truncate(r.history.len() - 1)
+    if r.source.len() > 200000 { r.clear_window() }
+    r.fill(prev)
+    true
+}
+
+pub fn Reader.draw(mut r: Reader, mut pixels: Vec<u8>) {
+    if r.layout.pages.is_empty() { pixels.clear(); return }
+    r.layout.draw(r.ready, 0, r.settings, r.fonts, mut r.cache, mut pixels)
+}
