@@ -1,0 +1,133 @@
+namespace sanguine
+
+/// A paragraph with its faces written back as `<i>`, `<b>` and `<bi>`, so a test reads like the page.
+priv fn faces(c: Chapter, block: u64) -> str {
+    let out = ""
+    let k = c.blocks[block]
+    for r in c.runs.view_of()[k.from..k.to] {
+        let tag = ["", "i", "b", "bi"][r.style.to_u64()]
+        let piece: view str = c.text[r.start..r.end]
+        if tag.is_empty() { out.push(piece) } else { out.push("<$tag>$piece</$tag>") }
+    }
+    out
+}
+
+priv fn styled(css: str, body: str) -> Chapter fails { xml.Error } {
+    let s = Styles.new()
+    s.add(css)
+    Chapter.parse_styled("<html><body>$body</body></html>", s)?
+}
+
+// Excerpts of Project Gutenberg's 0.css and Act IV of The Merchant of Venice, from The Complete Works (#100).
+priv fn shakespeare_css() -> str {
+    "@charset \"utf-8\";\nh1, h2, h3, h4, h5 {\n    text-align: center;\n    font-style: normal;\n    font-weight: normal;\n    line-height: 1.5\n    }\np.drama {\n    text-indent: 0%\n    }\np.scenedesc {\n    font-style: italic;\n    text-align: center\n    }\nspan.charname {\n    font-variant: small-caps;\n    font-style: normal\n    }\na:link {\n    color: blue\n    }\n#pg-header-heading { font-weight: bold }\n"
+}
+
+priv fn shakespeare_act() -> str {
+    "<html><head><title>ACT IV</title><link href=\"0.css\" rel=\"stylesheet\" type=\"text/css\"/></head><body><div class=\"chapter\"><h2><a id=\"sceneIV_22.1\"/><b>ACT IV</b></h2>\n<h3><b>SCENE I. Venice. A court of justice.</b></h3>\n<p class=\"scenedesc\">Enter the <span class=\"charname\">Duke,</span> the\nMagnificoes, <span class=\"charname\">Antonio, Bassanio, Gratiano, Salerio</span>\nand others.</p>\n<p class=\"drama\">\nDUKE.<br/>\nWhat, is Antonio here?\n</p><p class=\"scenedesc\">[<i>Exit</i> Nerissa.]</p></div></body></html>"
+}
+
+test "a book's stylesheet italicizes stage directions and leaves names, speeches and headings as they were" {
+    let s = Styles.new()
+    s.add(shakespeare_css())
+    let c = Chapter.parse_styled(shakespeare_act(), s)?
+    assert c.blocks.len() == 5
+    assert faces(c, 0) == "<b>ACT IV</b>"
+    assert faces(c, 1) == "<b>SCENE I. Venice. A court of justice.</b>"
+    assert faces(c, 2) == "<i>Enter the</i> Duke,<i> the Magnificoes,</i> Antonio, Bassanio, Gratiano, Salerio<i> and others.</i>"
+    assert faces(c, 3) == "DUKE.\nWhat, is Antonio here?"
+    // An `<i>` inside italic text stays italic: the parser has no toggling.
+    assert faces(c, 4) == "<i>[Exit Nerissa.]</i>"
+
+    // Styles move no byte: the text, paragraphs and run boundaries of the plain parse all stay.
+    let plain = Chapter.parse(shakespeare_act())?
+    assert plain.text == c.text
+    assert plain.blocks.len() == c.blocks.len()
+    for i in 0..c.blocks.len() {
+        assert plain.blocks[i].kind == c.blocks[i].kind && plain.blocks[i].level == c.blocks[i].level
+        let a = plain.runs[plain.blocks[i].from]
+        let z = plain.runs[plain.blocks[i].to - 1]
+        assert c.runs[c.blocks[i].from].start == a.start && c.runs[c.blocks[i].to - 1].end == z.end
+    }
+    assert faces(plain, 2) == "Enter the Duke, the Magnificoes, Antonio, Bassanio, Gratiano, Salerio and others."
+}
+
+test "the most specific selector wins, then the later rule" {
+    // The class rule comes first and still wins over the later tag rule.
+    assert faces(styled("p.x { font-style: normal } p { font-style: italic }", "<p class=\"x\">a</p><p>b</p>")?, 0) == "a"
+    assert faces(styled("p.x { font-style: normal } p { font-style: italic }", "<p class=\"x\">a</p><p>b</p>")?, 1) == "<i>b</i>"
+    // Equal specificity: the later rule wins, whichever way round.
+    assert faces(styled(".a { font-style: italic } .b { font-style: normal }", "<p class=\"a b\">c</p>")?, 0) == "c"
+    assert faces(styled(".b { font-style: normal } .a { font-style: italic }", "<p class=\"a b\">c</p>")?, 0) == "<i>c</i>"
+    // A later sheet beats an earlier one at the same specificity.
+    let two = Styles.new()
+    two.add(".v { font-weight: bold }")
+    two.add(".v { font-weight: normal }")
+    assert faces(Chapter.parse_styled("<p class=\"v\">d</p>", two)?, 0) == "d"
+    // Each face is decided apart: the italic rule does not undo the bold one.
+    assert faces(styled("p.v { font-weight: bold } .v { font-style: italic }", "<p class=\"v\">e</p>")?, 0) == "<bi>e</bi>"
+}
+
+test "a selector matches whole class names, every class it names, and its tag" {
+    let css = ".verse { font-style: italic } p.a.b { font-weight: bold } div.cb { font-weight: bold } * { font-weight: normal }"
+    let c = styled(css, "<p class=\"verses\">v</p><p class=\"  b\tverse \">w</p><p class=\"a\">x</p><p class=\"b a\">y</p><p class=\"cb\">z</p>")?
+    assert faces(c, 0) == "v"
+    assert faces(c, 1) == "<i>w</i>"
+    assert faces(c, 2) == "x"
+    assert faces(c, 3) == "<b>y</b>"
+    assert faces(c, 4) == "z"
+}
+
+test "selectors and rules it cannot follow leave the text alone" {
+    let css = "/* p { font-style: italic } */ #x, div p, p:first-child, p > span, a[href], p::before { font-style: italic } @media print { p { font-weight: bold } } @import url(x.css); p.ok { font-style: oblique }"
+    let c = styled(css, "<div><p id=\"x\" class=\"ok\">a <span>b</span></p></div><p>c</p>")?
+    assert faces(c, 0) == "<i>a b</i>"
+    assert faces(c, 1) == "c"
+}
+
+test "weights, important and inline styles" {
+    let priority = styled("p { font-weight: bold !important; font-weight: normal; font-style: italic } p.x { font-weight: normal }", "<p class=\"x\" style=\"font-weight:normal; font-style:normal\">a</p><p style=\"font-weight:normal !important\">b</p>")?
+    assert faces(priority, 0) == "<b>a</b>"
+    assert faces(priority, 1) == "<i>b</i>"
+    let css = ".h { font-weight: 700 !important } .l { font-weight: 400 } .n { font-style: normal; font-style: italic; font-weight: bolder }"
+    let c = styled(css, "<p class=\"h\">a</p><p><b class=\"l\">b</b> c</p><p class=\"n\">d</p><p class=\"l\" style=\"font-weight: bold; FONT-STYLE: Italic\">e</p><p style=\"font-size: 3em\"><em style=\"font-style:normal\">f</em> g</p>")?
+    assert faces(c, 0) == "<b>a</b>"
+    assert faces(c, 1) == "b c"
+    assert faces(c, 2) == "<bi>d</bi>"
+    assert faces(c, 3) == "<bi>e</bi>"
+    assert faces(c, 4) == "f g"
+}
+
+test "a chapter names its stylesheets, and each resolves inside the archive" {
+    let raw = "<html><head><link rel=\"icon\" href=\"cover.jpg\"/><link href=\"../css/main%20sheet.css#x\" rel=\"Stylesheet\" type=\"text/css\"/><link rel=\"alternate stylesheet\" href=\"night.css\"/><link rel=\"stylesheet\" href=\"pgepub.css\"/></head><body><link rel=\"stylesheet\" href=\"late.css\"/><p>x</p></body></html>"
+    let hrefs = Chapter.stylesheets(raw)?
+    assert hrefs.len() == 2
+    assert hrefs[0] == "../css/main%20sheet.css#x" && hrefs[1] == "pgepub.css"
+    assert stylesheet_path("OEBPS/text/ch1.xhtml", hrefs[0]) == "OEBPS/css/main sheet.css"
+    assert stylesheet_path("OEBPS/ch1.xhtml", hrefs[1]) == "OEBPS/pgepub.css"
+    assert stylesheet_path("ch1.xhtml", "0.css") == "0.css"
+}
+
+test "chapter turns apply linked sheets in order and never leak emphasis" {
+    provide { std.sys.Host } {
+        let archive = zip.Archive.new()
+        let a = "<link rel=\"stylesheet\" href=\"../a.css\"/>"
+        let b = "<link rel=\"stylesheet\" href=\"../b.css\"/>"
+        for head in ["$a$b", "$a$b", "$b$a", ""] {
+            let n = zip.Archive.entries(archive).len
+            archive.put("text/$n.xhtml", "<html><head>$head</head><body><p>Stage</p></body></html>", .Stored)?
+        }
+        archive.put("a.css", "p {font-style:normal; font-weight:bold}", .Stored)?
+        archive.put("b.css", "p {font-style:italic; font-weight:normal}", .Deflated)?
+        let book = Book { spine: [0, 1, 2, 3] }
+        let s = Settings { width: 340, height: 500, margin: 20.0, size: 22.0 }
+        provide { InMemory(archive) } {
+            let reader = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            assert faces(reader.chapter, 0) == "<i>Stage</i>"
+            for expected in ["<i>Stage</i>", "<b>Stage</b>", "Stage"] {
+                assert reader.turn(book, false)?
+                assert faces(reader.chapter, 0) == expected
+            }
+        }
+    }
+}

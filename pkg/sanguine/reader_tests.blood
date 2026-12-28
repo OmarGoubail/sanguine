@@ -118,21 +118,23 @@ test "turns load only the chapter they enter and a failed turn keeps the page" {
         let book = Book { spine: [0, 1, 999] }
         let s = Settings { width: 300, height: 400, margin: 20.0, size: 24.0 }
         let start = Location { spine: 0, offset: 0 }
-        let r = book.read_at(archive, literata()?, s, start)?
-        assert r.shaped == 1
-        let a: Vec<u8> = []
-        let b: Vec<u8> = []
-        r.draw(mut a)
-        assert r.turn(book, archive, false)?
-        assert r.shaped == 2 && r.bookmark().spine == 1
-        r.draw(mut b)
-        assert !std.bytes.eq(a, b)
-        let failed: Option<bool> = try r.turn(book, archive, false)
-        assert failed is .None
-        assert r.bookmark().spine == 1
-        assert r.turn(book, archive, true)?
-        r.draw(mut b)
-        assert r.bookmark() == start && std.bytes.eq(a, b)
-        assert !r.turn(book, archive, true)?
+        provide { InMemory(archive) } {
+            let r = book.read_at(literata()?, s, start)?
+            assert r.shaped == 1
+            let a: Vec<u8> = []
+            let b: Vec<u8> = []
+            r.draw(mut a)
+            assert r.turn(book, false)?
+            assert r.shaped == 2 && r.bookmark().spine == 1
+            r.draw(mut b)
+            assert !std.bytes.eq(a, b)
+            let failed: Option<bool> = try r.turn(book, false)
+            assert failed is .None
+            assert r.bookmark().spine == 1
+            assert r.turn(book, true)?
+            r.draw(mut b)
+            assert r.bookmark() == start && std.bytes.eq(a, b)
+            assert !r.turn(book, true)?
+        }
     }
 }

@@ -1,0 +1,244 @@
+namespace sanguine
+
+// Publisher emphasis: the italic and bold that a book's CSS gives to elements, drawn with the faces the reader
+// already has. Only `font-style` and `font-weight` count, so the reader's size and family stay the reader's.
+
+/// Which of `ITALIC | BOLD` a declaration block names in `sets`, and which of those it turns on in `on`.
+@derive(Copy)
+priv struct Decl { sets: u8, on: u8, important: u8 }
+
+priv fn set_face(mut d: Decl, face: u8, on: bool, important: bool) {
+    if !important && (d.important & face) != 0u8 { return }
+    if important { d.important = d.important | face }
+    d.sets = d.sets | face
+    d.on = if on { d.on | face } else { d.on - (d.on & face) }
+}
+
+/// One simple selector: a tag, or empty for any tag, and classes that must all be present. A higher rank wins.
+priv struct Rule { tag: str, classes: Vec<str>, decl: Decl, rank: u64 }
+
+/// The emphasis rules of one book's stylesheets. Selectors with ids, attributes, pseudo-classes or combinators are
+/// left out, and so are rules inside at-rules such as `@media`.
+pub struct Styles { priv rules: Vec<Rule> }
+
+pub fn Styles.new() -> Styles { Styles { rules: [] } }
+
+priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32u8 } else { b } }
+
+priv fn eq_lower(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if lower(a[i]) != b[i] { return false } }
+    true
+}
+
+priv fn trimmed(t: [u8], from: u64, to: u64) -> [u8] {
+    let a = from
+    let z = to
+    while a < z && is_ws(t[a]) { a += 1 }
+    while z > a && is_ws(t[z - 1]) { z -= 1 }
+    t[a..z]
+}
+
+/// Font style and weight from declarations such as `font-style: italic; font-weight: 700`. A later one wins.
+priv fn declarations(t: [u8]) -> Decl {
+    let d = Decl { sets: 0, on: 0, important: 0 }
+    let i: u64 = 0
+    while i < t.len {
+        let end = i
+        while end < t.len && t[end] != ';' { end += 1 }
+        let colon = i
+        while colon < end && t[colon] != ':' { colon += 1 }
+        if colon < end {
+            let name = trimmed(t, i, colon)
+            let value = trimmed(t, colon + 1, end)
+            let bang = 0u64
+            while bang < value.len && value[bang] != '!' { bang += 1 }
+            let v = trimmed(value, 0, bang)
+            let important = bang < value.len && eq_lower(trimmed(value, bang + 1, value.len), "important")
+            if bang < value.len && !important { i = end + 1; continue }
+            if eq_lower(name, "font-style") {
+                let italic = eq_lower(v, "italic") || eq_lower(v, "oblique")
+                if italic || eq_lower(v, "normal") { set_face(mut d, ITALIC, italic, important) }
+            } else if eq_lower(name, "font-weight") {
+                let heavy = eq_lower(v, "bold") || eq_lower(v, "bolder") || (v.len == 3 && v[0] >= '6' && v[0] <= '9' && v[1] == '0' && v[2] == '0')
+                let light = eq_lower(v, "normal") || eq_lower(v, "lighter") || (v.len == 3 && v[0] >= '1' && v[0] <= '5' && v[1] == '0' && v[2] == '0')
+                if heavy || light { set_face(mut d, BOLD, heavy, important) }
+            }
+        }
+        i = end + 1
+    }
+    d
+}
+
+/// Reads `tag`, `.class` or `tag.class.other` into a rule, or nothing for any other selector.
+priv fn selector(t: [u8], decl: Decl, order: u64) -> Option<Rule> {
+    if t.is_empty() { return .None }
+    for b in t {
+        if is_ws(b) || b == '>' || b == '+' || b == '~' || b == '#' || b == '[' || b == ':' || b == '|' { return .None }
+    }
+    let i: u64 = 0
+    while i < t.len && t[i] != '.' { i += 1 }
+    let tag = std.bytes.Bytes.new()
+    if !(i == 1 && t[0] == '*') { for b in t[0..i] { tag.push_byte(lower(b)) } }
+    let classes: Vec<str> = []
+    while i < t.len {
+        let j = i + 1
+        while j < t.len && t[j] != '.' { j += 1 }
+        if j == i + 1 { return .None }
+        classes.push(std.text.from_utf8_lossy(t[i + 1..j]))
+        i = j
+    }
+    let specificity = classes.len() * 2 + if tag.len() > 0 { 1u64 } else { 0u64 }
+    .Some(Rule { tag: std.text.from_utf8_lossy(tag.view_of()), classes: move classes, decl, rank: specificity << 32 | order })
+}
+
+/// Adds one stylesheet after those already added, so that its rules win ties against theirs.
+pub fn Styles.add(mut s: Styles, css: [u8]) {
+    // Comments may stand anywhere, so drop them first.
+    let t = std.bytes.Bytes.with_capacity(css.len)
+    let i: u64 = 0
+    while i < css.len {
+        if css[i] == '/' && i + 1 < css.len && css[i + 1] == '*' {
+            i += 2
+            while i + 1 < css.len && !(css[i] == '*' && css[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        t.push_byte(css[i])
+        i += 1
+    }
+    let c = t.view_of()
+    i = 0
+    while i < c.len {
+        let open = i
+        while open < c.len && c[open] != '{' && c[open] != ';' { open += 1 }
+        let head = trimmed(c, i, open)
+        if open == c.len { break }
+        if c[open] == ';' {
+            // `@charset` or `@import`. A stray `;` elsewhere is skipped the same way.
+            i = open + 1
+            continue
+        }
+        let close = open + 1
+        let depth: u64 = 1
+        while close < c.len && depth > 0 {
+            if c[close] == '{' { depth += 1 }
+            if c[close] == '}' { depth -= 1 }
+            close += 1
+        }
+        if !head.is_empty() && head[0] != '@' {
+            let body_end = if depth == 0 { close - 1 } else { close }
+            let decl = declarations(c[open + 1..body_end])
+            if decl.sets != 0u8 {
+                let a: u64 = 0
+                while a <= head.len {
+                    let z = a
+                    while z < head.len && head[z] != ',' { z += 1 }
+                    if selector(trimmed(head, a, z), decl, s.rules.len()) is .Some(r) { s.rules.push(move r) }
+                    a = z + 1
+                }
+            }
+        }
+        i = close
+    }
+}
+
+priv fn has_class(attr: [u8], name: [u8]) -> bool {
+    let i: u64 = 0
+    while i < attr.len {
+        while i < attr.len && is_ws(attr[i]) { i += 1 }
+        let j = i
+        while j < attr.len && !is_ws(attr[j]) { j += 1 }
+        if j > i && std.bytes.eq(attr[i..j], name) { return true }
+        i = j
+    }
+    false
+}
+
+/// The style of an element named `tag` with `class` and `inline` attribute values, from the `style` it has by
+/// its tag and parents. Importance beats specificity, including for inline declarations.
+priv fn resolve_style(s: Styles, tag: [u8], class: [u8], inline: [u8], style: u8) -> u8 {
+    let out = style
+    let italic: u64 = 0
+    let bold: u64 = 0
+    for r in s.rules {
+        if !r.tag.is_empty() && !std.bytes.eq(tag, r.tag) { continue }
+        let all = true
+        for c in r.classes { if !has_class(class, c) { all = false } }
+        if !all { continue }
+        let ir = (r.rank + 1) | (if (r.decl.important & ITALIC) != 0u8 { 1u64 << 63 } else { 0u64 })
+        let br = (r.rank + 1) | (if (r.decl.important & BOLD) != 0u8 { 1u64 << 63 } else { 0u64 })
+        if (r.decl.sets & ITALIC) != 0u8 && ir > italic {
+            italic = ir
+            out = (out - (out & ITALIC)) | (r.decl.on & ITALIC)
+        }
+        if (r.decl.sets & BOLD) != 0u8 && br > bold {
+            bold = br
+            out = (out - (out & BOLD)) | (r.decl.on & BOLD)
+        }
+    }
+    if !inline.is_empty() {
+        let d = declarations(inline)
+        let blocked = (italic >> 63).to_u8() * ITALIC | (bold >> 63).to_u8() * BOLD
+        let apply = (d.sets - (d.sets & blocked)) | d.important
+        out = (out - (out & apply)) | (d.on & apply)
+    }
+    out
+}
+
+/// The style of the element that `token` opens, which has `style` by its tag and parents.
+priv fn element_style(s: Styles, token: xml.Token, buf: [u8], tag: [u8], style: u8) -> u8 {
+    let inline = token.attr(buf, "style")
+    if s.rules.is_empty() && inline is .None { return style }
+    let i: [u8] = ""
+    if inline is .Some(a) { i = a.raw_value(buf) }
+    let c: [u8] = ""
+    if token.attr(buf, "class") is .Some(a) { c = a.raw_value(buf) }
+    resolve_style(s, tag, c, i, style)
+}
+
+/// The `href` of each stylesheet that a chapter links, in document order and as written, without alternate
+/// sheets. `stylesheet_path` turns each into an archive path.
+pub fn Chapter.stylesheets(raw: [u8]) -> Vec<str> fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.push(raw)
+    s.finish()
+    let out: Vec<str> = []
+    loop {
+        match s.next()? {
+            .Token { token } => {
+                if token.kind is .StartTag || token.kind is .EmptyTag {
+                    let buf = s.buffer()
+                    if token.named(buf, "body") { break }
+                    if token.named(buf, "link") {
+                        if token.attr(buf, "rel") is .Some(rel) {
+                            if token.attr(buf, "href") is .Some(href) {
+                                let words: [u8] = rel.value(buf)
+                                let sheet = false
+                                let alternate = false
+                                let i: u64 = 0
+                                while i < words.len {
+                                    let j = i
+                                    while j < words.len && !is_ws(words[j]) { j += 1 }
+                                    if eq_lower(words[i..j], "stylesheet") { sheet = true }
+                                    if eq_lower(words[i..j], "alternate") { alternate = true }
+                                    i = j + 1
+                                }
+                                if sheet && !alternate { out.push(href.value(buf)) }
+                            }
+                        }
+                    }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    out
+}
+
+/// The archive path of `href` as written in the chapter at archive path `chapter`.
+pub fn stylesheet_path(chapter: str, href: str) -> str {
+    let rel = href_path(href)
+    let base = std.path.parent(chapter) ?? ""
+    if base.is_empty() { rel } else { std.path.normalize(std.path.join(base, rel)) }
+}

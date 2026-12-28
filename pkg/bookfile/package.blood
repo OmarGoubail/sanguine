@@ -1,0 +1,10 @@
+/// Serves Sanguine the entries of an EPUB file, reading only its directory and the entries asked for.
+Package {
+    name: "bookfile"
+    deps: [
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "sanguine" }
+    ]
+    caps: [.Fs]
+    test_caps: [.Fs]
+}

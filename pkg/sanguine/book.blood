@@ -6,6 +6,24 @@ pub struct BadBook { pub reason: str }
 /// An opened EPUB: the archive entries of its chapters, in reading order.
 pub struct Book { pub spine: Vec<u64> }
 
+/// The archive that Book.open, Book.read_at and Reader.turn read entries from. Layout and drawing never read it.
+/// An entry's number is the one `find` gives and `path` names; `read` returns its verified bytes.
+pub shareable service Entries {
+    fn find(path: str) -> Option<u64>
+    fn path(entry: u64) -> Option<str>
+    fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError }
+}
+
+/// Serves entries from an archive that is already in memory.
+pub layer InMemory(archive: zip.Archive): Entries {
+    fn find(path: str) -> Option<u64> { archive.find(path) }
+    fn path(entry: u64) -> Option<str> {
+        let all = zip.Archive.entries(archive)
+        if entry < all.len { .Some(all[entry].path.clone()) } else { .None }
+    }
+    fn read(entry: u64) -> Vec<u8> fails { zip.Error } { archive.bytes_at(entry, zip.Options.default())? }
+}
+
 priv fn hex(b: u8) -> Option<u8> {
     if b >= '0' && b <= '9' { return .Some(b - '0') }
     if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
@@ -36,18 +54,13 @@ priv fn href_path(href: str) -> str {
 }
 
 /// Reads the container and package files and resolves the spine.
-pub fn Book.open(archive: zip.Archive) -> Book fails { zip.Error, xml.Error, BadBook } {
-    let opts = zip.Options.default()
-    let index: Map<str, u64> = Map.new()
-    for i in 0..zip.Archive.entries(archive).len {
-        index.insert(zip.Archive.entries(archive)[i].path.clone(), i)
-    }
-    let .Some(container) = index.lookup("META-INF/container.xml") else {
+pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error, BadBook } {
+    let .Some(container) = Entries.find("META-INF/container.xml") else {
         fail BadBook { reason: "no META-INF/container.xml" }
     }
     let opf = ""
     let s = xml.Scanner.new()
-    s.push(archive.bytes_at(container, opts)?)
+    s.push(Entries.read(container)?)
     s.finish()
     loop {
         match s.next()? {
@@ -59,12 +72,12 @@ pub fn Book.open(archive: zip.Archive) -> Book fails { zip.Error, xml.Error, Bad
             .NeedMore | .Eof => break,
         }
     }
-    let .Some(package) = index.lookup(opf) else { fail BadBook { reason: "no package file" } }
+    let .Some(package) = Entries.find(opf) else { fail BadBook { reason: "no package file" } }
     let base = std.path.parent(opf) ?? ""
     let hrefs: Map<str, str> = Map.new()
     let spine: Vec<u64> = []
     let p = xml.Scanner.new()
-    p.push(archive.bytes_at(package, opts)?)
+    p.push(Entries.read(package)?)
     p.finish()
     loop {
         match p.next()? {
@@ -80,7 +93,7 @@ pub fn Book.open(archive: zip.Archive) -> Book fails { zip.Error, xml.Error, Bad
                         if token.attr(p.buffer(), "idref") is .Some(id) {
                             if hrefs.lookup(id.value(p.buffer())) is .Some(href) {
                                 let path = if base.is_empty() { href } else { std.path.normalize(std.path.join(base, href)) }
-                                if index.lookup(path) is .Some(e) { spine.push(e) }
+                                if Entries.find(path) is .Some(e) { spine.push(e) }
                             }
                         }
                     }
@@ -93,8 +106,31 @@ pub fn Book.open(archive: zip.Archive) -> Book fails { zip.Error, xml.Error, Bad
     Book { spine }
 }
 
+/// One book's most recent ordered stylesheet list. Adjacent chapters normally share it.
+pub struct Sheets { priv ids: Vec<u64>, priv styles: Styles }
+
+pub fn Sheets.new() -> Sheets { Sheets { ids: [], styles: Styles.new() } }
+
+pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    let raw = Entries.read(entry)?
+    let links = Chapter.stylesheets(raw)?
+    if links.is_empty() { return Chapter.parse(raw)? }
+    let .Some(path) = Entries.path(entry) else { fail zip.Error.Missing }
+    let ids: Vec<u64> = []
+    for href in links {
+        if Entries.find(stylesheet_path(path, href)) is .Some(id) { ids.push(id) }
+    }
+    if ids != cache.ids {
+        let styles = Styles.new()
+        for id in ids { styles.add(Entries.read(id)?) }
+        cache.ids = move ids
+        cache.styles = move styles
+    }
+    Chapter.parse_styled(raw, cache.styles)?
+}
+
 /// Reads and shapes every chapter, spread over the cores. A chapter that cannot be read fails the book.
-pub fn Book.prepare(book: Book, archive: zip.Archive, fonts: Fonts) -> Vec<Prepared> needs { std.tasks.Tasks } fails { BadBook } {
+pub fn Book.prepare(book: Book, fonts: Fonts) -> Vec<Prepared> needs { std.tasks.Tasks, Entries } fails { BadBook } {
     // A worker is worth keeping for a few chapters, because it remembers words and kerning.
     let n = book.spine.len()
     let each = n / (std.tasks.Tasks.width() * 4) + 1
@@ -107,7 +143,11 @@ pub fn Book.prepare(book: Book, archive: zip.Archive, fonts: Fonts) -> Vec<Prepa
     let parts = std.tasks.par_map_dynamic(firsts, 1, |first: u64| -> Vec<Option<Prepared>> {
         let w = Worker.new()
         let out: Vec<Option<Prepared>> = []
-        for c in first..std.num.min(first + each, n) { out.push(chapter(archive, book.spine[c], fonts, mut w)) }
+        let cache = Sheets.new()
+        for c in first..std.num.min(first + each, n) {
+            let parsed: Option<Chapter> = try cache.chapter(book.spine[c])
+            if parsed is .Some(ch) { out.push(.Some(ch.prepare(fonts, mut w))) } else { out.push(.None) }
+        }
         out
     })
     let all: Vec<Prepared> = Vec.with_capacity(n)
@@ -118,12 +158,6 @@ pub fn Book.prepare(book: Book, archive: zip.Archive, fonts: Fonts) -> Vec<Prepa
         }
     }
     all
-}
-
-priv fn chapter(archive: zip.Archive, entry: u64, fonts: Fonts, mut w: Worker) -> Option<Prepared> {
-    let raw = archive.bytes_at(entry, zip.Options.default()) catch { _ => return .None }
-    let c = Chapter.parse(raw) catch { _ => return .None }
-    .Some(c.prepare(fonts, mut w))
 }
 
 /// Lays out every chapter for the same settings, spread over the cores.

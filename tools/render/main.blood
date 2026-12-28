@@ -37,13 +37,11 @@ priv fn say_peak() needs { std.sys.Host } fails { std.sys.IoError } {
     }
 }
 
-/// Opens the file and draws the first two pages of the middle chapter: what a reader waits for.
-priv fn first_page(path: str, s: sanguine.Settings, move fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
-    let opts = zip.Options.default()
-    let t0 = std.perf.now_ns()
-    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, opts)?
-    let book = sanguine.Book.open(archive)?
-    let chapter = sanguine.Chapter.parse(archive.bytes_at(book.spine[book.spine.len() / 2], opts)?)?
+/// Draws the first two pages of the middle chapter: what a reader waits for. `t0` is when opening the file began.
+priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, prefix: str) needs { std.sys.Host, sanguine.Entries, Reads } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let book = sanguine.Book.open()?
+    let sheets = sanguine.Sheets.new()
+    let chapter = sheets.chapter(book.spine[book.spine.len() / 2])?
     let t1 = std.perf.now_ns()
     let blocks = chapter.blocks.len()
     let reader = sanguine.Reader.new(move chapter, move fonts, s)
@@ -60,6 +58,7 @@ priv fn first_page(path: str, s: sanguine.Settings, move fonts: sanguine.Fonts, 
     let t5 = std.perf.now_ns()
     std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} draw ${ms(t2, t3)} | next page ${ms(t4, t5)}\n")?
     std.sys.Stdio.write_out("blocks shaped $shaped of $blocks on first page, ${reader.shaped} through second\n")?
+    std.sys.Stdio.write_out("book bytes read ${Reads.total()}\n")?
     say_peak()?
     if prefix != "-" { write_page("${prefix}second.pgm", page, s)? }
 }
@@ -100,11 +99,12 @@ priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs } fails { std.s
     sanguine.Fonts.load(move data)?
 }
 
-/// Exercise the reading path separately from the benchmark. No file access during a resize or turn.
-priv fn session(path: str, move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
-    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, zip.Options.default())?
-    let book = sanguine.Book.open(archive)?
-    let r = book.read_at(archive, move fonts, s, sanguine.Location { spine: book.spine.len() / 2, offset: 0 })?
+/// Exercise the reading path separately from the benchmark. No file access during a resize or turn within a chapter.
+/// Returns the bookmark, the settings and the page it shows, for `reopen`.
+priv fn session(move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, prefix: str) -> (sanguine.Location, sanguine.Settings, Vec<u8>) needs { std.sys.Host, sanguine.Entries, Reads } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let book = sanguine.Book.open()?
+    let r = book.read_at(move fonts, s, sanguine.Location { spine: book.spine.len() / 2, offset: 0 })?
+    std.sys.Stdio.write_out("opened chapter ${book.spine.len() / 2} of ${book.spine.len()}: book bytes read ${Reads.total()}\n")?
     let pixels: Vec<u8> = []
     r.draw(mut pixels)
     if pixels.is_empty() { fail sanguine.BadBook { reason: "empty chapter" } }
@@ -131,18 +131,74 @@ priv fn session(path: str, move fonts: sanguine.Fonts, other: str, s: sanguine.S
     r.draw(mut pixels)
     if prefix != "-" { write_page("${prefix}font.pgm", pixels, changed)? }
     let check: Vec<u8> = []
-    if !r.turn(book, archive, false)? { fail sanguine.BadBook { reason: "no following page" } }
+    let before = Reads.total()
+    if !r.turn(book, false)? { fail sanguine.BadBook { reason: "no following page" } }
     r.draw(mut check)
-    if !r.turn(book, archive, true)? { fail sanguine.BadBook { reason: "no previous page" } }
+    if !r.turn(book, true)? { fail sanguine.BadBook { reason: "no previous page" } }
     r.draw(mut check)
     if !std.bytes.eq(pixels, check) { fail sanguine.BadBook { reason: "back changed the page" } }
+    std.sys.Stdio.write_out("next and back within the chapter: book bytes read ${Reads.total() - before}\n")?
+    // Leave the chapter forwards, then come back to the same page.
     let saved = r.bookmark()
-    let fresh = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, zip.Options.default())?
-    let reopened = sanguine.Book.open(fresh)?.read_at(fresh, family(other)?, changed, saved)?
+    let crossed: u64 = 0
+    while r.bookmark().spine == saved.spine {
+        if !r.turn(book, false)? { break }
+        crossed += 1
+    }
+    let entered = r.bookmark().spine
+    let at_entry = Reads.total()
+    for _ in 0..crossed {
+        if !r.turn(book, true)? { fail sanguine.BadBook { reason: "no way back" } }
+    }
+    r.draw(mut check)
+    if !std.bytes.eq(pixels, check) { fail sanguine.BadBook { reason: "coming back changed the page" } }
+    std.sys.Stdio.write_out("$crossed turns from chapter ${saved.spine} into chapter $entered and back: book bytes read ${at_entry - before}, then ${Reads.total() - at_entry}\n")?
+    (saved, changed, move pixels)
+}
+
+/// Opens the book again at `saved` and checks that it shows the same page.
+priv fn reopen(other: str, s: sanguine.Settings, saved: sanguine.Location, pixels: Vec<u8>) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let check: Vec<u8> = []
+    let reopened = sanguine.Book.open()?.read_at(family(other)?, s, saved)?
     reopened.draw(mut check)
     if !std.bytes.eq(pixels, check) { fail sanguine.BadBook { reason: "reopening changed the page" } }
-    std.sys.Stdio.write_out("held byte $held; restored chapter ${saved.spine} byte ${saved.offset}; back and reopen matched every pixel\n")?
+    std.sys.Stdio.write_out("restored chapter ${saved.spine} byte ${saved.offset}; back and reopen matched every pixel\n")?
 }
+
+/// The bytes that whole-file and ranged reads have returned so far.
+priv shareable service Reads {
+    fn add(n: u64)
+    fn total() -> u64
+}
+
+priv layer Tally(): Reads {
+    let counted: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn add(n: u64) { let _ = counted.fetch_add(n, .Relaxed) }
+    fn total() -> u64 { counted.load(.Relaxed) }
+}
+
+/// Counts the bytes that whole-file and ranged reads return.
+priv layer CountReads: std.sys.Fs needs { std.sys.Fs, Reads } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let bytes = std.sys.Fs.read(path)?
+        Reads.add(bytes.len())
+        bytes
+    }
+    fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        let was = into.len()
+        std.sys.Fs.read_into(path, mut into)?
+        Reads.add(into.len() - was)
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let n = std.sys.Fs.read_at(fd, at, len, mut into)?
+        Reads.add(n)
+        n
+    }
+    ..
+}
+
+/// Whether to read the whole archive into memory, as `SANGUINE_ARCHIVE=memory` asks, instead of one entry at a time.
+priv fn in_memory() -> bool needs { std.sys.Env } { (std.sys.Env.var("SANGUINE_ARCHIVE") ?? "") == "memory" }
 
 /// render BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_PREFIX first|session OTHER_FONT|PAGE...
 ///
@@ -159,19 +215,40 @@ pub fn main() -> u8 {
                 margin: std.num.parse_f64(a[5])?.to_f32(),
             }
             if a.len() > 7 && a[7] == "first" {
-                first_page(a[0], s, move fonts, a[6])?
+                let t0 = std.perf.now_ns()
+                provide { Tally(), CountReads } {
+                    if in_memory() {
+                        let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, zip.Options.default())?
+                        provide { sanguine.InMemory(archive) } { first_page(t0, s, move fonts, a[6])? }
+                    } else {
+                        provide { bookfile.Open(a[0]) } { first_page(t0, s, move fonts, a[6])? }
+                    }
+                }
                 return 0
             }
             if a.len() > 7 && a[7] == "session" {
                 if a.len() < 9 { fail sanguine.BadBook { reason: "session needs another font prefix" } }
-                session(a[0], move fonts, a[8], s, a[6])?
+                provide { Tally(), CountReads } {
+                    if in_memory() {
+                        let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, zip.Options.default())?
+                        let (saved, changed, pixels) = provide { sanguine.InMemory(archive) } { session(move fonts, a[8], s, a[6])? }
+                        let fresh = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, zip.Options.default())?
+                        provide { sanguine.InMemory(fresh) } { reopen(a[8], changed, saved, pixels)? }
+                    } else {
+                        let (saved, changed, pixels) = provide { bookfile.Open(a[0]) } { session(move fonts, a[8], s, a[6])? }
+                        provide { bookfile.Open(a[0]) } { reopen(a[8], changed, saved, pixels)? }
+                    }
+                }
                 return 0
             }
             let opts = zip.Options.default()
             let t0 = std.perf.now_ns()
             let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, opts)?
-            let book = sanguine.Book.open(archive)?
-            let ready = book.prepare(archive, fonts)?
+            let (book, ready) = provide { sanguine.InMemory(archive) } {
+                let book = sanguine.Book.open()?
+                let ready = book.prepare(fonts)?
+                (move book, move ready)
+            }
             let laid = sanguine.lay_out_all(ready, s, fonts)
             let t1 = std.perf.now_ns()
             let pages: u64 = 0

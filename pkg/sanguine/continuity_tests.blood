@@ -1,0 +1,541 @@
+namespace sanguine
+
+// Source continuity over long reading sessions, against an oracle that knows the chapter only from how it was written.
+//
+// Every word is four letters that spell its own number, so a page tells which words it shows without the reader's
+// source map: the oracle turns each glyph back into its letter through the font's character map. Four-letter words
+// never hyphenate and the alphabet has no `f`, `i` or `l`, so no ligature hides a letter. Word numbers rise by one
+// through the whole chapter, across paragraph and page joins, so a skipped or repeated word breaks the count.
+
+/// Twenty letters with no ligature in Literata.
+priv const ALPHABET: str = "abcdeghjkmnopqrstuvw"
+priv const WORD_LETTERS: u64 = 4
+
+priv fn word_text(id: u64) -> str {
+    let s = ""
+    let d: u64 = 8000
+    for _ in 0..WORD_LETTERS {
+        let k = (id / d) % 20
+        s.push(ALPHABET[k..k + 1])
+        d /= 20
+    }
+    s
+}
+
+/// Words spell numbers below 20^4 = 160000.
+/// A chapter as it was written: its XHTML, and where each paragraph's words start in it and in the parsed text.
+priv struct Plan {
+    src: str
+    /// The first word of each paragraph, with one more entry for the end.
+    first: Vec<u64>
+    /// The byte where each paragraph starts in the normalized chapter text.
+    bytes: Vec<u64>
+    heading: Vec<bool>
+    words: u64
+}
+
+@overflow(wrap)
+priv fn mix(mut seed: u64) -> u64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407
+    let x = seed
+    x = (x ^ (x >> 33)) * 0xFF51_AFD7_ED55_8CCD
+    x ^ (x >> 29)
+}
+
+/// Paragraphs of every length: one word, a few lines, a few pages, and several pages, with single and stacked
+/// headings and quotes between them. Every tenth paragraph runs for pages.
+priv fn plan(words: u64, seed: u64) -> Plan {
+    let p = Plan { src: "<html><body>", first: [], bytes: [], heading: [], words: 0 }
+    let id: u64 = 0
+    let byte: u64 = 0
+    let rng = seed
+    while id < words {
+        let roll = mix(mut rng) % 100
+        let kind: u64 = if roll < 4 { 1 } else if roll < 7 { 2 } else { 0 }
+        let n: u64 = if kind == 1 { 1 + mix(mut rng) % 3 }
+            else if roll < 17 { 900 + mix(mut rng) % 2600 }
+            else if roll < 40 { 1 + mix(mut rng) % 3 }
+            else { 10 + mix(mut rng) % 200 }
+        if id + n > words { n = words - id }
+        let open = if kind == 1 { if mix(mut rng) % 2 == 0 { "h2" } else { "h3" } } else if kind == 2 { "blockquote" } else { "p" }
+        p.first.push(id)
+        p.bytes.push(byte)
+        p.heading.push(kind == 1)
+        p.src.push("<$open>")
+        for k in 0..n {
+            if k > 0 { p.src.push(if k % 7 == 3 { "\n  " } else { " " }) }
+            let w = word_text(id + k)
+            let style = (id + k) % 53
+            if style == 5 { p.src.push("<i>$w</i>") }
+            else if style == 17 { p.src.push("<b>$w</b>") }
+            else { p.src.push(w) }
+        }
+        p.src.push("</$open>")
+        id += n
+        byte += n * (WORD_LETTERS + 1) - 1
+    }
+    p.first.push(id)
+    p.bytes.push(byte)
+    p.src.push("</body></html>")
+    p.words = id
+    p
+}
+
+/// The paragraph that holds a word.
+priv fn para_of(p: Plan, id: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.first.len() - 1
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if p.first[mid] <= id { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The first byte of a word in the normalized chapter text.
+priv fn byte_of(p: Plan, id: u64) -> u64 {
+    let b = para_of(p, id)
+    p.bytes[b] + (id - p.first[b]) * (WORD_LETTERS + 1)
+}
+
+/// The word under a byte of the normalized text, or the word before the space at that byte.
+priv fn word_at(p: Plan, byte: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = p.bytes.len() - 1
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if p.bytes[mid] <= byte { lo = mid } else { hi = mid }
+    }
+    p.first[lo] + (byte - p.bytes[lo]) / (WORD_LETTERS + 1)
+}
+
+/// Each face's glyph for each letter, as `font << 16 | glyph` to the letter's place in the alphabet.
+priv fn letters(fonts: Fonts) -> Map<u64, u64> {
+    let m: Map<u64, u64> = Map.new()
+    for f in 0u64..4u64 {
+        for k in 0u64..20u64 {
+            let g = fonts.faces[f].glyph(ALPHABET.byte(k).to_u32()).to_u64()
+            m.insert((f << 16) | g, k)
+        }
+    }
+    m
+}
+
+/// What one page shows: its first and last word.
+@derive(Copy, Eq)
+priv struct Seen { first: u64, last: u64 }
+
+/// Reads the visible page back from its glyphs. A page is good when its words count up by one, no line holds words
+/// of two paragraphs, and a heading shows whole. Gives the message of the first fault.
+priv fn read_page(r: Reader, p: Plan, abc: Map<u64, u64>, mut seen: Seen) -> Option<str> {
+    if r.layout.pages.len() != 1 { return .Some("the reader holds ${r.layout.pages.len()} pages") }
+    let count: u64 = 0
+    for at in r.layout.placed {
+        let line = r.layout.lines[at.line.to_u64()]
+        let id: u64 = 0
+        let got: u64 = 0
+        let line_para = std.u64.MAX
+        let g = line.glyph.to_u64()
+        while g <= line.glyph_end.to_u64() {
+            let end = g == line.glyph_end.to_u64()
+            let cell = if end { r.ready.cell(0) } else { r.ready.cell(g) }
+            if end || cell.space != .No {
+                if got == WORD_LETTERS {
+                    if count > 0 && id != seen.last + 1 { return .Some("word $id follows word ${seen.last}") }
+                    if count == 0 { seen.first = id }
+                    seen.last = id
+                    count += 1
+                    let b = para_of(p, id)
+                    if line_para == std.u64.MAX { line_para = b }
+                    else if b != line_para { return .Some("one line holds paragraphs $line_para and $b") }
+                } else if got != 0 { return .Some("a word of $got letters before word ${seen.last}") }
+                id = 0
+                got = 0
+            } else if cell.advance > 0.0 {
+                let .Some(k) = abc.lookup((cell.font.to_u64() << 16) | cell.id.to_u64()) else {
+                    return .Some("glyph ${cell.id} of font ${cell.font} is no letter, after word ${seen.last}")
+                }
+                id = id * 20 + k
+                got += 1
+            }
+            g += 1
+        }
+    }
+    if count == 0 { return .Some("an empty page") }
+    // A heading is drawn whole or not at all, at both ends of the page.
+    let a = para_of(p, seen.first)
+    let z = para_of(p, seen.last)
+    if p.heading[a] && seen.first != p.first[a] { return .Some("the page starts inside heading $a") }
+    if p.heading[z] && seen.last + 1 != p.first[z + 1] { return .Some("the page ends inside heading $z") }
+    // The bookmark is the source byte of the first word, found from how the chapter was written.
+    if r.bookmark().offset != byte_of(p, seen.first) { return .Some("bookmark ${r.bookmark().offset} for word ${seen.first} at ${byte_of(p, seen.first)}") }
+    .None
+}
+
+priv fn check(r: Reader, p: Plan, abc: Map<u64, u64>, mut seen: Seen, step: str) needs { std.test.Asserts } {
+    if read_page(r, p, abc, mut seen) is .Some(m) { std.test.fail_msg("$step: $m") }
+}
+
+/// Literata, or a second family with other widths: its bold faces stand in for the plain ones.
+priv fn family(bold: bool) -> Fonts needs { std.sys.Fs } fails { std.sys.IoError, BadBook } {
+    let data: Vec<Vec<u8>> = []
+    let faces = if bold { ["Bold", "BoldItalic", "Bold", "BoldItalic"] } else { ["Regular", "Italic", "Bold", "BoldItalic"] }
+    for f in faces { data.push(std.sys.Fs.read("assets/fonts/Literata-$f.ttf")?) }
+    Fonts.load(move data)?
+}
+
+/// A chapter of 120000 words, about 600000 glyphs: three times what the reader keeps shaped.
+priv fn long_plan() -> Plan { plan(120000, 7) }
+
+/// Pages from the chapter start to its end at these settings, each read back and checked against the last.
+priv fn sweep(p: Plan, s: Settings, bold: bool) -> u64 needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, BadBook, xml.Error } {
+    let abc = letters(family(bold)?)
+    let r = Reader.new(Chapter.parse(p.src)?, family(bold)?, s)
+    let seen = Seen { first: 0, last: 0 }
+    check(r, p, abc, mut seen, "first page")
+    let pages: u64 = 1
+    while r.forward() {
+        let before = seen
+        check(r, p, abc, mut seen, "sweep page $pages")
+        if seen.first != before.last + 1 { std.test.fail_msg("sweep page $pages starts at word ${seen.first} after ${before.last}") }
+        pages += 1
+    }
+    if seen.last != p.words - 1 { std.test.fail_msg("the sweep ends at word ${seen.last} of ${p.words}") }
+    pages
+}
+
+test "reading a chapter three times the shaped window forward and back shows every word once, across every eviction" {
+    provide { std.sys.Host } {
+        let p = long_plan()
+        let c = Chapter.parse(p.src)?
+        assert c.blocks.len() == p.first.len() - 1 && c.text.len() == p.bytes[p.bytes.len() - 1]
+        let abc = letters(literata()?)
+        let s = Settings { width: 900, height: 1300, margin: 30.0, size: 15.0 }
+        let r = Reader.new(move c, literata()?, s)
+        let seen = Seen { first: 0, last: 0 }
+        check(r, p, abc, mut seen, "first page")
+        let pages: Vec<Seen> = [seen]
+        let evictions: u64 = 0
+        loop {
+            let before = seen
+            let held = r.source.len()
+            if !r.forward() { break }
+            let evicted = r.source.len() < held
+            check(r, p, abc, mut seen, "forward page ${pages.len()}")
+            assert seen.first == before.last + 1
+            pages.push(seen)
+            if evicted {
+                evictions += 1
+                // Turn straight back over the join the eviction made, then forward again.
+                let here = seen
+                assert r.back()
+                check(r, p, abc, mut seen, "back over eviction $evictions")
+                assert seen == before
+                assert r.forward()
+                check(r, p, abc, mut seen, "forward over eviction $evictions")
+                assert seen == here
+                // A bookmark taken just after the eviction reopens on the same first word.
+                let mark = r.bookmark()
+                let again = Reader.open_at(Chapter.parse(p.src)?, literata()?, s, mark.offset)
+                let reopened = Seen { first: 0, last: 0 }
+                check(again, p, abc, mut reopened, "reopened at eviction $evictions")
+                assert reopened == here
+            }
+        }
+        assert evictions >= 2
+        assert seen.last == p.words - 1
+        // Back through the history, across the same evictions.
+        let back_evictions: u64 = 0
+        let i = pages.len() - 1
+        while i > 0 {
+            let held = r.source.len()
+            assert r.back()
+            if r.source.len() < held { back_evictions += 1 }
+            i -= 1
+            check(r, p, abc, mut seen, "history page $i")
+            assert seen == pages[i]
+        }
+        assert !r.back()
+        assert back_evictions >= 2
+        assert r.shaped > p.first.len()
+    }
+}
+
+test "from a cold open at the last word, backward pages tile to the start and forward pages retrace them" {
+    provide { std.sys.Host } {
+        let p = long_plan()
+        let abc = letters(literata()?)
+        let s = Settings { width: 700, height: 1000, margin: 24.0, size: 17.0 }
+        let r = Reader.open_at(Chapter.parse(p.src)?, literata()?, s, byte_of(p, p.words - 1) + 2)
+        let seen = Seen { first: 0, last: 0 }
+        check(r, p, abc, mut seen, "cold page")
+        assert seen.last == p.words - 1
+        assert !r.forward()
+        let pages: Vec<Seen> = [seen]
+        let evictions: u64 = 0
+        loop {
+            let after = seen
+            let held = r.source.len()
+            if !r.back() { break }
+            if r.source.len() < held { evictions += 1 }
+            check(r, p, abc, mut seen, "cold back ${pages.len()}")
+            if seen.last + 1 != after.first { std.test.fail_msg("cold back ${pages.len()} ends at word ${seen.last} before ${after.first}") }
+            pages.push(seen)
+        }
+        assert seen.first == 0
+        assert evictions >= 1
+        let i = pages.len() - 1
+        while i > 0 {
+            assert r.forward()
+            i -= 1
+            check(r, p, abc, mut seen, "retrace $i")
+            assert seen == pages[i]
+        }
+        assert !r.forward()
+    }
+}
+
+test "a long walk of turns, reversals, resizes, jumps, font changes and reopened bookmarks never skips or repeats a word" {
+    provide { std.sys.Host } {
+        let p = long_plan()
+        let rng: u64 = 99
+        let bold = false
+        let abc = letters(family(bold)?)
+        let s = Settings { width: 600, height: 800, margin: 20.0, size: 16.0 }
+        let r = Reader.open_at(Chapter.parse(p.src)?, family(bold)?, s, byte_of(p, 61234))
+        let seen = Seen { first: 0, last: 0 }
+        check(r, p, abc, mut seen, "open")
+        let turned: u64 = 0
+        for step in 0..500 {
+            let before = seen
+            let held_glyphs = r.source.len()
+            let roll = mix(mut rng) % 100
+            if roll < 30 {
+                if r.forward() {
+                    check(r, p, abc, mut seen, "step $step forward")
+                    if seen.first != before.last + 1 { std.test.fail_msg("step $step forward: word ${seen.first} after ${before.last}") }
+                } else { assert before.last == p.words - 1 }
+            } else if roll < 58 {
+                if r.back() {
+                    check(r, p, abc, mut seen, "step $step back")
+                    if seen.last + 1 != before.first { std.test.fail_msg("step $step back: word ${seen.last} before ${before.first}") }
+                } else { assert before.first == 0 }
+            } else if roll < 62 {
+                // A long stretch of turns in one direction, the way a reader reads, so the window fills between resizes.
+                let ahead = roll % 2 == 0
+                for k in 0..100 {
+                    let last = seen
+                    let held = r.source.len()
+                    if ahead {
+                        if !r.forward() { break }
+                        check(r, p, abc, mut seen, "step $step run $k forward")
+                        if seen.first != last.last + 1 { std.test.fail_msg("step $step run $k forward: word ${seen.first} after ${last.last}") }
+                    } else {
+                        if !r.back() { break }
+                        check(r, p, abc, mut seen, "step $step run $k back")
+                        if seen.last + 1 != last.first { std.test.fail_msg("step $step run $k back: word ${seen.last} before ${last.first}") }
+                    }
+                    if r.source.len() < held { turned += 1 }
+                }
+            } else if roll < 68 {
+                // Reverse at once: the page comes back exactly.
+                let ahead = roll % 2 == 0
+                let moved = if ahead { r.forward() } else { r.back() }
+                if moved {
+                    let undone = if ahead { r.back() } else { r.forward() }
+                    assert undone
+                    check(r, p, abc, mut seen, "step $step reversal")
+                    if seen != before { std.test.fail_msg("step $step reversal: words ${seen.first}..${seen.last} for ${before.first}..${before.last}") }
+                }
+            } else if roll < 78 {
+                // Hold the word under a touch through a new size.
+                let y = s.margin + (mix(mut rng) % (s.height.to_u64() - 2 * s.margin.to_u64())).to_f32()
+                let held = r.position((mix(mut rng) % s.width.to_u64()).to_f32(), y)
+                let w = word_at(p, held)
+                assert w >= before.first && w <= before.last && held - byte_of(p, w) < WORD_LETTERS
+                s = Settings { width: (260 + mix(mut rng) % 700).to_u32(), height: (300 + mix(mut rng) % 1000).to_u32(), margin: (8 + mix(mut rng) % 30).to_f32(), size: (11 + mix(mut rng) % 20).to_f32() }
+                r.resize(s, held, y)
+                check(r, p, abc, mut seen, "step $step resize")
+                if w < seen.first || w > seen.last { std.test.fail_msg("step $step resize lost word $w: page ${seen.first}..${seen.last}") }
+                assert r.contains(held)
+            } else if roll < 86 {
+                let w = mix(mut rng) % p.words
+                let at = byte_of(p, w) + mix(mut rng) % WORD_LETTERS
+                r.resize(s, at, s.margin + (mix(mut rng) % s.height.to_u64()).to_f32())
+                check(r, p, abc, mut seen, "step $step jump")
+                if w < seen.first || w > seen.last { std.test.fail_msg("step $step jump lost word $w: page ${seen.first}..${seen.last}") }
+            } else if roll < 92 {
+                let held = r.position(0.0, s.height.to_f32() * 0.5)
+                let w = word_at(p, held)
+                bold = !bold
+                abc = letters(family(bold)?)
+                r.change_font(family(bold)?, held, s.height.to_f32() * 0.5)
+                check(r, p, abc, mut seen, "step $step font")
+                if w < seen.first || w > seen.last { std.test.fail_msg("step $step font lost word $w: page ${seen.first}..${seen.last}") }
+            } else {
+                let mark = r.bookmark()
+                r = Reader.open_at(Chapter.parse(p.src)?, family(bold)?, s, mark.offset)
+                check(r, p, abc, mut seen, "step $step reopen")
+                if seen.first != before.first { std.test.fail_msg("step $step reopen: word ${seen.first} for ${before.first}") }
+            }
+            if r.source.len() < held_glyphs && (roll < 58 || (roll >= 62 && roll < 68)) { turned += 1 }
+        }
+        // The walk must turn across evictions to mean anything.
+        if turned < 3 { std.test.fail_msg("only $turned evicting turns") }
+    }
+}
+
+test "jumps and resizes that evict a full window hold their word, and the pages around it still join" {
+    provide { std.sys.Host } {
+        let p = long_plan()
+        let rng: u64 = 5
+        let abc = letters(literata()?)
+        let sizes = [Settings { width: 500, height: 700, margin: 18.0, size: 15.0 }, Settings { width: 820, height: 600, margin: 30.0, size: 21.0 }]
+        let r = Reader.new(Chapter.parse(p.src)?, literata()?, sizes[0])
+        let seen = Seen { first: 0, last: 0 }
+        let evictions: u64 = 0
+        let jumps: u64 = 0
+        while evictions < 3 {
+            jumps += 1
+            if jumps > 400 { std.test.fail_msg("only $evictions evictions in 400 jumps") }
+            // Land near paragraph joins as often as inside paragraphs.
+            let b = mix(mut rng) % (p.first.len() - 1)
+            let w = if jumps % 2 == 0 { p.first[b] } else if p.first[b] > 0 { p.first[b] - 1 } else { 0 }
+            if jumps % 5 == 0 { w = mix(mut rng) % p.words }
+            let s = sizes[jumps % 2]
+            let at = byte_of(p, w) + mix(mut rng) % WORD_LETTERS
+            let y = s.margin + (mix(mut rng) % (s.height.to_u64() - 2 * s.margin.to_u64())).to_f32()
+            let held = r.source.len()
+            r.resize(s, at, y)
+            if r.source.len() < held { evictions += 1 }
+            check(r, p, abc, mut seen, "jump $jumps to word $w")
+            if w < seen.first || w > seen.last { std.test.fail_msg("jump $jumps lost word $w: page ${seen.first}..${seen.last}") }
+            assert r.contains(at)
+            let here = seen
+            if r.back() {
+                check(r, p, abc, mut seen, "jump $jumps back")
+                if seen.last + 1 != here.first { std.test.fail_msg("jump $jumps back: word ${seen.last} before ${here.first}") }
+                assert r.forward()
+                check(r, p, abc, mut seen, "jump $jumps forward again")
+                assert seen == here
+            }
+            if r.forward() {
+                check(r, p, abc, mut seen, "jump $jumps forward")
+                if seen.first != here.last + 1 { std.test.fail_msg("jump $jumps forward: word ${seen.first} after ${here.last}") }
+            }
+        }
+    }
+}
+
+test "count work outlives evicting turns but not a resize or font change, and gives the pages a reader turns" {
+    provide { std.sys.Host } {
+        let p = long_plan()
+        let s = Settings { width: 900, height: 1300, margin: 30.0, size: 15.0 }
+        let wide = Settings { width: 1100, height: 1300, margin: 30.0, size: 15.0 }
+        let expected = sweep(p, s, false)?
+        let expected_wide = sweep(p, wide, false)?
+        let expected_bold = sweep(p, s, true)?
+        assert expected != expected_wide && expected != expected_bold
+        let r = Reader.new(Chapter.parse(p.src)?, literata()?, s)
+        let blocks = p.first.len() - 1
+        // Turns that evict the window between count steps leave the count wanted and right.
+        let job = r.count_job()
+        let steps: u64 = 0
+        let evictions: u64 = 0
+        let forward = true
+        while r.count_step(mut job) {
+            steps += 1
+            let held = r.source.len()
+            let moved = if forward { r.forward() } else { r.back() }
+            if !moved { forward = !forward }
+            if r.source.len() < held { evictions += 1 }
+        }
+        assert evictions >= 1 && steps < blocks
+        assert r.page_count() == .Some(expected)
+        // A resize drops a count in progress; a later resize back to the same settings does not revive it.
+        let old = r.count_job()
+        for _ in 0..20 { assert r.count_step(mut old) }
+        r.resize(wide, 0, s.margin)
+        assert r.page_count() is .None
+        assert !r.count_step(mut old)
+        let mid = r.count_job()
+        for _ in 0..20 { assert r.count_step(mut mid) }
+        r.resize(s, 0, s.margin)
+        assert !r.count_step(mut old) && !r.count_step(mut mid)
+        assert r.page_count() is .None
+        let fresh = r.count_job()
+        while r.count_step(mut fresh) {}
+        assert r.page_count() == .Some(expected)
+        // A finished count stays through turns, and a font change drops it and the work under way.
+        for _ in 0..30 { let _ = r.forward() }
+        assert r.page_count() == .Some(expected)
+        let before_font = r.count_job()
+        for _ in 0..5 { assert r.count_step(mut before_font) }
+        r.change_font(family(true)?, r.bookmark().offset, s.margin)
+        assert !r.count_step(mut before_font) && r.page_count() is .None
+        let bold = r.count_job()
+        while r.count_step(mut bold) {}
+        assert r.page_count() == .Some(expected_bold)
+        r.resize(wide, r.bookmark().offset, s.margin)
+        let bold_wide = r.count_job()
+        while r.count_step(mut bold_wide) {}
+        assert r.page_count() != .Some(expected_bold) && r.page_count() != .Some(expected_wide)
+    }
+}
+
+test "a bookmark reopens through the book, and chapter turns return to the page they left" {
+    let a = long_plan()
+    let b = plan(3000, 3)
+    let archive = zip.Archive.new()
+    archive.put("a.xhtml", a.src, .Deflated)?
+    archive.put("b.xhtml", b.src, .Stored)?
+    provide { std.sys.Host, InMemory(archive) } {
+        let book = Book { spine: [0, 1] }
+        let abc = letters(literata()?)
+        let s = Settings { width: 640, height: 900, margin: 22.0, size: 18.0 }
+        let r = book.read_at(literata()?, s, Location { spine: 0, offset: byte_of(a, 100000) })?
+        let seen = Seen { first: 0, last: 0 }
+        check(r, a, abc, mut seen, "open in a")
+        let opened = seen
+        let turns = 0u64
+        while r.forward() {
+            turns += 1
+            let before = seen
+            check(r, a, abc, mut seen, "to the end of a")
+            assert seen.first == before.last + 1
+        }
+        assert seen.last == a.words - 1
+        let last = seen
+        assert r.turn(book, false)?
+        check(r, b, abc, mut seen, "first page of b")
+        assert seen.first == 0 && r.bookmark().spine == 1
+        assert r.turn(book, true)?
+        check(r, a, abc, mut seen, "back into a")
+        assert seen == last
+        for _ in 0..turns { assert r.back() }
+        check(r, a, abc, mut seen, "back to the original jump")
+        assert seen == opened
+        for _ in 0..turns { assert r.forward() }
+        assert r.turn(book, false)?
+        assert r.forward()
+        check(r, b, abc, mut seen, "second page of b")
+        let mark = r.bookmark()
+        let here = seen
+        // A reopened reader has no way back but to build the last page of a from its end.
+        let again = book.read_at(literata()?, s, mark)?
+        check(again, b, abc, mut seen, "reopened in b")
+        assert seen == here
+        assert again.back()
+        check(again, b, abc, mut seen, "back in reopened b")
+        assert seen.first == 0 && seen.last + 1 == here.first
+        assert again.turn(book, true)?
+        check(again, a, abc, mut seen, "cold end of a")
+        assert seen.last == a.words - 1
+        for k in 0..40 {
+            let after = seen
+            assert again.back()
+            check(again, a, abc, mut seen, "cold back $k in a")
+            assert seen.last + 1 == after.first
+        }
+    }
+}

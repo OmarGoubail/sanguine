@@ -1,10 +1,10 @@
 # Sanguine
 
-An EPUB engine written in Blood. `Book.read_at` parses the selected chapter and shapes paragraphs near the visible page. The render tool still reads the entire archive. A single long paragraph can delay the first page.
+An EPUB engine written in Blood. `Book.read_at` parses the selected chapter and shapes paragraphs near the visible page. Provide `bookfile.Open(path)` for selective reads or `InMemory(archive)` for an existing archive. The render tool uses selective reads for `first` and `session` unless `SANGUINE_ARCHIVE=memory`.
 
 `Reader.position` maps a touch to a UTF-8 byte in normalized chapter text. Use that byte for `resize` or `change_font`. Save `bookmark()` with the same book edition. `turn` crosses chapter boundaries. `count_job` is optional: call `count_step` once per idle opportunity until it returns false. A resize invalidates old counts. `page_count` counts the chapter from its start, independently of the current anchor.
 
-It is early. It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. It does not yet read publisher CSS, images, tables, links, embedded fonts or right-to-left text.
+It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. Linked stylesheets and inline attributes can set `font-style` and `font-weight`. Selectors support tags and classes. The reader controls font size and family. It does not yet handle full CSS, images, tables, links, embedded fonts or right-to-left text.
 
 | Package | Job |
 | --- | --- |

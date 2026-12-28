@@ -20,13 +20,12 @@ priv struct Info { glyph: u32, mask: u32, cluster: u32, a: u32, b: u32 }
 @repr(C) @derive(Copy)
 priv struct Place { advance: i32, down: i32, dx: i32, dy: i32, a: u32 }
 
-/// The paragraphs of a book, or the lines of a text file.
-priv fn paragraphs(path: str) -> Vec<str> needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, zip.Error, xml.Error, sanguine.BadBook } {
-    if path.ends_with(".txt") { return std.sys.Fs.read_text(path)?.lines() }
+/// The paragraphs of a book.
+priv fn paragraphs() -> Vec<str> needs { sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
     let out: Vec<str> = []
-    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, zip.Options.default())?
-    for e in sanguine.Book.open(archive)?.spine {
-        let c = sanguine.Chapter.parse(archive.bytes_at(e, zip.Options.default())?)?
+    let sheets = sanguine.Sheets.new()
+    for e in sanguine.Book.open()?.spine {
+        let c = sheets.chapter(e)?
         for b in c.blocks { out.push(c.text[c.runs[b.from].start..c.runs[b.to - 1].end].clone()) }
     }
     out
@@ -40,7 +39,13 @@ pub fn main() -> u8 {
                 try {
                     let a = std.os.args()
                     let texts: Vec<Vec<u32>> = []
-                    for p in paragraphs(a[0])? {
+                    let paras = if a[0].ends_with(".txt") {
+                        std.sys.Fs.read_text(a[0])?.lines()
+                    } else {
+                        let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, zip.Options.default())?
+                        provide { sanguine.InMemory(archive) } { paragraphs()? }
+                    }
+                    for p in paras {
                         let cps: Vec<u32> = []
                         let at: u64 = 0
                         while at < p.len() {

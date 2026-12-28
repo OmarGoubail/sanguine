@@ -10,6 +10,7 @@ pub struct Location { pub spine: u64, pub offset: u64 }
 /// A chapter session. Only the caller that opens the chapter needs file access.
 pub struct Reader {
     priv chapter: Chapter
+    priv sheets: Sheets
     priv fonts: Fonts
     priv settings: Settings
     priv worker: Worker
@@ -27,7 +28,8 @@ pub struct Reader {
     priv earlier: Vec<Cursor>
     priv count: PageCount
     priv spine: u64
-    priv previous: Vec<Location>
+    /// History length at the start of each chapter entered by a forward turn.
+    priv previous: Vec<u64>
     /// Total paragraphs shaped since opening, including any reshaped after eviction.
     pub shaped: u64
 }
@@ -40,7 +42,7 @@ pub fn Reader.new(move chapter: Chapter, move fonts: Fonts, settings: Settings) 
 pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settings, offset: u64) -> Reader {
     let first = Cursor { block: 0, line: 0 }
     let r = Reader {
-        chapter: move chapter, fonts: move fonts, settings,
+        chapter: move chapter, sheets: Sheets.new(), fonts: move fonts, settings,
         count: PageCount.new(), spine: 0, previous: [],
         group: Headings { pending: [], height: 0.0 },
         worker: Worker.new(), breaker: Breaker.new(), cache: GlyphCache.new(),
@@ -51,10 +53,12 @@ pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settin
     r
 }
 
-pub fn Book.read_at(book: Book, archive: zip.Archive, move fonts: Fonts, s: Settings, at: Location) -> Reader fails { BadBook, zip.Error, xml.Error } {
+pub fn Book.read_at(book: Book, move fonts: Fonts, s: Settings, at: Location) -> Reader needs { Entries } fails { BadBook, zip.Error, std.sys.IoError, xml.Error } {
     if at.spine >= book.spine.len() { fail BadBook { reason: "bookmark outside book" } }
-    let c = Chapter.parse(archive.bytes_at(book.spine[at.spine], zip.Options.default())?)?
+    let sheets = Sheets.new()
+    let c = sheets.chapter(book.spine[at.spine])?
     let r = Reader.open_at(move c, move fonts, s, at.offset)
+    r.sheets = move sheets
     r.spine = at.spine
     r
 }
@@ -65,7 +69,7 @@ pub fn Reader.bookmark(r: Reader) -> Location {
 
 /// Cross a spine boundary only when the current chapter runs out of pages.
 /// Parse before replacing the current page so an unreadable chapter cannot erase it.
-pub fn Reader.turn(mut r: Reader, book: Book, archive: zip.Archive, backwards: bool) -> bool fails { zip.Error, xml.Error } {
+pub fn Reader.turn(mut r: Reader, book: Book, backwards: bool) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
     if backwards { if r.back() { return true } }
     else if r.forward() { return true }
     let i = r.spine
@@ -77,29 +81,25 @@ pub fn Reader.turn(mut r: Reader, book: Book, archive: zip.Archive, backwards: b
             i += 1
             if i >= book.spine.len() { return false }
         }
-        let c = Chapter.parse(archive.bytes_at(book.spine[i], zip.Options.default())?)?
+        let c = r.sheets.chapter(book.spine[i])?
         if c.blocks.is_empty() { continue }
-        if !backwards {
-            let here = r.bookmark()
-            r.previous.push(here)
-        }
         r.chapter = move c
         r.spine = i
         r.clear_window()
-        let s = r.settings
-        if backwards && r.previous.is_empty() {
-            let _ = r.count.request()
-            r.history.clear()
-            r.earlier.clear()
-            let end = Cursor { block: r.chapter.blocks.len(), line: 0 }
-            r.before(end)
+        let _ = r.count.request()
+        r.earlier.clear()
+        if !backwards {
+            r.history.push(r.start)
+            r.previous.push(r.history.len())
+            r.fill(Cursor { block: 0, line: 0 })
+        } else if r.previous.is_empty() {
+            r.before(Cursor { block: r.chapter.blocks.len(), line: 0 })
         } else {
-            let offset: u64 = 0
-            if backwards {
-                offset = r.previous[r.previous.len() - 1].offset
-                r.previous.truncate(r.previous.len() - 1)
-            }
-            r.reflow(s, offset, s.margin)
+            let last = r.previous[r.previous.len() - 1] - 1
+            r.previous.truncate(r.previous.len() - 1)
+            let start = r.history[last]
+            r.history.truncate(last)
+            r.fill(start)
         }
         return true
     }
@@ -191,10 +191,6 @@ priv fn Reader.above(mut r: Reader, target: Cursor, room: f32) -> Cursor {
 pub fn Reader.resize(mut r: Reader, s: Settings, offset: u64, y: f32) {
     // A former chapter's last page may now end before the chapter does.
     r.previous.clear()
-    r.reflow(s, offset, y)
-}
-
-priv fn Reader.reflow(mut r: Reader, s: Settings, offset: u64, y: f32) {
     let _ = r.count.request()
     r.settings = s
     r.history.clear()
@@ -303,7 +299,8 @@ priv fn Reader.before(mut r: Reader, end: Cursor) {
 
 pub fn Reader.back(mut r: Reader) -> bool {
     if r.start.block == 0 && r.start.line == 0 { return false }
-    if r.history.is_empty() {
+    let base = if r.previous.is_empty() { 0u64 } else { r.previous[r.previous.len() - 1] }
+    if r.history.len() == base {
         let end = r.start
         if r.source.len() > 200000 && end.line == 0 { r.clear_window() }
         r.earlier.push(end)

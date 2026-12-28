@@ -100,8 +100,11 @@ priv fn add_text(mut b: Builder, t: [u8], style: u8) {
     }
 }
 
-/// Reads one XHTML file into paragraphs.
-pub fn Chapter.parse(raw: [u8]) -> Chapter fails { xml.Error } {
+/// Reads one XHTML file into paragraphs, with emphasis from its tags and inline `style` attributes only.
+pub fn Chapter.parse(raw: [u8]) -> Chapter fails { xml.Error } { Chapter.parse_styled(raw, Styles.new())? }
+
+/// Reads one XHTML file into paragraphs, with emphasis from its tags, the book's `styles` and inline `style`.
+pub fn Chapter.parse_styled(raw: [u8], styles: Styles) -> Chapter fails { xml.Error } {
     let s = xml.Scanner.new()
     s.push(raw)
     s.finish()
@@ -121,7 +124,9 @@ pub fn Chapter.parse(raw: [u8]) -> Chapter fails { xml.Error } {
                         }
                     }
                     .StartTag => {
-                        let o = enter(top, token.local(s.buffer()))
+                        let name = token.local(s.buffer())
+                        let o = enter(top, name)
+                        if !o.skip { o.style = element_style(styles, token, s.buffer(), name, o.style) }
                         if o.block { close_block(mut b, top) }
                         stack.push(o)
                     }
