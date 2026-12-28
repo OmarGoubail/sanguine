@@ -20,6 +20,8 @@ priv struct Rules {
 /// A font file with everything that shaping needs in tables of our own.
 pub struct Font {
     pub data: Vec<u8>
+    /// Tells this font's complex shaping plans apart from another font's.
+    key: str
     pub upem: f32
     /// `letters[letter_page[c >> 8] * 256 + (c & 255)]` is the glyph of character `c`.
     letter_page: Vec<u16>
@@ -144,7 +146,9 @@ pub fn Font.load(move data: Vec<u8>) -> Font fails { BadFont } {
     let gsub = read_rules(d, table(d, "GSUB"), 7, count, SUBSTITUTIONS, mut subs)
     let gpos = read_rules(d, table(d, "GPOS"), 9, count, POSITIONS, mut subs)
     let kern = if gpos.lookups.is_empty() { old_kern(d, table(d, "kern")) } else { 0 }
-    Font { data: move data, upem: upem.to_f32(), letter_page: move letter_page, letters: move letters, advances: move advances, classes: move classes, mark_kinds: move mark_kinds, mark_sets, subs: move subs, gsub: move gsub, gpos: move gpos, kern, glyf, loca, long_loca }
+    // The length and the checksum adjustment stand in for the whole file.
+    let key = "${d.len}:${be32(d, head + 8)}:${be32(d, head + 28)}${be32(d, head + 32)}"
+    Font { data: move data, key, upem: upem.to_f32(), letter_page: move letter_page, letters: move letters, advances: move advances, classes: move classes, mark_kinds: move mark_kinds, mark_sets, subs: move subs, gsub: move gsub, gpos: move gpos, kern, glyf, loca, long_loca }
 }
 
 /// The pairs of the first horizontal format 0 `kern` subtable.

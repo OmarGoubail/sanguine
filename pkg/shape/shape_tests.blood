@@ -20,6 +20,93 @@ test "kerning, ligatures and accents match HarfBuzz" {
     }
 }
 
+priv fn expect_cells(s: Shaper, glyphs: [u32], starts: [u32], advances: [i32], offsets: [i32]) {
+    assert s.cells.len() == glyphs.len
+    for i in 0..glyphs.len {
+        let c = s.cells[i]
+        assert c.id.to_u32() == glyphs[i]
+        assert c.cluster == starts[i]
+        assert c.advance == advances[i]
+        assert c.dx == offsets[i * 2]
+        assert c.dy == offsets[i * 2 + 1]
+    }
+}
+
+test "Arabic joins letters and places vowel marks as HarfBuzz does" {
+    provide { std.sys.Host } {
+        let f = Font.load(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?)?
+        let s = Shaper.new()
+        // In the name of God, with its vowel marks.
+        f.shape_run([0x628, 0x650, 0x633, 0x652, 0x645, 0x650, 0x20, 0x627, 0x644, 0x644, 0x64E, 0x651, 0x647, 0x650], true, mut s)
+        // From HarfBuzz 15.2.0.
+        let glyphs: Vec<u32> = [436, 81, 380, 374, 68, 70, 8, 3, 436, 75, 388, 34, 436, 323, 19]
+        let starts: Vec<u32> = [12, 12, 9, 9, 9, 8, 7, 6, 4, 4, 2, 2, 0, 0, 0]
+        let advances: Vec<i32> = [0, 452, 0, 0, 245, 212, 238, 221, 0, 528, 0, 663, 0, 0, 275]
+        let offsets: Vec<i32> = [149, -62, 0, 0, -3, 104, -1, -18, 0, 0, 0, 0, 0, 0, 0, 0, 238, -62, 0, 0, 294, -222, 0, 0, 39, -201, 70, -31, 0, 0]
+        expect_cells(s, glyphs, starts, advances, offsets)
+    }
+}
+
+test "Persian text drops the non-joiner but keeps the letters apart" {
+    provide { std.sys.Host } {
+        let f = Font.load(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?)?
+        let s = Shaper.new()
+        // "No, I want", with a zero-width non-joiner after the first word of the verb.
+        f.shape_run([0x644, 0x627, 0x20, 0x645, 0x6CC, 0x200C, 0x62E, 0x648, 0x627, 0x647, 0x645], true, mut s)
+        // From HarfBuzz 15.2.0.
+        let glyphs: Vec<u32> = [75, 83, 8, 96, 288, 25, 100, 77, 3, 10, 71]
+        let starts: Vec<u32> = [10, 9, 8, 7, 5, 5, 4, 3, 2, 1, 0]
+        let advances: Vec<i32> = [528, 508, 238, 468, 0, 636, 687, 456, 221, 300, 218]
+        let offsets: Vec<i32> = [0, 0, 0, 0, 0, 0, 0, 0, 224, -330, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        expect_cells(s, glyphs, starts, advances, offsets)
+    }
+}
+
+test "Devanagari reorders the short i and the reph as HarfBuzz does" {
+    provide { std.sys.Host } {
+        let f = Font.load(std.sys.Fs.read("assets/fonts/NotoSansDevanagari-Regular.ttf")?)?
+        let s = Shaper.new()
+        // A conjunct, a short i written before its consonant and a reph written above the next one.
+        f.shape_run([0x915, 0x94D, 0x937, 0x924, 0x94D, 0x930, 0x93F, 0x92F, 0x20, 0x930, 0x94D, 0x915, 0x93F], false, mut s)
+        // From HarfBuzz 15.2.0.
+        let glyphs: Vec<u32> = [90, 545, 304, 81, 3, 590, 56, 785]
+        let starts: Vec<u32> = [0, 3, 3, 7, 8, 9, 9, 9]
+        let advances: Vec<i32> = [717, 259, 552, 580, 260, 259, 768, 0]
+        let offsets: Vec<i32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        expect_cells(s, glyphs, starts, advances, offsets)
+    }
+}
+
+test "left-to-right text shapes each script on its own and keeps the clusters of the whole run" {
+    provide { std.sys.Host } {
+        let f = Font.load(std.sys.Fs.read("assets/fonts/NotoSansDevanagari-Regular.ttf")?)?
+        let s = Shaper.new()
+        // Latin, then Devanagari, then Latin again.
+        f.shape_run([0x4F, 0x6D, 0x20, 0x928, 0x92E, 0x903, 0x2C, 0x20, 0x6F, 0x6B], false, mut s)
+        // From HarfBuzz 15.2.0.
+        let glyphs: Vec<u32> = [0, 0, 3, 75, 80, 102, 800, 3, 0, 0]
+        let starts: Vec<u32> = [0, 1, 2, 3, 4, 4, 6, 7, 8, 9]
+        let advances: Vec<i32> = [600, 600, 260, 555, 598, 202, 268, 260, 600, 600]
+        let offsets: Vec<i32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        expect_cells(s, glyphs, starts, advances, offsets)
+    }
+}
+
+test "right-to-left text draws its last script first" {
+    provide { std.sys.Host } {
+        let f = Font.load(std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?)?
+        let s = Shaper.new()
+        // Hebrew, which this font lacks, then Arabic.
+        f.shape_run([0x5E9, 0x5DC, 0x5D5, 0x5DD, 0x20, 0x633, 0x644, 0x627, 0x645], true, mut s)
+        // From HarfBuzz 15.2.0.
+        let glyphs: Vec<u32> = [72, 11, 69, 35, 3, 0, 0, 0, 0]
+        let starts: Vec<u32> = [8, 7, 6, 5, 4, 3, 2, 1, 0]
+        let advances: Vec<i32> = [489, 300, 310, 658, 221, 646, 646, 646, 646]
+        let offsets: Vec<i32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        expect_cells(s, glyphs, starts, advances, offsets)
+    }
+}
+
 @overflow(wrap)
 priv fn next(mut r: u64) -> u64 {
     r = r * 6364136223846793005 + 1442695040888963407
@@ -28,8 +115,9 @@ priv fn next(mut r: u64) -> u64 {
 
 test "a damaged font never stops the program" (seed: u64) {
     provide { std.sys.Host } {
-        let data = file()?
         let r = seed
+        // Half the time the damage hits a font with Arabic, which the complex shaper reads.
+        let data = if next(mut r) % 2 == 0 { file()? } else { std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")? }
         let tables = ["cmap", "GSUB", "GPOS", "GDEF", "hmtx", "glyf", "loca"]
         let at = table(data, tables[next(mut r) % 7])
         for _ in 0..1 + next(mut r) % 40 {
@@ -41,8 +129,14 @@ test "a damaged font never stops the program" (seed: u64) {
         let f = Font.load(move data) catch { BadFont {} => return }
         let s = Shaper.new()
         let text: Vec<u32> = []
-        for _ in 0u64..60u64 { text.push(if next(mut r) % 5 == 0 { 0x300 + (next(mut r) % 40).to_u32() } else { 0x20 + (next(mut r) % 0x250).to_u32() }) }
-        f.shape(text, mut s)
+        // Latin with accents, then Arabic and Devanagari, in both directions.
+        let script = next(mut r) % 3
+        for _ in 0u64..60u64 {
+            let low = (next(mut r) % 0x80).to_u32()
+            text.push(if script == 1 { 0x600 + low * 2 } else if script == 2 { 0x900 + low } else if next(mut r) % 5 == 0 { 0x300 + low % 40 } else { 0x20 + (next(mut r) % 0x250).to_u32() })
+            if next(mut r) % 7 == 0 { text.push(0x20) }
+        }
+        f.shape_run(text, next(mut r) % 2 == 0, mut s)
         let edges: Vec<Curve> = []
         for c in s.cells {
             assert c.id.to_u64() < f.advances.len()

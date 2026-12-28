@@ -1,0 +1,6 @@
+/// bloodbuzz, a Blood port of HarfRust's OpenType shaper, copied unchanged by `vendor.sh`.
+Package {
+    name: "bloodbuzz"
+    src: "src"
+    caps: []
+}

@@ -6,3 +6,14 @@
 | `pkg/raster` | jmorrell/typst-blood, `pkg/render/src/pixglyph.blood` | 60c2e16 | Apache-2.0, see its NOTICE |
 | `assets/fonts/Literata-*` | The Literata Project | | SIL Open Font License 1.1 |
 | `assets/fonts/test/Fira*` | Subsets of Fira Sans (Mozilla, Telefonica, Carrois, bBox Type), made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-FiraSans.txt` |
+| `pkg/bloodbuzz` | jpowersdev/bloodbuzz, without `cli.blood` and `wasm.blood` | bf21431 | MIT, `pkg/bloodbuzz/LICENSE` |
+| `pkg/bloodbuzz` is a port of | harfbuzz/harfrust | 61fa435 | MIT, `HarfRust-MIT.txt`; its Unicode tables, `Unicode-LICENSE-V3.txt` |
+| `assets/fonts/NotoNaskhArabic-Regular.ttf`, version 2.021 | The Noto Project, through Arch Linux `noto-fonts` 2026.12.01 | | SIL Open Font License 1.1, `OFL-Noto.txt` |
+| `assets/fonts/NotoSansDevanagari-Regular.ttf`, version 2.007 | The Noto Project, through Arch Linux `noto-fonts` 2026.12.01 | | SIL Open Font License 1.1, `OFL-Noto.txt` |
+
+`pkg/bloodbuzz/vendor.sh` copies bloodbuzz again from its commit; `SHA256SUMS` lists the copied files. bloodbuzz's own license names only its author, so the HarfRust notice is kept here.
+
+| Font file | SHA-256 |
+| --- | --- |
+| `NotoNaskhArabic-Regular.ttf` | `6f0a92031367b2f5a2078fe9d24f3433122b61a0bad57c423aad8f3c39aa2e6e` |
+| `NotoSansDevanagari-Regular.ttf` | `4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313` |

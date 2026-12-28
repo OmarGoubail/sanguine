@@ -21,6 +21,7 @@ Embedded fonts come from `@font-face` rules in linked stylesheets. A `font-famil
 | `pkg/sanguine` | Book, chapters, line breaking, pages, drawing |
 | `pkg/bookfile` | Reads the ZIP directory and selected records. Blood's `zip` checks and decompresses each selected record. |
 | `pkg/shape` | Reads fonts, chooses and places glyphs |
+| `pkg/bloodbuzz` | Shapes Arabic and Indic text for `pkg/shape` |
 | `pkg/otf`, `pkg/raster` | Font files, glyph shapes |
 | `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | Hyphenation and Unicode data |
 
@@ -28,10 +29,10 @@ The file reader rejects ZIP64. It checks local headers and checksums only when i
 
 The reader still parses the selected chapter in full. It splits paragraphs above 16 KiB near 8 KiB intervals before shaping. These fixed breaks can change page counts or leave short lines on narrow screens. Cuts in long unspaced text can interrupt ligatures. A single oversized grapheme can split between code points.
 
-`pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` covers left-to-right Latin, Greek, Cyrillic, Armenian and Georgian; it does not yet join Arabic or reorder Indic text. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
+`pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` shapes left-to-right Latin, Greek, Cyrillic, Armenian and Georgian itself. It sends Arabic, the nine Indic scripts from Devanagari to Malayalam, and every right-to-left run to `pkg/bloodbuzz`, a port of HarfRust. `Font.shape_run` takes one run of one direction and gives glyphs in drawing order. The reader does not yet split paragraphs by direction, so Arabic shows joined but from left to right. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
 
 ```sh
-blood check && blood test pkg/sanguine pkg/bookfile
+blood check && blood test pkg/shape pkg/sanguine pkg/bookfile
 # Blood's verify package is a test-only dependency. The parser tape runs in the VM.
 blood test tools/countcheck && tools/countcheck/mutate.sh
 bench/limits/check.sh
@@ -70,4 +71,8 @@ python3 -I bench/controlled/make_epub.py bench/controlled/hiawatha.epub
 # Every glyph against HarfBuzz, which only this test tool links.
 blood build shapecheck.main -o build/shapecheck
 ./build/shapecheck BOOK.epub FONT.ttf...
+# Arabic and Indic lines, with fonts that have those scripts.
+./build/shapecheck tools/shapecheck/texts/arabic.txt /usr/share/fonts/noto/NotoNaskhArabic-Regular.ttf
+# Copies bloodbuzz from its commit again; git diff stays empty.
+pkg/bloodbuzz/vendor.sh
 ```

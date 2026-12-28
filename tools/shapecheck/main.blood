@@ -9,6 +9,7 @@ priv extern service HarfBuzz {
     fn flags(buffer: u64, flags: u32) = "hb_buffer_set_flags";
     fn add(buffer: u64, @ptr text: [u32], len: i32, from: u32, count: i32) = "hb_buffer_add_codepoints";
     fn guess(buffer: u64) = "hb_buffer_guess_segment_properties";
+    fn direction(buffer: u64) -> u32 = "hb_buffer_get_direction";
     fn shape(font: u64, buffer: u64, features: u64, count: u32) = "hb_shape";
     fn infos(buffer: u64, mut len: u32) -> std.ffi.Ptr<Info> = "hb_buffer_get_glyph_infos";
     fn places(buffer: u64, mut len: u32) -> std.ffi.Ptr<Place> = "hb_buffer_get_glyph_positions";
@@ -71,11 +72,13 @@ pub fn main() -> u8 {
                             HarfBuzz.flags(buffer, 8)
                             HarfBuzz.add(buffer, t.view_of(), t.len().to_i32(), 0, t.len().to_i32())
                             HarfBuzz.guess(buffer)
+                            // HarfBuzz picks the direction of the text's script; 5 is right to left.
+                            let rtl = HarfBuzz.direction(buffer) == 5
                             HarfBuzz.shape(theirs, buffer, 0, 0)
                             let n: u32 = 0
                             let infos = HarfBuzz.infos(buffer, mut n)
                             let places = HarfBuzz.places(buffer, mut n)
-                            ours.shape(t, mut shaper)
+                            ours.shape_run(t, rtl, mut shaper)
                             glyphs += n.to_u64()
                             let wrong = shaper.cells.len() != n.to_u64()
                             let at: u64 = 0

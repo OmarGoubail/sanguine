@@ -1,5 +1,6 @@
 Package {
     name: "shape"
+    deps: [Dep { name: "bloodbuzz" }]
     caps: []
     test_caps: [.Fs]
 }

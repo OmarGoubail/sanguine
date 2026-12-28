@@ -33,11 +33,16 @@ pub struct Shaper {
     next_lig: u8
     /// Rule steps left for this text, so that a hostile font cannot run forever.
     fuel: u64
+    /// The complex shaper's plan for the last font, script and direction, and its scratch space.
+    plan: bloodbuzz.shape.ShapePlanCache
+    out: std.bytes.Bytes
+    /// The glyphs of the script runs shaped so far.
+    held: Vec<Cell>
 }
 
 priv const PAIR_SLOTS: u64 = 8192
 
-pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: Vec.filled(PAIR_SLOTS, std.u64.MAX), next_lig: 0, fuel: 0 } }
+pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: Vec.filled(PAIR_SLOTS, std.u64.MAX), next_lig: 0, fuel: 0, plan: bloodbuzz.shape.ShapePlanCache {}, out: std.bytes.Bytes.new(), held: [] } }
 
 /// The OpenType tag of a letter's script; 0 for characters that belong to no script.
 priv fn script_of(c: u32) -> u32 {
@@ -203,8 +208,104 @@ priv fn accent_order(c: u32) -> u8 {
     if c < 0x370 { ACCENT_ORDER[(c - 0x300).to_u64()] } else { 230 }
 }
 
-/// Shapes one run of left-to-right text into `s.cells`.
-pub fn Font.shape(f: Font, text: [u32], mut s: Shaper) {
+/// Whether a character belongs to a block of Arabic or of an Indic script, which bloodbuzz shapes.
+priv fn needs_complex(c: u32) -> bool {
+    if c < 0x600 { return false }
+    if c < 0x700 || (c >= 0x750 && c < 0x780) || (c >= 0x870 && c < 0xD80) { return true }
+    (c >= 0xA8E0 && c < 0xA900) || (c >= 0xFB50 && c < 0xFE00) || (c >= 0xFE70 && c < 0xFF00) || (c >= 0x10EC0 && c < 0x10F00) || (c >= 0x1EE00 && c < 0x1EF00)
+}
+
+/// The script of a character, or 0 for one that takes the script of its neighbours, such as a space or a mark.
+priv fn script_part(c: u32) -> u32 {
+    let sc = bloodbuzz.unicode.script(c)
+    if sc == bloodbuzz.unicode.SCRIPT_COMMON || sc == bloodbuzz.unicode.SCRIPT_INHERITED || sc == bloodbuzz.unicode.SCRIPT_UNKNOWN { 0 } else { sc }
+}
+
+priv fn is_complex_script(sc: u32) -> bool { sc == tag("Arab") || bloodbuzz.indic.is_indic_script(sc) }
+
+/// The options must stay the same text for the plan to be reused.
+priv const LTR_OPTIONS: str = "--direction=ltr --remove-default-ignorables --no-glyph-names --no-positions"
+priv const RTL_OPTIONS: str = "--direction=rtl --remove-default-ignorables --no-glyph-names --no-positions"
+
+/// Shapes one text of one direction into `s.cells`, in the order the glyphs are drawn from left to right.
+///
+/// `text` is a run of one embedding level, in reading order; `rtl` is true for an odd level. Each cell's
+/// `cluster` is the place in `text` of the first character it shows, so clusters fall from left to right in
+/// right-to-left text. Left-to-right text without Arabic or Indic characters takes the plain path.
+/// Splitting text into levels, mirroring the order of runs and ordering lines are the caller's work.
+pub fn Font.shape_run(f: Font, text: [u32], rtl: bool, mut s: Shaper) {
+    let complex = rtl
+    if !complex {
+        for c in text {
+            if needs_complex(c) {
+                complex = true
+                break
+            }
+        }
+    }
+    if !complex { return f.shape_plain(text, mut s) }
+    // Each script goes to its own shaper. Spaces, punctuation and marks stay with the script before them.
+    s.held.clear()
+    let pieces: Vec<u64> = []
+    let from: u64 = 0
+    let script: u32 = 0
+    for i in 0..text.len {
+        let sc = script_part(text[i])
+        if sc == 0 || sc == script { continue }
+        if script != 0 {
+            f.shape_piece(text, from, i, script, rtl, mut s, mut pieces)
+            from = i
+        }
+        script = sc
+    }
+    if from == 0 {
+        f.shape_one(text, script, rtl, mut s)
+        return
+    }
+    f.shape_piece(text, from, text.len, script, rtl, mut s, mut pieces)
+    s.cells.clear()
+    pieces.push(s.held.len())
+    // Right-to-left text draws its last piece first.
+    for k in 0..pieces.len() - 1 {
+        let p = if rtl { pieces.len() - 2 - k } else { k }
+        for i in pieces[p]..pieces[p + 1] { s.cells.push(s.held[i]) }
+    }
+}
+
+/// Shapes `text[from..to)` and keeps its glyphs in `s.held`.
+priv fn Font.shape_piece(f: Font, text: [u32], from: u64, to: u64, script: u32, rtl: bool, mut s: Shaper, mut pieces: Vec<u64>) {
+    pieces.push(s.held.len())
+    f.shape_one(text[from..to], script, rtl, mut s)
+    for c in s.cells {
+        let moved = c
+        moved.cluster += from.to_u32()
+        s.held.push(moved)
+    }
+}
+
+priv fn Font.shape_one(f: Font, text: [u32], script: u32, rtl: bool, mut s: Shaper) {
+    if !rtl && !is_complex_script(script) { return f.shape_plain(text, mut s) }
+    s.out.clear()
+    let data: [u8] = f.data
+    bloodbuzz.shape.shape_bytes_cached_into(f.key, data, text, if rtl { RTL_OPTIONS } else { LTR_OPTIONS }, mut s.plan, mut s.out)
+    s.cells.clear()
+    let n = std.num.min(s.plan.scratch_buf.infos.len(), s.plan.scratch_buf.pos.len())
+    for i in 0..n {
+        let info = s.plan.scratch_buf.infos[i]
+        let p = s.plan.scratch_buf.pos[i]
+        let c = f.cell(info.glyph_id, info.cluster.to_u64())
+        c.advance = p.x_advance
+        c.dx = p.x_offset
+        c.dy = p.y_offset
+        s.cells.push(c)
+    }
+}
+
+/// Shapes one run of left-to-right text into `s.cells`. See `Font.shape_run` for right-to-left text.
+pub fn Font.shape(f: Font, text: [u32], mut s: Shaper) { f.shape_run(text, false, mut s) }
+
+/// Shapes text of the scripts that need no reordering or joining, left to right, into `s.cells`.
+priv fn Font.shape_plain(f: Font, text: [u32], mut s: Shaper) {
     s.cells.clear()
     s.next_lig = 0
     s.fuel = 4096 + text.len * 8192
