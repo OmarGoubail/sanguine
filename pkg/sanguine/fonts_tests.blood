@@ -15,7 +15,7 @@ priv layer FontCount(): FontSeen {
     let bytes: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     let reads: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     fn add(path: str, n: u64) {
-        if path.ends_with(".ttf") || path.ends_with(".otf") || path.ends_with(".bin") {
+        if path.ends_with(".ttf") || path.ends_with(".otf") || path.ends_with(".bin") || path.ends_with(".woff") || path.ends_with(".woff2") {
             let _ = bytes.fetch_add(n, .Relaxed)
             let _ = reads.fetch_add(1u64, .Relaxed)
         }
@@ -106,14 +106,15 @@ test "@font-face rules declare families that elements take by tag, class, inline
     let st = Styles.new()
     st.add("h2 { font-family: Late, serif } @font-face { font-family: \"Fira Test\"; src: url(f.woff2) format('woff2'), url('../fonts/f.ttf') format(\"truetype\"); } @font-face{font-family:Fira   test;font-style:italic;src:url(../fonts/fi.ttf)} @font-face{font-family:'Fira Test';font-weight:700;src:url(fb.otf) format('opentype')} @font-face{font-family:Nowhere;src:local(Arial)} @media print { p { font-family: 'Fira Test' } } h1 { font-family: Georgia, 'fira  TEST', serif } .plain { font-family: serif } p.note { font-family: \"Fira Test\" } span { font-family: inherit } .loud { font-family: 'Fira Test' !important }")
     st.add("@font-face { font-family: Late; src: url(late.ttf) }")
-    assert st.faces.len() == 4 && st.names.len() == 2
-    assert st.faces[0].href == "../fonts/f.ttf" && !st.faces[0].italic && !st.faces[0].bold
-    assert st.faces[1].italic && st.faces[1].family == 1u8 && st.faces[2].bold && st.faces[2].href == "fb.otf"
+    // Each usable file of a `src` list is a face of its own, in order, so a file that fails gives way to the next.
+    assert st.faces.len() == 5 && st.names.len() == 2
+    assert st.faces[0].href == "f.woff2" && st.faces[1].href == "../fonts/f.ttf" && st.faces[1].family == 1u8 && !st.faces[1].italic && !st.faces[1].bold
+    assert st.faces[2].italic && st.faces[2].family == 1u8 && st.faces[3].bold && st.faces[3].href == "fb.otf"
     let c = Chapter.parse_styled("<body><h1>Title</h1><h2>Later</h2><p>Body</p><p class=\"note\">Note <i>tilted</i> <span class=\"plain\">plainly</span> <span>kept</span></p><p style=\"font-family: 'Fira Test'\">Inline</p><h1 style=\"font-family: serif\">Reset</h1><p class=\"loud\" style=\"font-family: serif\">Loud</p><p class=\"note\" style=\"font-family: serif !important\">Quiet</p></body>", st)?
     assert family_of(c, "Title") == 1u8 && family_of(c, "Later") == 2u8 && family_of(c, "Body") == 0u8
     assert family_of(c, "Note") == 1u8 && family_of(c, "tilted") == 1u8 && family_of(c, "plainly") == 0u8 && family_of(c, "kept") == 1u8
     assert family_of(c, "Inline") == 1u8 && family_of(c, "Reset") == 0u8 && family_of(c, "Loud") == 1u8 && family_of(c, "Quiet") == 0u8
-    assert c.faces.len() == 4
+    assert c.faces.len() == 5
     // Italic stays its own run inside the family, so it can take the family's italic face.
     let at = c.text.find("tilted")?
     for r in c.runs { if r.start <= at && at < r.end { assert r.style == ITALIC } }
@@ -252,6 +253,54 @@ test "a face too large is refused unread, a broken face is read once, and both f
                 assert r.turn(book, false)?
                 assert FontSeen.font_reads() == 1 && all_from(faces_at(r, "Broken"), false)
             }
+        }
+    }
+}
+
+test "WOFF and WOFF2 faces draw unpacked, and a file that fails gives way to the next source of its rule" {
+    provide { std.sys.Host } {
+        let css = "@font-face { font-family: W1; src: url(../fonts/mono.woff) format('woff') } @font-face { font-family: W2; src: url(../fonts/mono.woff2) format(\"woff2\") } @font-face { font-family: W3; src: url(../fonts/cut.woff2) format(woff2), url(../fonts/mono.ttf) format(truetype) } .a { font-family: W1 } .b { font-family: W2 } .c { font-family: W3 }"
+        let archive = font_book(css, ["<p class=\"a\">Wrapped once.</p><p class=\"b\">Brotli wrapped.</p><p class=\"c\">Cut short.</p>"], [])?
+        let woff = std.sys.Fs.read("bench/compat/fonts/mono.woff")?
+        let woff2 = std.sys.Fs.read("bench/compat/fonts/mono.woff2")?
+        let ttf = std.sys.Fs.read("bench/compat/fonts/mono.ttf")?
+        let cut: Vec<u8> = []
+        cut.push_bytes(woff2[0..woff2.len() / 2])
+        let raw = woff.len() + woff2.len() + cut.len() + ttf.len()
+        let plain = shape.Font.load(ttf.clone())?
+        archive.put("OEBPS/fonts/mono.woff", woff, .Stored)?
+        archive.put("OEBPS/fonts/mono.woff2", woff2, .Stored)?
+        archive.put("OEBPS/fonts/cut.woff2", cut, .Stored)?
+        archive.put("OEBPS/fonts/mono.ttf", ttf, .Deflated)?
+        provide { InMemory(archive) } {
+            provide { FontCount(), FontWatch } {
+                let r = spine(1).read_at(literata()?, font_settings(), Location { spine: 0, offset: 0 })?
+                assert r.fonts.usage().faces == 3 && r.fonts.usage().refused == 1
+                assert FontSeen.font_reads() == 4 && r.fonts.usage().bytes_read == raw
+                assert !any_missing(r)
+                for word in ["Wrapped", "Brotli", "Cut"] {
+                    let faces = faces_at(r, word)
+                    assert all_from(faces, true)
+                    // The unpacked face has the glyphs and advances of the font it was made from.
+                    let face = r.fonts.faces[faces[0].to_u64()]
+                    for c in [0x57u32, 0x69u32, 0x6Du32, 0x2Eu32] {
+                        assert face.glyph(c) == plain.glyph(c) && face.glyph(c) != 0 && face.advance(face.glyph(c)) == plain.advance(plain.glyph(c))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a WOFF or WOFF2 file unpacks to no more bytes than its limit allows" {
+    provide { std.sys.Host } {
+        for p in ["bench/compat/fonts/mono.woff", "bench/compat/fonts/mono-bold.woff2"] {
+            let data = std.sys.Fs.read(p)?
+            let font = otf.decode_web_font(data, MAX_FACE_BYTES)?
+            assert font.len() > data.len()
+            assert otf.decode_web_font(data, font.len())?.len() == font.len()
+            let refused = try otf.decode_web_font(data, font.len() - 1)
+            assert refused == .Err(otf.WebFontError.TooLarge)
         }
     }
 }
