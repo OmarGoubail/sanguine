@@ -17,7 +17,7 @@ priv fn add_math(mut b: Builder, move e: mathml.Expr, top: Open) {
     // Only a text alternative: it reads, and wraps, as prose.
     if e.alt {
         let t: [u8] = e.text
-        add_text(mut b, t, top.style, top.family, top.scale)
+        add_text(mut b, t, top.style, top.family, top.scale, top.case)
         return
     }
     let display = e.display

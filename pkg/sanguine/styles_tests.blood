@@ -337,3 +337,55 @@ test "pre keeps its spaces and line breaks, and the text after it collapses agai
     assert faces(c, 0) == "first   line\nsecond  <b>line</b>\n        x       y"
     assert faces(c, 1) == "Normal text"
 }
+
+test "rules inside @media for the screen and @supports the reader meets apply, and the rest stay out" {
+    let css = "@media screen { .a { font-weight: bold } } @media only screen and (color), print { .b { font-style: italic } } @media not print { .c { font-weight: bold } } @media print { .d { font-weight: bold } } @media amzn-kf8 { .d { font-style: italic } } @media screen and (max-width: 600px) { .d { font-weight: bold } } @media (prefers-color-scheme: dark) { .d { font-weight: bold } } @supports (display: block) { .e { font-style: italic } } @supports not (x-unknown: 1) { @media all { .f { font-weight: bold } } } @supports (x-unknown: 1) or selector(p > b) { .g { font-style: italic } } @supports (x-unknown: 1) { .d { font-style: italic } } @supports (display: block) and (x-unknown: 1) { .d { font-weight: bold } }"
+    let c = styled(css, "<p class=\"a\">a</p><p class=\"b\">b</p><p class=\"c\">c</p><p class=\"d\">d</p><p class=\"e\">e</p><p class=\"f\">f</p><p class=\"g\">g</p>")?
+    assert faces(c, 0) == "<b>a</b>"
+    assert faces(c, 1) == "<i>b</i>"
+    assert faces(c, 2) == "<b>c</b>"
+    assert faces(c, 3) == "d"
+    assert faces(c, 4) == "<i>e</i>"
+    assert faces(c, 5) == "<b>f</b>"
+    assert faces(c, 6) == "<i>g</i>"
+    // A rule inside a block keeps its place in the order: the later plain rule still wins a tie.
+    assert faces(styled("@media screen { p { font-style: italic } } p { font-style: normal }", "<p>x</p>")?, 0) == "x"
+}
+
+test "inherit takes the parent's face even on a tag that has its own, and initial resets it" {
+    let css = "em.keep { font-style: inherit } p.lean { font-style: italic } .flat { font-style: initial } b.light { font-weight: initial } em { font-style: italic } em.back { font-style: unset }"
+    let c = styled(css, "<p>An <em class=\"keep\">upright</em> word.</p><p class=\"lean\">A <em class=\"keep\">slant</em>, <b>heavy</b> and <span class=\"flat\">flat</span>.</p><p><b class=\"light\">plain</b> <i><em class=\"back\">still</em></i></p>")?
+    assert faces(c, 0) == "An upright word."
+    assert faces(c, 1) == "<i>A slant,</i><bi> heavy</bi><i> and</i> flat<i>.</i>"
+    assert faces(c, 2) == "plain<i> still</i>"
+}
+
+test "text-transform changes the letters and inherits, and every offset stays where the plain text has it" {
+    let css = ".up { text-transform: uppercase } .cap { text-transform: capitalize } .low { text-transform: lowercase } .none { text-transform: none } .keep { text-transform: inherit }"
+    let body = "<div class=\"up\"><p id=\"u\">small <span>words</span> <span class=\"none\">stay</span> stra\u{df}e <span class=\"keep\">grow</span></p></div><p class=\"cap\">every word's (start) x2 <b>and</b>bold</p><p class=\"cap\">next</p><p class=\"low\">QUIET \u{130}STANBUL \u{c9}T\u{c9}</p><pre class=\"up\">a  b\nc</pre>"
+    let c = styled(css, body)?
+    assert c.text == "SMALL WORDS stay STRA\u{df}E GROWEvery Word's (Start) X2 AndboldNextquiet \u{130}stanbul \u{e9}t\u{e9}A  B\nC"
+    // The capital I with a dot and the sharp s have no other case of the same length, so they stay.
+    let plain = Chapter.parse_styled("<html><body>$body</body></html>", Styles.new())?
+    assert plain.text.len == c.text.len
+    assert plain.blocks.len() == c.blocks.len()
+    for i in 0..c.blocks.len() {
+        assert c.runs[c.blocks[i].from].start == plain.runs[plain.blocks[i].from].start
+        assert c.runs[c.blocks[i].to - 1].end == plain.runs[plain.blocks[i].to - 1].end
+    }
+    assert c.ids.lookup("u") == plain.ids.lookup("u")
+}
+
+test "::before and ::after write their text inside the element, and <q> takes nested quotation marks" {
+    let css = ".chap::before { content: \"Chapter \" } .chap::after { content: ' ends' } h2:before { content: \"\\A7\\20\" } .gone::before { content: \"X\" } .gone { display: none } .shout::after { content: \"ok\"; text-transform: uppercase } p.plain q::before { content: none } p.plain q::after { content: none } .fr { quotes: '\\AB\\A0' '\\A0\\BB' } .bare { quotes: none } .up { text-transform: uppercase } .end::after { content: close-quote }"
+    let c = styled(css, "<p id=\"c\" class=\"chap\"><a href=\"#x\">One</a></p><h2>Title</h2><p>Said <q>hello <q>you</q> there</q> twice.</p><p class=\"gone\">hidden</p><p class=\"plain\">No <q>marks</q></p><p class=\"fr\">Il dit <q>oui</q></p><p class=\"bare\"><q>none</q></p><p class=\"up\"><q>q</q></p><p><span class=\"shout\">hey</span></p>")?
+    assert c.text == "Chapter One ends\u{a7} TitleSaid \u{201c}hello \u{2018}you\u{2019} there\u{201d} twice.No marksIl dit \u{ab}\u{a0}oui\u{a0}\u{bb}none\u{201c}Q\u{201d}heyOK"
+    // The id and the link of the element include its generated text.
+    let .Some(span) = c.ids.lookup("c") else { assert false; return }
+    assert c.text[span.start..span.end] == "Chapter One ends"
+    assert c.links.len() == 1 && c.text[c.links[0].start..c.links[0].end] == "One"
+    // Without a stylesheet a <q> still takes its marks, and a close-quote with none open writes nothing.
+    let plain = Chapter.parse("<html><body><p>A <q>b</q> c</p></body></html>")?
+    assert plain.text == "A \u{201c}b\u{201d} c"
+    assert styled(".end::after { content: close-quote }", "<p class=\"end\">x</p>")?.text == "x"
+}
