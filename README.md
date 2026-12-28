@@ -1,0 +1,54 @@
+# Sanguine server
+
+A self-hosted EPUB library server written in Blood. It is meant to replace Calibre in the Sanguine reading setup later. **Calibre stays authoritative** until a separate cutover is approved: run this server only on copies.
+
+The server keeps each original EPUB exactly as received, named by its SHA-256. Edits change the database, never the file. KOReader therefore sees the same document ID (partial MD5) as the file it downloaded.
+
+## Build and test
+
+Blood 0.0.23 and Clang 16 or later build the server. The tests also need curl, jq, python3, sqlite3 and unzip. `calibredb` and `calibre-debug` add the Calibre import checks when they are installed.
+
+```sh
+blood check && blood test
+blood build sanguine_server.main -o build/sanguine-server
+test/e2e.sh build/sanguine-server
+```
+
+`test/e2e.sh` makes synthetic EPUBs and, with Calibre installed, a throwaway Calibre library. It starts the server in a temporary directory with generated credentials, checks the HTTP contract and deletes everything.
+
+## Run
+
+```sh
+export SANGUINE_DATA=/path/to/library-dir      # created owner-only
+export SANGUINE_TOKEN=...                      # app Bearer token, 32 characters or more
+build/sanguine-server import book.epub ...     # refused while a server runs on the same directory
+build/sanguine-server serve                    # 127.0.0.1:8080; SANGUINE_PORT and SANGUINE_ADDR=0.0.0.0 change it
+build/sanguine-server check                    # rereads every file and compares it with the database
+```
+
+A running server holds a lock on the data directory, so a second server or an import on the same directory stops with exit status 2. `serve` refuses to start when a recorded file is missing or has the wrong size.
+
+## Data
+
+| Path | Holds |
+| --- | --- |
+| `library.db` | Books, collections, history of edits, the change log for devices, receipts |
+| `blobs/ab/abcd…` | Original EPUBs and covers, named by SHA-256, written with flush and rename |
+
+## API
+
+All `/v1` routes need `Authorization: Bearer $SANGUINE_TOKEN`. Errors are `{"code", "message"}` with status 400, 401, 404, 409, 413 or 422.
+
+| Route | Does |
+| --- | --- |
+| `GET /v1/books?q=&collection=&order=title\|author\|added\|updated&offset=&limit=&trashed=1` | Lists and searches. Every word must match the title, authors, series, publisher, identifiers or description. |
+| `GET /v1/books/{id}` | One book, with `digest` (SHA-256), `document` (KOReader partial MD5), `edition`, `progressID` and `revision` |
+| `PATCH /v1/books/{id}` | Edits title, authors, series, seriesIndex, language, publisher, published, description or identifiers (`scheme:value`). Send the current `revision`; an old one gives 409. |
+| `DELETE /v1/books/{id}`, `POST /v1/books/{id}/restore` | Trash and restore. The file, collections and reading data stay. |
+| `GET /v1/books/{id}/history`, `POST /v1/books/{id}/revert` | Edit history; `{"seq", "revision"}` puts back the description from before that entry |
+| `GET /v1/books/{id}/epub`, `/cover` (`/thumb`) | The original bytes, checked against their SHA-256 before sending |
+| `POST /v1/imports`, `GET /v1/imports/{sha256}` | Upload an EPUB up to 64 MiB. Returns `added` or `duplicate` with the book. |
+| `GET/POST /v1/collections`, `PATCH/DELETE /v1/collections/{id}`, `POST …/restore` | Collections with case-insensitive unique names and revisions; trash keeps memberships |
+| `PUT/DELETE /v1/collections/{id}/books/{book}` | Membership |
+| `GET /v1/changes?after=&limit=` | The append-only change log. Each book publishes an `edition` record; trashing it publishes a tombstone. |
+| `GET /v1/status`, `GET /healthz` | Counts; liveness without credentials |

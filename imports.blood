@@ -1,0 +1,68 @@
+namespace sanguine_server
+
+pub const MAX_EPUB_BYTES: u64 = 64 * 1024 * 1024
+
+@derive(std.Json)
+pub struct ImportReceipt { status: str, digest: str, book: BookOut }
+
+/// Where an import's description and identity come from when it is not the EPUB itself.
+pub struct Origin {
+    uuid: str = "",
+    calibre_id: i64 = 0,
+    source: str = "upload",
+    added: str = "",
+    /// Replaces the EPUB's own description, as Calibre's database does on import.
+    meta: Option<Meta> = .None,
+    /// A cover file to use instead of the one inside the EPUB.
+    cover: Option<Vec<u8>> = .None,
+}
+
+pub fn meta_from_epub(info: EpubInfo, fallback_title: str) -> Meta {
+    Meta {
+        title: if info.title.is_empty() { fallback_title.clone() } else { info.title.clone() },
+        authors: info.authors.clone(), series: info.series.clone(), series_index: info.series_index,
+        language: info.language.clone(), publisher: info.publisher.clone(), published: info.published.clone(),
+        description: info.description.clone(), identifiers: info.identifiers.clone(),
+    }
+}
+
+/// Stores an EPUB exactly as received and adds its book. The same bytes twice give `duplicate` and the first book.
+/// The caller runs this inside one transaction; a crash between the file write and the commit leaves only a file,
+/// which the next import of the same bytes reuses.
+pub fn import_epub(mut db: bsqlite.Database, p: Paths, bytes: [u8], origin: Origin, at: str) -> ImportReceipt
+    needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    if bytes.len == 0 { fail reject(400, "Empty upload") }
+    if bytes.len > MAX_EPUB_BYTES { fail reject(413, "EPUB is larger than 64 MiB") }
+    let digest = sha256_hex(bytes)
+    if find_by_digest(mut db, digest)? is .Some(existing) {
+        return ImportReceipt { status: "duplicate", digest, book: existing }
+    }
+    if !origin.uuid.is_empty() {
+        let u: Vec<bsqlite.OwnedVal> = [txt(origin.uuid)]
+        if scalar_int(mut db, "SELECT count(*) FROM books WHERE uuid=?", u.view_of())? > 0 {
+            fail reject(409, "A book with UUID ${origin.uuid} has a different file")
+        }
+    }
+    let info = try { read_epub(bytes)? } catch { BadEpub { reason } => fail reject(422, "Not a readable EPUB: $reason") }
+    let m = if origin.meta is .Some(given) { given.clone() } else { meta_from_epub(info, "Untitled") }
+    let stored = put_blob(mut db, p, bytes, "epub", at)?
+    let cover = ""
+    if origin.cover is .Some(c) {
+        if c.len() > 0 { cover = put_blob(mut db, p, c.view_of(), "cover", at)? }
+    } else if !info.cover.is_empty() {
+        let c = epub_entry(bytes, info.cover) ?? []
+        if c.len() > 0 && c.len() <= 16u64 * 1024 * 1024 { cover = put_blob(mut db, p, c.view_of(), "cover", at)? }
+    }
+    let uuid = if origin.uuid.is_empty() { new_uuid() } else { origin.uuid.clone() }
+    let added = if origin.added.is_empty() { at.clone() } else { origin.added.clone() }
+    let book = insert_book(mut db, m, stored, partial_md5(bytes), bytes.len.to_i64(), cover, uuid,
+        origin.calibre_id, origin.source, added, at)?
+    ImportReceipt { status: "added", digest, book }
+}
+
+/// The book an earlier upload of `digest` produced.
+pub fn import_status(mut db: bsqlite.Database, digest: str) -> ImportReceipt needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    if !is_hex(digest, 64) { fail reject(400, "Expected a SHA-256 digest") }
+    let book = find_by_digest(mut db, digest)? ?? fail reject(404, "Upload required")
+    ImportReceipt { status: "added", digest: digest.clone(), book }
+}

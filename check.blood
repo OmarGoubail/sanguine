@@ -1,0 +1,94 @@
+namespace sanguine_server
+
+@derive(std.Json, Eq, Show)
+pub struct Counts {
+    books: i64 = 0,
+    trashed: i64 = 0,
+    collections: i64 = 0,
+    memberships: i64 = 0,
+    blobs: i64 = 0,
+    @std.Json(rename: "blobBytes") blob_bytes: i64 = 0,
+    changes: i64 = 0,
+    receipts: i64 = 0,
+    history: i64 = 0,
+}
+
+@derive(std.Json, Show)
+pub struct CheckReport {
+    ok: bool,
+    counts: Counts,
+    /// SHA-256 of every stored file, sorted, so two libraries can be compared.
+    @std.Json(rename: "blobsDigest") blobs_digest: str,
+    problems: Vec<str>,
+    notes: Vec<str>,
+}
+
+pub fn count_rows(mut db: bsqlite.Database) -> Counts needs { std.sys.Fs } fails { bsqlite.Error } {
+    let n: Vec<bsqlite.OwnedVal> = []
+    Counts {
+        books: scalar_int(mut db, "SELECT count(*) FROM books", n.view_of())?,
+        trashed: scalar_int(mut db, "SELECT count(*) FROM books WHERE trashed_at IS NOT NULL", n.view_of())?,
+        collections: scalar_int(mut db, "SELECT count(*) FROM collections", n.view_of())?,
+        memberships: scalar_int(mut db, "SELECT count(*) FROM memberships", n.view_of())?,
+        blobs: scalar_int(mut db, "SELECT count(*) FROM blobs", n.view_of())?,
+        blob_bytes: scalar_int(mut db, "SELECT coalesce(sum(size), 0) FROM blobs", n.view_of())?,
+        changes: scalar_int(mut db, "SELECT count(*) FROM changes", n.view_of())?,
+        receipts: scalar_int(mut db, "SELECT count(*) FROM receipts", n.view_of())?,
+        history: scalar_int(mut db, "SELECT count(*) FROM history", n.view_of())?,
+    }
+}
+
+/// Reads every stored file and compares it with the database: hashes, sizes, KOSync document IDs, references,
+/// database integrity and directory permissions. Changes nothing.
+pub fn check_library(p: Paths) -> CheckReport needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let problems: Vec<str> = []
+    let notes: Vec<str> = []
+    let db = bsqlite.Database.open(p.db())?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN")?
+    let integrity = db.query("PRAGMA integrity_check")?
+    if cell_str(integrity, 0, 0) != "ok" { problems.push("database integrity: ${cell_str(integrity, 0, 0)}") }
+    let counts = count_rows(mut db)?
+    let none: Vec<bsqlite.OwnedVal> = []
+    let blobs = db.query_params("SELECT sha256, size, kind FROM blobs ORDER BY sha256", none.view_of())?
+    let known: Set<str> = Set.new()
+    let all = std.crypto.Sha256.new()
+    for r in 0..blobs.len() {
+        let sha = cell_str(blobs, r, 0)
+        let _ = known.insert(sha.clone())
+        all.update(sha)
+        let path = p.blob(sha)
+        if !std.sys.Fs.exists(path)? { problems.push("missing file $sha"); continue }
+        let bytes = std.sys.Fs.read(path)?
+        if bytes.len().to_i64() != cell_int(blobs, r, 1) { problems.push("size changed $sha") }
+        if sha256_hex(bytes.view_of()) != sha { problems.push("content changed $sha") }
+        let mode = std.sys.Fs.stat(path)?.mode.to_u32()
+        if mode & 0o022u32 != 0u32 { problems.push("file $sha is writable by others") }
+    }
+    let books = db.query_params("SELECT id, epub, document, cover, size FROM books", none.view_of())?
+    for r in 0..books.len() {
+        let id = cell_int(books, r, 0)
+        let epub = cell_str(books, r, 1)
+        if !known.contains(epub) { problems.push("book $id has no stored EPUB"); continue }
+        let cover = cell_str(books, r, 3)
+        if !cover.is_empty() && !known.contains(cover) { problems.push("book $id has no stored cover") }
+        if std.sys.Fs.exists(p.blob(epub))? {
+            let bytes = std.sys.Fs.read(p.blob(epub))?
+            if partial_md5(bytes.view_of()) != cell_str(books, r, 2) { problems.push("book $id document ID does not match its file") }
+            if bytes.len().to_i64() != cell_int(books, r, 4) { problems.push("book $id size does not match its file") }
+        }
+    }
+    let _ = db.exec("COMMIT")?
+    let dir_mode = std.sys.Fs.stat(p.data)?.mode.to_u32()
+    if dir_mode & 0o077u32 != 0u32 { problems.push("data directory is open to other users") }
+    if std.sys.Fs.exists(p.blobs())? {
+        for prefix in std.sys.Fs.list(p.blobs())? {
+            let sub = "${p.blobs()}/${prefix.name}"
+            for f in std.sys.Fs.list(sub)? {
+                if !known.contains(f.name) { notes.push("unreferenced file ${prefix.name}/${f.name}") }
+            }
+        }
+    }
+    let d = all.finish()
+    CheckReport { ok: problems.is_empty(), counts, blobs_digest: hex(d[0..d.len()]), problems, notes }
+}

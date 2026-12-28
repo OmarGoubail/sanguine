@@ -1,0 +1,118 @@
+namespace sanguine_server
+
+@derive(std.Json)
+pub struct CollectionOut { id: i64, name: str, revision: i64, books: Vec<i64>, trashed: bool }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct CollectionInput { name: str, revision: i64 = 0 }
+
+priv fn check_name(name: str) fails { Reject } {
+    if name.trim().is_empty() || name.len() > 256 { fail reject(422, "A collection needs a name under 256 bytes") }
+}
+
+pub fn list_collections(mut db: bsqlite.Database, trashed: bool) -> Vec<CollectionOut> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filter = if trashed { "c.trashed_at IS NOT NULL" } else { "c.trashed_at IS NULL" }
+    let none: Vec<bsqlite.OwnedVal> = []
+    let rows = db.query_params("SELECT c.id, c.name, c.revision, (SELECT group_concat(m.book_id) FROM memberships m JOIN books b ON b.id = m.book_id WHERE m.collection_id = c.id AND b.trashed_at IS NULL), c.trashed_at FROM collections c WHERE $filter ORDER BY c.name COLLATE NOCASE, c.id", none.view_of())?
+    let out: Vec<CollectionOut> = []
+    for r in 0..rows.len() {
+        let books: Vec<i64> = []
+        for part in cell_str(rows, r, 3).split(",") {
+            let n = std.num.parse_i64(part) ?? 0
+            if n > 0 { books.push(n) }
+        }
+        books.sort()
+        out.push(CollectionOut { id: cell_int(rows, r, 0), name: cell_str(rows, r, 1), revision: cell_int(rows, r, 2),
+            books, trashed: !cell_null(rows, r, 4) })
+    }
+    out
+}
+
+pub fn get_collection(mut db: bsqlite.Database, id: i64) -> CollectionOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    for c in move list_collections(mut db, false)? { if c.id == id { return c } }
+    for c in move list_collections(mut db, true)? { if c.id == id { return c } }
+    fail reject(404, "No such collection")
+}
+
+priv fn name_taken(mut db: bsqlite.Database, name: str, except: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(name.trim()), int(except)]
+    scalar_int(mut db, "SELECT count(*) FROM collections WHERE name = ? COLLATE NOCASE AND trashed_at IS NULL AND id != ?", p.view_of())? > 0
+}
+
+priv fn log(mut db: bsqlite.Database, at: str, action: str, id: i64, before: str, after: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(at), txt(action), int(id), txt(before), txt(after)]
+    let _ = db.exec_params("INSERT INTO history(at, action, collection_id, before, after) VALUES (?,?,?,?,?)", p.view_of())?
+}
+
+pub fn create_collection(mut db: bsqlite.Database, name: str, at: str) -> CollectionOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    check_name(name)?
+    if name_taken(mut db, name, 0)? { fail reject(409, "A collection with that name exists") }
+    let p: Vec<bsqlite.OwnedVal> = [txt(name.trim()), txt(at)]
+    let _ = db.exec_params("INSERT INTO collections(name, revision, created_at) VALUES (?, 1, ?)", p.view_of())?
+    let id = db.last_insert_rowid()
+    log(mut db, at, "collection-create", id, "", name.trim())?
+    get_collection(mut db, id)?
+}
+
+/// Finds a live collection by name, creating it when missing. Used by the Calibre import for tags.
+pub fn ensure_collection(mut db: bsqlite.Database, name: str, at: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(name.trim())]
+    let rows = db.query_params("SELECT id FROM collections WHERE name = ? COLLATE NOCASE AND trashed_at IS NULL", p.view_of())?
+    if rows.len() > 0 { return cell_int(rows, 0, 0) }
+    create_collection(mut db, name, at)?.id
+}
+
+pub fn rename_collection(mut db: bsqlite.Database, id: i64, input: CollectionInput, at: str) -> CollectionOut
+    needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    check_name(input.name)?
+    let c = get_collection(mut db, id)?
+    if c.trashed { fail reject(409, "Collection is in the trash") }
+    if c.revision != input.revision { fail reject(409, "Collection changed since revision ${input.revision}") }
+    if name_taken(mut db, input.name, id)? { fail reject(409, "A collection with that name exists") }
+    let p: Vec<bsqlite.OwnedVal> = [txt(input.name.trim()), int(id)]
+    let _ = db.exec_params("UPDATE collections SET name=?, revision=revision+1 WHERE id=?", p.view_of())?
+    log(mut db, at, "collection-rename", id, c.name, input.name.trim())?
+    get_collection(mut db, id)?
+}
+
+/// Moves a collection to the trash. Memberships stay, so restoring it brings back the same books.
+pub fn trash_collection(mut db: bsqlite.Database, id: i64, at: str) -> CollectionOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let c = get_collection(mut db, id)?
+    if c.trashed { return c }
+    let p: Vec<bsqlite.OwnedVal> = [txt(at), int(id)]
+    let _ = db.exec_params("UPDATE collections SET trashed_at=?, revision=revision+1 WHERE id=?", p.view_of())?
+    log(mut db, at, "collection-trash", id, c.name, "")?
+    get_collection(mut db, id)?
+}
+
+pub fn restore_collection(mut db: bsqlite.Database, id: i64, at: str) -> CollectionOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let c = get_collection(mut db, id)?
+    if !c.trashed { return c }
+    if name_taken(mut db, c.name, id)? { fail reject(409, "Another collection now has that name; rename it first") }
+    let p: Vec<bsqlite.OwnedVal> = [int(id)]
+    let _ = db.exec_params("UPDATE collections SET trashed_at=NULL, revision=revision+1 WHERE id=?", p.view_of())?
+    log(mut db, at, "collection-restore", id, "", c.name)?
+    get_collection(mut db, id)?
+}
+
+pub fn set_membership(mut db: bsqlite.Database, collection: i64, book: i64, member: bool, at: str) -> CollectionOut
+    needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let c = get_collection(mut db, collection)?
+    if c.trashed { fail reject(409, "Collection is in the trash") }
+    let b = get_book(mut db, book)?
+    if b.trashed { fail reject(409, "Book is in the trash") }
+    let p: Vec<bsqlite.OwnedVal> = [int(collection), int(book)]
+    let n = if member {
+        db.exec_params("INSERT OR IGNORE INTO memberships VALUES (?,?)", p.view_of())?
+    } else {
+        db.exec_params("DELETE FROM memberships WHERE collection_id=? AND book_id=?", p.view_of())?
+    }
+    if n > 0 {
+        let q: Vec<bsqlite.OwnedVal> = [int(collection)]
+        let _ = db.exec_params("UPDATE collections SET revision=revision+1 WHERE id=?", q.view_of())?
+        let p2: Vec<bsqlite.OwnedVal> = [txt(at), txt(if member { "collection-add" } else { "collection-remove" }), int(book), int(collection)]
+        let _ = db.exec_params("INSERT INTO history(at, action, book_id, collection_id, before, after) VALUES (?,?,?,?,'','')", p2.view_of())?
+    }
+    get_collection(mut db, collection)?
+}

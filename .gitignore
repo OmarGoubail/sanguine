@@ -1,0 +1,11 @@
+# Blood package cache and compiler output
+.blood/
+/build/
+*.o
+# Libraries and their secrets never belong here
+*.db
+*.db-wal
+*.db-shm
+*.epub
+.env
+data/

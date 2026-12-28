@@ -1,0 +1,122 @@
+namespace sanguine_server
+
+priv const USAGE: str = "usage: sanguine-server serve | import FILE.epub... | import-calibre LIBRARY_COPY | check | backup DEST | restore BACKUP NEW_DATA_DIR
+Environment: SANGUINE_DATA (library directory), SANGUINE_TOKEN (app Bearer token, at least 32 characters),
+READER_USER and READER_KEY (KOSync account; the key is KOReader's MD5 of the password), SANGUINE_PORT (default 8080),
+SANGUINE_ADDR (127.0.0.1 by default; 0.0.0.0 listens on every interface).
+"
+
+@derive(Show)
+pub struct Usage { message: str }
+
+priv fn data_paths() -> Paths needs { std.sys.Env } fails { Usage } {
+    let data = std.sys.Env.var("SANGUINE_DATA") ?? ""
+    if data.is_empty() { fail Usage { message: "SANGUINE_DATA is not set" } }
+    Paths { data: std.path.normalize(data) }
+}
+
+priv fn out(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(text) ?? () }
+
+/// Runs `f` while holding the library's write lock, which a running server also holds.
+priv fn exclusively<R>(p: Paths, f: || -> R fails E) -> R needs { std.sys.Fs } fails { std.sys.IoError, Usage, E } {
+    let .Some(lock) = std.sys.Fs.try_lock_path(p.lock())? else { fail Usage { message: "the library is in use by a running server or another command" } }
+    defer std.sys.Fs.Lock.release(move lock)
+    f()?
+}
+
+priv fn serve(p: Paths) needs { std.sys.Host } fails { Usage, std.sys.IoError, bsqlite.Error } {
+    let token = std.sys.Env.var("SANGUINE_TOKEN") ?? ""
+    if token.len() < 32 { fail Usage { message: "SANGUINE_TOKEN must be at least 32 characters" } }
+    let reader_user = std.sys.Env.var("READER_USER") ?? ""
+    let reader_key = std.sys.Env.var("READER_KEY") ?? ""
+    if !reader_key.is_empty() && !is_hex(reader_key, 32) { fail Usage { message: "READER_KEY must be the 32-character MD5 hex KOReader sends" } }
+    if same_secret(reader_key, token) { fail Usage { message: "READER_KEY must differ from SANGUINE_TOKEN" } }
+    let port = std.num.parse_u64(std.sys.Env.var("SANGUINE_PORT") ?? "8080") ?? 0u64
+    if port == 0 || port > 65535 { fail Usage { message: "SANGUINE_PORT must be 1 to 65535" } }
+    let any = (std.sys.Env.var("SANGUINE_ADDR") ?? "127.0.0.1") == "0.0.0.0"
+    init_library(p)?
+    let .Some(lock) = std.sys.Fs.try_lock_path(p.lock())? else { fail Usage { message: "the library is in use by another server or command" } }
+    defer std.sys.Fs.Lock.release(move lock)
+    let report = startup_check(p)?
+    std.sys.Stdio.eprintln("sanguine: serving ${report} from ${p.data} on ${if any { "0.0.0.0" } else { "127.0.0.1" }}:$port")
+    let cfg = ServerCfg { paths: p.clone(), token, reader_user, reader_key }
+    let options = http.ServeOptions {
+        addr: if any { http.ANY_ADDR } else { http.LOOPBACK },
+        config: http.Config { max_body: MAX_EPUB_BYTES + 65536 },
+    }
+    provide { Server(cfg) } {
+        let listener = http.listen_on(options.addr, port.to_u16())?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        try { http.serve_on_signals(listener, signals, options, { _ => .Continue })? } catch {
+            std.sys.IoError { .. } => fail Usage { message: "the server stopped on a network error" },
+            _ => fail Usage { message: "route table conflict" },
+        }
+    }
+}
+
+/// A quick look at the library before serving: the database opens and every recorded file exists.
+priv fn startup_check(p: Paths) -> str needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, Usage } {
+    let db = bsqlite.Database.open(p.db())?
+    defer bsqlite.Database.close(move db)
+    let none: Vec<bsqlite.OwnedVal> = []
+    let rows = db.query_params("SELECT sha256, size FROM blobs", none.view_of())?
+    for r in 0..rows.len() {
+        let path = p.blob(cell_str(rows, r, 0))
+        if !std.sys.Fs.exists(path)? || std.sys.Fs.stat(path)?.len.to_i64() != cell_int(rows, r, 1) {
+            fail Usage { message: "stored file ${cell_str(rows, r, 0)} is missing or damaged; run check, then restore from a backup" }
+        }
+    }
+    let books = scalar_int(mut db, "SELECT count(*) FROM books WHERE trashed_at IS NULL", none.view_of())?
+    "$books books, ${rows.len()} files"
+}
+
+priv fn import_files(p: Paths, files: Vec<str>) -> u8 needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, Usage } {
+    init_library(p)?
+    exclusively(p) {
+        let failed: u8 = 0
+        for f in files {
+            let bytes = std.sys.Fs.read_regular_bounded(f, MAX_EPUB_BYTES + 1)?
+            let db = open_db(p)?
+            defer bsqlite.Database.close(move db)
+            let _ = db.exec("BEGIN IMMEDIATE")?
+            let result = try { import_epub(mut db, p, bytes.view_of(), Origin { source: "file" }, now_text())? } catch {
+                Reject { message, .. } => {
+                    std.sys.Stdio.eprintln("$f: $message")
+                    failed = 1
+                    continue
+                },
+                _ => ?,
+            }
+            let _ = db.exec("COMMIT")?
+            out("${result.status}\t${result.book.id}\t${result.digest}\t${result.book.title}\n")
+        }
+        failed
+    }?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let verb = args.get_cloned(0) ?? ""
+        try {
+            if verb == "serve" { serve(data_paths()?)?; return 0 }
+            if verb == "import" {
+                if args.len() < 2 { fail Usage { message: "import needs at least one EPUB" } }
+                return import_files(data_paths()?, args.slice(1, args.len()))?
+            }
+            if verb == "check" {
+                let report = check_library(data_paths()?)?
+                out("${std.json.encode(report)}\n")
+                return if report.ok { 0 } else { 1 }
+            }
+            std.sys.Stdio.eprintln(USAGE)
+            2
+        } catch {
+            Usage { message } => { std.sys.Stdio.eprintln("sanguine: $message"); 2 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("sanguine: file error"); 1 },
+            e => { std.sys.Stdio.eprintln("sanguine: database error: $e"); 1 },
+        }
+    }
+}

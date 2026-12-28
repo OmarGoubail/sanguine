@@ -1,0 +1,79 @@
+namespace sanguine_server
+
+fn tiny_epub(opf: str, cover: bool) -> Vec<u8> {
+    let a = zip.Archive.new()
+    a.put("mimetype", std.bytes.of_str("application/epub+zip"), .Stored) ?? ()
+    a.put("META-INF/container.xml", std.bytes.of_str(r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#), .Deflated) ?? ()
+    a.put("OPS/book.opf", std.bytes.of_str(opf), .Deflated) ?? ()
+    a.put("OPS/c1.xhtml", std.bytes.of_str("<html><body><p>Hi</p></body></html>"), .Deflated) ?? ()
+    if cover { a.put("OPS/img/c%20v.png", std.bytes.of_str("PNGDATA"), .Stored) ?? () }
+    zip.Archive.to_bytes(a)
+}
+
+test "package metadata is read in document order" {
+    let opf = r#"<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+<dc:title>  The   Second
+ Title </dc:title><dc:title>Ignored</dc:title><dc:creator opf:role="aut">Ann &amp; Bo</dc:creator><dc:creator>Cy</dc:creator>
+<dc:identifier opf:scheme="ISBN">978-0</dc:identifier><dc:identifier>urn:uuid:ABC</dc:identifier><dc:identifier>plain</dc:identifier>
+<dc:language>fr</dc:language><dc:description><![CDATA[<p>Raw</p>]]></dc:description>
+<meta name="cover" content="cv"/><meta name="calibre:series" content="Saga"/><meta name="calibre:series_index" content="2.5"/>
+</metadata><manifest><item id="cv" href="img/c%20v.png" media-type="image/png"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/></spine></package>"#
+    let info = read_epub(tiny_epub(opf, true).view_of())?
+    assert info.title == "The Second Title"
+    assert info.authors == ["Ann & Bo", "Cy"]
+    assert info.identifiers == ["isbn:978-0", "uuid:ABC", "id:plain"]
+    assert info.language == "fr"
+    assert info.description == "<p>Raw</p>"
+    assert info.series == "Saga"
+    assert info.series_index == 2.5
+    // The manifest's percent-encoded href names the archive entry `img/c%20v.png` decoded to `img/c v.png`,
+    // which does not exist here, so no cover is claimed.
+    assert info.cover == ""
+}
+
+test "an EPUB 3 cover-image property names the cover" {
+    let opf = r#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata>
+<manifest><item id="x" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="c1.xhtml" properties="nav cover-image"/></manifest><spine><itemref idref="x"/></spine></package>"#
+    let info = read_epub(tiny_epub(opf, false).view_of())?
+    assert info.cover == "OPS/c1.xhtml"
+}
+
+test "broken books are refused with a reason" {
+    let not_zip = try read_epub(std.bytes.of_str("hello").view_of())
+    assert not_zip is .Err(_)
+    let empty_spine = r#"<package><metadata xmlns:dc="x"><dc:title>T</dc:title></metadata><manifest/><spine/></package>"#
+    let r = try read_epub(tiny_epub(empty_spine, false).view_of())
+    let reason = if r is .Err(e) { e.reason.clone() } else { "" }
+    assert reason == "package file has an empty spine"
+}
+
+test "partial MD5 samples KOReader's offsets" {
+    // Expected values come from KOReader's algorithm in Python (test/e2e.sh cross-checks real files too).
+    let small: Vec<u8> = Vec.filled<u8>(200, 1u8)
+    assert partial_md5(small.view_of()) == "d41d8cd98f00b204e9800998ecf8427e"
+    let b = std.bytes.Bytes.new()
+    for i in 0..5000u64 { b.push_byte((i % 251).to_u8()) }
+    assert partial_md5(b.view_of()) == "212000f2382188ace18597aaaa795ce1"
+}
+
+test "title sort moves a leading article" {
+    assert title_sort("The Big Short") == "Big Short, The"
+    assert title_sort("A Random Walk") == "Random Walk, A"
+    assert title_sort("Theory") == "Theory"
+    assert title_sort("The") == "The"
+}
+
+test "derived UUIDs are stable and well formed" {
+    let a = derived_uuid("calibre-annotation:x")
+    assert a == derived_uuid("calibre-annotation:x")
+    assert a != derived_uuid("calibre-annotation:y")
+    assert is_uuid(a)
+    assert a.byte(14) == '8'
+}
+
+test "query parameters decode" {
+    assert query_param("q=big+short&limit=5", "q") == .Some("big short")
+    assert query_param("q=%E2%9C%93&x", "x") == .Some("")
+    assert query_param("q=1", "limit") == .None
+}

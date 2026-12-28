@@ -1,0 +1,139 @@
+namespace sanguine_server
+
+pub const SCHEMA_VERSION: i64 = 1
+
+/// Every table the server keeps. Book files live outside the database, named by their SHA-256.
+pub const SCHEMA: str = r#"
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blobs(sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS books(
+  id INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE, title TEXT NOT NULL, sort TEXT NOT NULL,
+  authors TEXT NOT NULL, series TEXT NOT NULL, series_index REAL NOT NULL, language TEXT NOT NULL,
+  publisher TEXT NOT NULL, published TEXT NOT NULL, description TEXT NOT NULL, identifiers TEXT NOT NULL,
+  epub TEXT NOT NULL UNIQUE REFERENCES blobs(sha256), document TEXT NOT NULL, size INTEGER NOT NULL,
+  cover TEXT REFERENCES blobs(sha256), progress_id TEXT NOT NULL, calibre_id INTEGER, source TEXT NOT NULL,
+  added_at TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL, trashed_at TEXT);
+CREATE INDEX IF NOT EXISTS books_document ON books(document);
+CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL,
+  created_at TEXT NOT NULL, trashed_at TEXT);
+CREATE TABLE IF NOT EXISTS memberships(collection_id INTEGER NOT NULL REFERENCES collections(id),
+  book_id INTEGER NOT NULL REFERENCES books(id), PRIMARY KEY(collection_id, book_id));
+CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL,
+  book_id INTEGER, collection_id INTEGER, before TEXT NOT NULL, after TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS changes(revision INTEGER PRIMARY KEY, kind TEXT NOT NULL, entity_id TEXT NOT NULL,
+  edition TEXT, operation_id TEXT, device TEXT, status TEXT NOT NULL, conflict_only INTEGER NOT NULL,
+  deleted INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS heads(kind TEXT NOT NULL, entity_id TEXT NOT NULL, edition TEXT, revision INTEGER NOT NULL,
+  PRIMARY KEY(kind, entity_id));
+CREATE INDEX IF NOT EXISTS heads_edition ON heads(edition, kind);
+CREATE TABLE IF NOT EXISTS aliases(document TEXT PRIMARY KEY, book_id INTEGER NOT NULL REFERENCES books(id));
+CREATE TABLE IF NOT EXISTS unmatched(document TEXT NOT NULL, device TEXT NOT NULL, body TEXT NOT NULL, received INTEGER NOT NULL,
+  PRIMARY KEY(document, device));
+CREATE TABLE IF NOT EXISTS receipts(operation_id TEXT PRIMARY KEY, request TEXT NOT NULL, revision INTEGER NOT NULL);
+"#
+
+/// Where one library lives on disk.
+@derive(Eq, Show)
+pub struct Paths { data: str }
+
+pub fn Paths.db(p: Paths) -> str { "${p.data}/library.db" }
+pub fn Paths.blobs(p: Paths) -> str { "${p.data}/blobs" }
+pub fn Paths.lock(p: Paths) -> str { "${p.data}/lock" }
+pub fn Paths.blob_dir(p: Paths, sha: str) -> str { "${p.data}/blobs/${sha[0..2]}" }
+pub fn Paths.blob(p: Paths, sha: str) -> str { "${p.data}/blobs/${sha[0..2]}/$sha" }
+
+/// Creates the data directory, owner-only, and the schema. Safe to run on an existing library.
+pub fn init_library(p: Paths) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, bsqlite.Error } {
+    if !std.sys.Fs.exists(p.data)? { std.sys.Fs.create_dir_mode(p.data, 0o700u32)? }
+    if !std.sys.Fs.exists(p.blobs())? { std.sys.Fs.create_dir_mode(p.blobs(), 0o700u32)? }
+    let db = bsqlite.Database.open_rw(p.db())?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA journal_mode=WAL")?
+    let _ = db.exec(SCHEMA)?
+    let gen: Vec<bsqlite.OwnedVal> = [txt(new_uuid())]
+    let _ = db.exec_params("INSERT OR IGNORE INTO meta VALUES ('generation', ?)", gen.view_of())?
+    let ver: Vec<bsqlite.OwnedVal> = [txt("$SCHEMA_VERSION")]
+    let _ = db.exec_params("INSERT OR IGNORE INTO meta VALUES ('schema', ?)", ver.view_of())?
+}
+
+pub fn open_db(p: Paths) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {
+    bsqlite.Database.open_rw_trusted(p.db())?
+}
+
+pub fn txt(s: str) -> bsqlite.OwnedVal { bsqlite.OwnedVal.text(s) }
+pub fn int(n: i64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.Int(n) }
+pub fn real(n: f64) -> bsqlite.OwnedVal { bsqlite.OwnedVal.Real(n) }
+pub fn null() -> bsqlite.OwnedVal { bsqlite.OwnedVal.Null }
+pub fn opt_txt(s: str) -> bsqlite.OwnedVal { if s.is_empty() { null() } else { txt(s) } }
+
+pub fn cell_str(rows: bsqlite.RowSet, r: u64, c: u64) -> str {
+    if rows.cell(r, c) is .Some(v) {
+        match v {
+            .Text(b) => std.text.from_utf8_lossy(b.view_of()),
+            .Int(n) => "$n",
+            _ => "",
+        }
+    } else { "" }
+}
+
+pub fn cell_int(rows: bsqlite.RowSet, r: u64, c: u64) -> i64 {
+    if rows.cell(r, c) is .Some(v) {
+        match v {
+            .Int(n) => n,
+            .Real(f) => f.to_i64(),
+            _ => 0,
+        }
+    } else { 0 }
+}
+
+pub fn cell_real(rows: bsqlite.RowSet, r: u64, c: u64) -> f64 {
+    if rows.cell(r, c) is .Some(v) {
+        match v {
+            .Real(f) => f,
+            .Int(n) => n.to_f64(),
+            _ => 0.0,
+        }
+    } else { 0.0 }
+}
+
+pub fn cell_null(rows: bsqlite.RowSet, r: u64, c: u64) -> bool {
+    if rows.cell(r, c) is .Some(v) { v.is_null() } else { true }
+}
+
+pub fn scalar_int(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(sql, params)?
+    cell_int(rows, 0, 0)
+}
+
+pub fn meta_value(mut db: bsqlite.Database, key: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(key)]
+    let rows = db.query_params("SELECT value FROM meta WHERE key=?", p.view_of())?
+    cell_str(rows, 0, 0)
+}
+
+/// Stores `bytes` under their SHA-256 unless that file is already present and intact. The write goes to a
+/// temporary sibling, is flushed, then renamed, so a crash leaves either no file or the whole file.
+pub fn put_blob(mut db: bsqlite.Database, p: Paths, bytes: [u8], kind: str, at: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error, Reject } {
+    let sha = sha256_hex(bytes)
+    let path = p.blob(sha)
+    let dir = p.blob_dir(sha)
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700u32)? }
+    let present = std.sys.Fs.exists(path)?
+    if present {
+        // A file left by an earlier, interrupted import must still match its name.
+        if sha256_hex(std.sys.Fs.read(path)?.view_of()) != sha { fail reject(500, "Stored file $sha is damaged") }
+    } else {
+        std.sys.Fs.write_durable(path, bytes, std.os.SyncMode.Stable)?
+    }
+    let params: Vec<bsqlite.OwnedVal> = [txt(sha), int(bytes.len.to_i64()), txt(kind), txt(at)]
+    let _ = db.exec_params("INSERT OR IGNORE INTO blobs VALUES (?,?,?,?)", params.view_of())?
+    sha
+}
+
+/// The bytes of a stored file, refused when they no longer match their SHA-256.
+pub fn read_blob(p: Paths, sha: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Reject } {
+    let bytes = std.sys.Fs.read(p.blob(sha))?
+    if sha256_hex(bytes.view_of()) != sha { fail reject(500, "Stored file $sha is damaged") }
+    bytes
+}

@@ -1,0 +1,142 @@
+namespace sanguine_server
+
+/// A request the server refuses, with the HTTP status that explains why.
+@derive(Show)
+pub struct Reject { status: u16, message: str }
+
+pub fn reject(status: u16, message: str) -> Reject { Reject { status, message: message.clone() } }
+
+pub fn hex(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(bytes.len * 2)
+    for b in bytes {
+        out.push_byte(digits.byte((b / 16u8).to_u64()))
+        out.push_byte(digits.byte((b % 16u8).to_u64()))
+    }
+    out.to_str() ?? ""
+}
+
+pub fn sha256_hex(bytes: [u8]) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(bytes)
+    let d = h.finish()
+    hex(d[0..d.len()])
+}
+
+/// KOReader's partial MD5: 1 KiB samples at 256 bytes, then at 1 KiB times each power of four up to 4 GiB,
+/// stopping at the first offset past the end. KOSync names a document by this value.
+pub fn partial_md5(bytes: [u8]) -> str {
+    let joined = std.bytes.Bytes.new()
+    let offset: u64 = 256
+    loop {
+        if offset >= bytes.len { break }
+        let end = std.num.min(offset + 1024, bytes.len)
+        joined.push_bytes(bytes[offset..end])
+        if offset == 1024u64 << 20 { break }
+        offset = if offset == 256u64 { 1024u64 } else { offset * 4 }
+    }
+    let d = std.crypto.md5(joined.view_of())
+    hex(d[0..d.len()])
+}
+
+/// A random version 4 UUID.
+pub fn new_uuid() -> str needs { std.sys.Random } {
+    let b = std.sys.Random.bytes(16) ?? Vec.filled<u8>(16, 7u8)
+    b[6] = (b[6] & 0x0fu8) | 0x40u8
+    b[8] = (b[8] & 0x3fu8) | 0x80u8
+    uuid_text(b.view_of())
+}
+
+/// A version 8 UUID derived from `seed`, so a re-run import names the same record the same way.
+pub fn derived_uuid(seed: str) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update(seed)
+    let d = h.finish()
+    let b: Vec<u8> = d[0..16].to_vec()
+    b[6] = (b[6] & 0x0fu8) | 0x80u8
+    b[8] = (b[8] & 0x3fu8) | 0x80u8
+    uuid_text(b.view_of())
+}
+
+priv fn uuid_text(b: [u8]) -> str {
+    let h = hex(b)
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
+
+pub fn is_uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36u64 {
+        let c = s.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn is_hex(s: str, len: u64) -> bool {
+    if s.len() != len { return false }
+    for i in 0..len {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+pub fn now_text() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
+
+pub fn now_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Constant-time comparison of a presented secret with the expected one.
+pub fn same_secret(given: str, expected: str) -> bool {
+    if expected.is_empty() { return false }
+    let a: [u8] = given
+    let b: [u8] = expected
+    a.len == b.len && std.crypto.ct_eq(a, b)
+}
+
+pub fn parse_id(s: str) -> i64 fails { Reject } {
+    let n = std.num.parse_u64(s) ?? 0u64
+    if n == 0 || n > 9_007_199_254_740_991 { fail reject(400, "Invalid ID") }
+    n.to_i64()
+}
+
+/// The value of `key` in a URL query string, percent-decoded, or `.None`.
+pub fn query_param(query: str, key: str) -> Option<str> {
+    for pair in query.split("&") {
+        let eq = pair.find("=") ?? pair.len()
+        if url_decode(pair[0..eq]) == key {
+            return .Some(if eq < pair.len() { url_decode(pair[eq + 1..pair.len()]) } else { "" })
+        }
+    }
+    .None
+}
+
+pub fn url_decode(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    let i: u64 = 0
+    while i < b.len {
+        if b[i] == '+' { out.push_byte(' '); i += 1; continue }
+        if b[i] == '%' && i + 2 < b.len + 0 && i + 2 <= b.len - 1 {
+            if hex_digit(b[i + 1]) is .Some(hi) {
+                if hex_digit(b[i + 2]) is .Some(lo) {
+                    out.push_byte(hi * 16u8 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn json_str(s: str) -> str { std.json.encode(s.clone()) }
+
+pub fn json_strs(v: Vec<str>) -> str { std.json.encode(v.clone()) }
+
+pub fn decode_strs(s: str) -> Vec<str> { std.json.decode<Vec<str>>(s) ?? [] }
