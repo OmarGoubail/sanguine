@@ -45,12 +45,18 @@ pub struct Worker {
     at: Vec<u64>
     levels: Vec<u8>
     points: Vec<u64>
+    words: Map<u64, HyphenWord>
+    word_points: Vec<u8>
 }
+
+/// Remembered hyphenation of one word: `word_points[at..at + count)`, as codepoint offsets.
+@derive(Copy)
+priv struct HyphenWord { at: u32, count: u32 }
 
 pub fn Worker.new() -> Worker {
     let plans: Vec<shaper.shape.ShapePlanCache> = []
     for _ in 0u64..4u64 { plans.push(shaper.shape.ShapePlanCache {}) }
-    Worker { plans: move plans, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [] }
+    Worker { plans: move plans, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [] }
 }
 
 pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
@@ -78,6 +84,13 @@ priv fn is_letter(c: u32) -> bool {
     (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7)
 }
 
+@overflow(wrap)
+priv fn hash_word(cps: [u32]) -> u64 {
+    let h: u64 = 0xCBF2_9CE4_8422_2325
+    for c in cps { h = ((h ^ c.to_u64()) * 0x9E37_79B9_7F4A_7C15).rotate_left(29) }
+    h
+}
+
 /// Marks each codepoint that may start a line after a dash or a hyphenation point.
 priv fn mark_breaks(text: str, mut w: Worker) {
     let n = w.cps.len()
@@ -89,14 +102,29 @@ priv fn mark_breaks(text: str, mut w: Worker) {
         if is_letter(c) {
             let j = i + 1
             while j < n && is_letter(w.cps[j]) { j += 1 }
-            if j - i >= 5 {
-                w.points.clear()
-                let end = if j < n { w.at[j] } else { w.at[n - 1] + (std.text.decode_char(text, w.at[n - 1])).len }
-                w.hypher.offsets(text, w.at[i], end, mut w.levels, mut w.points)
-                let k = i
-                for p in w.points {
-                    while k < j && w.at[k] < p { k += 1 }
-                    if k < j { w.marks[k] = HYPHENATE }
+            // The offsets are stored as bytes, and a word this long is not a word.
+            if j - i >= 5 && j - i < 64 {
+                let h = hash_word(w.cps.view_of()[i..j])
+                let known = w.words.lookup(h)
+                if known is .None {
+                    w.points.clear()
+                    let end = if j < n { w.at[j] } else { w.at[n - 1] + (std.text.decode_char(text, w.at[n - 1])).len }
+                    w.hypher.offsets(text, w.at[i], end, mut w.levels, mut w.points)
+                    let at = w.word_points.len()
+                    let k = i
+                    for p in w.points {
+                        while k < j && w.at[k] < p { k += 1 }
+                        if k < j { w.word_points.push((k - i).to_u8()) }
+                    }
+                    let entry = HyphenWord { at: at.to_u32(), count: (w.word_points.len() - at).to_u32() }
+                    w.words.insert(h, entry)
+                    known = .Some(entry)
+                }
+                if known is .Some(e) {
+                    for q in e.at.to_u64()..(e.at + e.count).to_u64() {
+                        let k = i + w.word_points[q].to_u64()
+                        if k < j { w.marks[k] = HYPHENATE }
+                    }
                 }
             }
             i = j

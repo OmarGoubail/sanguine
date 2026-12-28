@@ -29,21 +29,26 @@ priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, font: u8, id: u16, size
     i
 }
 
+@overflow(wrap)
 priv fn put(mut page: [u8], width: u64, height: u64, c: GlyphCache, which: u64, px: i64, py: i64) {
     let b = c.bitmaps[which]
-    let cov = c.coverage.view_of()
+    let left = px + b.left.to_i64()
+    let top = py + b.top.to_i64()
+    let skip: u64 = if left < 0 { (0 - left).to_u64() } else { 0 }
+    let room = width.to_i64() - left
+    if room <= 0 { return }
+    let stop = if room.to_u64() < b.width { room.to_u64() } else { b.width }
+    if skip >= stop { return }
     for row in 0..b.height {
-        let y = py + b.top.to_i64() + row.to_i64()
+        let y = top + row.to_i64()
         if y < 0 || y >= height.to_i64() { continue }
-        let line = y.to_u64() * width
-        let src = b.at + row * b.width
-        for col in 0..b.width {
-            let a = cov[src + col].to_u32()
-            if a == 0 { continue }
-            let x = px + b.left.to_i64() + col.to_i64()
-            if x < 0 || x >= width.to_i64() { continue }
-            let d = line + x.to_u64()
-            page[d] = (page[d].to_u32() * (255u32 - a) / 255u32).to_u8()
+        let from = b.at + row * b.width
+        let src = c.coverage.view_of()[from + skip..from + stop]
+        let to = (y * width.to_i64() + left + skip.to_i64()).to_u64()
+        for i in 0..src.len {
+            let a = src[i].to_u32()
+            // `x * 32897 >> 23` is exactly `x / 255` for every product of two bytes.
+            if a != 0 { page[to + i] = ((page[to + i].to_u32() * (255u32 - a) * 32897u32) >> 23).to_u8() }
         }
     }
 }
@@ -53,7 +58,9 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
     let w = s.width.to_u64()
     let h = s.height.to_u64()
     let out: Vec<u8> = Vec.with_capacity(w * h)
-    for _ in 0..w * h { out.push(255u8) }
+    let blank: Vec<u8> = Vec.with_capacity(w)
+    for _ in 0..w { blank.push(255u8) }
+    for _ in 0..h { out.append_copy(blank) }
     let pg = l.pages[page]
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = l.placed[i]
