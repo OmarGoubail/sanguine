@@ -122,7 +122,7 @@ test "@font-face rules declare families that elements take by tag, class, inline
 test "a book that declares no face keeps every run in the reader's family and pays for no faces" {
     let st = Styles.new()
     st.add("body { font-family: Georgia, serif } h1 { font-family: 'Fira Test' } p { font-style: italic }")
-    assert st.names.is_empty() && st.faces.is_empty() && st.fonts.len() == 2
+    assert st.names.is_empty() && st.faces.is_empty() && st.lists.len() == 2
     let c = Chapter.parse_styled("<body><h1>Title</h1><p style=\"font-family: 'Fira Test'\">Body</p></body>", st)?
     assert c.faces.is_empty()
     for r in c.runs { assert r.family == 0u8 }

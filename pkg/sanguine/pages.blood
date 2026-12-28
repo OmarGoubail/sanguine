@@ -22,11 +22,18 @@ pub struct Page { pub from: u32, pub to: u32 }
 pub struct Layout { pub lines: Vec<Line>, pub placed: Vec<Placed>, pub pages: Vec<Page> }
 
 priv fn holds(k: Kind) -> bool { k == .Heading || k == .Picture }
-
-priv fn scale(p: Para) -> f32 {
-    if p.kind != .Heading { return 1.0 }
-    if p.level <= 1u8 { 1.6 } else if p.level == 2u8 { 1.35 } else { 1.15 }
+/// The reader's size for a kind of paragraph, as a multiple of the body size.
+priv fn kind_scale(kind: Kind, level: u8) -> f32 {
+    if kind != .Heading { return 1.0 }
+    if level <= 1u8 { 1.6 } else if level == 2u8 { 1.35 } else { 1.15 }
 }
+
+/// How a line stands in its column: `rows.align`.
+priv const FLUSH: u8 = 0
+priv const CENTRE: u8 = 1
+priv const RIGHT: u8 = 2
+/// The side insets of a paragraph take at most this share of the column, so a phone still has room for words.
+priv const MOST_INSET: f32 = 0.4
 
 /// Breaks a prepared chapter into lines and pages.
 pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) -> Layout {
@@ -66,14 +73,14 @@ priv fn float_wrap(para: Para, s: Settings) -> Wrap {
 
 @derive(Copy)
 priv struct Rows {
-    first: u64, count: u64, size: f32, step: f32, gap: f32, inset: f32, heading: bool,
+    first: u64, count: u64, size: f32, step: f32, gap: f32, heading: bool,
+    /// The left inset and the width of the paragraph's column, in pixels, and how its lines stand in it.
+    inset: f32, wide: f32, align: u8,
     /// Carries on the paragraph of the block above, so its first line is not the paragraph's first.
     cont: bool,
     after_heading: bool,
     /// The next block carries on this paragraph, so its last line is not the paragraph's last.
     joins: bool,
-    /// Each line is centered: a picture, or the note that stands for one.
-    centered: bool,
     /// The first `beside` lines stand beside a float: `narrow` shorter, and moved right by `shift`.
     beside: u64 = 0,
     shift: f32 = 0.0,
@@ -98,21 +105,49 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
         if after.side != 0u8 {
             // A float takes no height: the next blocks start at its top, beside it. It starts below an earlier float.
             let x = if para.side == FLOAT_RIGHT { s.width.to_f32() - s.margin * 2.0 - bw.to_f32() } else { 0.0f32 }
-            return Rows { first, count: 1, size: s.size, step: 0.0, gap: wrap.reach, inset: x, heading: false, cont: false, after_heading, joins: false, centered: false, float: true, tall: bh.to_f32(), after }
+            return Rows { first, count: 1, size: s.size, step: 0.0, gap: wrap.reach, inset: x, heading: false, cont: false, after_heading, joins: false, wide: bw.to_f32(), align: FLUSH, float: true, tall: bh.to_f32(), after }
         }
         // A picture on a line of its own starts below any float.
-        return Rows { first, count: 1, size: s.size, step: picture_step(bh, s), gap: std.f32.max(s.size * s.leading * 0.5, wrap.reach), inset: 0.0, heading: false, cont: false, after_heading, joins: false, centered: true }
+        return Rows { first, count: 1, size: s.size, step: picture_step(bh, s), gap: std.f32.max(s.size * s.leading * 0.5, wrap.reach), inset: 0.0, heading: false, cont: false, after_heading, joins: false, wide: s.width.to_f32() - 2.0 * s.margin, align: CENTRE }
     }
-    let size = s.size * scale(para)
+    let look = para.look
+    let size = s.size * (if (look.sets & LOOK_SIZE) != 0 { look.size } else { kind_scale(para.kind, para.level) })
     let heading = para.kind == .Heading
     let note = para.kind == .Picture
+    let full = s.width.to_f32() - s.margin * 2.0
     let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
-    let wide = s.width.to_f32() - s.margin * 2.0 - inset * (if para.kind == .Quote { 2.0f32 } else { 1.0f32 })
-    let indent = if para.kind == .Body && !after_heading && !cont { 1.5f32 } else { 0.0f32 }
-    let step = if heading { size * 1.25 } else { s.size * s.leading }
+    let right = if para.kind == .Quote { inset } else { 0.0f32 }
+    if (look.sets & LOOK_SIDES) != 0 {
+        inset = std.f32.max(0.0, look.left_em * s.size + look.left_pct * full)
+        right = std.f32.max(0.0, look.right_em * s.size + look.right_pct * full)
+        let most = std.f32.max(0.0, full * MOST_INSET)
+        if inset + right > most {
+            let k = most / (inset + right)
+            inset = inset * k
+            right = right * k
+        }
+    }
+    let wide = full - inset - right
+    // Ragged or justified body text is the reader's choice; a book may still centre or right-align a paragraph.
+    let align = if note { CENTRE } else if heading {
+        if look.align == .Left || look.align == .Justify { FLUSH } else if look.align == .Right { RIGHT } else { CENTRE }
+    } else if look.align == .Center { CENTRE } else if look.align == .Right { RIGHT } else { FLUSH }
+    // The reader's own indent is for running text, not for centred or right-aligned lines.
+    let indent = if para.kind == .Body && !after_heading && !cont && align == FLUSH { 1.5f32 } else { 0.0f32 }
+    if (look.sets & LOOK_INDENT) != 0 && !cont {
+        // A hanging indent may reach back over the paragraph's inset, but not into the page margin.
+        let want = (look.indent_em * s.size + look.indent_pct * wide) / size
+        indent = std.f32.min(std.f32.max(want, 0.0 - inset / size), std.f32.max(0.0, wide * 0.5 / size))
+    }
+    let step = if heading { size * 1.25 } else { size * s.leading }
     let gap = if cont { 0.0f32 } else if heading || note { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
+    if (look.sets & LOOK_BEFORE) != 0 && !cont {
+        let asked = std.f32.min(std.f32.max(look.before_em * s.size, look.before_pct * full), MOST_BEFORE * s.size)
+        gap = if (look.sets & LOOK_DEFAULT_GAP) != 0 { std.f32.max(asked, gap) } else { asked }
+    }
     let first = lines.len()
-    let justify = s.justify && !heading && !note
+    let justify = s.justify && !heading && align == FLUSH
+    if wide - wrap.room < size * 3.0 { gap = std.f32.max(gap, wrap.reach) }
     // Each line whose top is above the bottom of a float stands beside it. The rest take the whole column again.
     let beside: u64 = 0
     while step > 0.0 && gap + beside.to_f32() * step < wrap.reach - 0.01 { beside += 1 }
@@ -130,23 +165,23 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
     let reach = wrap.reach - gap - count.to_f32() * step
     let after = if reach > 0.01 { Wrap { reach, room: wrap.room, side: wrap.side } } else { NO_WRAP }
     Rows {
-        first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, centered: note,
+        first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, wide, align,
         beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after,
     }
 }
 
 priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
-    let full = s.width.to_f32() - s.margin * 2.0
     for i in from..to {
         let l = layout.lines[rows.first + i]
-        let left = s.margin
-        let room = full
+        let left = s.margin + rows.inset
+        let room = rows.wide
         if i < rows.beside {
             left += rows.shift
             room -= rows.narrow
         }
-        let x = left + rows.inset + l.indent * rows.size
-        if rows.heading || rows.centered { x = left + (room - l.width * rows.size) * 0.5 }
+        let x = left + l.indent * rows.size
+        if rows.align == CENTRE { x = left + (room - (l.indent + l.width) * rows.size) * 0.5 + l.indent * rows.size }
+        if rows.align == RIGHT { x = left + room - l.width * rows.size }
         layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
         y += rows.step
     }

@@ -79,10 +79,55 @@ test "a selector matches whole class names, every class it names, and its tag" {
 }
 
 test "selectors and rules it cannot follow leave the text alone" {
-    let css = "/* p { font-style: italic } */ #x, div p, p:first-child, p > span, a[href], p::before { font-style: italic } @media print { p { font-weight: bold } } @import url(x.css); p.ok { font-style: oblique }"
+    let css = "/* p { font-style: italic } */ p:hover, p::before, p:first-letter, p:not(div p), p:not(.x, .y), svg|p, p[epub|type], p:last-child, p >, { font-style: italic } @media print { p { font-weight: bold } } @import url(x.css); p.ok { font-style: oblique }"
     let c = styled(css, "<div><p id=\"x\" class=\"ok\">a <span>b</span></p></div><p>c</p>")?
     assert faces(c, 0) == "<i>a b</i>"
     assert faces(c, 1) == "c"
+}
+
+test "descendant and child selectors walk up from the element they style" {
+    let css = "div.poem p { font-style: italic } div > b { font-weight: normal }"
+    let c = styled(css, "<div class=\"poem\"><h3>x</h3><section><p>a</p></section></div><p>b</p><div><b>c</b> <span><b>d</b></span></div>")?
+    assert faces(c, 0) == "x"
+    assert faces(c, 1) == "<i>a</i>"
+    assert faces(c, 2) == "b"
+    // The space between joins the word after it, as it does without styles.
+    assert faces(c, 3) == "c<b> d</b>"
+}
+
+test "sibling selectors look at earlier elements under the same parent" {
+    let css = "h2 + p { font-weight: bold } h2 ~ p.late { font-style: italic }"
+    let c = styled(css, "<h2>H</h2><p>a</p><p class=\"late\">b</p><h3>z</h3><p class=\"late\">c</p><p>d</p><div><p class=\"late\">e</p></div>")?
+    assert faces(c, 1) == "<b>a</b>"
+    assert faces(c, 2) == "<i>b</i>"
+    assert faces(c, 4) == "<i>c</i>"
+    assert faces(c, 5) == "d"
+    // A cousin is no sibling.
+    assert faces(c, 6) == "e"
+}
+
+test "ids, attributes and first children match, and specificity counts ids, then classes, then tags" {
+    // `p.plain` comes first and still beats the later `div p`, which names more elements but no class.
+    let css = "#lead { font-style: italic } p[lang|=en] { font-weight: bold } p[data-x$=\"end\"], p[title~=b] { font-style: italic } section p:first-child { font-weight: bold } p.plain { font-style: normal } div p { font-style: italic }"
+    let c = styled(css, "<div><p class=\"plain\">a</p><p id=\"lead\" class=\"plain\">b</p></div><section><h4>s</h4><p lang=\"en-GB\">c</p><p lang=\"english\">d</p><p data-x=\"the end\">e</p><p title=\"a b\">f</p></section><section><p>g</p><p>h</p></section>")?
+    assert faces(c, 0) == "a"
+    assert faces(c, 1) == "<i>b</i>"
+    assert faces(c, 2) == "s"
+    assert faces(c, 3) == "<b>c</b>"
+    assert faces(c, 4) == "d"
+    assert faces(c, 5) == "<i>e</i>"
+    assert faces(c, 6) == "<i>f</i>"
+    assert faces(c, 7) == "<b>g</b>"
+    assert faces(c, 8) == "h"
+}
+
+test "a negation matches what its compound selector does not, and counts as that selector" {
+    // `body:not(.title) p` names a class and two tags, so it beats the later `div p`, and `p.x` by one tag.
+    let css = "body:not(.title) p { font-style: italic } div p { font-style: normal } p:not([lang]):not(.x) { font-weight: bold } p.x { font-style: normal }"
+    let book = styled(css, "<div><p>a</p><p lang=\"en\">b</p><p class=\"x\">c</p></div>")?
+    assert faces(book, 0) == "<bi>a</bi>" && faces(book, 1) == "<i>b</i>" && faces(book, 2) == "<i>c</i>"
+    let title = Chapter.parse_styled("<html><body class=\"title\"><div><p>d</p></div></body></html>", { let st = Styles.new(); st.add(css); st })?
+    assert faces(title, 0) == "<b>d</b>"
 }
 
 test "weights, important and inline styles" {

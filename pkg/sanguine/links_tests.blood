@@ -30,7 +30,7 @@ priv fn linked_archive() -> zip.Archive fails { zip.Error } {
     two.push("<p><a id=\"tail\">\n</a></p></body></html>")
     a.put("OEBPS/text/two b.xhtml", two, .Deflated)?
     let notes = "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><link rel=\"stylesheet\" href=\"../style.css\"/></head><body><h1>Notes</h1>"
-    notes.push("<aside epub:type=\"footnote\" id=\"n1\"><p><a href=\"one.xhtml#r1\">1.</a> The first note says <i>this</i>.</p></aside>")
+    notes.push("<aside epub:type=\"footnote\" id=\"n1\"><p style=\"text-align:right\"><a href=\"one.xhtml#r1\">1.</a> The first note says <i>this</i>.</p></aside>")
     notes.push("<p><a id=\"n2\"/>2. Second note, bare anchor style.</p><aside id=\"n3\"><p>3.")
     for i in 0..900 { notes.push(" word$i") }
     notes.push("</p><p>Last part of note three.</p></aside><p id=\"n4\">Fourth.</p>")
@@ -314,6 +314,7 @@ test "a note preview reads the note and leaves the page, position, history and c
             let .Some(n1) = r.note(book, noteref)? else { assert false; return }
             assert n1.target == Target { spine: 2, fragment: .Some("n1") } && !n1.more
             assert n1.chapter.text == "1. The first note says this." && n1.chapter.blocks.len() == 1
+            assert n1.chapter.look(0).align == .Right
             let last = n1.chapter.runs[n1.chapter.runs.len() - 2]
             let word: view str = n1.chapter.text[last.start..last.end]
             assert word == " this" && last.style == ITALIC

@@ -15,7 +15,7 @@ pub const MAX_FACE_BYTES: u64 = 8388608
 pub const MAX_BOOK_FONT_BYTES: u64 = 25165824
 /// The most publisher faces that one Fonts keeps.
 pub const MAX_BOOK_FACES: u64 = 16
-/// The most `@font-face` rules and `font-family` rules that the stylesheets of one chapter keep.
+/// The most `@font-face` rules and `font-family` values that the stylesheets of one chapter keep.
 priv const MAX_FACE_RULES: u64 = 64
 priv const MAX_FAMILY_RULES: u64 = 1024
 /// No archive entry.
@@ -24,46 +24,6 @@ priv const NO_ENTRY: u64 = 0xFFFF_FFFF_FFFF_FFFF
 /// One `@font-face` rule: family `family` (a place in Styles.names, from 1), its style, and the file `href` as the
 /// stylesheet wrote it. `entry` is that file in the archive, or NO_ENTRY.
 pub struct FontFace { pub family: u8, pub italic: bool, pub bold: bool, pub href: str, pub entry: u64 }
-
-/// A rule that sets `font-family` to `list`. `pick` is the declared family that the list names first, or 0 when
-/// it names none, so the reader's family applies.
-priv struct FontRule { rule: Rule, list: str, pick: u8, important: bool }
-
-/// A `font-family` declaration in one declaration block. `found` is false when there is none.
-priv struct FamilyDecl { found: bool, value: str, important: bool }
-
-/// The last `font-family` declaration in `t` that counts: an important one beats a later one without `!important`.
-priv fn family_decl(t: [u8]) -> FamilyDecl {
-    let out = FamilyDecl { found: false, value: "", important: false }
-    let i: u64 = 0
-    while i < t.len {
-        let end = i
-        let quote: u8 = 0
-        while end < t.len && (quote != 0u8 || t[end] != ';') {
-            if quote == 0u8 && (t[end] == '"' || t[end] == '\'') { quote = t[end] } else if t[end] == quote { quote = 0 }
-            end += 1
-        }
-        let colon = i
-        while colon < end && t[colon] != ':' { colon += 1 }
-        if colon < end && eq_lower(trimmed(t, i, colon), "font-family") {
-            let value = trimmed(t, colon + 1, end)
-            let bang = value.len
-            while bang > 0 && value[bang - 1] != '!' && value[bang - 1] != '"' && value[bang - 1] != '\'' { bang -= 1 }
-            let important = false
-            if bang > 0 && value[bang - 1] == '!' {
-                important = eq_lower(trimmed(value, bang, value.len), "important")
-                if !important { i = end + 1; continue }
-                bang -= 1
-            } else { bang = value.len }
-            let v = trimmed(value, 0, bang)
-            if !v.is_empty() && !eq_lower(v, "inherit") && (important || !out.important) {
-                out = FamilyDecl { found: true, value: std.text.from_utf8_lossy(v), important }
-            }
-        }
-        i = end + 1
-    }
-    out
-}
 
 /// One family name in lower case, without quotes and with its spaces collapsed.
 priv fn family_key(t: [u8]) -> str {
@@ -191,52 +151,9 @@ priv fn add_font_face(mut s: Styles, body: [u8]) {
         if at >= 250 { return }
         s.names.push(key)
         // A rule seen before this face may name it.
-        for r in mut s.fonts { if r.pick == 0u8 { r.pick = pick_family(s.names, r.list) } }
+        for l in mut s.lists { if l.pick == 0u8 { l.pick = pick_family(s.names, l.list) } }
     }
     s.faces.push(FontFace { family: (at + 1).to_u8(), italic, bold, href, entry: NO_ENTRY })
-}
-
-/// Keeps the `font-family` of one style rule with selectors `head`, if its block `body` sets one.
-priv fn add_font_rules(mut s: Styles, head: [u8], body: [u8]) {
-    let d = family_decl(body)
-    if !d.found { return }
-    let none = Decl { sets: 0, on: 0, important: 0 }
-    let a: u64 = 0
-    while a <= head.len && s.fonts.len() < MAX_FAMILY_RULES {
-        let z = a
-        while z < head.len && head[z] != ',' { z += 1 }
-        if selector(trimmed(head, a, z), none, s.fonts.len()) is .Some(r) {
-            s.fonts.push(FontRule { rule: move r, list: d.value.clone(), pick: pick_family(s.names, d.value), important: d.important })
-        }
-        a = z + 1
-    }
-}
-
-/// The family of the element that `token` opens, which has `family` from its parents: 0 for the reader's.
-priv fn element_family(s: Styles, token: xml.Token, buf: [u8], tag: [u8], family: u8) -> u8 {
-    let out = family
-    let best: u64 = 0
-    let class: [u8] = ""
-    if !s.fonts.is_empty() {
-        if token.attr(buf, "class") is .Some(a) { class = a.raw_value(buf) }
-    }
-    for f in s.fonts {
-        let r = f.rule
-        if !r.tag.is_empty() && !std.bytes.eq(tag, r.tag) { continue }
-        let all = true
-        for c in r.classes { if !has_class(class, c) { all = false } }
-        if !all { continue }
-        let rank = (r.rank + 1) | (if f.important { 1u64 << 63 } else { 0u64 })
-        if rank > best {
-            best = rank
-            out = f.pick
-        }
-    }
-    if token.attr(buf, "style") is .Some(a) {
-        let d = family_decl(a.raw_value(buf))
-        if d.found && (d.important || (best >> 63) == 0) { out = pick_family(s.names, d.value) }
-    }
-    out
 }
 
 /// Gives the faces of the stylesheet at archive path `sheet` that were added from `from` on their archive entries.

@@ -1,34 +1,149 @@
 namespace sanguine
 
-// Publisher emphasis: the italic and bold that a book's CSS gives to elements, drawn with the faces the reader
-// already has. Only `font-style` and `font-weight` count, so the reader's size and family stay the reader's.
+// Publisher styles: what a book's CSS asks of its text, drawn with the faces and the size the reader chose.
+//
+// Faces (`font-style`, `font-weight`) apply to runs of text. Alignment, indent, font size, vertical margins and side
+// margins or padding apply to whole paragraphs: Chapter.parse_styled resolves them into one `Look` per block, and
+// the layout scales them by the reader's size. The reader keeps the base size, the family, the page margins, the
+// leading and the choice between justified and ragged text. `font-family` takes the same selectors and cascade,
+// and fontface.blood turns the family it picks into a face. So `html` and `body` pass on only their font size,
+// a chapter's running text is drawn at the reader's size whatever size the book gives it, and lengths that would
+// leave no room for text are limited at layout.
 
-/// Which of `ITALIC | BOLD` a declaration block names in `sets`, and which of those it turns on in `on`.
-/// `side` is the block's `float`: 0 when it has none, else `FLOAT_LEFT`, `FLOAT_RIGHT` or `FLOAT_NONE`.
-@derive(Copy)
-priv struct Decl { sets: u8, on: u8, important: u8, side: u8 = 0 }
+/// How a paragraph's lines stand in its column. `.Auto` and `.Left` and `.Justify` all leave body text to the
+/// reader's justification setting; a heading with `.Auto` is centred.
+@derive(Copy, Eq)
+pub enum Align { Auto, Left, Center, Right, Justify }
 
-pub const FLOAT_LEFT: u8 = 1
-pub const FLOAT_RIGHT: u8 = 2
-priv const FLOAT_NONE: u8 = 3
+/// `Look.sets`: the look says the paragraph's indent, scale, space above or side insets.
+pub const LOOK_INDENT: u8 = 1
+pub const LOOK_SIZE: u8 = 2
+pub const LOOK_BEFORE: u8 = 4
+pub const LOOK_SIDES: u8 = 8
+/// The space above meets a heading margin that the book left to the browser default: take at least the reader's gap.
+pub const LOOK_DEFAULT_GAP: u8 = 16
 
-priv fn set_face(mut d: Decl, face: u8, on: bool, important: bool) {
-    if !important && (d.important & face) != 0u8 { return }
-    if important { d.important = d.important | face }
-    d.sets = d.sets | face
-    d.on = if on { d.on | face } else { d.on - (d.on & face) }
+/// What the book's styles ask of one paragraph. A length in `em` is in ems of the reader's size; one in `pct` is
+/// a share of the column width. Only what `sets` names counts; the rest is the reader's default for the kind.
+@derive(Copy, Eq)
+pub struct Look {
+    pub sets: u8
+    pub align: Align
+    /// Font size as a multiple of the reader's size.
+    pub size: f32
+    pub indent_em: f32
+    pub indent_pct: f32
+    /// Space above the paragraph: the largest of the margins that meet there, as CSS collapses them.
+    pub before_em: f32
+    pub before_pct: f32
+    pub left_em: f32
+    pub left_pct: f32
+    pub right_em: f32
+    pub right_pct: f32
 }
 
-/// One simple selector: a tag, or empty for any tag, and classes that must all be present. A higher rank wins.
-priv struct Rule { tag: str, classes: Vec<str>, decl: Decl, rank: u64 }
+pub fn Look.plain() -> Look {
+    Look { sets: 0, align: .Auto, size: 1.0, indent_em: 0.0, indent_pct: 0.0, before_em: 0.0, before_pct: 0.0, left_em: 0.0, left_pct: 0.0, right_em: 0.0, right_pct: 0.0 }
+}
 
-/// The emphasis rules of one book's stylesheets. Selectors with ids, attributes, pseudo-classes or combinators are
-/// left out, and so are rules inside at-rules such as `@media`.
-/// `faces` and `fonts` are the `@font-face` rules and the rules that set `font-family`; `names` the families the
-/// faces declare, in lower case. fontface.blood reads them.
-pub struct Styles { priv rules: Vec<Rule>, priv faces: Vec<FontFace>, priv names: Vec<str>, priv fonts: Vec<FontRule>, priv floats: bool = false }
+// Properties, as bits of `Decl.sets`. The first two are the faces `ITALIC` and `BOLD`.
+priv const P_ALIGN: u32 = 4
+priv const P_INDENT: u32 = 8
+priv const P_SIZE: u32 = 16
+priv const P_TOP: u32 = 32
+priv const P_BOTTOM: u32 = 64
+priv const P_LEFT: u32 = 128
+priv const P_RIGHT: u32 = 256
+priv const P_PAD_LEFT: u32 = 512
+priv const P_PAD_RIGHT: u32 = 1024
+priv const P_FAMILY: u32 = 2048
+priv const P_FLOAT: u32 = 4096
+priv const P_WIDTH: u32 = 8192
+priv const PROPS: u64 = 14
+pub const FLOAT_LEFT: u8 = 1
+pub const FLOAT_RIGHT: u8 = 2
+/// Every property that shapes a paragraph rather than its faces.
+priv const P_LAYOUT: u32 = 2044
+priv const P_SIDES: u32 = 1920
 
-pub fn Styles.new() -> Styles { Styles { rules: [], faces: [], names: [], fonts: [] } }
+/// The most a paragraph's space above may be, in reader ems. A title page may ask for more; the page still turns.
+/// The layout applies it, because a percentage becomes pixels only there.
+priv const MOST_BEFORE: f32 = 8.0
+priv const LEAST_SIZE: f32 = 0.5
+priv const MOST_SIZE: f32 = 3.0
+
+/// A length: `em` of the element's own size, `rem` of the reader's size, or `pct` of the column.
+@derive(Copy)
+priv struct Len { v: f32, unit: u8 }
+priv const EM: u8 = 0
+priv const REM: u8 = 1
+priv const PCT: u8 = 2
+
+/// One declaration block: which properties it sets, which of those are `!important`, and their values.
+/// A `font-family` list is `text[family_from..family_to)` of the declarations read, and in a stylesheet rule
+/// `family` is its place in Styles.lists + 1.
+@derive(Copy)
+priv struct Decl {
+    side: u8 = 0
+    full: bool = false
+    sets: u32
+    important: u32
+    on: u8
+    align: Align
+    family: u16
+    family_from: u64
+    family_to: u64
+    indent: Len
+    size: Len
+    top: Len
+    bottom: Len
+    left: Len
+    right: Len
+    pad_left: Len
+    pad_right: Len
+}
+
+priv fn empty_decl() -> Decl {
+    let z = Len { v: 0.0, unit: EM }
+    Decl { sets: 0, important: 0, on: 0, align: .Auto, family: 0, family_from: 0, family_to: 0, indent: z, size: z, top: z, bottom: z, left: z, right: z, pad_left: z, pad_right: z }
+}
+
+/// Claims property `bit` for a declaration, unless an earlier one in the block was important and this one is not.
+priv fn claim(mut d: Decl, bit: u32, important: bool) -> bool {
+    if !important && (d.important & bit) != 0 { return false }
+    if important { d.important = d.important | bit }
+    d.sets = d.sets | bit
+    true
+}
+
+/// Copies property `bit` of `from` into `to`.
+priv fn copy_prop(mut to: Decl, from: Decl, bit: u32) {
+    to.sets = to.sets | bit
+    if bit == ITALIC.to_u32() || bit == BOLD.to_u32() {
+        let f = bit.to_u8()
+        to.on = (to.on - (to.on & f)) | (from.on & f)
+    } else if bit == P_FLOAT { to.side = from.side
+    } else if bit == P_WIDTH { to.full = from.full
+    } else if bit == P_ALIGN { to.align = from.align
+    } else if bit == P_INDENT { to.indent = from.indent
+    } else if bit == P_SIZE { to.size = from.size
+    } else if bit == P_TOP { to.top = from.top
+    } else if bit == P_BOTTOM { to.bottom = from.bottom
+    } else if bit == P_LEFT { to.left = from.left
+    } else if bit == P_RIGHT { to.right = from.right
+    } else if bit == P_PAD_LEFT { to.pad_left = from.pad_left
+    } else if bit == P_PAD_RIGHT { to.pad_right = from.pad_right
+    } else if bit == P_FAMILY {
+        to.family = from.family
+        to.family_from = from.family_from
+        to.family_to = from.family_to
+    }
+}
+
+priv fn set_face(mut d: Decl, face: u8, on: bool, important: bool) {
+    if !claim(mut d, face.to_u32(), important) { return }
+    d.on = if on { d.on | face } else { d.on - (d.on & face) }
+}
 
 priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32u8 } else { b } }
 
@@ -46,22 +161,123 @@ priv fn trimmed(t: [u8], from: u64, to: u64) -> [u8] {
     t[a..z]
 }
 
-/// Font style and weight from declarations such as `font-style: italic; font-weight: 700`. A later one wins.
+/// A CSS length such as `1.5em`, `-2%`, `12pt` or `0`, or nothing for `auto`, a bare number or anything else.
+priv fn length(v: [u8]) -> Option<Len> {
+    let i: u64 = 0
+    let negative = false
+    if i < v.len && (v[i] == '-' || v[i] == '+') {
+        negative = v[i] == '-'
+        i += 1
+    }
+    let n: f32 = 0.0
+    let digits: u64 = 0
+    while i < v.len && v[i] >= '0' && v[i] <= '9' {
+        n = n * 10.0 + (v[i] - '0').to_f32()
+        i += 1
+        digits += 1
+    }
+    if i < v.len && v[i] == '.' {
+        i += 1
+        let place: f32 = 0.1
+        while i < v.len && v[i] >= '0' && v[i] <= '9' {
+            n += (v[i] - '0').to_f32() * place
+            place = place * 0.1
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 || digits > 12 { return .None }
+    if negative { n = 0.0 - n }
+    let unit = v[i..v.len]
+    // A browser's default size is 16px, which here is the reader's size.
+    if unit.is_empty() { return if n == 0.0 { .Some(Len { v: 0.0, unit: EM }) } else { .None } }
+    if eq_lower(unit, "em") { return .Some(Len { v: n, unit: EM }) }
+    if eq_lower(unit, "ex") || eq_lower(unit, "ch") { return .Some(Len { v: n * 0.5, unit: EM }) }
+    if eq_lower(unit, "%") { return .Some(Len { v: n, unit: PCT }) }
+    if eq_lower(unit, "rem") { return .Some(Len { v: n, unit: REM }) }
+    if eq_lower(unit, "px") { return .Some(Len { v: n / 16.0, unit: REM }) }
+    if eq_lower(unit, "pt") { return .Some(Len { v: n / 12.0, unit: REM }) }
+    if eq_lower(unit, "pc") { return .Some(Len { v: n, unit: REM }) }
+    if eq_lower(unit, "in") { return .Some(Len { v: n * 6.0, unit: REM }) }
+    if eq_lower(unit, "cm") { return .Some(Len { v: n * 2.3622, unit: REM }) }
+    if eq_lower(unit, "mm") { return .Some(Len { v: n * 0.23622, unit: REM }) }
+    .None
+}
+
+/// A `font-size`: a length, a share of the parent's size, or a keyword.
+priv fn font_size(v: [u8]) -> Option<Len> {
+    let words = ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large"]
+    let sizes = [0.6f32, 0.75f32, 0.89f32, 1.0f32, 1.2f32, 1.5f32, 2.0f32, 3.0f32]
+    for k in 0..words.len() { if eq_lower(v, words[k]) { return .Some(Len { v: sizes[k], unit: REM }) } }
+    if eq_lower(v, "smaller") { return .Some(Len { v: 0.833, unit: EM }) }
+    if eq_lower(v, "larger") { return .Some(Len { v: 1.2, unit: EM }) }
+    let .Some(l) = length(v) else { return .None }
+    if l.unit == PCT { return .Some(Len { v: l.v / 100.0, unit: EM }) }
+    if l.v <= 0.0 { return .None }
+    .Some(l)
+}
+
+/// Where the words of a shorthand value such as `margin: 0 auto 1em` start and end.
+priv fn words(v: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < v.len {
+        while i < v.len && is_ws(v[i]) { i += 1 }
+        let j = i
+        while j < v.len && !is_ws(v[j]) { j += 1 }
+        if j > i { out.push((i, j)) }
+        i = j
+    }
+    out
+}
+
+/// Sets one side of `margin` or `padding`. `auto` and unknown values leave it as it was.
+priv fn side(mut d: Decl, bit: u32, v: [u8], important: bool) {
+    let .Some(l) = length(v) else { return }
+    if !claim(mut d, bit, important) { return }
+    if bit == P_TOP { d.top = l
+    } else if bit == P_BOTTOM { d.bottom = l
+    } else if bit == P_LEFT { d.left = l
+    } else if bit == P_RIGHT { d.right = l
+    } else if bit == P_PAD_LEFT { d.pad_left = l
+    } else if bit == P_PAD_RIGHT { d.pad_right = l }
+}
+
+/// A `margin` or `padding` shorthand: top, right, bottom, left, where missing sides repeat the given ones.
+priv fn sides(mut d: Decl, bits: [u32], v: [u8], important: bool) {
+    let w = words(v)
+    if w.is_empty() || w.len() > 4 { return }
+    // Top, right, bottom and left, by which word each takes when fewer than four are given.
+    let picks = [[0u64, 0u64, 0u64, 0u64], [0u64, 1u64, 0u64, 1u64], [0u64, 1u64, 2u64, 1u64], [0u64, 1u64, 2u64, 3u64]][w.len() - 1]
+    for k in 0u64..4u64 {
+        let at = w[picks[k]]
+        if bits[k] != 0 { side(mut d, bits[k], v[at.0..at.1], important) }
+    }
+}
+
+/// The properties of declarations such as `font-style: italic; text-indent: 0; margin: 1em 0`. A later one wins.
+/// A `;` or `!` inside quotes, as in a family name, ends nothing.
 priv fn declarations(t: [u8]) -> Decl {
-    let d = Decl { sets: 0, on: 0, important: 0 }
-    // A box as wide as its column floats beside nothing, so `width: 100%` turns its float off.
-    let full = false
+    let d = empty_decl()
     let i: u64 = 0
     while i < t.len {
         let end = i
-        while end < t.len && t[end] != ';' { end += 1 }
+        let quote: u8 = 0
+        while end < t.len && (quote != 0u8 || t[end] != ';') {
+            if quote == 0u8 && (t[end] == '"' || t[end] == '\'') { quote = t[end] } else if t[end] == quote { quote = 0 }
+            end += 1
+        }
         let colon = i
         while colon < end && t[colon] != ':' { colon += 1 }
         if colon < end {
             let name = trimmed(t, i, colon)
             let value = trimmed(t, colon + 1, end)
             let bang = 0u64
-            while bang < value.len && value[bang] != '!' { bang += 1 }
+            quote = 0
+            while bang < value.len && (quote != 0u8 || value[bang] != '!') {
+                if quote == 0u8 && (value[bang] == '"' || value[bang] == '\'') { quote = value[bang] } else if value[bang] == quote { quote = 0 }
+                bang += 1
+            }
             let v = trimmed(value, 0, bang)
             let important = bang < value.len && eq_lower(trimmed(value, bang + 1, value.len), "important")
             if bang < value.len && !important { i = end + 1; continue }
@@ -73,37 +289,230 @@ priv fn declarations(t: [u8]) -> Decl {
                 let light = eq_lower(v, "normal") || eq_lower(v, "lighter") || (v.len == 3 && v[0] >= '1' && v[0] <= '5' && v[1] == '0' && v[2] == '0')
                 if heavy || light { set_face(mut d, BOLD, heavy, important) }
             } else if eq_lower(name, "float") {
-                if eq_lower(v, "left") || eq_lower(v, "inline-start") { d.side = FLOAT_LEFT
-                } else if eq_lower(v, "right") || eq_lower(v, "inline-end") { d.side = FLOAT_RIGHT
-                } else if eq_lower(v, "none") { d.side = FLOAT_NONE }
-            } else if eq_lower(name, "width") { full = eq_lower(v, "100%") }
+                let left = eq_lower(v, "left") || eq_lower(v, "inline-start")
+                let right = eq_lower(v, "right") || eq_lower(v, "inline-end")
+                if (left || right || eq_lower(v, "none")) && claim(mut d, P_FLOAT, important) {
+                    d.side = if left { FLOAT_LEFT } else if right { FLOAT_RIGHT } else { 0u8 }
+                }
+            } else if eq_lower(name, "width") {
+                if claim(mut d, P_WIDTH, important) { d.full = eq_lower(v, "100%") }
+            } else if eq_lower(name, "text-align") {
+                let a: Option<Align> = if eq_lower(v, "left") || eq_lower(v, "start") { .Some(.Left)
+                } else if eq_lower(v, "center") { .Some(.Center)
+                } else if eq_lower(v, "right") || eq_lower(v, "end") { .Some(.Right)
+                } else if eq_lower(v, "justify") { .Some(.Justify)
+                } else { .None }
+                if a is .Some(al) { if claim(mut d, P_ALIGN, important) { d.align = al } }
+            } else if eq_lower(name, "text-indent") {
+                if length(v) is .Some(l) { if claim(mut d, P_INDENT, important) { d.indent = l } }
+            } else if eq_lower(name, "font-size") {
+                if font_size(v) is .Some(l) { if claim(mut d, P_SIZE, important) { d.size = l } }
+            } else if eq_lower(name, "margin") {
+                sides(mut d, [P_TOP, P_RIGHT, P_BOTTOM, P_LEFT], v, important)
+            } else if eq_lower(name, "padding") {
+                sides(mut d, [0u32, P_PAD_RIGHT, 0u32, P_PAD_LEFT], v, important)
+            } else if eq_lower(name, "margin-top") { side(mut d, P_TOP, v, important)
+            } else if eq_lower(name, "margin-bottom") { side(mut d, P_BOTTOM, v, important)
+            } else if eq_lower(name, "margin-left") { side(mut d, P_LEFT, v, important)
+            } else if eq_lower(name, "margin-right") { side(mut d, P_RIGHT, v, important)
+            } else if eq_lower(name, "padding-left") { side(mut d, P_PAD_LEFT, v, important)
+            } else if eq_lower(name, "padding-right") { side(mut d, P_PAD_RIGHT, v, important)
+            } else if eq_lower(name, "font-family") {
+                if !v.is_empty() && !eq_lower(v, "inherit") && claim(mut d, P_FAMILY, important) {
+                    // The value is a view of `t`, so its place in `t` is how far its start lies past `t`'s.
+                    let from = colon + 1
+                    while from < end && is_ws(t[from]) { from += 1 }
+                    d.family = 0
+                    d.family_from = from
+                    d.family_to = from + v.len
+                }
+            }
         }
         i = end + 1
     }
-    if full && d.side != 0u8 { d.side = FLOAT_NONE }
     d
 }
 
-/// Reads `tag`, `.class` or `tag.class.other` into a rule, or nothing for any other selector.
-priv fn selector(t: [u8], decl: Decl, order: u64) -> Option<Rule> {
-    if t.is_empty() { return .None }
-    for b in t {
-        if is_ws(b) || b == '>' || b == '+' || b == '~' || b == '#' || b == '[' || b == ':' || b == '|' { return .None }
+/// An attribute test such as `[lang]` or `[class~="x"]`: `op` is 0 for presence or the operator's first byte.
+priv struct AttrTest { name: u64, op: u8, value: str }
+
+/// One compound selector, such as `p.first:first-child:not(.x)`. An empty tag is any tag; `nots` must all fail.
+priv struct Part { tag: str, id: str, classes: Vec<str>, attrs: Vec<AttrTest>, first: bool, nots: Vec<Part> }
+
+/// A selector from its subject leftwards: `links[k]` joins `parts[k]` to `parts[k + 1]`, as ' ', '>', '+' or '~'.
+priv struct Rule { parts: Vec<Part>, links: Vec<u8>, decl: Decl, rank: u64 }
+
+/// The rules of one book's stylesheets. Rules inside at-rules such as `@media`, and selectors with pseudo-classes
+/// other than `:first-child` and `:not()` of one compound selector, pseudo-elements or namespaces, are left out.
+/// `faces` are the `@font-face` rules, `names` the families they declare in lower case, and `lists` the
+/// `font-family` values of the rules; fontface.blood reads them.
+pub struct Styles {
+    priv rules: Vec<Rule>
+    /// The attribute names that attribute selectors ask about, so each element keeps only those values.
+    priv attr_names: Vec<str>
+    /// Whether any rule sets a property that shapes paragraphs, so a chapter needs looks.
+    priv layout: bool
+    priv faces: Vec<FontFace>
+    priv names: Vec<str>
+    priv lists: Vec<FamilyList>
+}
+
+/// A `font-family` value of a rule, and the family of `Styles.names` it picks, from 1, or 0 for the reader's.
+priv struct FamilyList { list: str, pick: u8 }
+
+pub fn Styles.new() -> Styles { Styles { rules: [], attr_names: [], layout: false, faces: [], names: [], lists: [] } }
+
+priv fn is_name(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b >= 0x80u8 || b == '\\'
+}
+
+priv fn name_end(t: [u8], from: u64) -> u64 {
+    let i = from
+    while i < t.len && is_name(t[i]) { i += 1 }
+    i
+}
+
+priv fn Styles.name_index(mut s: Styles, name: [u8]) -> u64 {
+    for k in 0..s.attr_names.len() { if eq_lower(name, s.attr_names[k]) { return k } }
+    let n = std.bytes.Bytes.new()
+    for b in name { n.push_byte(lower(b)) }
+    s.attr_names.push(std.text.from_utf8_lossy(n.view_of()))
+    s.attr_names.len() - 1
+}
+
+/// Reads an attribute test after its `[`, up to and past its `]`. Returns where it ends, or 0 when unreadable.
+priv fn Styles.attr_test(mut s: Styles, t: [u8], from: u64, mut part: Part) -> u64 {
+    let i = from
+    while i < t.len && is_ws(t[i]) { i += 1 }
+    let ne = name_end(t, i)
+    if ne == i { return 0 }
+    let name = s.name_index(t[i..ne])
+    i = ne
+    while i < t.len && is_ws(t[i]) { i += 1 }
+    if i < t.len && t[i] == ']' {
+        part.attrs.push(AttrTest { name, op: 0, value: "" })
+        return i + 1
     }
-    let i: u64 = 0
-    while i < t.len && t[i] != '.' { i += 1 }
-    let tag = std.bytes.Bytes.new()
-    if !(i == 1 && t[0] == '*') { for b in t[0..i] { tag.push_byte(lower(b)) } }
-    let classes: Vec<str> = []
-    while i < t.len {
+    let op: u8 = 0
+    if i < t.len && t[i] == '=' { op = '='; i += 1
+    } else if i + 1 < t.len && t[i + 1] == '=' && (t[i] == '~' || t[i] == '|' || t[i] == '^' || t[i] == '$' || t[i] == '*') {
+        op = t[i]
+        i += 2
+    } else { return 0 }
+    while i < t.len && is_ws(t[i]) { i += 1 }
+    let value: [u8] = ""
+    if i < t.len && (t[i] == '"' || t[i] == '\'') {
+        let q = t[i]
         let j = i + 1
-        while j < t.len && t[j] != '.' { j += 1 }
-        if j == i + 1 { return .None }
-        classes.push(std.text.from_utf8_lossy(t[i + 1..j]))
+        while j < t.len && t[j] != q { j += 1 }
+        if j == t.len { return 0 }
+        value = t[i + 1..j]
+        i = j + 1
+    } else {
+        let j = name_end(t, i)
+        if j == i { return 0 }
+        value = t[i..j]
         i = j
     }
-    let specificity = classes.len() * 2 + if tag.len() > 0 { 1u64 } else { 0u64 }
-    .Some(Rule { tag: std.text.from_utf8_lossy(tag.view_of()), classes: move classes, decl, rank: specificity << 32 | order })
+    while i < t.len && is_ws(t[i]) { i += 1 }
+    if i >= t.len || t[i] != ']' { return 0 }
+    part.attrs.push(AttrTest { name, op, value: std.text.from_utf8_lossy(value) })
+    i + 1
+}
+
+/// How many ids, classes (with attribute tests and pseudo-classes) and tags a selector names.
+@derive(Copy)
+priv struct Specificity { ids: u64, classes: u64, tags: u64 }
+
+/// Reads one compound selector, such as `p.first:not(.x)`, from `t[from..]` into `part`, up to white space or a
+/// combinator. Returns where it ends, or 0 when it reads nothing or something it cannot follow.
+priv fn Styles.compound(mut s: Styles, t: [u8], from: u64, mut part: Part, mut spec: Specificity) -> u64 {
+    let i = from
+    if i < t.len && t[i] == '*' { i += 1
+    } else {
+        let e = name_end(t, i)
+        if e > i {
+            let tag = std.bytes.Bytes.new()
+            for b in t[i..e] { tag.push_byte(lower(b)) }
+            part.tag = std.text.from_utf8_lossy(tag.view_of())
+            spec.tags += 1
+            i = e
+        }
+    }
+    while i < t.len && !is_ws(t[i]) && t[i] != '>' && t[i] != '+' && t[i] != '~' && t[i] != ')' {
+        let c = t[i]
+        if c == '.' || c == '#' {
+            let e = name_end(t, i + 1)
+            if e == i + 1 { return 0 }
+            let name = std.text.from_utf8_lossy(t[i + 1..e])
+            if c == '.' {
+                part.classes.push(name)
+                spec.classes += 1
+            } else {
+                if !part.id.is_empty() { return 0 }
+                part.id = name
+                spec.ids += 1
+            }
+            i = e
+        } else if c == '[' {
+            let e = s.attr_test(t, i + 1, mut part)
+            if e == 0 { return 0 }
+            spec.classes += 1
+            i = e
+        } else if c == ':' {
+            let e = name_end(t, i + 1)
+            let pseudo = t[i + 1..e]
+            if eq_lower(pseudo, "first-child") {
+                part.first = true
+                spec.classes += 1
+                i = e
+            } else if eq_lower(pseudo, "not") && e < t.len && t[e] == '(' {
+                // `:not()` of one compound selector counts as what it names.
+                let inner = Part { tag: "", id: "", classes: [], attrs: [], first: false, nots: [] }
+                let a = e + 1
+                while a < t.len && is_ws(t[a]) { a += 1 }
+                let z = s.compound(t, a, mut inner, mut spec)
+                if z == 0 { return 0 }
+                while z < t.len && is_ws(t[z]) { z += 1 }
+                if z >= t.len || t[z] != ')' { return 0 }
+                part.nots.push(move inner)
+                i = z + 1
+            } else { return 0 }
+        } else { return 0 }
+    }
+    if i == from { 0 } else { i }
+}
+
+/// Reads a selector such as `div.poem > p + p` into a rule, or nothing for one it cannot follow.
+priv fn Styles.selector(mut s: Styles, t: [u8], decl: Decl, order: u64) -> Option<Rule> {
+    if t.is_empty() { return .None }
+    let parts: Vec<Part> = []
+    let links: Vec<u8> = []
+    let spec = Specificity { ids: 0, classes: 0, tags: 0 }
+    let i: u64 = 0
+    loop {
+        let part = Part { tag: "", id: "", classes: [], attrs: [], first: false, nots: [] }
+        let e = s.compound(t, i, mut part, mut spec)
+        if e == 0 || (e < t.len && t[e] == ')') { return .None }
+        i = e
+        parts.push(move part)
+        let ws = i
+        while i < t.len && is_ws(t[i]) { i += 1 }
+        if i == t.len { break }
+        let link: u8 = ' '
+        if t[i] == '>' || t[i] == '+' || t[i] == '~' {
+            link = t[i]
+            i += 1
+            while i < t.len && is_ws(t[i]) { i += 1 }
+            if i == t.len { return .None }
+        } else if ws == i { return .None }
+        links.push(link)
+        if parts.len() > 8 { return .None }
+    }
+    parts.reverse()
+    links.reverse()
+    let specificity = std.num.min(spec.ids, 1023) << 20 | std.num.min(spec.classes, 1023) << 10 | std.num.min(spec.tags, 1023)
+    .Some(Rule { parts: move parts, links: move links, decl, rank: specificity << 32 | order })
 }
 
 /// Adds one stylesheet after those already added, so that its rules win ties against theirs.
@@ -143,15 +552,24 @@ pub fn Styles.add(mut s: Styles, css: [u8]) {
         let body_end = if depth == 0 { close - 1 } else { close }
         if !head.is_empty() && head[0] == '@' && eq_lower(head, "@font-face") { add_font_face(mut s, c[open + 1..body_end]) }
         if !head.is_empty() && head[0] != '@' {
-            add_font_rules(mut s, head, c[open + 1..body_end])
-            let decl = declarations(c[open + 1..body_end])
-            if decl.side != 0u8 { s.floats = true }
-            if decl.sets != 0u8 || decl.side != 0u8 {
+            let body = c[open + 1..body_end]
+            let decl = declarations(body)
+            if (decl.sets & P_FAMILY) != 0 {
+                if s.lists.len() < MAX_FAMILY_RULES {
+                    let list = body[decl.family_from..decl.family_to]
+                    s.lists.push(FamilyList { list: std.text.from_utf8_lossy(list), pick: pick_family(s.names, list) })
+                    decl.family = s.lists.len().to_u16()
+                } else { decl.sets = decl.sets - P_FAMILY }
+            }
+            if decl.sets != 0 {
                 let a: u64 = 0
                 while a <= head.len {
                     let z = a
                     while z < head.len && head[z] != ',' { z += 1 }
-                    if selector(trimmed(head, a, z), decl, s.rules.len()) is .Some(r) { s.rules.push(move r) }
+                    if s.selector(trimmed(head, a, z), decl, s.rules.len()) is .Some(r) {
+                        if (decl.sets & P_LAYOUT) != 0 { s.layout = true }
+                        s.rules.push(move r)
+                    }
                     a = z + 1
                 }
             }
@@ -172,77 +590,239 @@ priv fn has_class(attr: [u8], name: [u8]) -> bool {
     false
 }
 
-/// The style of an element named `tag` with `class` and `inline` attribute values, from the `style` it has by
-/// its tag and parents. Importance beats specificity, including for inline declarations.
-priv fn resolve_style(s: Styles, tag: [u8], class: [u8], inline: [u8], style: u8) -> u8 {
-    let out = style
-    let italic: u64 = 0
-    let bold: u64 = 0
-    for r in s.rules {
-        if !r.tag.is_empty() && !std.bytes.eq(tag, r.tag) { continue }
-        let all = true
-        for c in r.classes { if !has_class(class, c) { all = false } }
-        if !all { continue }
-        let ir = (r.rank + 1) | (if (r.decl.important & ITALIC) != 0u8 { 1u64 << 63 } else { 0u64 })
-        let br = (r.rank + 1) | (if (r.decl.important & BOLD) != 0u8 { 1u64 << 63 } else { 0u64 })
-        if (r.decl.sets & ITALIC) != 0u8 && ir > italic {
-            italic = ir
-            out = (out - (out & ITALIC)) | (r.decl.on & ITALIC)
-        }
-        if (r.decl.sets & BOLD) != 0u8 && br > bold {
-            bold = br
-            out = (out - (out & BOLD)) | (r.decl.on & BOLD)
-        }
+priv const NO_EL: u32 = 0xFFFF_FFFF
+/// How far back `~` looks among the earlier siblings, so a long chapter of siblings costs a bounded amount.
+priv const MOST_SIBLINGS: u64 = 256
+
+/// One element the parser has seen, for selectors that look at its parents and earlier siblings.
+priv struct El { tag: str, id: str, class: str, has: u64, vals: Vec<str>, parent: u32, prev: u32 }
+
+priv fn element_of(s: Styles, token: xml.Token, buf: [u8], tag: [u8], parent: u32, prev: u32) -> El {
+    let id: str = ""
+    if token.attr(buf, "id") is .Some(a) { id = a.value(buf) }
+    let class: str = ""
+    if token.attr(buf, "class") is .Some(a) { class = std.text.from_utf8_lossy(a.raw_value(buf)) }
+    let has: u64 = 0
+    let vals: Vec<str> = []
+    for k in 0..std.num.min(s.attr_names.len(), 64) {
+        if token.attr(buf, s.attr_names[k]) is .Some(a) {
+            has = has | (1u64 << k)
+            vals.push(a.value(buf))
+        } else { vals.push("") }
     }
-    if !inline.is_empty() {
-        let d = declarations(inline)
-        let blocked = (italic >> 63).to_u8() * ITALIC | (bold >> 63).to_u8() * BOLD
-        let apply = (d.sets - (d.sets & blocked)) | d.important
-        out = (out - (out & apply)) | (d.on & apply)
-    }
-    out
+    El { tag: std.text.from_utf8_lossy(tag), id, class, has, vals: move vals, parent, prev }
 }
 
-/// The style of the element that `token` opens, which has `style` by its tag and parents.
-priv fn element_style(s: Styles, token: xml.Token, buf: [u8], tag: [u8], style: u8) -> u8 {
-    let inline = token.attr(buf, "style")
-    if s.rules.is_empty() && inline is .None { return style }
-    let i: [u8] = ""
-    if inline is .Some(a) { i = a.raw_value(buf) }
-    let c: [u8] = ""
-    if token.attr(buf, "class") is .Some(a) { c = a.raw_value(buf) }
-    resolve_style(s, tag, c, i, style)
+priv fn attr_matches(a: AttrTest, e: El) -> bool {
+    if a.name >= 64 || (e.has & (1u64 << a.name)) == 0 { return false }
+    let v: [u8] = e.vals[a.name]
+    let want: [u8] = a.value
+    if a.op == 0u8 { return true }
+    if a.op == '=' { return std.bytes.eq(v, want) }
+    if a.op == '~' { return has_class(v, want) }
+    if a.op == '|' { return std.bytes.eq(v, want) || (v.len > want.len && v[want.len] == '-' && std.bytes.eq(v[0..want.len], want)) }
+    if want.is_empty() { return false }
+    if a.op == '^' { return v.len >= want.len && std.bytes.eq(v[0..want.len], want) }
+    if a.op == '$' { return v.len >= want.len && std.bytes.eq(v[v.len - want.len..v.len], want) }
+    let i: u64 = 0
+    while i + want.len <= v.len {
+        if std.bytes.eq(v[i..i + want.len], want) { return true }
+        i += 1
+    }
+    false
 }
 
-/// The `float` of the element that `token` opens: its own declaration, or else `side`, its parent's. A picture
-/// inside a floated wrapper such as `<figure>` floats with it. The inline style wins, and `!important` is ignored.
-priv fn element_side(s: Styles, token: xml.Token, buf: [u8], tag: [u8], side: u8) -> u8 {
-    let inline = token.attr(buf, "style")
-    if !s.floats && inline is .None { return side }
-    let out = side
-    let best: u64 = 0
-    if s.floats {
-        let c: [u8] = ""
-        if token.attr(buf, "class") is .Some(a) { c = a.raw_value(buf) }
+priv fn part_matches(p: Part, e: El) -> bool {
+    if !p.tag.is_empty() && p.tag != e.tag { return false }
+    if !p.id.is_empty() && p.id != e.id { return false }
+    if p.first && e.prev != NO_EL { return false }
+    for c in p.classes { if !has_class(e.class, c) { return false } }
+    for a in p.attrs { if !attr_matches(a, e) { return false } }
+    for n in p.nots { if part_matches(n, e) { return false } }
+    true
+}
+
+/// Whether `parts[k..]` of a rule match element `at` and the elements its links lead to.
+priv fn rule_matches(r: Rule, k: u64, at: u32, els: [El]) -> bool {
+    let e = els[at.to_u64()]
+    if !part_matches(r.parts[k], e) { return false }
+    if k + 1 == r.parts.len() { return true }
+    let link = r.links[k]
+    if link == '>' { return e.parent != NO_EL && rule_matches(r, k + 1, e.parent, els) }
+    if link == '+' { return e.prev != NO_EL && rule_matches(r, k + 1, e.prev, els) }
+    let up = link == ' '
+    let next = if up { e.parent } else { e.prev }
+    let seen: u64 = 0
+    while next != NO_EL && (up || seen < MOST_SIBLINGS) {
+        if rule_matches(r, k + 1, next, els) { return true }
+        next = if up { els[next.to_u64()].parent } else { els[next.to_u64()].prev }
+        seen += 1
+    }
+    false
+}
+
+/// What the cascade gives one element: its own declared properties, after rules and its inline `style`.
+priv fn resolve(s: Styles, els: [El], at: u32, inline: [u8]) -> Decl {
+    let out = empty_decl()
+    let best: [u64; 14] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    if at != NO_EL {
+        let e = els[at.to_u64()]
         for r in s.rules {
-            if r.decl.side == 0u8 || (!r.tag.is_empty() && !std.bytes.eq(tag, r.tag)) { continue }
-            let all = true
-            for k in r.classes { if !has_class(c, k) { all = false } }
-            if all && r.rank + 1 > best {
-                best = r.rank + 1
-                out = r.decl.side
+            // Most rules fail on the subject's tag or first class, so check those before walking.
+            let subject = r.parts[0]
+            if !subject.tag.is_empty() && subject.tag != e.tag { continue }
+            if !subject.classes.is_empty() && !has_class(e.class, subject.classes[0]) { continue }
+            if !rule_matches(r, 0, at, els) { continue }
+            for k in 0..PROPS {
+                let bit = 1u32 << k.to_u32()
+                if (r.decl.sets & bit) == 0 { continue }
+                let rank = (r.rank + 1) | (if (r.decl.important & bit) != 0 { 1u64 << 63 } else { 0u64 })
+                if rank > best[k] {
+                    best[k] = rank
+                    copy_prop(mut out, r.decl, bit)
+                }
             }
         }
     }
-    if inline is .Some(a) {
-        let d = declarations(a.raw_value(buf))
-        if d.side != 0u8 { out = d.side }
+    if !inline.is_empty() {
+        // Inline declarations beat every rule but an important one, and their own important ones beat all.
+        let d = declarations(inline)
+        for k in 0..PROPS {
+            let bit = 1u32 << k.to_u32()
+            if (d.sets & bit) == 0 { continue }
+            if (best[k] >> 63) != 0 && (d.important & bit) == 0 { continue }
+            copy_prop(mut out, d, bit)
+        }
     }
     out
 }
 
-/// Whether `side` floats a picture, and to which side: `FLOAT_LEFT`, `FLOAT_RIGHT` or 0.
-pub fn floats_to(side: u8) -> u8 { if side == FLOAT_LEFT || side == FLOAT_RIGHT { side } else { 0u8 } }
+/// The family of an element with `family` from its parents, after its own declarations and `inline` style:
+/// a place in Styles.names from 1, or 0 for the reader's.
+priv fn family_after(s: Styles, d: Decl, inline: [u8], family: u8) -> u8 {
+    if (d.sets & P_FAMILY) == 0 { return family }
+    if d.family != 0 { return s.lists[(d.family - 1).to_u64()].pick }
+    pick_family(s.names, inline[d.family_from..d.family_to])
+}
+
+/// The faces of an element that has `style` by its tag and parents, after its own declarations.
+priv fn faces_of(d: Decl, style: u8) -> u8 {
+    let faces = (d.sets & 3).to_u8()
+    (style - (style & faces)) | (d.on & faces)
+}
+
+/// The size, in ems, that a length gives against an element of `em` reader ems: `pct` is a share of the column.
+@derive(Copy)
+priv struct Measure { em: f32, pct: f32 }
+
+priv fn measure(l: Len, em: f32) -> Measure {
+    if l.unit == PCT { return Measure { em: 0.0, pct: l.v / 100.0 } }
+    Measure { em: if l.unit == REM { l.v } else { l.v * em }, pct: 0.0 }
+}
+
+/// The look of a block element inside `parent`, from its own declarations, and the space it asks above and below.
+/// `asks` holds `ASKS_TOP` and `ASKS_BOTTOM`. `default_size` is the kind's size without CSS.
+@derive(Copy)
+priv struct Boxed { look: Look, top: Measure, bottom: Measure, asks: u8 }
+priv const ASKS_TOP: u8 = 1
+priv const ASKS_BOTTOM: u8 = 2
+
+priv fn block_look(parent: Look, d: Decl, default_size: f32, quote: bool, item: bool) -> Boxed {
+    let lk = parent
+    lk.before_em = 0.0
+    lk.before_pct = 0.0
+    lk.sets = lk.sets - (lk.sets & (LOOK_BEFORE | LOOK_DEFAULT_GAP))
+    let inherited = if (lk.sets & LOOK_SIZE) != 0 { lk.size } else { 1.0f32 }
+    // Sizes stay as the book compounds them here; `fit_sizes` scales and limits them once the chapter is read.
+    if (d.sets & P_SIZE) != 0 {
+        let v = if d.size.unit == REM { d.size.v } else { d.size.v * inherited }
+        lk.size = std.f32.min(std.f32.max(v, 0.01), 100.0)
+        lk.sets = lk.sets | LOOK_SIZE
+    } else if (lk.sets & LOOK_SIZE) != 0 {
+        lk.size = std.f32.min(std.f32.max(inherited * default_size, 0.01), 100.0)
+    }
+    let em = if (lk.sets & LOOK_SIZE) != 0 { lk.size } else { default_size }
+    if (d.sets & P_ALIGN) != 0 { lk.align = d.align }
+    if (d.sets & P_INDENT) != 0 {
+        let m = measure(d.indent, em)
+        lk.indent_em = m.em
+        lk.indent_pct = m.pct
+        lk.sets = lk.sets | LOOK_INDENT
+    }
+    // The browser's own margins for quotes and list items, as the reader draws them without CSS.
+    let ua = Len { v: 1.5, unit: REM }
+    let ml = measure(if (d.sets & P_LEFT) != 0 { d.left } else if quote || item { ua } else { Len { v: 0.0, unit: REM } }, em)
+    let mr = measure(if (d.sets & P_RIGHT) != 0 { d.right } else if quote { ua } else { Len { v: 0.0, unit: REM } }, em)
+    let pl = if (d.sets & P_PAD_LEFT) != 0 { measure(d.pad_left, em) } else { Measure { em: 0.0, pct: 0.0 } }
+    let pr = if (d.sets & P_PAD_RIGHT) != 0 { measure(d.pad_right, em) } else { Measure { em: 0.0, pct: 0.0 } }
+    lk.left_em += ml.em + pl.em
+    lk.left_pct += ml.pct + pl.pct
+    lk.right_em += mr.em + pr.em
+    lk.right_pct += mr.pct + pr.pct
+    if (d.sets & P_SIDES) != 0 { lk.sets = lk.sets | LOOK_SIDES }
+    // A vertical margin in percent is a share of the column width, as in CSS. Negative margins count as none.
+    let none = Measure { em: 0.0, pct: 0.0 }
+    let top = none
+    let bottom = none
+    let asks: u8 = 0
+    if (d.sets & P_TOP) != 0 {
+        let m = measure(d.top, em)
+        top = Measure { em: std.f32.max(m.em, 0.0), pct: std.f32.max(m.pct, 0.0) }
+        asks = asks | ASKS_TOP
+    }
+    if (d.sets & P_BOTTOM) != 0 {
+        let m = measure(d.bottom, em)
+        bottom = Measure { em: std.f32.max(m.em, 0.0), pct: std.f32.max(m.pct, 0.0) }
+        asks = asks | ASKS_BOTTOM
+    }
+    Boxed { look: lk, top, bottom, asks }
+}
+
+/// Running text is drawn at the reader's size only when the book's own size for it is within this share of it, so
+/// that a title page of large type keeps its large type.
+priv const MOST_ZOOM: f32 = 1.25
+
+/// Scales the looks so that the size of most of the chapter's running text is the reader's size, as when a book
+/// sets `body { font-size: 1.125em }` and `p { font-size: 0.8em }`, then limits every size and its lengths.
+/// Paragraphs with no look keep the reader's size.
+priv fn fit_sizes(mut looks: Vec<Look>, blocks: [Block], runs: [Run]) {
+    if looks.is_empty() { return }
+    let weight: Vec<u64> = Vec.filled(looks.len() + 1, 0u64)
+    let all: u64 = 0
+    for b in blocks {
+        if b.kind != .Body { continue }
+        let n = runs[b.to - 1].end - runs[b.from].start
+        weight[b.look.to_u64()] += n
+        all += n
+    }
+    // Sizes count as the same to a sixty-fourth.
+    let best: f32 = 1.0
+    let best_weight: u64 = 0
+    for k in 0..=looks.len() {
+        let size = if k == 0 || (looks[k - 1].sets & LOOK_SIZE) == 0 { 1.0f32 } else { looks[k - 1].size }
+        let key = std.f32.floor(size * 64.0 + 0.5)
+        let total: u64 = 0
+        for j in 0..=looks.len() {
+            let other = if j == 0 || (looks[j - 1].sets & LOOK_SIZE) == 0 { 1.0f32 } else { looks[j - 1].size }
+            if std.f32.floor(other * 64.0 + 0.5) == key { total += weight[j] }
+        }
+        if total > best_weight {
+            best_weight = total
+            best = size
+        }
+    }
+    let zoom: f32 = 1.0
+    if best_weight * 2 >= all && best <= MOST_ZOOM && best * MOST_ZOOM >= 1.0 { zoom = best }
+    for i in 0..looks.len() {
+        let lk = looks[i]
+        lk.size = std.f32.min(std.f32.max(lk.size / zoom, LEAST_SIZE), MOST_SIZE)
+        lk.indent_em = lk.indent_em / zoom
+        lk.before_em = lk.before_em / zoom
+        lk.left_em = lk.left_em / zoom
+        lk.right_em = lk.right_em / zoom
+        looks[i] = lk
+    }
+}
 
 /// The `href` of each stylesheet that a chapter links, in document order and as written, without alternate
 /// sheets. `stylesheet_path` turns each into an archive path.

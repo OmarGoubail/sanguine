@@ -186,6 +186,7 @@ priv fn note_in(c: Chapter, move t: Target) -> Option<Note> {
     let runs: Vec<Run> = []
     let blocks: Vec<Block> = []
     let pictures: Vec<Picture> = []
+    let looks: Vec<Look> = []
     for blk in c.blocks {
         if c.runs[blk.to - 1].end <= from || c.runs[blk.from].start >= to { continue }
         let first = runs.len()
@@ -200,6 +201,7 @@ priv fn note_in(c: Chapter, move t: Target) -> Option<Note> {
         block.from = first
         block.to = runs.len()
         block.seam = seam
+        if blk.look > 0 { block.look = intern(mut looks, c.looks[(blk.look - 1).to_u64()]) }
         if blk.picture > 0 {
             pictures.push(c.pictures[(blk.picture - 1).to_u64()].clone())
             block.picture = pictures.len().to_u32()
@@ -213,5 +215,5 @@ priv fn note_in(c: Chapter, move t: Target) -> Option<Note> {
         if l.start >= from && l.end <= to { links.push(Link { start: l.start - from, end: l.end - from, href: l.href.clone() }) }
     }
     let text = std.text.from_utf8_lossy(b[from..to])
-    .Some(Note { target: move t, chapter: Chapter { text, runs: move runs, blocks: move blocks, links: move links, pictures: move pictures }, more })
+    .Some(Note { target: move t, chapter: Chapter { text, runs: move runs, blocks: move blocks, links: move links, pictures: move pictures, looks: move looks, faces: c.faces.clone() }, more })
 }

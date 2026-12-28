@@ -1,0 +1,242 @@
+namespace sanguine
+
+// A book's layout styles, checked where the reader sees them: the looks the parser gives each paragraph, and the
+// places the layout then gives its lines.
+
+priv fn close_to(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+priv fn lines_of(l: Layout, para: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..l.lines.len() { if l.lines[i].para.to_u64() == para { out.push(i) } }
+    out
+}
+
+priv fn long_text() -> str {
+    "Anna P\u{e1}vlovna\u{2019}s drawing room was gradually filling; the highest Petersburg society was assembled there, people differing widely in age and character but alike in the social circle to which they belonged."
+}
+
+test "layout properties inherit, side margins add up, vertical margins collapse, and the page stays the reader's" {
+    let css = "body { text-align: right; margin-left: 10em; text-indent: 5em } div.c { text-align: center; text-indent: 2em; margin-left: 3em; font-size: 0.8em } p { margin-top: 0.5em; margin-bottom: 1.5em } p.s { font-size: 150% }"
+    let c = styled(css, "<div class=\"c\"><p>a</p><p class=\"s\">b</p></div><p>c</p>")?
+    assert c.blocks.len() == 3
+    let a = c.look(0)
+    // Alignment, indent and size come down from the div; the indent keeps the length it had there.
+    assert a.align == .Center && close_to(a.size, 0.8) && close_to(a.indent_em, 1.6)
+    // The div's margin is in the div's own ems, and the body's margin, indent and alignment do not count.
+    assert (a.sets & LOOK_SIDES) != 0 && close_to(a.left_em, 2.4) && close_to(a.right_em, 0.0)
+    assert (a.sets & LOOK_BEFORE) != 0 && close_to(a.before_em, 0.4)
+    let b = c.look(1)
+    // A percentage is of the parent's size, and the margins between two paragraphs collapse to the larger.
+    assert close_to(b.size, 1.2) && close_to(b.before_em, 1.2) && b.align == .Center && close_to(b.left_em, 2.4)
+    let after = c.look(2)
+    // Outside the div nothing is inherited, and the margin crosses the div's end to the next paragraph.
+    assert after.align == .Auto && (after.sets & (LOOK_SIZE | LOOK_SIDES | LOOK_INDENT)) == 0
+    assert close_to(after.before_em, 1.8)
+}
+
+test "a chapter's running text takes the reader's size, and other sizes and lengths keep their proportion to it" {
+    let t = long_text()
+    // As calibre writes it: the sizes multiply back to the browser's own.
+    let c = styled("body { font-size: 1.125em } p { font-size: 0.88889em } h1 { font-size: 1.77778em }", "<h1>T</h1><p>$t</p>")?
+    assert close_to(c.look(0).size, 2.0) && close_to(c.look(1).size, 1.0)
+    // Text a little smaller than the browser's takes the reader's size, and its lengths grow with it.
+    let small = styled("p { font-size: 0.9em; text-indent: 1em; margin-left: 2em } .note { font-size: 0.75em }", "<p>$t</p><p>$t</p><p class=\"note\">note</p>")?
+    assert close_to(small.look(0).size, 1.0) && close_to(small.look(0).indent_em, 1.0) && close_to(small.look(0).left_em, 2.0)
+    // The note keeps its size beside that text: 0.75 of the body against 0.9 of it.
+    assert close_to(small.look(2).size, 0.75 / 0.9)
+    // A title page of large type is no running text to fit, and a size past the limit stops there.
+    let title = styled(".title { font-size: 2.5em } .by { font-size: 1.2em } .huge { font-size: 9em }", "<p class=\"title\">The Book of Things</p><p class=\"by\">A. N. Author</p><p class=\"huge\">X</p>")?
+    assert close_to(title.look(0).size, 2.5) && close_to(title.look(1).size, 1.2) && close_to(title.look(2).size, 3.0)
+}
+
+test "a heading the book gives no margin keeps the reader's gap, and one it sets to zero loses it" {
+    let c = styled("p { margin: 0 } h2.flat { margin: 0 }", "<p>a</p><h2>H</h2><p>b</p><h2 class=\"flat\">K</h2><p>c</p>")?
+    assert c.blocks.len() == 5
+    assert (c.look(1).sets & LOOK_DEFAULT_GAP) != 0
+    assert (c.look(2).sets & LOOK_DEFAULT_GAP) != 0
+    assert (c.look(3).sets & LOOK_DEFAULT_GAP) == 0 && (c.look(3).sets & LOOK_BEFORE) != 0
+    assert (c.look(4).sets & LOOK_DEFAULT_GAP) == 0 && close_to(c.look(4).before_em, 0.0)
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let s = Settings { width: 500, height: 1200, margin: 20.0, size: 20.0 }
+        let w = Worker.new()
+        let br = Breaker.new()
+        let l = c.prepare(fonts, mut w).lay_out(s, fonts, mut br)
+        assert l.pages.len() == 1 && l.lines.len() == 5
+        // Each baseline step is the space above plus half of each line's own step and the size offset.
+        let tops: Vec<f32> = []
+        for i in 0..5 { tops.push(l.placed[i].y - (if i == 1 || i == 3 { 27.0f32 * 1.25 * 0.5 + 27.0 * 0.33 } else { 15.0f32 + 6.6 })) }
+        assert close_to(tops[1] - tops[0], 30.0 + 30.0)
+        assert close_to(tops[2] - tops[1], 27.0 * 1.25 + 15.0)
+        assert close_to(tops[3] - tops[2], 30.0)
+        assert close_to(tops[4] - tops[3], 27.0 * 1.25)
+    }
+}
+
+test "the layout centres, right-aligns, insets, indents, sizes and spaces paragraphs as the book asks" {
+    let css = ".center { text-align: center } .right { text-align: right } .block { margin-left: 2em; margin-right: 4em; text-indent: -1em; text-align: justify } .big { font-size: 1.5em; text-indent: 0 } .gap { margin-top: 3em } .pb { margin-bottom: 5% } .mt { margin-top: 1em }"
+    let t = long_text()
+    let body = "<p>$t</p><p class=\"center\">$t</p><p class=\"right\">$t</p><p class=\"block\">$t $t</p><p class=\"big\">$t</p><p>$t</p><p class=\"gap\">$t</p><p class=\"pb\">$t</p><p class=\"mt\">$t</p>"
+    let c = styled(css, body)?
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let s = Settings { width: 600, height: 4000, margin: 30.0, size: 20.0 }
+        let w = Worker.new()
+        let br = Breaker.new()
+        let p = c.prepare(fonts, mut w)
+        let l = p.lay_out(s, fonts, mut br)
+        assert l.pages.len() == 1
+        let right_edge = 600.0f32 - 30.0
+        for k in lines_of(l, 1) {
+            let line = l.lines[k]
+            let x = l.placed[k].x
+            assert line.stretch == 0.0
+            assert std.f32.abs((x - 30.0) - (right_edge - (x + line.width * 20.0))) < 0.01
+        }
+        assert lines_of(l, 1).len() > 1
+        for k in lines_of(l, 2) {
+            assert l.lines[k].stretch == 0.0 && std.f32.abs(l.placed[k].x + l.lines[k].width * 20.0 - right_edge) < 0.01
+        }
+        let block = lines_of(l, 3)
+        assert block.len() > 2
+        let justified = false
+        for n in 0..block.len() {
+            let k = block[n]
+            let line = l.lines[k]
+            // The first line hangs one em back over the two em inset; the others start at the inset.
+            assert close_to(l.placed[k].x, if n == 0 { 30.0f32 + 20.0 } else { 30.0f32 + 40.0 })
+            assert l.placed[k].x + (line.width + line.stretch) * 20.0 <= right_edge - 80.0 + 0.7 * 20.0 + 0.01
+            if line.stretch != 0.0 { justified = true }
+        }
+        assert justified
+        for k in lines_of(l, 4) {
+            assert l.placed[k].size == 30.0
+            assert close_to(l.placed[k].x, 30.0)
+        }
+        let big = lines_of(l, 4)
+        assert close_to(l.placed[big[1]].y - l.placed[big[0]].y, 45.0)
+        // A paragraph the book does not style keeps the reader's indent, and the gap paragraph keeps it too.
+        let plain = lines_of(l, 5)
+        assert close_to(l.placed[plain[0]].x, 30.0 + 30.0)
+        let gap = lines_of(l, 6)
+        assert close_to(l.placed[gap[0]].y - l.placed[plain[plain.len() - 1]].y, 30.0 + 60.0)
+        assert close_to(l.placed[gap[0]].x, 30.0 + 30.0)
+        // A vertical percentage is of the column width: 5% of 540 pixels beats the next paragraph's 1em.
+        let pb = lines_of(l, 7)
+        assert close_to(l.placed[lines_of(l, 8)[0]].y - l.placed[pb[pb.len() - 1]].y, 30.0 + 27.0)
+
+        // The reader's ragged setting wins over the book's justification; its centring still stands.
+        let ragged = s
+        ragged.justify = false
+        let r = p.lay_out(ragged, fonts, mut br)
+        for k in lines_of(r, 3) { assert r.lines[k].stretch == 0.0 }
+        for k in lines_of(r, 1) {
+            let x = r.placed[k].x
+            assert std.f32.abs((x - 30.0) - (right_edge - (x + r.lines[k].width * 20.0))) < 0.01
+        }
+    }
+}
+
+test "extreme publisher lengths leave a readable column inside the reader's margins" {
+    let css = ".wide { margin-left: 30em; margin-right: 30em; text-indent: -50em } .huge { font-size: 40em } .tiny { font-size: 1px } .tall { margin-top: 100em } .pct { margin-left: 30%; text-indent: 10% }"
+    let t = long_text()
+    let c = styled(css, "<p class=\"wide\">$t</p><p class=\"huge\">Big</p><p class=\"tiny\">$t</p><p class=\"tall\">$t</p><p class=\"pct\">$t</p>")?
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let s = Settings { width: 400, height: 3000, margin: 30.0, size: 20.0 }
+        let w = Worker.new()
+        let br = Breaker.new()
+        let l = c.prepare(fonts, mut w).lay_out(s, fonts, mut br)
+        assert l.pages.len() == 1
+        // At most two fifths of the 340 pixel column go to insets, split as the book split them.
+        let wide = lines_of(l, 0)
+        // The hanging indent reaches back over the inset to the page margin, and no further.
+        assert close_to(l.placed[wide[0]].x, 30.0)
+        for k in wide {
+            if k != wide[0] { assert close_to(l.placed[k].x, 30.0 + 68.0) }
+            assert l.placed[k].x + (l.lines[k].width + l.lines[k].stretch) * 20.0 <= 400.0 - 30.0 - 68.0 + 0.7 * 20.0 + 0.01
+        }
+        assert l.placed[lines_of(l, 1)[0]].size == 60.0
+        assert l.placed[lines_of(l, 2)[0]].size == 10.0
+        let tall = lines_of(l, 3)[0]
+        let above = lines_of(l, 2)
+        // The tiny paragraph's last line takes its 15 pixel step, then the space above is limited to 8 ems.
+        assert close_to(l.placed[tall].y - l.placed[above[above.len() - 1]].y, 15.0 + 160.0 + 15.0 + 6.6 - 7.5 - 3.3)
+        // A percent inset is of the column, and a percent indent of the paragraph's own width.
+        let pct = lines_of(l, 4)
+        assert close_to(l.placed[pct[0]].x, 30.0 + 102.0 + 23.8)
+        assert close_to(l.placed[pct[1]].x, 30.0 + 102.0)
+    }
+}
+
+test "styles that shape no paragraph keep the reader's layout to the pixel" {
+    let t = long_text()
+    let body = "<h1>Title</h1><p>$t</p><blockquote>$t</blockquote><ul><li>$t</li></ul><p class=\"x\">$t <i>end</i></p><h2>Next</h2><p>$t</p>"
+    let plain = Chapter.parse("<html><body>$body</body></html>")?
+    let faces_only = styled(".none { font-weight: bold } p { font-style: normal }", body)?
+    let unmatched = styled("p.nothing { text-align: center; margin: 4em } div > p { text-indent: 9em }", body)?
+    assert plain.looks.is_empty() && faces_only.looks.is_empty() && unmatched.looks.is_empty()
+    for b in unmatched.blocks { assert b.look == 0 }
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let s = Settings { width: 480, height: 640, margin: 24.0, size: 21.0 }
+        let w = Worker.new()
+        let br = Breaker.new()
+        let base = plain.prepare(fonts, mut w).lay_out(s, fonts, mut br)
+        for other in [faces_only, unmatched] {
+            let l = other.prepare(fonts, mut w).lay_out(s, fonts, mut br)
+            assert l.lines.len() == base.lines.len() && l.pages.len() == base.pages.len()
+            for i in 0..l.lines.len() {
+                let x = l.placed[i]
+                let y = base.placed[i]
+                assert x.x == y.x && x.y == y.y && x.size == y.size && l.lines[i].indent == base.lines[i].indent
+            }
+        }
+    }
+}
+
+test "the reader turns through a styled chapter onto the same pages as the whole layout" {
+    let css = "h1 { margin-top: 2em; margin-bottom: 1em; text-align: left } p + p { text-indent: 1em } h1 + p { text-indent: 0 } p { margin: 0 } .verse { margin: 1em 3em; text-align: center } .sig { text-align: right; font-size: 0.9em }"
+    let body = "<h1>Opening</h1>"
+    for i in 0..30 {
+        body.push("<p>Paragraph $i. The <i>quick</i> fox and the extraordinary brown bear went down to the river.</p>")
+        if i % 7 == 3 { body.push("<div class=\"verse\"><p>One line</p><p>and another one</p></div><p class=\"sig\">Signed, the bear</p>") }
+    }
+    let chapter = styled(css, body)?
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let s = Settings { width: 320, height: 300, margin: 14.0, size: 19.0 }
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = chapter.prepare(fonts, mut w)
+        let all = p.lay_out(s, fonts, mut b)
+        assert all.pages.len() > 4
+        let cache = GlyphCache.new()
+        let expected: Vec<u8> = []
+        let actual: Vec<u8> = []
+        let reader = Reader.new(move chapter, literata()?, s)
+        for i in 0..all.pages.len() {
+            if i > 0 { assert reader.forward() }
+            reader.draw(mut actual)
+            all.draw(p, i, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(actual, expected)
+        }
+        assert !reader.forward()
+        let job = reader.count_job()
+        while reader.count_step(mut job) {}
+        let .Some(total) = reader.page_count() else { assert false; return }
+        assert total == all.pages.len()
+    }
+}
+
+test "a family takes the same selectors and cascade as the other properties" {
+    let st = Styles.new()
+    st.add("@font-face { font-family: Fira; src: url(f.ttf) } div.poem p, h2 + p, p[lang|=fr], blockquote > p { font-family: Fira } .c { font-family: Fira } #x { font-family: serif } p:first-child { font-family: \"Fira\" !important } .s { font-family: serif }")
+    let c = Chapter.parse_styled("<body><h2>Head</h2><p>After</p><p>Later</p><div class=\"poem\"><h3>t</h3><section><h4>u</h4><p>Deep</p></section></div><p lang=\"fr-CA\">Quebec</p><p lang=\"fra\">Other</p><blockquote><div><h5>n</h5><p>Nested</p></div></blockquote><p id=\"x\" class=\"c\">Id</p><div><p class=\"s\">First</p></div></body>", st)?
+    assert family_of(c, "After") == 1u8 && family_of(c, "Later") == 0u8
+    assert family_of(c, "Deep") == 1u8
+    assert family_of(c, "Quebec") == 1u8 && family_of(c, "Other") == 0u8
+    assert family_of(c, "Nested") == 0u8
+    // An id beats a class, and an important first-child rule beats a later class.
+    assert family_of(c, "Id") == 0u8 && family_of(c, "First") == 1u8
+}

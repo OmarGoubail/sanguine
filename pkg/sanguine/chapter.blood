@@ -14,7 +14,7 @@ pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
 /// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub side: u8 = 0 }
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0 }
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
@@ -26,14 +26,29 @@ pub struct Span { pub start: u64, pub end: u64 }
 
 /// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
-pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(), pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [] }
+pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(), pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [] }
+
+/// The look of block `i`: a block's `look` is 0 for the reader's own layout, or else a place in `looks` + 1.
+pub fn Chapter.look(c: Chapter, i: u64) -> Look {
+    let k = c.blocks[i].look
+    if k == 0 { Look.plain() } else { c.looks[(k - 1).to_u64()] }
+}
 
 pub const PICTURE_MARK: str = "\u{fffc}"
 
 /// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
-/// `side` is the element's `float`, which the pictures inside it take.
+/// `after` is the space an element asks below it, and `asks` whether it asks any: `NO_SPACE`, `SPACE`, or
+/// `DEFAULT_SPACE` for a heading that leaves it to the browser. `el` is its place among the parsed elements and
+/// `last` its latest child there.
 @derive(Copy)
-priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0, side: u8 = 0 }
+priv struct Open {
+    kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0,
+    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0,
+}
+
+priv const NO_SPACE: u8 = 0
+priv const SPACE: u8 = 1
+priv const DEFAULT_SPACE: u8 = 2
 
 priv struct Builder {
     text: std.bytes.Bytes
@@ -48,6 +63,12 @@ priv struct Builder {
     /// Links and ids that wait for the next text byte, which is where they start.
     waiting_links: Vec<u64>
     waiting_spans: Vec<u64>
+    /// Whether the chapter's styles can shape paragraphs, so its blocks get looks.
+    layout: bool
+    looks: Vec<Look>
+    /// The collapsed margins since the last block, and which `LOOK_` flags they bring.
+    gap: Measure
+    gap_sets: u8
 }
 
 /// Starts what waits at the current end of the text.
@@ -143,14 +164,21 @@ priv fn picture_source(top: Open, token: xml.Token, buf: [u8]) -> Option<str> {
 }
 
 /// Ends the paragraph in progress and adds a picture block. Text after it starts a new paragraph of the same kind.
+priv fn picture_side(d: Decl, parent: u8) -> u8 {
+    if d.full { 0u8 } else if (d.sets & P_FLOAT) != 0 { d.side } else { parent }
+}
+
 priv fn add_picture(mut b: Builder, top: Open, src: str, alt: str, side: u8) {
     close_block(mut b, top)
     settle(mut b)
     let at = b.text.len()
     b.text.push_str(PICTURE_MARK)
     b.runs.push(Run { start: at, end: b.text.len(), style: 0 })
+    // A picture keeps its own space above, so the margins before it do not pass on to the text after it.
+    b.gap = Measure { em: 0.0, pct: 0.0 }
+    b.gap_sets = 0
     b.pictures.push(Picture.unloaded(src, alt))
-    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32(), side: floats_to(side) })
+    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32(), side })
     b.block_run = b.runs.len()
     b.space = false
 }
@@ -168,9 +196,69 @@ priv fn close_block(mut b: Builder, o: Open) {
         b.runs.truncate(b.runs.len() - 1)
     }
     if b.runs.len() > b.block_run {
-        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len() })
+        let look: u16 = 0
+        if b.layout {
+            let lk = o.look
+            lk.before_em = b.gap.em
+            lk.before_pct = b.gap.pct
+            lk.sets = lk.sets | b.gap_sets
+            b.gap = Measure { em: 0.0, pct: 0.0 }
+            b.gap_sets = 0
+            if lk.sets & LOOK_BEFORE == 0 {
+                lk.sets = lk.sets - (lk.sets & LOOK_DEFAULT_GAP)
+                lk.before_em = 0.0
+                lk.before_pct = 0.0
+            }
+            // The insets a quote or list item takes by default count only once the book moves a side itself.
+            if lk.sets & LOOK_SIDES == 0 {
+                lk.left_em = 0.0
+                lk.left_pct = 0.0
+                lk.right_em = 0.0
+                lk.right_pct = 0.0
+            }
+            if lk != Look.plain() { look = intern(mut b.looks, lk) }
+        }
+        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look })
     }
     b.block_run = b.runs.len()
+}
+
+/// The place of `lk` in `looks` + 1, added when it is new. Past the last place a paragraph keeps the reader's look.
+priv fn intern(mut looks: Vec<Look>, lk: Look) -> u16 {
+    let i = looks.len()
+    while i > 0 {
+        i -= 1
+        if looks[i] == lk { return (i + 1).to_u16() }
+    }
+    if looks.len() >= 65535 { return 0 }
+    looks.push(lk)
+    looks.len().to_u16()
+}
+
+/// Adds the space a block element asks above or below to the margins that collapse before the next block.
+/// Lengths in ems and in percent collapse apart, and the layout takes the larger once it knows the width.
+priv fn add_space(mut b: Builder, space: Measure, asks: u8) {
+    if asks == SPACE {
+        b.gap = Measure { em: std.f32.max(b.gap.em, space.em), pct: std.f32.max(b.gap.pct, space.pct) }
+        b.gap_sets = b.gap_sets | LOOK_BEFORE
+    } else if asks == DEFAULT_SPACE { b.gap_sets = b.gap_sets | LOOK_DEFAULT_GAP }
+}
+
+/// How a block element asks for space on one side: `ASKS_TOP` or `ASKS_BOTTOM` in `asks`, else the default.
+priv fn asking(asks: u8, side: u8, heading: bool) -> u8 {
+    if (asks & side) != 0 { SPACE } else if heading { DEFAULT_SPACE } else { NO_SPACE }
+}
+
+priv fn is_heading(n: [u8]) -> bool { n.len == 2 && n[0] == 'h' && n[1] >= '1' && n[1] <= '6' }
+
+/// Whether a chapter has any inline `style` attribute, which may shape its paragraphs without a stylesheet.
+priv fn has_inline_style(raw: [u8]) -> bool {
+    let i: u64 = 0
+    while i + 6 <= raw.len {
+        if raw[i] == 's' && raw[i + 5] == '=' && std.bytes.eq(raw[i..i + 5], "style") { return true }
+        i += 1
+    }
+    false
 }
 
 priv fn add_text(mut b: Builder, t: [u8], style: u8, family: u8) {
@@ -220,13 +308,17 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     let b = Builder {
         text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
         links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [],
+        layout: styles.layout || has_inline_style(raw), looks: [], gap: Measure { em: 0.0, pct: 0.0 }, gap_sets: 0,
     }
     // Only a book that declares a face spends anything on families.
     let fonted = !styles.names.is_empty()
     let svg_start: u64 = 0
     let before_svg: u64 = 0
-    let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false }]
+    let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false, look: Look.plain(), after: Measure { em: 0.0, pct: 0.0 }, asks: NO_SPACE, el: NO_EL, last: NO_EL }]
     let scratch = std.bytes.Bytes.new()
+    // Selectors that look at parents and siblings need the elements seen so far; a book without rules keeps none.
+    let els: Vec<El> = []
+    let tree = !styles.rules.is_empty()
     loop {
         match s.next()? {
             .Token { token } => {
@@ -240,18 +332,47 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         }
                     }
                     .StartTag => {
-                        let name = token.local(s.buffer())
+                        let buf = s.buffer()
+                        let name = token.local(buf)
                         let o = enter(top, name)
                         if o.svg && !top.skip {
                             svg_start = token.start
                             before_svg = b.pictures.len()
                         }
-                        if !o.skip {
-                            o.style = element_style(styles, token, s.buffer(), name, o.style)
-                            if fonted { o.family = element_family(styles, token, s.buffer(), name, o.family) }
+                        o.asks = NO_SPACE
+                        o.last = NO_EL
+                        let d = empty_decl()
+                        if !o.skip || (o.svg && !top.skip) {
+                            if tree {
+                                o.el = els.len().to_u32()
+                                els.push(element_of(styles, token, buf, name, top.el, top.last))
+                                stack[stack.len() - 1].last = o.el
+                            }
+                            let inline = token.attr(buf, "style")
+                            if tree || inline is .Some(_) {
+                                let i: [u8] = ""
+                                if inline is .Some(a) { i = a.raw_value(buf) }
+                                d = resolve(styles, els, o.el, i)
+                                o.style = faces_of(d, o.style)
+                                if fonted { o.family = family_after(styles, d, i, o.family) }
+                            }
                         }
-                        if !o.skip || o.svg { o.side = element_side(styles, token, s.buffer(), name, o.side) }
+                        o.side = picture_side(d, top.side)
                         if o.block { close_block(mut b, top) }
+                        // The page belongs to the reader, so `html` and `body` pass on their font size and nothing else.
+                        let root = std.bytes.eq(name, "html") || std.bytes.eq(name, "body")
+                        if root && b.layout {
+                            d.sets = d.sets & P_SIZE
+                            o.look = block_look(top.look, d, 1.0, false, false).look
+                        }
+                        if o.block && b.layout && !o.skip && !root {
+                            let boxed = block_look(top.look, d, kind_scale(o.kind, o.level), std.bytes.eq(name, "blockquote"), std.bytes.eq(name, "li") || std.bytes.eq(name, "dd"))
+                            o.look = boxed.look
+                            let heading = is_heading(name)
+                            o.after = boxed.bottom
+                            o.asks = asking(boxed.asks, ASKS_BOTTOM, heading)
+                            add_space(mut b, boxed.top, asking(boxed.asks, ASKS_TOP, heading))
+                        }
                         o.id = note_id(mut b, token, s.buffer())
                         if picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer()), o.side) }
                         if !o.skip && std.bytes.eq(name, "a") {
@@ -277,15 +398,35 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             } else { b.pictures[before_svg].shown = .TooLarge }
                         }
                         if top.block { close_block(mut b, top) }
+                        if top.block && b.layout { add_space(mut b, top.after, top.asks) }
                         if stack.len() > 1 {
                             end_marks(mut b, top, stack[stack.len() - 2])
                             stack.truncate(stack.len() - 1)
                         }
                     }
                     .EmptyTag => {
+                        let buf = s.buffer()
+                        if tree && !top.skip {
+                            let name = token.local(buf)
+                            let at = els.len().to_u32()
+                            els.push(element_of(styles, token, buf, name, top.el, top.last))
+                            stack[stack.len() - 1].last = at
+                            // An empty block such as `<div class="space"/>` still holds its margins apart.
+                            if b.layout && is_block(name) {
+                                let inline: [u8] = ""
+                                if token.attr(buf, "style") is .Some(a) { inline = a.raw_value(buf) }
+                                let boxed = block_look(top.look, resolve(styles, els, at, inline), 1.0, false, false)
+                                close_block(mut b, top)
+                                add_space(mut b, boxed.top, asking(boxed.asks, ASKS_TOP, false))
+                                add_space(mut b, boxed.bottom, asking(boxed.asks, ASKS_BOTTOM, false))
+                            }
+                        }
                         let _ = note_id(mut b, token, s.buffer())
                         if picture_source(top, token, s.buffer()) is .Some(src) {
-                            add_picture(mut b, top, src, alt_text(token, s.buffer()), element_side(styles, token, s.buffer(), token.local(s.buffer()), top.side))
+                            let inline: [u8] = ""
+                            if token.attr(buf, "style") is .Some(a) { inline = a.raw_value(buf) }
+                            let at = if tree && !top.skip { stack[stack.len() - 1].last } else { NO_EL }
+                            add_picture(mut b, top, src, alt_text(token, buf), picture_side(resolve(styles, els, at, inline), top.side))
                         } else if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
                             let at = b.text.len()
                             b.text.push_byte('\n')
@@ -300,6 +441,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
         }
     }
     close_block(mut b, stack[0])
+    fit_sizes(mut b.looks, b.blocks, b.runs)
     // Elements left open by a truncated chapter end with it.
     let k = stack.len() - 1
     while k > 0 {
@@ -313,7 +455,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     for i in 0..b.spans.len() {
         if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
     }
-    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures }
+    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures, looks: move b.looks }
     if fonted {
         for r in c.runs {
             if r.family != 0u8 {
