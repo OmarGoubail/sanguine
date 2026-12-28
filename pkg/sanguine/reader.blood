@@ -383,7 +383,9 @@ priv fn hold(mut r: Reader, offset: u64, y: f32) {
     let s = r.settings
     let target = r.locate(offset)
     let rows = r.lines_for(target.block)
-    let start = r.above(target, std.f32.min(y, s.height.to_f32() - s.margin) - s.margin - rows.step * 0.5 - rows.size * 0.33 - rows.lift)
+    // nearest selects by line centre. Round to the nearest whole line above it, leaving room for the held row.
+    let room = std.f32.min(y - rows.lift, s.height.to_f32() - s.margin - rows.step) - s.margin
+    let start = r.above(target, room)
     r.fill(start)
     // Widow and heading rules can push the held line onto the next page.
     if r.end.block < target.block || (r.end.block == target.block && r.end.line <= target.line) { r.fill(target) }

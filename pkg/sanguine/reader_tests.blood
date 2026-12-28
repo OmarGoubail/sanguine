@@ -97,6 +97,9 @@ test "a source position survives changes to width, size and font without a chapt
         let first: Vec<u8> = []
         let again: Vec<u8> = []
         r.draw(mut first)
+        r.resize(s, held, 160.0)
+        r.draw(mut again)
+        assert std.bytes.eq(first, again)
         for size in [32.0f32, 18.0f32, 27.0f32, 21.0f32] {
             s.size = size
             s.width = 420
