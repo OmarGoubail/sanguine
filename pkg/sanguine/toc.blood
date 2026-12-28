@@ -60,17 +60,10 @@ priv fn collapse(t: [u8]) -> str {
 /// Where `href`, as written in the navigation file at archive path `doc`, leads. The same rules as `Book.resolve`,
 /// but from a file that need not be in the spine.
 priv fn toc_target(doc: str, href: str, index: Map<u64, u64>) -> Option<Target> needs { Entries } {
-    let b: [u8] = href
-    if b.is_empty() || external(b) { return .None }
-    let hash: u64 = 0
-    while hash < b.len && b[hash] != '#' { hash += 1 }
-    let fragment: Option<str> = if hash + 1 < b.len { .Some(percent_decode(b, hash + 1, b.len)) } else { .None }
-    let path_end: u64 = 0
-    while path_end < hash && b[path_end] != '?' { path_end += 1 }
-    let path = if path_end == 0 { doc.clone() } else { stylesheet_path(doc, href) }
-    let .Some(entry) = Entries.find(path) else { return .None }
+    if href.is_empty() { return .None }
+    let .Some(entry) = destination(doc, href) else { return .None }
     let .Some(spine) = index.lookup(entry) else { return .None }
-    .Some(Target { spine, fragment })
+    .Some(Target { spine, fragment: href_fragment(href) })
 }
 
 /// A heading for `label` that leads to `href`, as written in the navigation file at archive path `doc`.

@@ -76,6 +76,33 @@ priv fn external(href: [u8]) -> bool {
     false
 }
 
+/// Resolve relative to the source document, which may be outside the spine.
+priv fn destination(doc: str, href: str) -> Option<u64> needs { Entries } {
+    let b: [u8] = href
+    if external(b) || (b.len > 0 && b[0] == '/') { return .None }
+    if b.len == 0 || b[0] == '#' || b[0] == '?' { return Entries.find(doc) }
+    Entries.find(stylesheet_path(doc, href))
+}
+
+priv fn href_fragment(b: [u8]) -> Option<str> {
+    let hash: u64 = 0
+    while hash < b.len && b[hash] != '#' { hash += 1 }
+    if hash + 1 < b.len { .Some(percent_decode(b, hash + 1, b.len)) } else { .None }
+}
+
+/// Resolve a chapter link without reading the destination chapter. Prefer the current spine occurrence.
+pub fn Book.resolve(book: Book, from: u64, href: str) -> Option<Target> needs { Entries } {
+    if from >= book.spine.len() { return .None }
+    let .Some(doc) = Entries.path(book.spine[from]) else { return .None }
+    let .Some(entry) = destination(doc, href) else { return .None }
+    let fragment = href_fragment(href)
+    if book.spine[from] == entry { return .Some(Target { spine: from, fragment }) }
+    for i in 0..book.spine.len() {
+        if book.spine[i] == entry { return .Some(Target { spine: i, fragment }) }
+    }
+    .None
+}
+
 /// The archive path of a manifest `href` in a package file whose directory is `base`.
 priv fn package_path(base: str, href: str) -> str {
     if base.is_empty() { href.clone() } else { std.path.normalize(std.path.join(base, href)) }

@@ -1,0 +1,40 @@
+namespace sanguine
+
+test "the contents and a chapter link reach the same passage without decoding an id twice" {
+    provide { std.sys.Host } {
+        let archive = zip.Archive.new()
+        archive.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"OPS/book.opf\"/></rootfiles></container>", .Stored)?
+        archive.put("OPS/book.opf", "<package><manifest><item id=\"nav\" properties=\"nav\" href=\"menu/nav.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"a\" href=\"a.xhtml\"/><item id=\"b\" href=\"part%202.xhtml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>", .Stored)?
+        archive.put("OPS/menu/nav.xhtml", "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><body><nav epub:type=\"toc\"><ol><li><a href=\"../part%202.xhtml#n%2520\">Note</a></li></ol></nav></body></html>", .Stored)?
+        archive.put("OPS/a.xhtml", "<body><p>Start <a href=\"part%202.xhtml#n%2520\">here</a>.</p></body>", .Stored)?
+        let body = "<body>"
+        for _ in 0..40 { body.push("<p>Other.</p>") }
+        body.push("<p id=\"n%20\">Destination.</p></body>")
+        archive.put("OPS/part 2.xhtml", body, .Deflated)?
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let menu = book.contents()?
+            assert menu.len() == 1
+            let .Some(target) = menu[0].target else { assert false; return }
+            assert target.spine == 1 && target.fragment == .Some("n%20")
+            let s = Settings { width: 240, height: 180, margin: 12.0, size: 18.0 }
+            let start = Location { spine: 0, offset: 0 }
+            let r = book.read_at(literata()?, s, start)?
+            let old = r.count_job()
+            let link = r.chapter.links[0].clone()
+            let .Some(note) = r.note(book, link)? else { assert false; return }
+            assert note.chapter.text == "Destination." && note.target == target
+            assert r.returns() == 0 && r.bookmark() == start
+            assert r.follow(book, link)?
+            assert !r.count_step(mut old) && r.page_count() is .None
+            assert r.contains(240) && r.bookmark().spine == 1
+            let via_link: Vec<u8> = []
+            r.draw(mut via_link)
+            assert r.return_from_link(book)? && r.bookmark() == start
+            assert r.jump(book, target.spine, target.fragment)?
+            let via_menu: Vec<u8> = []
+            r.draw(mut via_menu)
+            assert std.bytes.eq(via_link, via_menu) && r.returns() == 0
+        }
+    }
+}

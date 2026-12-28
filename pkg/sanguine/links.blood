@@ -1,0 +1,200 @@
+namespace sanguine
+
+// Links inside the book: where a touch lands, where an href leads, and the way back. Every place is a byte of
+// normalized chapter text, as for bookmarks, so a way back holds across a resize or a new font.
+
+/// A place to come back to after a link. With the same settings and font, the page that started at byte `top`;
+/// otherwise the link's byte `at` at its height, as a share of the screen's.
+@derive(Copy)
+priv struct Return { at: Location, y: f32, top: u64, settings: Settings, exact: bool }
+
+/// The link in the current chapter whose text holds byte `offset`.
+pub fn Chapter.link_index(c: Chapter, offset: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = c.links.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c.links[mid].start <= offset { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > 0 && offset < c.links[lo - 1].end { .Some(lo - 1) } else { .None }
+}
+
+/// The link drawn under a touch, using the same spacing as Layout.draw. A touch may miss a link glyph by a
+/// quarter of the type size, so a one-letter note reference is easy to hit.
+pub fn Reader.link_at(r: Reader, x: f32, y: f32) -> Option<Link> {
+    if r.chapter.links.is_empty() { return .None }
+    let .Some(at) = nearest(r, y) else { return .None }
+    if std.f32.abs(at.y - at.size * 0.33 - y) > at.size { return .None }
+    let line = r.layout.lines[at.line.to_u64()]
+    let spread = r.ready.spread(line, r.fonts)
+    let slop = at.size * 0.25
+    let pen = at.x
+    let best = slop
+    let found: Option<u64> = .None
+    for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
+        let gl = r.ready.cell(g)
+        let left = pen
+        if gl.space != .No { pen += spread.gap * at.size }
+        else if gl.is_letter() && g > line.glyph.to_u64() { pen += spread.letter * at.size }
+        pen += gl.advance * at.size
+        if left > x + slop { break }
+        let miss = if x < left { left - x } else if x >= pen { x - pen } else { 0.0f32 }
+        if miss > best { continue }
+        if r.chapter.link_index(r.source[g]) is .Some(k) {
+            best = miss
+            found = .Some(k)
+        }
+    }
+    let .Some(k) = found else { return .None }
+    .Some(r.chapter.links[k].clone())
+}
+
+/// Where byte `offset` of this chapter shows on the page, to come back to. Off the page, the top of the page.
+priv fn Reader.held(r: Reader, offset: u64) -> Return {
+    let h = r.settings.height.to_f32()
+    let top = r.bookmark()
+    let back = Return { at: top, y: r.settings.margin / h, top: top.offset, settings: r.settings, exact: true }
+    for at in r.layout.placed {
+        let l = r.layout.lines[at.line.to_u64()]
+        if l.glyph < l.glyph_end && r.source[l.glyph.to_u64()] <= offset && offset <= r.source[l.glyph_end.to_u64() - 1] {
+            back.at.offset = offset
+            back.y = (at.y - at.size * 0.33) / h
+        }
+    }
+    back
+}
+
+/// Shows spine chapter `spine` at byte `offset`, or at element `fragment` when one is given, near height `y`.
+/// Gives false and keeps the page when the chapter is outside the book, has no text, or lacks the id.
+/// It parses a new chapter before it replaces the current one, so a chapter that cannot be read keeps the page too.
+priv fn Reader.place(mut r: Reader, book: Book, spine: u64, fragment: Option<str>, offset: u64, y: f32) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    if spine >= book.spine.len() { return false }
+    if spine == r.spine {
+        if r.chapter.blocks.is_empty() { return false }
+        let at = offset
+        if fragment is .Some(f) {
+            let .Some(o) = r.chapter.ids.lookup(f) else { return false }
+            at = o.start
+        }
+        hold(mut r, at, y)
+        return true
+    }
+    let c = r.sheets.chapter(book.spine[spine])?
+    if c.blocks.is_empty() { return false }
+    let at = offset
+    if fragment is .Some(f) {
+        let .Some(o) = c.ids.lookup(f) else { return false }
+        at = o.start
+    }
+    enter_chapter(mut r, move c, spine)
+    hold(mut r, at, y)
+    true
+}
+
+/// Opens spine chapter `spine` at its start, or with element `fragment` (percent-decoded, without `#`) at the top
+/// of the page. For a table of contents. It reads only that chapter and records no way back.
+/// Gives false and keeps the page when the target is missing.
+pub fn Reader.jump(mut r: Reader, book: Book, spine: u64, fragment: Option<str>) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    let top = r.settings.margin
+    r.place(book, spine, fragment, 0, top)?
+}
+
+/// Follows a link from `link_at` in the current chapter, and remembers where it was for `return_from_link`.
+/// Gives false and keeps the page for another scheme, such as `https:`, or a missing chapter or id.
+pub fn Reader.follow(mut r: Reader, book: Book, link: Link) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    let .Some(t) = book.resolve(r.spine, link.href) else { return false }
+    let back = r.held(link.start)
+    let top = r.settings.margin
+    if !r.place(book, t.spine, t.fragment, 0, top)? { return false }
+    r.returns.push(back)
+    true
+}
+
+/// How many followed links `return_from_link` can go back through.
+pub fn Reader.returns(r: Reader) -> u64 { r.returns.len() }
+
+/// Goes back to the passage of the newest followed link. With the same size and font it shows the same page;
+/// after a resize or a new font it shows the link at the same share of the screen's height. Gives false when no
+/// link was followed.
+pub fn Reader.return_from_link(mut r: Reader, book: Book) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    if r.returns.is_empty() { return false }
+    let back = r.returns[r.returns.len() - 1]
+    let same = back.exact && back.settings == r.settings
+    let offset = if same { back.top } else { back.at.offset }
+    let y = if same { r.settings.margin } else { back.y * r.settings.height.to_f32() }
+    if !r.place(book, back.at.spine, .None, offset, y)? { return false }
+    r.returns.truncate(r.returns.len() - 1)
+    true
+}
+
+/// Most text a note preview holds, in bytes. A longer note sets `Note.more`; `follow` shows all of it.
+pub const NOTE_BYTES: u64 = 4096
+
+/// A note to show over the page: what a link leads to, as a chapter of its own that the app can lay out with
+/// another `Reader` in a box of its own size. `more` says the text stops before the note does.
+pub struct Note { pub target: Target, pub chapter: Chapter, pub more: bool }
+
+/// Resolves a link from `link_at` and reads the element it names, without moving this reader or its history.
+/// A note in another chapter costs one read of that chapter and its stylesheets. Gives `.None` for a link with
+/// no `#id`, another scheme, or a missing chapter or id.
+pub fn Reader.note(r: Reader, book: Book, link: Link) -> Option<Note> needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    let .Some(t) = book.resolve(r.spine, link.href) else { return .None }
+    if t.fragment is .None { return .None }
+    if t.spine == r.spine { return note_in(r.chapter, move t) }
+    let sheets = Sheets.new()
+    let c = sheets.chapter(book.spine[t.spine])?
+    note_in(c, move t)
+}
+
+/// The element `t.fragment` names, and at least the rest of the paragraph it starts in, as with
+/// `<p><a id="n1"/>1. Text</p>`, up to NOTE_BYTES.
+priv fn note_in(c: Chapter, move t: Target) -> Option<Note> {
+    let .Some(f) = t.fragment else { return .None }
+    let .Some(span) = c.ids.lookup(f) else { return .None }
+    if c.blocks.is_empty() { return .None }
+    let lo: u64 = 0
+    let hi = c.blocks.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if c.runs[c.blocks[mid].from].start <= span.start { lo = mid } else { hi = mid }
+    }
+    if span.start >= c.runs[c.blocks[lo].to - 1].end && lo + 1 < c.blocks.len() { lo += 1 }
+    let k = lo
+    while c.blocks[k].seam != .None && k + 1 < c.blocks.len() { k += 1 }
+    let from = std.num.max(span.start, c.runs[c.blocks[lo].from].start)
+    let to = std.num.max(span.end, c.runs[c.blocks[k].to - 1].end)
+    if to <= from { return .None }
+    let b: [u8] = c.text
+    let more = to - from > NOTE_BYTES
+    if more {
+        let cut = from + NOTE_BYTES
+        while cut > from + NOTE_BYTES / 2 && b[cut] != ' ' { cut -= 1 }
+        if b[cut] != ' ' {
+            cut = from + NOTE_BYTES
+            while (b[cut] & 0xC0u8) == 0x80u8 { cut -= 1 }
+        }
+        to = cut
+    }
+    let runs: Vec<Run> = []
+    let blocks: Vec<Block> = []
+    for blk in c.blocks {
+        if c.runs[blk.to - 1].end <= from || c.runs[blk.from].start >= to { continue }
+        let first = runs.len()
+        let _ = clip_runs(c.runs, blk.from, blk.to, from, to, mut runs)
+        if runs.len() == first { continue }
+        for i in first..runs.len() {
+            runs[i].start -= from
+            runs[i].end -= from
+        }
+        let seam = if c.runs[blk.to - 1].end > to { Seam.None } else { blk.seam }
+        blocks.push(Block { kind: blk.kind, level: blk.level, from: first, to: runs.len(), seam })
+    }
+    if blocks.is_empty() { return .None }
+    blocks[blocks.len() - 1].seam = .None
+    let links: Vec<Link> = []
+    for l in c.links {
+        if l.start >= from && l.end <= to { links.push(Link { start: l.start - from, end: l.end - from, href: l.href.clone() }) }
+    }
+    let text = std.text.from_utf8_lossy(b[from..to])
+    .Some(Note { target: move t, chapter: Chapter { text, runs: move runs, blocks: move blocks, links: move links }, more })
+}

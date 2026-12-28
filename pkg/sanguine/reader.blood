@@ -30,6 +30,8 @@ pub struct Reader {
     priv spine: u64
     /// History length at the start of each chapter entered by a forward turn.
     priv previous: Vec<u64>
+    /// Where each followed link was, the newest last.
+    priv returns: Vec<Return>
     /// Total paragraphs shaped since opening, including any reshaped after eviction.
     pub shaped: u64
 }
@@ -43,7 +45,7 @@ pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settin
     let first = Cursor { block: 0, line: 0 }
     let r = Reader {
         chapter: move chapter, sheets: Sheets.new(), fonts: move fonts, settings,
-        count: PageCount.new(), spine: 0, previous: [],
+        count: PageCount.new(), spine: 0, previous: [], returns: [],
         group: Headings { pending: [], height: 0.0 },
         worker: Worker.new(), breaker: Breaker.new(), cache: GlyphCache.new(),
         ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, source: [], slots: Map.new(),
@@ -83,10 +85,7 @@ pub fn Reader.turn(mut r: Reader, book: Book, backwards: bool) -> bool needs { E
         }
         let c = r.sheets.chapter(book.spine[i])?
         if c.blocks.is_empty() { continue }
-        r.chapter = move c
-        r.spine = i
-        r.clear_window()
-        let _ = r.count.request()
+        enter_chapter(mut r, move c, i)
         r.earlier.clear()
         if !backwards {
             r.history.push(r.start)
@@ -143,6 +142,14 @@ priv fn Reader.fill(mut r: Reader, start: Cursor) {
     finish_page(mut r.layout)
 }
 
+/// Makes `c` the current chapter, at spine index `spine`, and drops what belonged to the old one.
+priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) {
+    r.chapter = move c
+    r.spine = spine
+    r.clear_window()
+    let _ = r.count.request()
+}
+
 priv fn Reader.clear_window(mut r: Reader) {
     r.worker = Worker.new()
     r.ready = Prepared { cells: [], glyphs: [], breaks: [], paras: [] }
@@ -189,16 +196,22 @@ priv fn Reader.above(mut r: Reader, target: Cursor, room: f32) -> Cursor {
 }
 
 pub fn Reader.resize(mut r: Reader, s: Settings, offset: u64, y: f32) {
-    // A former chapter's last page may now end before the chapter does.
-    r.previous.clear()
     let _ = r.count.request()
     r.settings = s
-    r.history.clear()
-    r.earlier.clear()
     r.layout.lines.clear()
     r.rows.clear()
     if r.source.len() > 200000 { r.clear_window() }
+    hold(mut r, offset, y)
+}
+
+/// Shows the page that holds byte `offset` near height `y`, with no page history: earlier pages are built back
+/// from it. A former chapter's last page may now end before the chapter does, so its history goes too.
+priv fn hold(mut r: Reader, offset: u64, y: f32) {
+    r.previous.clear()
+    r.history.clear()
+    r.earlier.clear()
     if r.chapter.blocks.is_empty() { return }
+    let s = r.settings
     let target = r.locate(offset)
     let rows = r.lines_for(target.block)
     let start = r.above(target, std.f32.min(y, s.height.to_f32() - s.margin) - s.margin - rows.step * 0.5 - rows.size * 0.33)
@@ -209,14 +222,15 @@ pub fn Reader.resize(mut r: Reader, s: Settings, offset: u64, y: f32) {
 
 pub fn Reader.change_font(mut r: Reader, move fonts: Fonts, offset: u64, y: f32) {
     r.fonts = move fonts
+    for i in 0..r.returns.len() { r.returns[i].exact = false }
     r.cache = GlyphCache.new()
     r.clear_window()
     let s = r.settings
     r.resize(s, offset, y)
 }
 
-/// Resolve a touch to the source cluster using the same spacing as Layout.draw.
-pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
+/// The placed line with glyphs whose middle is nearest to height `y`.
+priv fn nearest(r: Reader, y: f32) -> Option<Placed> {
     let best = std.f32.INFINITY
     let nearest: Option<Placed> = .None
     for at in r.layout.placed {
@@ -227,7 +241,12 @@ pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
         best = distance
         nearest = .Some(at)
     }
-    let .Some(at) = nearest else { return 0 }
+    nearest
+}
+
+/// Resolve a touch to the source cluster using the same spacing as Layout.draw.
+pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
+    let .Some(at) = nearest(r, y) else { return 0 }
     let line = r.layout.lines[at.line.to_u64()]
     let spread = r.ready.spread(line, r.fonts)
     let pen = at.x

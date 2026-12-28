@@ -14,11 +14,21 @@ pub struct Run { pub start: u64, pub end: u64, pub style: u8 }
 @derive(Copy)
 pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None }
 
-/// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
-pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block> }
+/// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
+pub struct Link { pub start: u64, pub end: u64, pub href: str }
 
+/// The text of an element: `text[start..end)`. An empty element such as `<a id="n1"/>` starts and ends at the
+/// first text byte after it.
+@derive(Copy, Eq)
+pub struct Span { pub start: u64, pub end: u64 }
+
+/// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
+/// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
+pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new() }
+
+/// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
 @derive(Copy)
-priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool }
+priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0 }
 
 priv struct Builder {
     text: std.bytes.Bytes
@@ -26,6 +36,62 @@ priv struct Builder {
     blocks: Vec<Block>
     block_run: u64
     space: bool
+    links: Vec<Link>
+    spans: Vec<Span>
+    names: Vec<str>
+    /// Links and ids that wait for the next text byte, which is where they start.
+    waiting_links: Vec<u64>
+    waiting_spans: Vec<u64>
+}
+
+/// Starts what waits at the current end of the text.
+priv fn settle(mut b: Builder) {
+    let at = b.text.len()
+    for k in b.waiting_links {
+        b.links[k].start = at
+        b.links[k].end = at
+    }
+    b.waiting_links.clear()
+    for k in b.waiting_spans { b.spans[k] = Span { start: at, end: at } }
+    b.waiting_spans.clear()
+}
+
+/// Removes `k` from `waiting` and gives whether it was there.
+priv fn unwait(mut waiting: Vec<u64>, k: u64) -> bool {
+    let i: u64 = 0
+    while i < waiting.len() && waiting[i] != k { i += 1 }
+    if i == waiting.len() { return false }
+    waiting[i] = waiting[waiting.len() - 1]
+    waiting.truncate(waiting.len() - 1)
+    true
+}
+
+/// Ends what element `o` opened. What never reached text starts and ends here.
+priv fn end_marks(mut b: Builder, o: Open, parent: Open) {
+    let at = b.text.len()
+    if o.link != 0 && o.link != parent.link {
+        let k = o.link - 1
+        if unwait(mut b.waiting_links, k) { b.links[k].start = at }
+        b.links[k].end = at
+    }
+    if o.id != 0 && o.id != parent.id {
+        let k = o.id - 1
+        if unwait(mut b.waiting_spans, k) { b.spans[k].start = at }
+        b.spans[k].end = at
+    }
+}
+
+/// Records the `id`, or the `name` of an `<a>`, of an element that opens here, and gives its `Open.id`.
+priv fn note_id(mut b: Builder, token: xml.Token, buf: [u8]) -> u64 {
+    let id = token.attr(buf, "id")
+    if id is .None && token.named(buf, "a") { id = token.attr(buf, "name") }
+    let .Some(a) = id else { return 0 }
+    let v = a.value(buf)
+    if v.is_empty() { return 0 }
+    b.waiting_spans.push(b.spans.len())
+    b.spans.push(Span { start: 0, end: 0 })
+    b.names.push(v)
+    b.spans.len()
 }
 
 priv fn is_ws(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
@@ -87,6 +153,7 @@ priv fn add_text(mut b: Builder, t: [u8], style: u8) {
             if !empty && !after_break { b.text.push_byte(' ') }
             b.space = false
         }
+        if !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() { settle(mut b) }
         b.text.push_bytes(t[i..j])
         i = j
     }
@@ -112,7 +179,10 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     let s = xml.Scanner.new()
     s.push(raw)
     s.finish()
-    let b = Builder { text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false }
+    let b = Builder {
+        text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
+        links: [], spans: [], names: [], waiting_links: [], waiting_spans: [],
+    }
     let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false }]
     let scratch = std.bytes.Bytes.new()
     loop {
@@ -132,13 +202,25 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         let o = enter(top, name)
                         if !o.skip { o.style = element_style(styles, token, s.buffer(), name, o.style) }
                         if o.block { close_block(mut b, top) }
+                        o.id = note_id(mut b, token, s.buffer())
+                        if !o.skip && std.bytes.eq(name, "a") {
+                            if token.attr(s.buffer(), "href") is .Some(href) {
+                                b.waiting_links.push(b.links.len())
+                                b.links.push(Link { start: 0, end: 0, href: href.value(s.buffer()) })
+                                o.link = b.links.len()
+                            }
+                        }
                         stack.push(o)
                     }
                     .EndTag => {
                         if top.block { close_block(mut b, top) }
-                        if stack.len() > 1 { stack.truncate(stack.len() - 1) }
+                        if stack.len() > 1 {
+                            end_marks(mut b, top, stack[stack.len() - 2])
+                            stack.truncate(stack.len() - 1)
+                        }
                     }
                     .EmptyTag => {
+                        let _ = note_id(mut b, token, s.buffer())
                         if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
                             let at = b.text.len()
                             b.text.push_byte('\n')
@@ -153,7 +235,20 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
         }
     }
     close_block(mut b, stack[0])
-    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks }
+    // Elements left open by a truncated chapter end with it.
+    let k = stack.len() - 1
+    while k > 0 {
+        end_marks(mut b, stack[k], stack[k - 1])
+        k -= 1
+    }
+    settle(mut b)
+    let links: Vec<Link> = []
+    for l in move b.links { if l.end > l.start { links.push(move l) } }
+    let ids: Map<str, Span> = Map.new()
+    for i in 0..b.spans.len() {
+        if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
+    }
+    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids }
     split_long(mut c, long, piece)
     c
 }

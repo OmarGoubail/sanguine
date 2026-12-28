@@ -6,7 +6,9 @@ An EPUB engine written in Blood. `Book.read_at` parses the selected chapter and 
 
 `Book.contents` reads the table of contents only when asked. It reads the EPUB 3 navigation document, or the EPUB 2 NCX when that is absent, broken or empty, and never a chapter. Each `TocEntry` has its label, its depth in document order and a `Target` with the spine index and decoded fragment. Headings without a target in the spine stay in the list. `render BOOK toc` prints them.
 
-It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. Linked stylesheets and inline attributes can set `font-style` and `font-weight`. Selectors support tags and classes. The reader controls font size and family. It does not yet handle full CSS, images, tables, links, embedded fonts or right-to-left text.
+Pass a contents target to `Reader.jump` as its spine index and fragment. Use `Reader.link_at` for a touch. `Reader.note` returns a separate chapter for a floating preview without moving the page or changing history. `Note.more` indicates a truncated preview. Use `follow` and `return_from_link` for the full passage.
+
+It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. Linked stylesheets and inline attributes can set `font-style` and `font-weight`. Selectors support tags and classes. The reader controls font size and family. It does not yet handle full CSS, images, tables, embedded fonts or right-to-left text.
 
 | Package | Job |
 | --- | --- |

@@ -1,0 +1,323 @@
+namespace sanguine
+
+priv fn link_settings() -> Settings { Settings { width: 320, height: 400, margin: 16.0, size: 20.0 } }
+
+/// A book with notes: a long first chapter, a second chapter with an accented id, a notes file, and a damaged
+/// fourth chapter that fails its checksum when it is read.
+priv fn linked_archive() -> zip.Archive fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", "application/epub+zip", .Stored)?
+    a.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>", .Deflated)?
+    a.put("OEBPS/content.opf", "<package><manifest><item id=\"c1\" href=\"text/one.xhtml\"/><item id=\"c2\" href=\"text/two%20b.xhtml\"/><item id=\"n\" href=\"text/notes.xhtml\"/><item id=\"c3\" href=\"text/three.xhtml\"/><item id=\"css\" href=\"style.css\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/><itemref idref=\"n\"/><itemref idref=\"c3\"/></spine></package>", .Deflated)?
+    a.put("OEBPS/style.css", ".aside { font-weight: bold }", .Deflated)?
+    let one = "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><link rel=\"stylesheet\" href=\"../style.css\"/></head><body><h1>One</h1>"
+    for i in 0..60 {
+        if i == 3 { one.push("<p>Paragraph 3 has a note<a epub:type=\"noteref\" id=\"r1\" href=\"notes.xhtml#n1\">1</a> and goes on for a while longer.</p>") }
+        else if i == 5 { one.push("<p>Paragraph 5 says <a href=\"#later\">see below</a> for more.</p>") }
+        else if i == 6 { one.push("<p>Paragraph 6 goes to <a href=\"two%20b.xhtml#s%C3%A9ance\">the s\u{e9}ance</a> next.</p>") }
+        else if i == 7 { one.push("<p><a href=\"notes.xhtml#n2\">2</a> <a href=\"notes.xhtml#n3\">3</a> <a href=\"notes.xhtml\">notes</a></p>") }
+        else if i == 50 { one.push("<p>Before it. <span id=\"later\">Target here.</span> After it.</p>") }
+        else { one.push("<p>Paragraph $i of the first chapter, with enough words to fill a line or two of the page.</p>") }
+    }
+    one.push("</body></html>")
+    a.put("OEBPS/text/one.xhtml", one, .Deflated)?
+    let two = "<html><body><h1>Two</h1>"
+    for i in 0..30 {
+        if i == 20 { two.push("<p id=\"s\u{e9}ance\">S\u{e9}ance text begins here.</p>") }
+        else { two.push("<p>Paragraph $i of the second chapter, which a reader reaches by a link or a turn.</p>") }
+    }
+    two.push("</body></html>")
+    a.put("OEBPS/text/two b.xhtml", two, .Deflated)?
+    let notes = "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><link rel=\"stylesheet\" href=\"../style.css\"/></head><body><h1>Notes</h1>"
+    notes.push("<aside epub:type=\"footnote\" id=\"n1\"><p><a href=\"one.xhtml#r1\">1.</a> The first note says <i>this</i>.</p></aside>")
+    notes.push("<p><a id=\"n2\"/>2. Second note, bare anchor style.</p><aside id=\"n3\"><p>3.")
+    for i in 0..900 { notes.push(" word$i") }
+    notes.push("</p><p>Last part of note three.</p></aside><p id=\"n4\">Fourth.</p>")
+    for i in 0..20 { notes.push("<p>Filler $i so that the notes run over several pages of the reader.</p>") }
+    notes.push("</body></html>")
+    a.put("OEBPS/text/notes.xhtml", notes, .Deflated)?
+    a.put("OEBPS/text/three.xhtml", "<body><p id=\"t\">Damaged chapter text.</p></body>", .Stored)?
+    // Spoil the stored chapter so its checksum fails.
+    let bytes = zip.Archive.to_bytes(a)
+    let at: u64 = 0
+    while !std.bytes.eq(bytes[at..at + 7], "Damaged") { at += 1 }
+    bytes[at] = 'd'
+    zip.Archive.from_bytes(bytes)?
+}
+
+/// The first link drawn on the page with this href, found by touching the page on a grid.
+priv fn touch(r: Reader, href: str) -> Option<Link> {
+    let y: f32 = 0.0
+    while y < r.settings.height.to_f32() {
+        let x: f32 = 0.0
+        while x < r.settings.width.to_f32() {
+            if r.link_at(x, y) is .Some(l) { if l.href == href { return .Some(l) } }
+            x += 3.0
+        }
+        y += 3.0
+    }
+    .None
+}
+
+/// The link with this href in the current chapter.
+priv fn link_named(r: Reader, href: str) -> Link {
+    for l in r.chapter.links { if l.href == href { return l.clone() } }
+    Link { start: 0, end: 0, href: "" }
+}
+
+priv fn id_start(r: Reader, id: str) -> u64 { (r.chapter.ids.lookup(id) ?? Span { start: 999999, end: 0 }).start }
+
+test "links and ids become ranges of chapter text" {
+    let c = Chapter.parse("<body><p id=\"p1\">Read <a href=\"n.xhtml#a%20b\">the <i>first</i>\n note</a> now.<a id=\"empty\"/> Then <a name=\"old\">old</a> <a href=\"#x\"></a>end.</p><p><span id=\"s\"/>Next &amp; <a href=\"x&amp;y.xhtml\">amp</a></p><p id=\"p1\">Same id again.</p></body>")?
+    assert c.links.len() == 2
+    let first: view str = c.text[c.links[0].start..c.links[0].end]
+    assert first == "the first note" && c.links[0].href == "n.xhtml#a%20b"
+    let second: view str = c.text[c.links[1].start..c.links[1].end]
+    assert second == "amp" && c.links[1].href == "x&y.xhtml"
+    let .Some(p1) = c.ids.lookup("p1") else { assert false; return }
+    let para: view str = c.text[p1.start..p1.end]
+    assert p1.start == 0 && para == "Read the first note now. Then old end."
+    let .Some(empty) = c.ids.lookup("empty") else { assert false; return }
+    let after: view str = c.text[empty.start..empty.start + 4]
+    assert empty.end == empty.start && after == "Then"
+    let .Some(old) = c.ids.lookup("old") else { assert false; return }
+    let name: view str = c.text[old.start..old.end]
+    assert name == "old"
+    let .Some(s) = c.ids.lookup("s") else { assert false; return }
+    let next: view str = c.text[s.start..s.start + 4]
+    assert next == "Next"
+    // A link in a paragraph long enough to be cut into pieces keeps its place in the text.
+    let long = "<body><p>"
+    for i in 0..4000 { long.push("w$i ") }
+    long.push("<a href=\"#end\">late link</a> tail</p><p id=\"end\">End.</p></body>")
+    let cut = Chapter.parse(long)?
+    assert cut.blocks.len() > 2 && cut.links.len() == 1
+    let late: view str = cut.text[cut.links[0].start..cut.links[0].end]
+    assert late == "late link" && cut.link_index(cut.links[0].start + 2) == .Some(0) && cut.link_index(cut.links[0].end) is .None
+}
+
+test "hrefs resolve against the chapter that holds them, without reading chapters" {
+    let archive = linked_archive()?
+    provide { InMemory(archive) } {
+        let book = Book.open()?
+        assert book.spine.len() == 4
+        assert book.resolve(0, "#later") == .Some(Target { spine: 0, fragment: .Some("later") })
+        assert book.resolve(0, "notes.xhtml#n1") == .Some(Target { spine: 2, fragment: .Some("n1") })
+        assert book.resolve(0, "two%20b.xhtml#s%C3%A9ance") == .Some(Target { spine: 1, fragment: .Some("s\u{e9}ance") })
+        assert book.resolve(2, "one.xhtml") == .Some(Target { spine: 0, fragment: .None })
+        assert book.resolve(2, "../text/one.xhtml?x=1#r1") == .Some(Target { spine: 0, fragment: .Some("r1") })
+        assert book.resolve(1, "") == .Some(Target { spine: 1, fragment: .None })
+        assert book.resolve(3, "three.xhtml#t") == .Some(Target { spine: 3, fragment: .Some("t") })
+        assert book.resolve(0, "https://example.com/#a") is .None
+        assert book.resolve(0, "mailto:someone@example.com") is .None
+        assert book.resolve(0, "gone.xhtml#x") is .None
+        assert book.resolve(0, "../style.css") is .None
+        assert book.resolve(9, "#x") is .None
+    }
+}
+
+test "a followed link and its way back hold their passage across chapters and a resize" {
+    provide { std.sys.Host } {
+        let archive = linked_archive()?
+        let s = link_settings()
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            // The heading has no link under it.
+            assert r.link_at(160.0, 40.0) is .None
+            let held = link_named(r, "#later").start
+            r.resize(s, held, 200.0)
+            let before: Vec<u8> = []
+            let page: Vec<u8> = []
+            r.draw(mut before)
+            let mark = r.bookmark()
+            let .Some(later) = touch(r, "#later") else { assert false; return }
+            let shown: view str = r.chapter.text[later.start..later.end]
+            assert shown == "see below"
+            assert r.follow(book, later)?
+            assert r.returns() == 1 && r.bookmark().spine == 0 && !r.contains(held)
+            let target = id_start(r, "later")
+            assert r.contains(target)
+            let at_target: Vec<u8> = []
+            r.draw(mut at_target)
+            // Normal turns work from the place the link reached.
+            assert r.back()
+            assert r.forward()
+            r.draw(mut page)
+            assert std.bytes.eq(page, at_target)
+            assert r.return_from_link(book)?
+            r.draw(mut page)
+            assert r.returns() == 0 && r.bookmark() == mark && std.bytes.eq(page, before)
+            assert !r.return_from_link(book)?
+
+            // Into another chapter, then a larger size, then back: the link's passage shows again.
+            let .Some(seance) = touch(r, "two%20b.xhtml#s%C3%A9ance") else { assert false; return }
+            assert r.follow(book, seance)?
+            assert r.bookmark().spine == 1 && r.bookmark().offset == id_start(r, "s\u{e9}ance")
+            let larger = s
+            larger.size = 27.0
+            larger.width = 280
+            r.resize(larger, r.bookmark().offset, 0.0)
+            assert r.return_from_link(book)?
+            assert r.bookmark().spine == 0 && r.contains(seance.start)
+
+            // A note, then the note's own link back to its reference: two ways back, newest first.
+            r.resize(s, link_named(r, "notes.xhtml#n1").start, 200.0)
+            let .Some(noteref) = touch(r, "notes.xhtml#n1") else { assert false; return }
+            r.draw(mut before)
+            assert r.follow(book, noteref)?
+            assert r.bookmark().spine == 2 && r.bookmark().offset == id_start(r, "n1")
+            let .Some(backref) = touch(r, "one.xhtml#r1") else { assert false; return }
+            assert r.follow(book, backref)?
+            assert r.returns() == 2 && r.bookmark().spine == 0 && r.contains(noteref.start)
+            assert r.return_from_link(book)?
+            assert r.bookmark().spine == 2 && r.contains(backref.start)
+            // Turning back from a note crosses into the chapter before it, as any turn does.
+            while r.bookmark().spine == 2 { assert r.turn(book, true)? }
+            assert r.bookmark().spine == 1
+            assert r.turn(book, false)?
+            assert r.bookmark() == Location { spine: 2, offset: 0 }
+            assert r.return_from_link(book)?
+            r.draw(mut page)
+            assert r.returns() == 0 && std.bytes.eq(page, before)
+        }
+    }
+}
+
+test "a missing or unreadable target leaves the page and the way back alone" {
+    provide { std.sys.Host } {
+        let archive = linked_archive()?
+        let s = link_settings()
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            r.resize(s, link_named(r, "#later").start, 200.0)
+            let .Some(later) = touch(r, "#later") else { assert false; return }
+            assert r.follow(book, later)?
+            let before: Vec<u8> = []
+            let page: Vec<u8> = []
+            r.draw(mut before)
+            let mark = r.bookmark()
+            let shaped = r.shaped
+            for href in ["#nowhere", "gone.xhtml#x", "notes.xhtml#absent", "https://example.com/", "../style.css", "mailto:a@b.c"] {
+                assert !r.follow(book, Link { start: later.start, end: later.end, href: href.clone() })?
+                assert r.note(book, Link { start: later.start, end: later.end, href: href.clone() })? is .None
+            }
+            assert !r.jump(book, 9, .None)?
+            assert !r.jump(book, 1, .Some("absent"))?
+            assert !r.jump(book, 0, .Some("nowhere"))?
+            // The fourth chapter fails its checksum: following, previewing and jumping all fail and change nothing.
+            let damaged: Option<bool> = try r.follow(book, Link { start: later.start, end: later.end, href: "three.xhtml#t" })
+            assert damaged is .None
+            let peek: Option<Option<Note>> = try r.note(book, Link { start: later.start, end: later.end, href: "three.xhtml#t" })
+            assert peek is .None
+            let jumped: Option<bool> = try r.jump(book, 3, .None)
+            assert jumped is .None
+            r.draw(mut page)
+            assert std.bytes.eq(page, before) && r.bookmark() == mark && r.returns() == 1
+            // Parsing the second chapter for a failed jump is the only work, and it shapes nothing.
+            assert r.shaped == shaped
+            assert r.return_from_link(book)?
+            assert r.contains(later.start)
+        }
+    }
+}
+
+test "a table of contents jump opens a chapter at an id and keeps turns and counts" {
+    provide { std.sys.Host } {
+        let archive = linked_archive()?
+        let s = link_settings()
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let job = r.count_job()
+            while r.count_step(mut job) {}
+            let .Some(pages) = r.page_count() else { assert false; return }
+            assert r.jump(book, 0, .Some("later"))?
+            // A jump inside the chapter keeps its count, its shaped paragraphs and settings.
+            assert r.page_count() == .Some(pages) && r.contains(id_start(r, "later"))
+            assert r.jump(book, 1, .Some("s\u{e9}ance"))?
+            assert r.returns() == 0 && r.bookmark() == Location { spine: 1, offset: id_start(r, "s\u{e9}ance") }
+            assert r.page_count() is .None
+            let at: Vec<u8> = []
+            let page: Vec<u8> = []
+            r.draw(mut at)
+            assert r.back()
+            assert !r.contains(id_start(r, "s\u{e9}ance"))
+            assert r.forward()
+            r.draw(mut page)
+            assert std.bytes.eq(page, at)
+            assert r.jump(book, 2, .None)?
+            assert r.bookmark() == Location { spine: 2, offset: 0 }
+            assert r.turn(book, true)?
+            assert r.bookmark().spine == 1
+        }
+    }
+}
+
+test "a note preview reads the note and leaves the page, position, history and count alone" {
+    provide { std.sys.Host } {
+        let archive = linked_archive()?
+        let s = link_settings()
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let twin = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let ref_at = link_named(r, "notes.xhtml#n1").start
+            r.resize(s, ref_at, 200.0)
+            twin.resize(s, ref_at, 200.0)
+            let .Some(noteref) = touch(r, "notes.xhtml#n1") else { assert false; return }
+            // Two pages of history, so a changed history would show on the way back.
+            for _ in 0..2 {
+                assert r.forward()
+                assert twin.forward()
+            }
+            let before: Vec<u8> = []
+            let page: Vec<u8> = []
+            r.draw(mut before)
+            let mark = r.bookmark()
+            let shaped = r.shaped
+            let job = r.count_job()
+            assert r.count_step(mut job)
+
+            let .Some(n1) = r.note(book, noteref)? else { assert false; return }
+            assert n1.target == Target { spine: 2, fragment: .Some("n1") } && !n1.more
+            assert n1.chapter.text == "1. The first note says this." && n1.chapter.blocks.len() == 1
+            let last = n1.chapter.runs[n1.chapter.runs.len() - 2]
+            let word: view str = n1.chapter.text[last.start..last.end]
+            assert word == " this" && last.style == ITALIC
+            assert n1.chapter.links.len() == 1 && n1.chapter.links[0].href == "one.xhtml#r1" && n1.chapter.links[0].start == 0
+            let .Some(n2) = r.note(book, link_named(r, "notes.xhtml#n2"))? else { assert false; return }
+            assert n2.chapter.text == "2. Second note, bare anchor style."
+            let .Some(n3) = r.note(book, link_named(r, "notes.xhtml#n3"))? else { assert false; return }
+            let b3: [u8] = n3.chapter.text
+            assert n3.more && b3.len <= NOTE_BYTES && b3.len > NOTE_BYTES / 2 && b3[b3.len - 1] != ' '
+            assert n3.chapter.text.starts_with("3. word0 word1") && !n3.chapter.text.contains("Last part")
+            let .Some(same) = r.note(book, link_named(r, "#later"))? else { assert false; return }
+            assert same.target.spine == 0 && same.chapter.text == "Target here. After it."
+            assert r.note(book, link_named(r, "notes.xhtml"))? is .None
+            // The app can lay a note out in a box of its own.
+            let modal = Reader.new(move n1.chapter, literata()?, Settings { width: 280, height: 160, margin: 10.0, size: 16.0 })
+            let boxed: Vec<u8> = []
+            modal.draw(mut boxed)
+            assert boxed.len() == 280 * 160
+
+            r.draw(mut page)
+            assert std.bytes.eq(page, before) && r.bookmark() == mark && r.shaped == shaped && r.returns() == 0
+            // The count that was under way is still the one wanted, and history turns as it did.
+            while r.count_step(mut job) {}
+            assert r.page_count() is .Some(_)
+            let other: Vec<u8> = []
+            // Two turns undo the history, then earlier pages are built back from the boundary, the same for both.
+            let turns: u64 = 0
+            while twin.back() {
+                assert r.back()
+                r.draw(mut page)
+                twin.draw(mut other)
+                assert std.bytes.eq(page, other)
+                turns += 1
+            }
+            assert !r.back() && turns > 2
+        }
+    }
+}
