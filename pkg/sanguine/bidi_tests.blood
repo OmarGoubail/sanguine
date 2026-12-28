@@ -231,3 +231,47 @@ test "plain left-to-right text keeps no levels" {
         assert p.levels.len() == (p.paras[1].glyph_end - p.paras[1].glyph).to_u64()
     }
 }
+
+test "text-align names a side, so in a right-to-left paragraph right follows the reader and left is where lines end" {
+    provide { std.sys.Host } {
+        let words = ["\u{641}\u{64a}", "\u{627}\u{644}\u{628}\u{62f}\u{621}", "\u{643}\u{627}\u{646}\u{62a}", "\u{627}\u{644}\u{643}\u{644}\u{645}\u{629}\u{60c}", "\u{648}\u{643}\u{627}\u{646}\u{62a}", "\u{639}\u{646}\u{62f}"]
+        let body = ""
+        for i in 0..30 {
+            if i > 0 { body.push(" ") }
+            body.push(words[i % words.len()])
+        }
+        let english = "An English paragraph that the book sets flush right and that is long enough to wrap twice here."
+        let s = Settings { width: 320, height: 2000, margin: 20.0, size: 22.0 }
+        let xhtml = "<p dir=\"rtl\" class=\"a\">${words[0]}</p><p dir=\"rtl\" class=\"a\" style=\"text-align: right\">$body</p><p dir=\"rtl\" class=\"a\" style=\"text-align: left\">$body</p><p style=\"text-align: right\">$english</p>"
+        provide { InMemory(naskh_book([xhtml])?) } {
+            let r = spine(1).read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let right_edge = s.width.to_f32() - s.margin
+            let lines: Vec<u64> = Vec.filled(4, 0u64)
+            let stretched: Vec<u64> = Vec.filled(4, 0u64)
+            for k in 0..r.layout.placed.len() {
+                let at = r.layout.placed[k]
+                let line = r.layout.lines[at.line.to_u64()]
+                let para = line.para.to_u64()
+                if para == 0 { continue }
+                let first = line.glyph == r.ready.paras[para].glyph
+                let last = line.glyph_end == r.ready.paras[para].glyph_end
+                let right = at.x + (line.width + line.stretch) * at.size
+                lines[para] += 1
+                if line.stretch != 0.0 { stretched[para] += 1 }
+                if para == 1 {
+                    // Right is where this paragraph starts: the reader justifies it and indents its first line there.
+                    assert std.f32.abs(right - (right_edge - line.indent * at.size)) < 0.05
+                    if first { assert line.indent > 1.0 } else { assert line.indent == 0.0 }
+                    if !last { assert std.f32.abs(at.x - s.margin) < 0.05 }
+                } else if para == 2 {
+                    // Left is where it ends: ragged lines against the left margin, with no indent anywhere.
+                    assert line.indent == 0.0 && line.stretch == 0.0 && std.f32.abs(at.x - s.margin) < 0.05
+                } else {
+                    // A left-to-right paragraph set flush right is unchanged: ragged at the left, no indent.
+                    assert line.indent == 0.0 && line.stretch == 0.0 && std.f32.abs(right - right_edge) < 0.05
+                }
+            }
+            assert lines[1] >= 3 && stretched[1] == lines[1] - 1 && lines[2] >= 3 && lines[3] >= 3
+        }
+    }
+}

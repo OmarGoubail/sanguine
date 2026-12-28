@@ -33,6 +33,8 @@ priv fn kind_scale(kind: Kind, level: u8) -> f32 {
 priv const FLUSH: u8 = 0
 priv const CENTRE: u8 = 1
 priv const RIGHT: u8 = 2
+/// Flush left in a right-to-left paragraph, the side where its lines end, as `RIGHT` is for left-to-right text.
+priv const LEFT: u8 = 3
 /// The side insets of a paragraph take at most this share of the column, so a phone still has room for words.
 priv const MOST_INSET: f32 = 0.4
 
@@ -164,12 +166,14 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
         }
     }
     let wide = full - inset - right
-    // Ragged or justified body text is the reader's choice; a book may still centre or right-align a paragraph.
+    // Ragged or justified body text is the reader's choice; a book may still centre a paragraph or align it to the
+    // side where its lines end. Right is where a right-to-left paragraph starts, so that follows the reader too.
     let caption = para.kind == .Caption
     let align = if note || display { CENTRE } else if heading || caption {
         if look.align == .Left || look.align == .Justify { FLUSH } else if look.align == .Right { RIGHT } else { CENTRE }
-    } else if look.align == .Center { CENTRE } else if look.align == .Right { RIGHT } else { FLUSH }
-    // The reader's own indent is for running text, not for centred or right-aligned lines.
+    } else if look.align == .Center { CENTRE } else if look.align == .Right && !para.rtl { RIGHT }
+    else if look.align == .Left && para.rtl { LEFT } else { FLUSH }
+    // The reader's own indent is for running text, not for centred or end-aligned lines.
     let indent = if para.kind == .Body && !after_heading && !after_table && !cont && align == FLUSH { 1.5f32 } else { 0.0f32 }
     if (look.sets & LOOK_INDENT) != 0 && !cont {
         // A hanging indent may reach back over the paragraph's inset, but not into the page margin.
