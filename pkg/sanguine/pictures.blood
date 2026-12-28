@@ -367,6 +367,13 @@ pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pict
     loaded
 }
 
+/// Inline vector keys are local to the chapter. Call before reusing a cache with another chapter.
+pub fn GlyphCache.leave_chapter(mut c: GlyphCache, pictures: [Picture]) {
+    for pic in pictures {
+        if !pic.inline_svg.is_empty() { c.rasters.clear(); break }
+    }
+}
+
 /// Copies a drawn picture onto the page with its top left corner at `(x, y)`, clipped to the page.
 priv fn put_picture(mut page: [u8], width: u64, height: u64, r: Raster, x: i64, y: i64) {
     let w = r.w.to_u64()

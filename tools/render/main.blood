@@ -76,7 +76,7 @@ priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, pr
 }
 
 /// Draws `n` pages in a row from the middle of the book, as a reader who turns pages does.
-priv fn turn_pages(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, s: sanguine.Settings, fonts: sanguine.Fonts, n: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn turn_pages(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, s: sanguine.Settings, fonts: sanguine.Fonts, n: u64) needs { std.sys.Stdio, sanguine.Entries } fails { std.sys.IoError } {
     let cache = sanguine.GlyphCache.new()
     let all: u64 = 0
     for l in laid { all += l.pages.len() }
@@ -91,9 +91,12 @@ priv fn turn_pages(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, s:
                 continue
             }
             if done == n { break }
+            let _ = laid[c].load_pictures(ready[c], p, s, ready[c].pictures, mut cache)?
             laid[c].draw(ready[c], p, s, fonts, mut cache, mut page)
             done += 1
         }
+        if done == n { break }
+        cache.leave_chapter(ready[c].pictures)
     }
     std.sys.Stdio.write_out("$done turns ${ms(t, std.perf.now_ns())}\n")?
 }
@@ -318,7 +321,7 @@ pub fn main() -> u8 {
             let resized: u64 = 0
             for l in sanguine.lay_out_all(ready, bigger, fonts) { resized += l.pages.len() }
             std.sys.Stdio.write_out("font size change ${ms(b0, std.perf.now_ns())} pages $resized\n")?
-            turn_pages(ready, laid, s, fonts, 200)?
+            provide { sanguine.InMemory(archive) } { turn_pages(ready, laid, s, fonts, 200)? }
             say_peak()?
             if a[6] == "-" { return 0 }
             std.sys.Fs.write("${a[6]}lines.tsv", line_rows(ready, laid, fonts))?
@@ -330,6 +333,7 @@ pub fn main() -> u8 {
                     if left < laid[c].pages.len() {
                         let _ = provide { sanguine.InMemory(archive) } { laid[c].load_pictures(ready[c], left, s, ready[c].pictures, mut cache)? }
                         laid[c].draw(ready[c], left, s, fonts, mut cache, mut page)
+                        cache.leave_chapter(ready[c].pictures)
                         write_page("${a[6]}${a[i]}.pgm", page, s)?
                         break
                     }

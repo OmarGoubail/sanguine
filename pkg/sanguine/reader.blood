@@ -215,10 +215,7 @@ priv fn show_page(mut r: Reader, start: Cursor, end: Cursor) {
 /// Makes `c` the current chapter, at spine index `spine`, and drops what belonged to the old one.
 priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) needs { Entries } {
     r.fonts.attach(mut c)
-    // Inline vector keys are local to the chapter.
-    for pic in r.chapter.pictures {
-        if !pic.inline_svg.is_empty() { r.cache.rasters.clear(); break }
-    }
+    r.cache.leave_chapter(r.chapter.pictures)
     r.chapter = move c
     r.spine = spine
     r.floats = floated_blocks(r.chapter)
