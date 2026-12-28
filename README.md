@@ -8,7 +8,11 @@ An EPUB engine written in Blood. `Book.read_at` parses the selected chapter and 
 
 Pass a contents target to `Reader.jump` as its spine index and fragment. Use `Reader.link_at` for a touch. `Reader.note` returns a separate chapter for a floating preview without moving the page or changing history. `Note.more` indicates a truncated preview. Use `follow` and `return_from_link` for the full passage.
 
-It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. Linked stylesheets and inline attributes can set `font-style` and `font-weight`. Selectors support tags and classes. The reader controls font size and family. It does not yet handle full CSS, images, tables, embedded fonts or right-to-left text.
+`Book.read_at` and `Reader.turn` load the visible JPEG and PNG pictures. After a local page turn or resize, call `Reader.load_pictures` before drawing. Drawing never reads the archive. Missing files use a text label with the book's alternative text.
+
+Linked stylesheets and inline attributes can set `font-style`, `font-weight` and `font-family`. Selectors support tags and classes. The reader controls font size and its own family.
+
+Embedded fonts come from `@font-face` rules in linked stylesheets. A `font-family` list takes the first family that such a rule declares; any other list, such as `serif`, keeps the reader's family. A chapter reads only the faces that its runs use, when it opens, through `Entries`. Layout and drawing never read them. Faces stay loaded for the rest of the book. `Entries.size` refuses a file over 8 MiB before any read. A book keeps at most 16 faces and 24 MiB. A face that is refused, missing or not a TrueType or OpenType file falls back to the reader's face of the same style. That includes WOFF and obfuscated fonts. Characters that a face lacks come from that reader face, one grapheme at a time. An upright face never draws italic text, and a missing bold uses the regular face. Set `Fonts.publisher = false` before opening a book, or call `Reader.publisher_fonts`, to keep the reader's family everywhere. `Reader.font_use` reports faces and font bytes read. `Book.prepare` draws every run in the reader's family. `@font-face` in `<style>` elements, `unicode-range`, the `font` shorthand and synthetic bold or italic are not supported.
 
 | Package | Job |
 | --- | --- |

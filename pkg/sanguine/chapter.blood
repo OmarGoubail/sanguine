@@ -6,9 +6,10 @@ pub const BOLD: u8 = 2
 @derive(Copy, Eq)
 pub enum Kind { Body, Heading, Quote, Item, Picture }
 
-/// Text of one style: `text[start..end)`.
+/// Text of one style: `text[start..end)`. `family` is a place in Chapter.faces families from 1, or 0 for the
+/// reader's family.
 @derive(Copy)
-pub struct Run { pub start: u64, pub end: u64, pub style: u8 }
+pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0 }
 
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
 @derive(Copy)
@@ -24,13 +25,13 @@ pub struct Span { pub start: u64, pub end: u64 }
 
 /// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
-pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(), pub pictures: Vec<Picture> = [] }
+pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(), pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [] }
 
 pub const PICTURE_MARK: str = "\u{fffc}"
 
 /// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
 @derive(Copy)
-priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false }
+priv struct Open { kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0 }
 
 priv struct Builder {
     text: std.bytes.Bytes
@@ -170,7 +171,7 @@ priv fn close_block(mut b: Builder, o: Open) {
     b.block_run = b.runs.len()
 }
 
-priv fn add_text(mut b: Builder, t: [u8], style: u8) {
+priv fn add_text(mut b: Builder, t: [u8], style: u8, family: u8) {
     let i: u64 = 0
     let start = b.text.len()
     let fresh = b.runs.len() == b.block_run
@@ -195,10 +196,10 @@ priv fn add_text(mut b: Builder, t: [u8], style: u8) {
     let end = b.text.len()
     if end == start { return }
     let n = b.runs.len()
-    if n > b.block_run && b.runs[n - 1].style == style && b.runs[n - 1].end == start {
+    if n > b.block_run && b.runs[n - 1].style == style && b.runs[n - 1].family == family && b.runs[n - 1].end == start {
         b.runs[n - 1].end = end
     } else {
-        b.runs.push(Run { start, end, style })
+        b.runs.push(Run { start, end, style, family })
     }
 }
 
@@ -218,6 +219,8 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
         text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
         links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [],
     }
+    // Only a book that declares a face spends anything on families.
+    let fonted = !styles.names.is_empty()
     let stack: Vec<Open> = [Open { kind: .Body, level: 0, style: 0, block: true, skip: false }]
     let scratch = std.bytes.Bytes.new()
     loop {
@@ -229,13 +232,16 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         if !top.skip {
                             scratch.clear()
                             xml.decode_into(token.content(s.buffer()), mut scratch)
-                            add_text(mut b, scratch.view_of(), top.style)
+                            add_text(mut b, scratch.view_of(), top.style, top.family)
                         }
                     }
                     .StartTag => {
                         let name = token.local(s.buffer())
                         let o = enter(top, name)
-                        if !o.skip { o.style = element_style(styles, token, s.buffer(), name, o.style) }
+                        if !o.skip {
+                            o.style = element_style(styles, token, s.buffer(), name, o.style)
+                            if fonted { o.family = element_family(styles, token, s.buffer(), name, o.family) }
+                        }
                         if o.block { close_block(mut b, top) }
                         o.id = note_id(mut b, token, s.buffer())
                         if picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer())) }
@@ -263,7 +269,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             let at = b.text.len()
                             b.text.push_byte('\n')
                             b.space = false
-                            b.runs.push(Run { start: at, end: at + 1, style: top.style })
+                            b.runs.push(Run { start: at, end: at + 1, style: top.style, family: top.family })
                         } else if token.named(s.buffer(), "hr") { close_block(mut b, top) }
                     }
                     _ => {}
@@ -287,6 +293,14 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
         if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
     }
     let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures }
+    if fonted {
+        for r in c.runs {
+            if r.family != 0u8 {
+                c.faces = styles.faces.clone()
+                break
+            }
+        }
+    }
     split_long(mut c, long, piece)
     c
 }

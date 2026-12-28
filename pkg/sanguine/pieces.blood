@@ -75,7 +75,7 @@ priv fn clip_runs(runs: [Run], r: u64, end: u64, lo: u64, hi: u64, mut out: Vec<
         let run = runs[i]
         let s = std.num.max(run.start, lo)
         let e = std.num.min(run.end, hi)
-        if e > s { out.push(Run { start: s, end: e, style: run.style }) }
+        if e > s { out.push(Run { start: s, end: e, style: run.style, family: run.family }) }
         if run.end > hi { break }
         i += 1
     }

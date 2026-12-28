@@ -1,0 +1,322 @@
+namespace sanguine
+
+// Publisher fonts against real faces: subsets of Fira Sans that hold only ASCII (FiraAscii-*) or only letters and
+// the space (FiraLetters-Regular), so every other character must come from Literata. Reads are counted by an
+// Entries layer of the test's own, by the path of each entry read, so the counts do not trust Fonts.
+
+/// Font file bytes and reads that went through `FontWatch`.
+priv shareable service FontSeen {
+    fn add(path: str, n: u64)
+    fn font_bytes() -> u64
+    fn font_reads() -> u64
+}
+
+priv layer FontCount(): FontSeen {
+    let bytes: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn add(path: str, n: u64) {
+        if path.ends_with(".ttf") || path.ends_with(".otf") || path.ends_with(".bin") {
+            let _ = bytes.fetch_add(n, .Relaxed)
+            let _ = reads.fetch_add(1u64, .Relaxed)
+        }
+    }
+    fn font_bytes() -> u64 { bytes.load(.Relaxed) }
+    fn font_reads() -> u64 { reads.load(.Relaxed) }
+}
+
+/// Passes every call on and tells `FontSeen` what each read returned.
+priv layer FontWatch: Entries needs { Entries, FontSeen } {
+    fn find(path: str) -> Option<u64> { Entries.find(path) }
+    fn path(entry: u64) -> Option<str> { Entries.path(entry) }
+    fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } {
+        let b = Entries.read(entry)?
+        FontSeen.add(Entries.path(entry) ?? "", b.len())
+        b
+    }
+    fn size(entry: u64) -> Option<u64> { Entries.size(entry) }
+    fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { Entries.head(entry, len)? }
+}
+
+priv fn test_face(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("assets/fonts/test/$name.ttf")? }
+
+/// A book whose chapters come first, so that chapter `i` is entry `i`. Each links `css/book.css`; the fonts sit in
+/// `fonts/` under the names that `faces` gives, as pairs of archive name and test face.
+priv fn font_book(css: str, chapters: [str], faces: [str]) -> zip.Archive needs { std.sys.Fs } fails { zip.Error, std.sys.IoError } {
+    let a = zip.Archive.new()
+    for i in 0..chapters.len {
+        a.put("OEBPS/text/$i.xhtml", "<html><head><link rel=\"stylesheet\" href=\"../css/book.css\"/></head><body>${chapters[i]}</body></html>", .Deflated)?
+    }
+    a.put("OEBPS/css/book.css", css, .Deflated)?
+    let i: u64 = 0
+    while i + 1 < faces.len {
+        a.put("OEBPS/fonts/${faces[i]}", test_face(faces[i + 1])?, .Deflated)?
+        i += 2
+    }
+    a
+}
+
+priv fn spine(n: u64) -> Book {
+    let s: Vec<u64> = []
+    for i in 0..n { s.push(i) }
+    Book { spine: move s }
+}
+
+/// The family of the run that holds the first `word` of the chapter.
+priv fn family_of(c: Chapter, word: str) -> u8 {
+    let at = c.text.find(word) catch { NotFound {} => return 255 }
+    for r in c.runs { if r.start <= at && at < r.end { return r.family } }
+    255
+}
+
+/// The faces of the shaped glyphs whose text starts with `word`, in the reader's prepared window.
+priv fn faces_at(r: Reader, word: str) -> Vec<u8> {
+    let at = r.chapter.text.find(word) catch { NotFound {} => return [] }
+    let out: Vec<u8> = []
+    for g in 0..r.ready.glyphs.len() {
+        let src = r.source[g]
+        if src >= at && src < at + word.len() { out.push(r.ready.cell(g).font) }
+    }
+    out
+}
+
+/// Whether any shaped glyph is the missing glyph.
+priv fn any_missing(r: Reader) -> bool {
+    for g in 0..r.ready.glyphs.len() {
+        let c = r.ready.cell(g)
+        if c.id == 0 && c.space == .No { return true }
+    }
+    false
+}
+
+priv fn all_from(faces: [u8], publisher: bool) -> bool {
+    if faces.is_empty() { return false }
+    for f in faces { if (f.to_u64() >= READER_FACES) != publisher { return false } }
+    true
+}
+
+priv fn font_settings() -> Settings { Settings { width: 600, height: 500, margin: 30.0, size: 30.0 } }
+
+priv fn fira_css() -> str {
+    "@font-face { font-family: \"Fira Test\"; src: url(../fonts/fira.woff2) format(\"woff2\"), url('../fonts/fira.ttf') format('truetype'); }\n@font-face { font-family: 'Fira Test'; font-style: italic; src: url(../fonts/fira-italic.ttf); }\n@font-face { font-family: Fira Test; font-weight: 700; src: url(\"../fonts/fira-bold.ttf\"); }\n.f { font-family: Georgia, \"fira  TEST\", serif }"
+}
+
+priv fn fira_faces() -> Vec<str> { ["fira.ttf", "FiraAscii-Regular", "fira-italic.ttf", "FiraAscii-Italic", "fira-bold.ttf", "FiraAscii-Bold"] }
+
+test "@font-face rules declare families that elements take by tag, class, inline style and importance" {
+    let st = Styles.new()
+    st.add("h2 { font-family: Late, serif } @font-face { font-family: \"Fira Test\"; src: url(f.woff2) format('woff2'), url('../fonts/f.ttf') format(\"truetype\"); } @font-face{font-family:Fira   test;font-style:italic;src:url(../fonts/fi.ttf)} @font-face{font-family:'Fira Test';font-weight:700;src:url(fb.otf) format('opentype')} @font-face{font-family:Nowhere;src:local(Arial)} @media print { p { font-family: 'Fira Test' } } h1 { font-family: Georgia, 'fira  TEST', serif } .plain { font-family: serif } p.note { font-family: \"Fira Test\" } span { font-family: inherit } .loud { font-family: 'Fira Test' !important }")
+    st.add("@font-face { font-family: Late; src: url(late.ttf) }")
+    assert st.faces.len() == 4 && st.names.len() == 2
+    assert st.faces[0].href == "../fonts/f.ttf" && !st.faces[0].italic && !st.faces[0].bold
+    assert st.faces[1].italic && st.faces[1].family == 1u8 && st.faces[2].bold && st.faces[2].href == "fb.otf"
+    let c = Chapter.parse_styled("<body><h1>Title</h1><h2>Later</h2><p>Body</p><p class=\"note\">Note <i>tilted</i> <span class=\"plain\">plainly</span> <span>kept</span></p><p style=\"font-family: 'Fira Test'\">Inline</p><h1 style=\"font-family: serif\">Reset</h1><p class=\"loud\" style=\"font-family: serif\">Loud</p><p class=\"note\" style=\"font-family: serif !important\">Quiet</p></body>", st)?
+    assert family_of(c, "Title") == 1u8 && family_of(c, "Later") == 2u8 && family_of(c, "Body") == 0u8
+    assert family_of(c, "Note") == 1u8 && family_of(c, "tilted") == 1u8 && family_of(c, "plainly") == 0u8 && family_of(c, "kept") == 1u8
+    assert family_of(c, "Inline") == 1u8 && family_of(c, "Reset") == 0u8 && family_of(c, "Loud") == 1u8 && family_of(c, "Quiet") == 0u8
+    assert c.faces.len() == 4
+    // Italic stays its own run inside the family, so it can take the family's italic face.
+    let at = c.text.find("tilted")?
+    for r in c.runs { if r.start <= at && at < r.end { assert r.style == ITALIC } }
+}
+
+test "a book that declares no face keeps every run in the reader's family and pays for no faces" {
+    let st = Styles.new()
+    st.add("body { font-family: Georgia, serif } h1 { font-family: 'Fira Test' } p { font-style: italic }")
+    assert st.names.is_empty() && st.faces.is_empty() && st.fonts.len() == 2
+    let c = Chapter.parse_styled("<body><h1>Title</h1><p style=\"font-family: 'Fira Test'\">Body</p></body>", st)?
+    assert c.faces.is_empty()
+    for r in c.runs { assert r.family == 0u8 }
+    // A book that declares a face but never uses it carries no face table either.
+    st.add("@font-face { font-family: Unused; src: url(u.ttf) }")
+    assert Chapter.parse_styled("<body><p>Body</p></body>", st)?.faces.is_empty()
+}
+
+test "chapters read only the faces they use, once for the whole book, and draw them" {
+    provide { std.sys.Host } {
+        let archive = font_book(fira_css(), [
+            "<p>Plain chapter in the reader's own family.</p>",
+            "<p class=\"f\">Fira regular <i>and italic</i> text.</p>",
+            "<p class=\"f\">Fira regular again.</p>",
+        ], fira_faces())?
+        let regular = test_face("FiraAscii-Regular")?.len()
+        let italic = test_face("FiraAscii-Italic")?.len()
+        let book = spine(3)
+        provide { InMemory(archive) } {
+            provide { FontCount(), FontWatch } {
+                let r = book.read_at(literata()?, font_settings(), Location { spine: 0, offset: 0 })?
+                assert FontSeen.font_reads() == 0 && r.fonts.usage().faces == 0 && r.chapter.face_map.is_empty()
+                assert r.turn(book, false)?
+                // The regular and the italic face, and not the bold one that no run uses.
+                assert FontSeen.font_reads() == 2 && FontSeen.font_bytes() == regular + italic && r.fonts.usage().bytes_read == regular + italic
+                assert all_from(faces_at(r, "Fira"), true) && all_from(faces_at(r, "italic"), true)
+                assert faces_at(r, "italic")[0] != faces_at(r, "Fira")[0]
+                assert !any_missing(r)
+                let page: Vec<u8> = []
+                r.draw(mut page)
+                assert r.turn(book, false)? && r.turn(book, true)? && r.turn(book, true)? && r.turn(book, false)?
+                assert FontSeen.font_reads() == 2
+                let again: Vec<u8> = []
+                r.draw(mut again)
+                assert std.bytes.eq(page, again)
+            }
+        }
+    }
+}
+
+test "characters a publisher face lacks come from the reader's face of the same style, in the drawn page" {
+    provide { std.sys.Host } {
+        let text = "<p class=\"f\">Plain caf\u{e9} \u{201c}\u{1f08}\u{3b8}\u{3b7}\u{3bd}\u{3b1}\u{3b9}\u{201d} e\u{301}t\u{e9} <i>cr\u{e8}me na\u{ef}ve</i> end.</p>"
+        let book = spine(1)
+        let at = Location { spine: 0, offset: 0 }
+        let styled: Vec<u8> = []
+        let plain: Vec<u8> = []
+        provide { InMemory(font_book(fira_css(), [text.clone()], fira_faces())?) } {
+            let r = book.read_at(literata()?, font_settings(), at)?
+            assert all_from(faces_at(r, "Plain"), true) && all_from(faces_at(r, "caf"), true)
+            // The accented letter, the curly quotes and the Greek word are Literata regular; the decomposed e and its
+            // accent stay together in one face.
+            assert faces_at(r, "\u{e9}") == [0u8] && faces_at(r, "\u{201c}") == [0u8]
+            assert all_from(faces_at(r, "\u{1f08}\u{3b8}\u{3b7}\u{3bd}\u{3b1}\u{3b9}"), false)
+            let decomposed = faces_at(r, "e\u{301}")
+            assert decomposed.len() >= 1 && decomposed[0] == decomposed[decomposed.len() - 1]
+            // In the italic run the fallback is Literata italic, and the letters Fira has stay Fira italic.
+            assert faces_at(r, "\u{e8}") == [ITALIC] && all_from(faces_at(r, "cr"), true)
+            assert !any_missing(r)
+            r.draw(mut styled)
+        }
+        provide { InMemory(font_book("", [text], [])?) } {
+            let r = book.read_at(literata()?, font_settings(), at)?
+            r.draw(mut plain)
+        }
+        assert !styled.is_empty() && !std.bytes.eq(styled, plain)
+    }
+}
+
+test "turning publisher fonts off reads nothing and draws the page as a book without them" {
+    provide { std.sys.Host } {
+        let text = "<p class=\"f\">Fira regular <i>and italic</i> text with caf\u{e9}.</p><p>Body.</p>"
+        let book = spine(1)
+        let at = Location { spine: 0, offset: 0 }
+        let plain: Vec<u8> = []
+        provide { InMemory(font_book("", [text.clone()], [])?) } {
+            let r = book.read_at(literata()?, font_settings(), at)?
+            r.draw(mut plain)
+        }
+        provide { InMemory(font_book(fira_css(), [text.clone()], fira_faces())?) } {
+            provide { FontCount(), FontWatch } {
+                let fonts = literata()?
+                fonts.publisher = false
+                let r = book.read_at(move fonts, font_settings(), at)?
+                assert FontSeen.font_reads() == 0 && r.chapter.face_map.is_empty() && all_from(faces_at(r, "Fira"), false)
+                let page: Vec<u8> = []
+                r.draw(mut page)
+                assert std.bytes.eq(page, plain)
+                r.publisher_fonts(true, 0, 0.0)
+                assert FontSeen.font_reads() == 2 && all_from(faces_at(r, "Fira"), true)
+                r.draw(mut page)
+                assert !std.bytes.eq(page, plain)
+                // Off again: the loaded faces stay unused, and nothing more is read when they come back.
+                r.publisher_fonts(false, 0, 0.0)
+                r.draw(mut page)
+                assert std.bytes.eq(page, plain) && all_from(faces_at(r, "Fira"), false)
+                r.publisher_fonts(true, 0, 0.0)
+                assert FontSeen.font_reads() == 2 && all_from(faces_at(r, "Fira"), true)
+                // A new reader family keeps the publisher faces without reading them again.
+                r.change_font(literata()?, 0, 0.0)
+                assert FontSeen.font_reads() == 2 && all_from(faces_at(r, "Fira"), true) && all_from(faces_at(r, "Body"), false)
+            }
+        }
+    }
+}
+
+test "a face too large is refused unread, a broken face is read once, and both fall back" {
+    provide { std.sys.Host } {
+        let archive = font_book("@font-face { font-family: Huge; src: url(../fonts/huge.bin) } @font-face { font-family: Broken; src: url(../fonts/broken.ttf) } .h { font-family: Huge } .b { font-family: Broken }", [
+            "<p class=\"h\">Huge face.</p><p class=\"b\">Broken face.</p>",
+            "<p class=\"b\">Broken again.</p>",
+        ], [])?
+        let huge = std.bytes.Bytes.with_capacity(MAX_FACE_BYTES + 1)
+        for _ in 0..MAX_FACE_BYTES + 1 { huge.push_byte(0x5au8) }
+        archive.put("OEBPS/fonts/huge.bin", huge.into_vec(), .Stored)?
+        // As an obfuscated font looks without its key: its first 1040 bytes scrambled.
+        let broken = test_face("FiraAscii-Regular")?
+        for i in 0u64..1040u64 { broken[i] = broken[i] ^ 0xa7u8 }
+        archive.put("OEBPS/fonts/broken.ttf", broken, .Deflated)?
+        let book = spine(2)
+        provide { InMemory(archive) } {
+            provide { FontCount(), FontWatch } {
+                let r = book.read_at(literata()?, font_settings(), Location { spine: 0, offset: 0 })?
+                assert FontSeen.font_reads() == 1 && FontSeen.font_bytes() == test_face("FiraAscii-Regular")?.len()
+                assert r.fonts.usage().faces == 0 && r.fonts.usage().refused == 2
+                assert all_from(faces_at(r, "Huge"), false) && all_from(faces_at(r, "Broken"), false) && !any_missing(r)
+                assert r.turn(book, false)?
+                assert FontSeen.font_reads() == 1 && all_from(faces_at(r, "Broken"), false)
+            }
+        }
+    }
+}
+
+test "a book keeps at most MAX_BOOK_FACES faces, and reads no file past the limit" {
+    provide { std.sys.Host } {
+        let css = ""
+        let body = ""
+        let faces: Vec<str> = []
+        for i in 0..MAX_BOOK_FACES + 1 {
+            css.push("@font-face { font-family: F$i; src: url(../fonts/f$i.ttf) } .c$i { font-family: F$i }\n")
+            body.push("<p class=\"c$i\">Face $i</p>")
+            faces.push("f$i.ttf")
+            faces.push("FiraLetters-Regular")
+        }
+        let book = spine(1)
+        provide { InMemory(font_book(css, [body], faces)?) } {
+            provide { FontCount(), FontWatch } {
+                let r = book.read_at(literata()?, font_settings(), Location { spine: 0, offset: 0 })?
+                assert r.fonts.usage().faces == MAX_BOOK_FACES && FontSeen.font_reads() == MAX_BOOK_FACES && r.fonts.usage().refused == 1
+                assert FontSeen.font_bytes() == MAX_BOOK_FACES * test_face("FiraLetters-Regular")?.len()
+            }
+        }
+    }
+}
+
+test "a family picks the closest face it declares and never draws italic upright" {
+    provide { std.sys.Host } {
+        let css = "@font-face { font-family: Solo; src: url(../fonts/solo.ttf) } @font-face { font-family: Solo; font-weight: bold; src: url(../fonts/solo-bold.ttf) } .s { font-family: Solo }"
+        let text = "<p class=\"s\">Upright <b>Heavy</b> <i>Slanted</i> <b><i>Both</i></b></p>"
+        provide { InMemory(font_book(css, [text], ["solo.ttf", "FiraAscii-Regular", "solo-bold.ttf", "FiraAscii-Bold"])?) } {
+            provide { FontCount(), FontWatch } {
+                let r = spine(1).read_at(literata()?, font_settings(), Location { spine: 0, offset: 0 })?
+                let upright = faces_at(r, "Upright")[0]
+                let heavy = faces_at(r, "Heavy")[0]
+                assert upright.to_u64() >= READER_FACES && heavy.to_u64() >= READER_FACES && upright != heavy
+                assert all_from(faces_at(r, "Slanted"), false) && faces_at(r, "Slanted")[0] == ITALIC
+                assert faces_at(r, "Both")[0] == ITALIC | BOLD
+                assert FontSeen.font_reads() == 2
+            }
+        }
+    }
+}
+
+test "a line that ends in a face without a hyphen draws the reader's hyphen" {
+    provide { std.sys.Host } {
+        let words = "Unquestionably extraordinarily incomprehensibilities internationalization characteristically misunderstanding"
+        let css = "@font-face { font-family: Letters; src: url(../fonts/letters.ttf) } p { font-family: Letters }"
+        provide { InMemory(font_book(css, ["<p>$words $words $words</p>"], ["letters.ttf", "FiraLetters-Regular"])?) } {
+            let r = spine(1).read_at(literata()?, Settings { width: 300, height: 900, margin: 20.0, size: 24.0 }, Location { spine: 0, offset: 0 })?
+            let face = faces_at(r, "Unquestionably")[0]
+            assert face.to_u64() >= READER_FACES && r.fonts.hyphen_face(face) == 0u8
+            assert r.fonts.hyphen[face.to_u64()] == r.fonts.hyphen[0]
+            let hyphens: u64 = 0
+            for at in r.layout.placed {
+                let l = r.layout.lines[at.line.to_u64()]
+                if l.hyphen > 0u8 {
+                    hyphens += 1
+                    assert l.hyphen - 1u8 == face
+                }
+            }
+            assert hyphens > 0
+            let page: Vec<u8> = []
+            r.draw(mut page)
+            assert !page.is_empty()
+        }
+    }
+}

@@ -1,0 +1,389 @@
+namespace sanguine
+
+// Publisher fonts: faces that a book's stylesheets declare with `@font-face` and name with `font-family`.
+//
+// A book that declares no face pays nothing: its runs keep family 0 and nothing here runs. For a book that does,
+// a chapter loads only the faces its runs use, when the chapter opens and never while laying out or drawing. A
+// face is refused when its file is too large or would pass the book's limits, and a refused or broken face falls
+// back to the reader's face of the same style. Characters a publisher face lacks are drawn with that reader face.
+
+/// The faces in `Fonts` that the reader chose, by `ITALIC | BOLD`. Publisher faces come after them.
+pub const READER_FACES: u64 = 4
+/// The most bytes one publisher face may have. Entries.size checks it before any read.
+pub const MAX_FACE_BYTES: u64 = 8388608
+/// The most bytes of publisher faces that one Fonts keeps.
+pub const MAX_BOOK_FONT_BYTES: u64 = 25165824
+/// The most publisher faces that one Fonts keeps.
+pub const MAX_BOOK_FACES: u64 = 16
+/// The most `@font-face` rules and `font-family` rules that the stylesheets of one chapter keep.
+priv const MAX_FACE_RULES: u64 = 64
+priv const MAX_FAMILY_RULES: u64 = 1024
+/// No archive entry.
+priv const NO_ENTRY: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// One `@font-face` rule: family `family` (a place in Styles.names, from 1), its style, and the file `href` as the
+/// stylesheet wrote it. `entry` is that file in the archive, or NO_ENTRY.
+pub struct FontFace { pub family: u8, pub italic: bool, pub bold: bool, pub href: str, pub entry: u64 }
+
+/// A rule that sets `font-family` to `list`. `pick` is the declared family that the list names first, or 0 when
+/// it names none, so the reader's family applies.
+priv struct FontRule { rule: Rule, list: str, pick: u8, important: bool }
+
+/// A `font-family` declaration in one declaration block. `found` is false when there is none.
+priv struct FamilyDecl { found: bool, value: str, important: bool }
+
+/// The last `font-family` declaration in `t` that counts: an important one beats a later one without `!important`.
+priv fn family_decl(t: [u8]) -> FamilyDecl {
+    let out = FamilyDecl { found: false, value: "", important: false }
+    let i: u64 = 0
+    while i < t.len {
+        let end = i
+        let quote: u8 = 0
+        while end < t.len && (quote != 0u8 || t[end] != ';') {
+            if quote == 0u8 && (t[end] == '"' || t[end] == '\'') { quote = t[end] } else if t[end] == quote { quote = 0 }
+            end += 1
+        }
+        let colon = i
+        while colon < end && t[colon] != ':' { colon += 1 }
+        if colon < end && eq_lower(trimmed(t, i, colon), "font-family") {
+            let value = trimmed(t, colon + 1, end)
+            let bang = value.len
+            while bang > 0 && value[bang - 1] != '!' && value[bang - 1] != '"' && value[bang - 1] != '\'' { bang -= 1 }
+            let important = false
+            if bang > 0 && value[bang - 1] == '!' {
+                important = eq_lower(trimmed(value, bang, value.len), "important")
+                if !important { i = end + 1; continue }
+                bang -= 1
+            } else { bang = value.len }
+            let v = trimmed(value, 0, bang)
+            if !v.is_empty() && !eq_lower(v, "inherit") && (important || !out.important) {
+                out = FamilyDecl { found: true, value: std.text.from_utf8_lossy(v), important }
+            }
+        }
+        i = end + 1
+    }
+    out
+}
+
+/// One family name in lower case, without quotes and with its spaces collapsed.
+priv fn family_key(t: [u8]) -> str {
+    let v = t
+    if v.len >= 2 && (v[0] == '"' || v[0] == '\'') && v[v.len - 1] == v[0] { v = trimmed(v, 1, v.len - 1) }
+    let out = std.bytes.Bytes.with_capacity(v.len)
+    let space = false
+    for b in v {
+        if is_ws(b) {
+            space = true
+            continue
+        }
+        if space && out.len() > 0 { out.push_byte(' ') }
+        space = false
+        out.push_byte(lower(b))
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The first name in a `font-family` list that a face declares, as a place in `names` from 1, or 0.
+priv fn pick_family(names: [str], list: [u8]) -> u8 {
+    let a: u64 = 0
+    while a < list.len {
+        let z = a
+        let quote: u8 = 0
+        while z < list.len && (quote != 0u8 || list[z] != ',') {
+            if quote == 0u8 && (list[z] == '"' || list[z] == '\'') { quote = list[z] } else if list[z] == quote { quote = 0 }
+            z += 1
+        }
+        let key = family_key(trimmed(list, a, z))
+        for k in 0..names.len { if names[k] == key { return (k + 1).to_u8() } }
+        a = z + 1
+    }
+    0
+}
+
+/// The file of an `@font-face` `src`: the first `url(...)` whose format, if it names one, is TrueType or OpenType.
+priv fn face_source(src: [u8]) -> str {
+    let i: u64 = 0
+    while i < src.len {
+        let z = i
+        let depth: u64 = 0
+        while z < src.len && (depth > 0 || src[z] != ',') {
+            if src[z] == '(' { depth += 1 }
+            if src[z] == ')' && depth > 0 { depth -= 1 }
+            z += 1
+        }
+        let item = trimmed(src, i, z)
+        i = z + 1
+        if item.len < 5 || !eq_lower(item[0..4], "url(") { continue }
+        let close = 4u64
+        let quote: u8 = 0
+        while close < item.len && (quote != 0u8 || item[close] != ')') {
+            if quote == 0u8 && (item[close] == '"' || item[close] == '\'') { quote = item[close] } else if item[close] == quote { quote = 0 }
+            close += 1
+        }
+        let url = trimmed(item, 4, close)
+        if url.len >= 2 && (url[0] == '"' || url[0] == '\'') && url[url.len - 1] == url[0] { url = trimmed(url, 1, url.len - 1) }
+        let rest: [u8] = if close < item.len { item[close + 1..item.len] } else { "" }
+        let fmt = rest.len
+        let r: u64 = 0
+        while r + 7 <= rest.len {
+            if eq_lower(rest[r..r + 7], "format(") { fmt = r + 7; break }
+            r += 1
+        }
+        if fmt < rest.len {
+            let f = rest[fmt..rest.len]
+            let usable = false
+            for name in ["\"truetype\"", "'truetype'", "truetype", "\"opentype\"", "'opentype'", "opentype"] {
+                if f.len >= name.len() && eq_lower(f[0..name.len()], name) { usable = true }
+            }
+            if !usable { continue }
+        }
+        if url.is_empty() || eq_lower(url[0..std.num.min(url.len, 5)], "data:") { continue }
+        return std.text.from_utf8_lossy(url)
+    }
+    ""
+}
+
+/// Whether a `font-weight` value is bold: `bold`, `bolder` or 600 and more. Of a range it reads the first number.
+priv fn heavy(v: [u8]) -> bool {
+    if eq_lower(v, "bold") || eq_lower(v, "bolder") { return true }
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < v.len && v[i] >= '0' && v[i] <= '9' && n < 10000 {
+        n = n * 10 + (v[i] - '0').to_u64()
+        i += 1
+    }
+    i > 0 && n >= 600
+}
+
+/// Reads the body of one `@font-face` rule into `s.faces`.
+priv fn add_font_face(mut s: Styles, body: [u8]) {
+    if s.faces.len() >= MAX_FACE_RULES { return }
+    let family: [u8] = ""
+    let src: [u8] = ""
+    let italic = false
+    let bold = false
+    let i: u64 = 0
+    while i < body.len {
+        let end = i
+        let quote: u8 = 0
+        while end < body.len && (quote != 0u8 || body[end] != ';') {
+            if quote == 0u8 && (body[end] == '"' || body[end] == '\'') { quote = body[end] } else if body[end] == quote { quote = 0 }
+            end += 1
+        }
+        let colon = i
+        while colon < end && body[colon] != ':' { colon += 1 }
+        if colon < end {
+            let name = trimmed(body, i, colon)
+            let value = trimmed(body, colon + 1, end)
+            if eq_lower(name, "font-family") { family = value
+            } else if eq_lower(name, "src") { src = value
+            } else if eq_lower(name, "font-style") { italic = value.len >= 6 && (eq_lower(value[0..6], "italic") || (value.len >= 7 && eq_lower(value[0..7], "oblique")))
+            } else if eq_lower(name, "font-weight") { bold = heavy(value) }
+        }
+        i = end + 1
+    }
+    let key = family_key(family)
+    let href = face_source(src)
+    if key.is_empty() || href.is_empty() { return }
+    let at: u64 = 0
+    while at < s.names.len() && s.names[at] != key { at += 1 }
+    if at == s.names.len() {
+        if at >= 250 { return }
+        s.names.push(key)
+        // A rule seen before this face may name it.
+        for r in mut s.fonts { if r.pick == 0u8 { r.pick = pick_family(s.names, r.list) } }
+    }
+    s.faces.push(FontFace { family: (at + 1).to_u8(), italic, bold, href, entry: NO_ENTRY })
+}
+
+/// Keeps the `font-family` of one style rule with selectors `head`, if its block `body` sets one.
+priv fn add_font_rules(mut s: Styles, head: [u8], body: [u8]) {
+    let d = family_decl(body)
+    if !d.found { return }
+    let none = Decl { sets: 0, on: 0, important: 0 }
+    let a: u64 = 0
+    while a <= head.len && s.fonts.len() < MAX_FAMILY_RULES {
+        let z = a
+        while z < head.len && head[z] != ',' { z += 1 }
+        if selector(trimmed(head, a, z), none, s.fonts.len()) is .Some(r) {
+            s.fonts.push(FontRule { rule: move r, list: d.value.clone(), pick: pick_family(s.names, d.value), important: d.important })
+        }
+        a = z + 1
+    }
+}
+
+/// The family of the element that `token` opens, which has `family` from its parents: 0 for the reader's.
+priv fn element_family(s: Styles, token: xml.Token, buf: [u8], tag: [u8], family: u8) -> u8 {
+    let out = family
+    let best: u64 = 0
+    let class: [u8] = ""
+    if !s.fonts.is_empty() {
+        if token.attr(buf, "class") is .Some(a) { class = a.raw_value(buf) }
+    }
+    for f in s.fonts {
+        let r = f.rule
+        if !r.tag.is_empty() && !std.bytes.eq(tag, r.tag) { continue }
+        let all = true
+        for c in r.classes { if !has_class(class, c) { all = false } }
+        if !all { continue }
+        let rank = (r.rank + 1) | (if f.important { 1u64 << 63 } else { 0u64 })
+        if rank > best {
+            best = rank
+            out = f.pick
+        }
+    }
+    if token.attr(buf, "style") is .Some(a) {
+        let d = family_decl(a.raw_value(buf))
+        if d.found && (d.important || (best >> 63) == 0) { out = pick_family(s.names, d.value) }
+    }
+    out
+}
+
+/// Gives the faces of the stylesheet at archive path `sheet` that were added from `from` on their archive entries.
+priv fn place_faces(mut s: Styles, from: u64, sheet: str) needs { Entries } {
+    for k in from..s.faces.len() {
+        s.faces[k].entry = Entries.find(stylesheet_path(sheet, s.faces[k].href)) ?? NO_ENTRY
+    }
+}
+
+/// Whether `c` may stay with the face of the character before it although that face has no glyph for it: joiners,
+/// direction marks, variation selectors, the soft hyphen and the spaces that the shaper makes itself.
+priv fn ignorable(c: u32) -> bool {
+    c == 0xAD || (c >= 0x2000 && c <= 0x200F) || (c >= 0x2028 && c <= 0x202F) || (c >= 0x2060 && c <= 0x206F) ||
+        (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || c >= 0xE0000
+}
+
+/// The face that draws `cps`, one grapheme: publisher face `f` when it has every character, or else `fallback`.
+priv fn cover(fonts: Fonts, f: u64, fallback: u64, cps: [u32]) -> u64 {
+    for c in cps {
+        if fonts.faces[f].glyph(c) == 0 && !ignorable(c) { return fallback }
+    }
+    f
+}
+
+/// The reader face that stands in for publisher face `face`, for a hyphen its font lacks.
+pub fn Fonts.hyphen_face(f: Fonts, face: u8) -> u8 { f.stand_in[face.to_u64()] }
+
+/// Adds a publisher face read from `entry`, or refuses it. Returns its place in `faces`, or `.None` when refused.
+priv fn Fonts.load_face(mut f: Fonts, entry: u64, style: u8) -> Option<u8> needs { Entries } {
+    for k in 0..f.entries.len() {
+        if f.entries[k] == entry { return if f.slots[k] == 0u8 { .None } else { .Some(f.slots[k]) } }
+    }
+    let size = Entries.size(entry) ?? std.u64.MAX
+    let room = f.faces.len() - READER_FACES < MAX_BOOK_FACES && size <= MAX_FACE_BYTES && size <= MAX_BOOK_FONT_BYTES - f.font_bytes
+    let loaded: Option<shape.Font> = .None
+    if room {
+        let data: Option<Vec<u8>> = try Entries.read(entry)
+        if data is .Some(bytes) {
+            f.font_reads += bytes.len()
+            // The directory may not tell the truth about the size.
+            let n = bytes.len()
+            if n <= MAX_FACE_BYTES && n <= MAX_BOOK_FONT_BYTES - f.font_bytes {
+                loaded = try shape.Font.load(move bytes)
+                if loaded is .Some(_) { f.font_bytes += n }
+            }
+        }
+    }
+    f.entries.push(entry)
+    // Remember a refusal as 0, so that no later chapter reads the file again.
+    let .Some(font) = move loaded else {
+        f.slots.push(0)
+        return .None
+    }
+    let place = f.faces.len().to_u8()
+    let has_hyphen = font.glyph(0x2D) != 0
+    f.space.push(font.advance(font.glyph(0x20)).to_f32() / font.upem)
+    f.hyphen.push(if has_hyphen { font.advance(font.glyph(0x2D)).to_f32() / font.upem } else { f.hyphen[style.to_u64()] })
+    f.hyphen_id.push(font.glyph(0x2D).to_u16())
+    f.stand_in.push(if has_hyphen { place } else { style })
+    f.faces.push(move font)
+    f.slots.push(place)
+    .Some(place)
+}
+
+/// How well an `@font-face` rule serves a run of style `italic` and `bold`: 0 when it may not. An upright face
+/// never stands in for italic, because nothing here slants it; then the reader's italic face draws the run.
+priv fn face_score(face: FontFace, italic: bool, bold: bool) -> u64 {
+    let s: u64 = if face.italic == italic { 2 } else if !italic { 1 } else { 0 }
+    if s == 0 { 0 } else { s * 2 + (if face.bold == bold { 1u64 } else { 0u64 }) }
+}
+
+/// The face for runs of family `family` and style `style`: of that family's faces, the one with the same italic
+/// and bold, then one with the same italic. A face that cannot be loaded gives way to the next best, and the
+/// reader's face of the style is the last resort.
+priv fn Fonts.pick(mut f: Fonts, faces: [FontFace], family: u8, style: u8) -> u8 needs { Entries } {
+    let italic = (style & ITALIC) != 0u8
+    let bold = (style & BOLD) != 0u8
+    let tried: Vec<bool> = Vec.filled(faces.len, false)
+    loop {
+        let best: u64 = faces.len
+        let score: u64 = 0
+        for k in 0..faces.len {
+            let face = faces[k]
+            if tried[k] || face.family != family || face.entry == NO_ENTRY { continue }
+            let s = face_score(face, italic, bold)
+            if s > score {
+                score = s
+                best = k
+            }
+        }
+        if best == faces.len { return style }
+        tried[best] = true
+        let declared = (if faces[best].italic { ITALIC } else { 0u8 }) | (if faces[best].bold { BOLD } else { 0u8 })
+        if f.load_face(faces[best].entry, declared) is .Some(place) { return place }
+    }
+}
+
+/// Loads the publisher faces that chapter `c` uses and sets `c.face_map`: for each family and style it uses, the
+/// face that draws it, at `(family - 1) * 4 + style`. The map stays empty when the book declares no face, the
+/// chapter uses none, or the reader turned publisher fonts off, and then nothing is read.
+pub fn Fonts.attach(mut f: Fonts, mut c: Chapter) needs { Entries } {
+    c.face_map = []
+    if !f.publisher || c.faces.is_empty() { return }
+    let families: u64 = 0
+    for face in c.faces { families = std.num.max(families, face.family.to_u64()) }
+    let map: Vec<u8> = Vec.filled(families * 4, 255u8)
+    for r in c.runs {
+        if r.family == 0u8 || r.family.to_u64() > families { continue }
+        let style = r.style & 3u8
+        let at = (r.family.to_u64() - 1) * 4 + style.to_u64()
+        if map[at] == 255u8 { map[at] = f.pick(c.faces, r.family, style) }
+    }
+    c.face_map = move map
+}
+
+/// The face that shapes a run, from the map that Fonts.attach made for the chapter.
+priv fn face_of(run: Run, faces: [u8]) -> u64 {
+    let style = run.style.to_u64()
+    if run.family == 0u8 || faces.is_empty() { return style }
+    let at = (run.family.to_u64() - 1) * 4 + (style & 3)
+    if at >= faces.len || faces[at] == 255u8 { return style }
+    faces[at].to_u64()
+}
+
+/// Gives `f` the reader faces of `fresh` and keeps the publisher faces and the publisher setting of `f`, so that
+/// a change of the reader's family reads nothing from the book.
+pub fn Fonts.replace_reader(mut f: Fonts, move fresh: Fonts) {
+    let n = std.num.min(READER_FACES, std.num.min(f.faces.len(), fresh.faces.len()))
+    for i in 0..n {
+        std.mem.swap(mut f.faces[i], mut fresh.faces[i])
+        f.space[i] = fresh.space[i]
+        f.hyphen[i] = fresh.hyphen[i]
+        f.hyphen_id[i] = fresh.hyphen_id[i]
+    }
+    // A publisher face without a hyphen borrows the reader's, whose width may differ in the new family.
+    for k in READER_FACES..f.faces.len() {
+        let s = f.stand_in[k]
+        if s.to_u64() < READER_FACES { f.hyphen[k] = f.hyphen[s.to_u64()] }
+    }
+}
+
+/// What publisher fonts cost so far: faces kept and refused, and bytes of font files read from the book.
+@derive(Copy, Eq)
+pub struct FontUse { pub publisher: bool, pub faces: u64, pub refused: u64, pub bytes_read: u64 }
+
+pub fn Fonts.usage(f: Fonts) -> FontUse {
+    let refused: u64 = 0
+    for s in f.slots { if s == 0u8 { refused += 1 } }
+    FontUse { publisher: f.publisher, faces: f.faces.len() - READER_FACES, refused, bytes_read: f.font_reads }
+}

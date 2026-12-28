@@ -73,6 +73,10 @@ priv layer Watched(archive: zip.Archive): Entries needs { Counted } {
         Counted.read(entry)
         archive.bytes_at(entry, zip.Options.default())?
     }
+    fn size(entry: u64) -> Option<u64> {
+        let all = zip.Archive.entries(archive)
+        if entry < all.len { .Some(all[entry].uncompressed_size) } else { .None }
+    }
     fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error } {
         let all = archive.bytes_at(entry, zip.Options.default())?
         if all.len() > len { all.truncate(len) }

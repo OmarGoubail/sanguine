@@ -102,12 +102,23 @@ pub fn Prepared.stops(p: Prepared, para: Para, fonts: Fonts, mut out: Vec<Stop>)
     out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, letters, hang, kind: .End, font })
 }
 
-/// The four faces of a family, indexed by `ITALIC | BOLD`.
+/// The four faces of the reader's family, indexed by `ITALIC | BOLD`, then the publisher faces that chapters
+/// loaded with `attach`.
 pub struct Fonts {
     pub faces: Vec<shape.Font>
     pub space: Vec<f32>
     pub hyphen: Vec<f32>
     pub hyphen_id: Vec<u16>
+    /// Whether runs that the book's CSS gives a publisher family use it. False keeps every run in the reader's.
+    pub publisher: bool
+    /// The face whose hyphen a line ending in each face draws: the face itself, or a reader face if it has none.
+    priv stand_in: Vec<u8>
+    /// Each publisher font file asked for, and its place in `faces`, or 0 when it was refused.
+    priv entries: Vec<u64>
+    priv slots: Vec<u8>
+    /// Bytes of publisher faces kept, and bytes of font files read from the book.
+    priv font_bytes: u64
+    priv font_reads: u64
 }
 
 /// Per-thread shaping state.
@@ -181,14 +192,16 @@ pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
     let space: Vec<f32> = []
     let hyphen: Vec<f32> = []
     let hyphen_id: Vec<u16> = []
+    let stand_in: Vec<u8> = []
     for file in move data {
+        stand_in.push(faces.len().to_u8())
         let f = shape.Font.load(move file) catch { shape.BadFont {} => fail BadBook { reason: "bad font" } }
         space.push(f.advance(f.glyph(0x20)).to_f32() / f.upem)
         hyphen.push(f.advance(f.glyph(0x2D)).to_f32() / f.upem)
         hyphen_id.push(f.glyph(0x2D).to_u16())
         faces.push(move f)
     }
-    Fonts { faces: move faces, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id }
+    Fonts { faces: move faces, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id, publisher: true, stand_in: move stand_in, entries: [], slots: [], font_bytes: 0, font_reads: 0 }
 }
 
 /// The share of a line's last character that hangs in the margin, so that the edge looks straight.
@@ -264,7 +277,7 @@ priv fn mark_breaks(text: str, mut w: Worker) {
     }
 }
 
-/// Shapes a chapter and finds every place a line may end.
+/// Shapes a chapter and finds every place a line may end. Publisher faces apply when Fonts.attach mapped them.
 pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
     w.keys.clear()
     for i in 0..w.slots.len() { w.slots[i] = 0 }
@@ -272,6 +285,14 @@ pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
     let source: Vec<u64> = []
     shape_blocks(c, c.blocks, fonts, mut w, mut p, false, mut source)
     p
+}
+
+/// Where the grapheme that starts at codepoint `from` of the paragraph ends, within the run that ends at byte `end`.
+priv fn grapheme_after(text: str, w: Worker, from: u64, end: u64) -> u64 {
+    let stop = std.num.min(unicode.grapheme_end(text, w.at[from]), end)
+    let j = from + 1
+    while j < w.cps.len() && w.at[j] < stop { j += 1 }
+    j
 }
 
 /// The interactive reader appends blocks in demand order. The bulk renderer skips the source map.
@@ -297,10 +318,10 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
             } else {
                 let note = picture.note()
                 let runs: Vec<Run> = [Run { start: 0, end: note.len(), style: ITALIC }]
-                shape_runs(note, runs, fonts, mut w, track, .Some(mark), mut source)
+                shape_runs(note, runs, c.face_map, fonts, mut w, track, .Some(mark), mut source)
             }
         } else {
-            shape_runs(c.text, c.runs.view_of()[b.from..b.to], fonts, mut w, track, .None, mut source)
+            shape_runs(c.text, c.runs.view_of()[b.from..b.to], c.face_map, fonts, mut w, track, .None, mut source)
         }
         p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph })
     }
@@ -317,7 +338,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
 
 /// Shapes one paragraph's runs of `text` onto `w.glyphs` and `w.breaks`. Each glyph's source is its byte in `text`,
 /// or `fixed` for text that is not in the chapter, such as a picture's note.
-priv fn shape_runs(text: str, runs: [Run], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) {
+priv fn shape_runs(text: str, runs: [Run], face_map: [u8], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) {
         w.cps.clear()
         w.at.clear()
         let from = runs[0].start
@@ -334,15 +355,30 @@ priv fn shape_runs(text: str, runs: [Run], fonts: Fonts, mut w: Worker, track: b
         let cp: u64 = 0
         for r in 0..runs.len {
             let run = runs[r]
-            let f = run.style.to_u64()
+            let chosen = face_of(run, face_map)
             while cp < w.cps.len() && w.at[cp] < run.end {
                 if w.cps[cp] == 0x0A {
                     w.breaks.push((w.glyphs.len().to_u32() << 2) | FORCED)
                     cp += 1
                     continue
                 }
+                let f = chosen
                 let end = cp + 1
-                while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A { end += 1 }
+                if chosen < READER_FACES {
+                    while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A { end += 1 }
+                } else {
+                    // A publisher face shapes the graphemes it has every character of, and the reader's face of the
+                    // run's style the rest, so that no character shows as a missing glyph the reader's face has.
+                    let style = run.style.to_u64()
+                    end = grapheme_after(text, w, cp, run.end)
+                    f = cover(fonts, chosen, style, w.cps.view_of()[cp..end])
+                    while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A {
+                        let next = grapheme_after(text, w, end, run.end)
+                        if cover(fonts, chosen, style, w.cps.view_of()[end..next]) != f { break }
+                        end = next
+                    }
+                    while w.shapers.len() <= f { w.shapers.push(shape.Shaper.new()) }
+                }
                 fonts.faces[f].shape(w.cps.view_of()[cp..end], mut w.shapers[f])
                 let last: u64 = 0xFFFF_FFFF
                 let marked_space = false
@@ -362,7 +398,7 @@ priv fn shape_runs(text: str, runs: [Run], fonts: Fonts, mut w: Worker, track: b
                     }
                     let space: Space = if at == last { .No } else if marked_space || ch == 0xA0 { .Fixed } else if ch == 0x20 { .Breaks } else { .No }
                     last = at
-                    let k = w.place(Key { id: cell.id, font: run.style, space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
+                    let k = w.place(Key { id: cell.id, font: f.to_u8(), space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
                     w.glyphs.push(k)
                     if track { source.push(fixed ?? w.at[at]) }
                 }

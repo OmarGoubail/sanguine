@@ -212,4 +212,5 @@ pub layer Open(path: str): sanguine.Entries needs { std.sys.Fs } fails { std.sys
     fn path(i: u64) -> Option<str> { if i < dir.paths.len() { .Some(dir.paths[i].clone()) } else { .None } }
     fn read(i: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { entry(dir, i, zip.Options.default())? }
     fn head(i: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { head(dir, i, len, zip.Options.default())? }
+    fn size(i: u64) -> Option<u64> { if i < dir.items.len() { .Some(u32_at(dir.central, dir.items[i].at + 24)) } else { .None } }
 }

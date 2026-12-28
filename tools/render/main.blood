@@ -44,6 +44,7 @@ priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, pr
     let book = sanguine.Book.open()?
     let sheets = sanguine.Sheets.new()
     let chapter = book.chapter_at(mut sheets, book.spine.len() / 2)?
+    fonts.attach(mut chapter)
     let t1 = std.perf.now_ns()
     let blocks = chapter.blocks.len()
     let reader = sanguine.Reader.new(move chapter, move fonts, s)
@@ -66,6 +67,7 @@ priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, pr
     std.sys.Stdio.write_out("chapters ${book.spine.len()} | first page ${ms(t0, t3)}: open ${ms(t0, t1)} layout ${ms(t1, t2)} pictures ${ms(t2, tp)} draw ${ms(tp, t3)} | next page ${ms(t4, t5)}\n")?
     std.sys.Stdio.write_out("blocks shaped $shaped of $blocks on first page, ${reader.shaped} through second\n")?
     std.sys.Stdio.write_out("book bytes read ${Reads.total()}: ${opened} to open, ${pictures} for the first page's pictures\n")?
+    say_fonts(reader.font_use())?
     say_peak()?
     if prefix != "-" { write_page("${prefix}second.pgm", page, s)? }
 }
@@ -100,10 +102,17 @@ priv fn write_page(path: str, pixels: Vec<u8>, s: sanguine.Settings) needs { std
     std.sys.Fs.write(path, out.into_vec())?
 }
 
-priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs } fails { std.sys.IoError, sanguine.BadBook } {
+/// The reader's family. `SANGUINE_PUBLISHER_FONTS=0` turns the book's own fonts off, as a reader's setting would.
+priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, sanguine.BadBook } {
     let data: Vec<Vec<u8>> = []
     for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
-    sanguine.Fonts.load(move data)?
+    let fonts = sanguine.Fonts.load(move data)?
+    fonts.publisher = (std.sys.Env.var("SANGUINE_PUBLISHER_FONTS") ?? "1") != "0"
+    fonts
+}
+
+priv fn say_fonts(f: sanguine.FontUse) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("publisher fonts ${if f.publisher { "on" } else { "off" }}: ${f.faces} faces loaded, ${f.refused} refused, font bytes read ${f.bytes_read}\n")?
 }
 
 /// Exercise the reading path separately from the benchmark. No file access during a resize or turn within a chapter.
@@ -112,6 +121,7 @@ priv fn session(move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, pr
     let book = sanguine.Book.open()?
     let r = book.read_at(move fonts, s, sanguine.Location { spine: book.spine.len() / 2, offset: 0 })?
     std.sys.Stdio.write_out("opened chapter ${book.spine.len() / 2} of ${book.spine.len()}: book bytes read ${Reads.total()}\n")?
+    say_fonts(r.font_use())?
     let pixels: Vec<u8> = []
     r.draw(mut pixels)
     if pixels.is_empty() { fail sanguine.BadBook { reason: "empty chapter" } }
@@ -134,11 +144,19 @@ priv fn session(move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, pr
         std.sys.Stdio.write_out("resize +${delta.to_i32_sat()} $elapsed, ${r.shaped - before} new blocks\n")?
         if prefix != "-" { write_page("${prefix}plus${delta.to_i32_sat()}.pgm", pixels, changed)? }
     }
+    // Publisher fonts off, then on again: neither reads the book, because the faces stay loaded.
+    let toggled = Reads.total()
+    r.publisher_fonts(!r.font_use().publisher, held, y)
+    r.draw(mut pixels)
+    if prefix != "-" { write_page("${prefix}toggled.pgm", pixels, changed)? }
+    r.publisher_fonts(!r.font_use().publisher, held, y)
+    std.sys.Stdio.write_out("publisher fonts toggled twice: book bytes read ${Reads.total() - toggled}\n")?
     r.change_font(family(other)?, held, y)
     if !r.contains(held) { fail sanguine.BadBook { reason: "font change lost the anchor" } }
     let _ = r.load_pictures()?
     r.draw(mut pixels)
     if prefix != "-" { write_page("${prefix}font.pgm", pixels, changed)? }
+    say_fonts(r.font_use())?
     let check: Vec<u8> = []
     let before = Reads.total()
     if !r.turn(book, false)? { fail sanguine.BadBook { reason: "no following page" } }
@@ -162,6 +180,7 @@ priv fn session(move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, pr
     r.draw(mut check)
     if !std.bytes.eq(pixels, check) { fail sanguine.BadBook { reason: "coming back changed the page" } }
     std.sys.Stdio.write_out("$crossed turns from chapter ${saved.spine} into chapter $entered and back: book bytes read ${at_entry - before}, then ${Reads.total() - at_entry}\n")?
+    say_fonts(r.font_use())?
     (saved, changed, move pixels)
 }
 

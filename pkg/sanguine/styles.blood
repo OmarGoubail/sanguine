@@ -19,9 +19,11 @@ priv struct Rule { tag: str, classes: Vec<str>, decl: Decl, rank: u64 }
 
 /// The emphasis rules of one book's stylesheets. Selectors with ids, attributes, pseudo-classes or combinators are
 /// left out, and so are rules inside at-rules such as `@media`.
-pub struct Styles { priv rules: Vec<Rule> }
+/// `faces` and `fonts` are the `@font-face` rules and the rules that set `font-family`; `names` the families the
+/// faces declare, in lower case. fontface.blood reads them.
+pub struct Styles { priv rules: Vec<Rule>, priv faces: Vec<FontFace>, priv names: Vec<str>, priv fonts: Vec<FontRule> }
 
-pub fn Styles.new() -> Styles { Styles { rules: [] } }
+pub fn Styles.new() -> Styles { Styles { rules: [], faces: [], names: [], fonts: [] } }
 
 priv fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32u8 } else { b } }
 
@@ -126,8 +128,10 @@ pub fn Styles.add(mut s: Styles, css: [u8]) {
             if c[close] == '}' { depth -= 1 }
             close += 1
         }
+        let body_end = if depth == 0 { close - 1 } else { close }
+        if !head.is_empty() && head[0] == '@' && eq_lower(head, "@font-face") { add_font_face(mut s, c[open + 1..body_end]) }
         if !head.is_empty() && head[0] != '@' {
-            let body_end = if depth == 0 { close - 1 } else { close }
+            add_font_rules(mut s, head, c[open + 1..body_end])
             let decl = declarations(c[open + 1..body_end])
             if decl.sets != 0u8 {
                 let a: u64 = 0

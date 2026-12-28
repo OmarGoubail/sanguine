@@ -41,6 +41,7 @@ pub fn Reader.new(move chapter: Chapter, move fonts: Fonts, settings: Settings) 
 }
 
 /// Offset is a UTF-8 byte in Chapter.text, not a glyph number or an XHTML offset.
+/// The chapter draws publisher faces only when `fonts.attach` mapped them first.
 pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settings, offset: u64) -> Reader {
     let first = Cursor { block: 0, line: 0 }
     let r = Reader {
@@ -59,6 +60,7 @@ pub fn Book.read_at(book: Book, move fonts: Fonts, s: Settings, at: Location) ->
     if at.spine >= book.spine.len() { fail BadBook { reason: "bookmark outside book" } }
     let sheets = Sheets.new()
     let c = book.chapter_at(mut sheets, at.spine)?
+    fonts.attach(mut c)
     let r = Reader.open_at(move c, move fonts, s, at.offset)
     r.sheets = move sheets
     r.spine = at.spine
@@ -73,6 +75,8 @@ pub fn Reader.load_pictures(mut r: Reader) -> bool needs { Entries } fails { std
     if r.chapter.pictures.is_empty() || r.layout.pages.is_empty() { return false }
     r.layout.load_pictures(r.ready, 0, r.settings, r.chapter.pictures, mut r.cache)? > 0
 }
+/// What the publisher fonts of this reader cost so far.
+pub fn Reader.font_use(r: Reader) -> FontUse { r.fonts.usage() }
 
 pub fn Reader.bookmark(r: Reader) -> Location {
     Location { spine: r.spine, offset: r.position(0.0, 0.0) }
@@ -171,7 +175,8 @@ priv fn show_page(mut r: Reader, start: Cursor, end: Cursor) {
 }
 
 /// Makes `c` the current chapter, at spine index `spine`, and drops what belonged to the old one.
-priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) {
+priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) needs { Entries } {
+    r.fonts.attach(mut c)
     r.chapter = move c
     r.spine = spine
     r.clear_window()
@@ -253,9 +258,22 @@ priv fn hold(mut r: Reader, offset: u64, y: f32) {
     if r.end.block < target.block || (r.end.block == target.block && r.end.line <= target.line) { r.fill(target) }
 }
 
+/// Changes the reader's family. Publisher faces already loaded and the publisher setting stay, so this reads nothing.
 pub fn Reader.change_font(mut r: Reader, move fonts: Fonts, offset: u64, y: f32) {
-    r.fonts = move fonts
+    r.fonts.replace_reader(move fonts)
     for i in 0..r.returns.len() { r.returns[i].exact = false }
+    r.cache = GlyphCache.new()
+    r.clear_window()
+    let s = r.settings
+    r.resize(s, offset, y)
+}
+
+/// Turns publisher fonts on or off and lays the page out again around `offset`, as Reader.resize does. Turning
+/// them on loads the faces this chapter uses; turning them off reads nothing and keeps faces already loaded.
+pub fn Reader.publisher_fonts(mut r: Reader, on: bool, offset: u64, y: f32) needs { Entries } {
+    r.fonts.publisher = on
+    for i in 0..r.returns.len() { r.returns[i].exact = false }
+    r.fonts.attach(mut r.chapter)
     r.cache = GlyphCache.new()
     r.clear_window()
     let s = r.settings

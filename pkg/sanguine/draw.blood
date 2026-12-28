@@ -238,8 +238,8 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
             place(mut out, w, h, mut c, fonts, sheet, gl.id, at.x + (from + gl.dx) * at.size + extra, y)
         }
         if line.hyphen > 0u8 {
-            let f = line.hyphen - 1u8
-            let x = at.x + (line.width - fonts.hyphen[f.to_u64()]) * at.size + extra + spread.letter * at.size
+            let f = fonts.hyphen_face(line.hyphen - 1u8)
+            let x = at.x + (line.width - fonts.hyphen[(line.hyphen - 1u8).to_u64()]) * at.size + extra + spread.letter * at.size
             sheet = c.sheet(fonts, f, at.size)
             place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
         }

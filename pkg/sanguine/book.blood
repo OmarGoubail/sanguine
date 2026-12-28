@@ -18,6 +18,8 @@ pub shareable service Entries {
     fn path(entry: u64) -> Option<str>
     fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError }
     fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError }
+    /// The entry's size once read, as the archive directory states it.
+    fn size(entry: u64) -> Option<u64>
 }
 
 /// Serves entries from an archive that is already in memory.
@@ -33,6 +35,10 @@ pub layer InMemory(archive: zip.Archive): Entries {
         let all = archive.bytes_at(entry, zip.Options.default())?
         if all.len() > len { all.truncate(len) }
         all
+    }
+    fn size(entry: u64) -> Option<u64> {
+        let all = zip.Archive.entries(archive)
+        if entry < all.len { .Some(all[entry].uncompressed_size) } else { .None }
     }
 }
 
@@ -232,7 +238,11 @@ pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries 
     }
     if ids != cache.ids {
         let styles = Styles.new()
-        for id in ids { styles.add(Entries.read(id)?) }
+        for id in ids {
+            let from = styles.faces.len()
+            styles.add(Entries.read(id)?)
+            if styles.faces.len() > from { place_faces(mut styles, from, Entries.path(id) ?? "") }
+        }
         cache.ids = move ids
         cache.styles = move styles
     }
