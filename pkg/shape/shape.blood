@@ -42,9 +42,9 @@ pub struct Shaper {
     pub limited: bool
 }
 
-priv const PAIR_SLOTS: u64 = 8192
+priv const PAIR_BITS: u64 = 13
 
-pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: Vec.filled(PAIR_SLOTS, std.u64.MAX), next_lig: 0, fuel: 0, plan: bloodbuzz.shape.ShapePlanCache {}, out: std.bytes.Bytes.new(), held: [], limited: false } }
+pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: [], next_lig: 0, fuel: 0, plan: bloodbuzz.shape.ShapePlanCache {}, out: std.bytes.Bytes.new(), held: [], limited: false } }
 
 /// The OpenType tag of a letter's script; 0 for characters that belong to no script.
 priv fn script_of(c: u32) -> u32 {
@@ -310,6 +310,7 @@ pub fn Font.shape(f: Font, text: [u32], mut s: Shaper) { f.shape_run(text, false
 
 /// Shapes text of the scripts that need no reordering or joining, left to right, into `s.cells`.
 priv fn Font.shape_plain(f: Font, text: [u32], mut s: Shaper) {
+    if s.pairs.is_empty() && !f.gpos.lookups.is_empty() { s.pairs = Vec.filled(1u64 << PAIR_BITS, std.u64.MAX) }
     s.cells.clear()
     s.next_lig = 0
     s.fuel = 4096 + text.len * 8192
@@ -493,7 +494,7 @@ priv fn Font.kern_at(f: Font, l: Lookup, id: u64, i: u64, mut s: Shaper) -> u64 
 priv const NO_PAIR: u16 = 0x8000
 
 @overflow(wrap) @inline
-priv fn pair_slot(key: u64) -> u64 { (key * 0x9E37_79B9_7F4A_7C15) >> 51 }
+priv fn pair_slot(key: u64) -> u64 { (key * 0x9E37_79B9_7F4A_7C15) >> (64 - PAIR_BITS) }
 
 /// Single, multiple and ligature substitution.
 priv fn Font.substitute(f: Font, l: Lookup, sub: u64, i: u64, mut s: Shaper) -> u64 {
