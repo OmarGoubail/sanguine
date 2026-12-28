@@ -724,7 +724,7 @@ SANGUINE_ONLY = {"glyphs": "HarfBuzz", "no_tofu": "n/a"}
 
 def describe(c):
     keys = [k for k in ("text", "a", "b", "texts") if k in c]
-    return c["type"] + " " + " / ".join(str(c[k]) for k in keys)
+    return (c["type"] + " " + " / ".join(str(c[k]) for k in keys)).rstrip()
 
 
 def run_check(d, c, ctx):
@@ -828,19 +828,20 @@ def main():
             ctx["reader_cmap"] = None
         try:
             sg = probe_case(case, epub, args.probe)
-            crash = None
-        except Exception as e:  # a crash fails every check of the case, with the reason
-            sg, crash = None, str(e)
+        except Exception as e:
+            why = f"probe failed: {e}"
+            problems.append(f"{case['id']}: {why}")
+            for n, c in enumerate(case["checks"]):
+                rows.append((case, n, c, None, why, None, "not checked", "broken"))
+            continue
         side_by_side(case, sg, ref)
         for n, c in enumerate(case["checks"]):
-            if crash:
-                sg_ok, sg_msg = False, f"Sanguine cannot lay out the chapter: {crash}"
-            else:
-                try:
-                    sg_ok, sg_msg = run_check(sg, c, ctx)
-                except Broken as e:
-                    sg_ok, sg_msg = False, f"broken check: {e}"
-                    problems.append(f"{case['id']} #{n + 1}: {e}")
+            try:
+                sg_ok, sg_msg = run_check(sg, c, ctx)
+            except Broken as e:
+                problems.append(f"{case['id']} #{n + 1}: {e}")
+                rows.append((case, n, c, None, f"broken check: {e}", None, "not checked", "broken"))
+                continue
             if c["type"] in SANGUINE_ONLY:
                 ref_ok, ref_msg = None, SANGUINE_ONLY[c["type"]]
             elif ref is None:

@@ -34,13 +34,14 @@ python3 -I bench/fidelity/check.py selftest EXPECT.json OBS_DIR     # damage a p
 | Category | Fails when |
 | --- | --- |
 | Text | a token is missing, shows on more than one page, sits in another spine item, or comes before an earlier token |
+| Nonblank pages (`plain` only) | a page image is missing or lacks either dark pixels (below 128) or light pixels. This checks that the engine drew something, not that its glyphs are correct. |
 | Pictures | no region of the picture's grey (references), or no picture-like region and no page that matches the decoded picture (real books), on a page between the picture's neighbours |
 | TOC | an entry is missing, extra, at another depth, or lands on a page without its target token |
 | Links | the link does not move, lands in another spine item or on a page without the target token, or going back does not show the source token |
 
 The **density rule** column applies `tools/bench`'s page check to every page: exit 0, and each page between 1% and 50% of pixels below 128. It is there for contrast. It fails Blaze's correct pages with light pictures, and it cannot see a lost picture lighter than mid-grey: `selftest` erases the 168-grey picture in `images` and the dark share stays at 9.470%.
 
-`selftest` damages Blaze's passing observations of each reference and checks that each damage fails: a lost page, a lost paragraph, a repeated page, two swapped pages, an erased, squashed or moved picture, a lost, flattened or misplaced TOC entry, a link that lands on its own page, and a return that stays at the note. All 31 damages fail their checks.
+`selftest` damages Blaze's passing observations of each reference and checks that each damage fails: a page erased without changing its reported text, a lost page, a lost paragraph, a repeated page, two swapped pages, an erased, squashed or moved picture, a lost, flattened or misplaced TOC entry, a link that lands on its own page, and a return that stays at the note.
 
 ## Probes and their output
 

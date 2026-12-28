@@ -334,6 +334,10 @@ test "text that is more than a plain horizontal label is left out whole and note
         }
         let none = render(doc(200, 50, "<text x='5' y='30'>No faces</text>"), 200, 50, Limits.standard(), [])?
         assert left_out(none) == [Feature.Text]
+        let cff = shape.Font.load(std.sys.Fs.read("assets/fonts/test/NotoSansCJKSub-Regular.otf")?)?
+        assert cff.glyph(0x6F22) != 0
+        let symbol = render(doc(200, 50, "<text x='5' y='30'>漢</text>"), 200, 50, Limits.standard(), [move cff])?
+        assert left_out(symbol) == [Feature.Text] && symbol.labels.is_empty()
         let capped = render(doc(200, 50, "<text x='5' y='20'>abc</text><text x='5' y='40'>def</text>"), 200, 50, Limits { max_text: 4 }, faces)?
         assert left_out(capped) == [Feature.Text] && capped.labels.len() == 1 && capped.labels[0].text == "abc"
     }

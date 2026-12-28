@@ -266,10 +266,10 @@ priv fn Sheets.text(cache: Sheets, mut b: Build, entry: u64) -> Vec<u8> needs { 
 /// Adds the sheet `css` at archive path `at` after the sheets it imports, as a browser does. `chain` holds the
 /// files that import it, so a sheet that imports itself or one of them stops there.
 priv fn Sheets.apply(cache: Sheets, mut b: Build, css: [u8], at: str, mut chain: Vec<u64>) needs { Entries } fails { zip.Error, std.sys.IoError } {
-    if b.count >= MAX_SHEETS { return }
     b.count += 1
-    if chain.len() <= MAX_IMPORT_DEPTH {
+    if b.count < MAX_SHEETS && chain.len() <= MAX_IMPORT_DEPTH {
         for href in css_imports(css) {
+            if b.count >= MAX_SHEETS { break }
             let .Some(id) = local_entry(at, href) else { continue }
             if chain.contains(id) || (Entries.size(id) ?? std.u64.MAX) > MAX_IMPORT_BYTES { continue }
             let text = cache.text(mut b, id)?
@@ -304,6 +304,7 @@ pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries 
     if keys != cache.keys {
         let b = Build { styles: Styles.new(), texts: [], count: 0 }
         for k in keys {
+            if b.count >= MAX_SHEETS { break }
             if k.entry == NO_ENTRY {
                 cache.apply(mut b, k.css, path, mut [])?
             } else {

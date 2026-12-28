@@ -58,10 +58,10 @@ for book in "${books[@]}"; do
         touch "$o/pages.tsv"
         result="$out/results/$engine-$name.json"
         python3 -I "$here/check.py" score "$exp" "$o" --json "$result" >>"$out/report.txt" || fail=1
-        if [[ $engine == sanguine && $book == "$here"/refs/* ]]; then
+        if [[ $book == "$here"/refs/* && ( $engine == sanguine || $name == plain ) ]]; then
             python3 -I -c 'import json,sys
 r = json.load(open(sys.argv[1]))
-sys.exit(r["exit"] != 0 or not r["pages"] or any(v["passed"] != v["total"] for v in r.values() if isinstance(v, dict) and "total" in v))' "$result" || { echo "FAIL: Sanguine reference $name"; fail=1; }
+sys.exit(r["exit"] != 0 or not r["pages"] or any(v["passed"] != v["total"] for v in r.values() if isinstance(v, dict) and "total" in v))' "$result" || { echo "FAIL: $engine reference $name"; fail=1; }
         fi
         # Real books keep their text but not their page images, which take about 0.8 MB a page.
         case $book in "$here"/refs/*) ;; *) rm -f "$o"/*.pgm ;; esac
@@ -73,10 +73,6 @@ sys.exit(r["exit"] != 0 or not r["pages"] or any(v["passed"] != v["total"] for v
 done
 cat "$out/report.txt"
 
-for engine in sanguine blaze; do
-    python3 -c "import json,sys; r=json.load(open(sys.argv[1])); sys.exit(r['text']['passed']!=r['text']['total'])" \
-        "$out/results/$engine-plain.json" || { echo "FAIL: plain control fails on $engine"; fail=1; }
-done
 : >"$out/selftest.txt"
 for e in "$here"/refs/*.expect.json; do
     name=$(basename "$e" .expect.json)

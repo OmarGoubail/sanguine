@@ -109,6 +109,8 @@ priv fn shape_label(l: Label, faces: [shape.Font], mut shaper: shape.Shaper, mut
     for r in l.runs {
         let f = face_of(r.style, faces)
         let face = faces[f]
+        // This path needs quadratic outlines. Never report an empty CFF label as drawn.
+        if !face.has_outlines() && !r.chars.is_empty() { return .None }
         let glyphs: Vec<Placed> = []
         for ch in r.chars {
             if is_complex(ch) { return .None }

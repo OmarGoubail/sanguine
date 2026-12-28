@@ -966,16 +966,18 @@ pub fn Chapter.stylesheets(raw: [u8]) -> Vec<SheetRef> fails { xml.Error } {
                 } else if token.kind is .StartTag || token.kind is .EmptyTag {
                     let buf = s.buffer()
                     if token.named(buf, "body") { break }
-                    if token.kind is .StartTag && token.named(buf, "style") {
-                        let kind: [u8] = if token.attr(buf, "type") is .Some(a) { a.raw_value(buf) } else { "" }
-                        let css_type = trimmed(kind, 0, kind.len).is_empty() || eq_lower(trimmed(kind, 0, kind.len), "text/css")
-                        let screen = if token.attr(buf, "media") is .Some(a) { for_screen(a.value(buf)) } else { true }
-                        if css_type && screen {
-                            css.clear()
-                            in_style = true
-                        }
+                    let link = token.named(buf, "link")
+                    if !link && !(token.kind is .StartTag && token.named(buf, "style")) { continue }
+                    if token.attr(buf, "type") is .Some(a) {
+                        let raw_type = a.raw_value(buf)
+                        let kind = trimmed(raw_type, 0, raw_type.len)
+                        if !kind.is_empty() && !eq_lower(kind, "text/css") { continue }
                     }
-                    if token.named(buf, "link") {
+                    if token.attr(buf, "media") is .Some(a) { if !for_screen(a.value(buf)) { continue } }
+                    if !link {
+                        css.clear()
+                        in_style = true
+                    } else {
                         if token.attr(buf, "rel") is .Some(rel) {
                             if token.attr(buf, "href") is .Some(href) {
                                 let words: [u8] = rel.value(buf)

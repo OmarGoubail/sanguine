@@ -272,6 +272,27 @@ test "a picture keeps its shape, order and place on the page across resizes" {
     }
 }
 
+test "a visible cache hit survives eviction for the next picture on the page" {
+    provide { std.sys.Host, Counter() } {
+        let first = "<img src=\"a.png\"/>"
+        let archive = book_of([("a.xhtml", "<body>$first</body>"), ("b.xhtml", "<body>$first<img src=\"b.png\"/></body>")], [("a.png", image.png_encode(quarter())?), ("b.png", image.png_encode(quarter())?)], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 400, height: 600, margin: 20.0, size: 16.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            // Fill the remaining space with an unrelated raster newer than a.png.
+            let room = PICTURE_CACHE_BYTES - r.cache.rasters[0].pixels.len()
+            r.cache.rasters.push(Raster { entry: 100, w: 1, h: room.to_u32(), ok: true, pixels: Vec.filled(room, 255u8) })
+            let before = Counted.reads()
+            assert r.turn(book, false)?
+            assert Counted.reads() == before + 2 // b.xhtml and b.png, not a.png again
+            let boxes = r.page_pictures()
+            assert boxes.len() == 2 && boxes[0].painted == .Picture && boxes[1].painted == .Picture
+            assert !r.load_pictures()?
+        }
+    }
+}
+
 test "a distant picture costs a head at opening and one read when its page shows" {
     provide { std.sys.Host, Counter() } {
         let body = "<body>"

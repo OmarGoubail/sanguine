@@ -433,6 +433,15 @@ def score(exp, obs):
     ok, outside, empty = naive(obs)
     out = {"naive_pass": ok, "naive_outside": outside, "naive_empty": empty, "exit": obs["exit"],
            "ink": round(ink(obs), 3), "pages": len(obs["pages"])}
+    if exp["book"] == "plain.epub":
+        # This fixture has only black text on white. Token coverage alone cannot detect a blank draw.
+        failures = []
+        for i, page in enumerate(obs["pages"]):
+            img = pixels(page)
+            if img is None or not 0 < dark(img) < 1:
+                failures.append(f"page {i} has a missing or blank raster")
+        n = len(obs["pages"])
+        out["raster"] = {"passed": n - len(failures), "total": n, "failures": failures}
     for name, fn, key in [("text", check_text, "text"), ("images", check_images, "images"),
                           ("toc", check_toc, "toc"), ("links", check_links, "links")]:
         if exp.get(key) is None or (key == "images" and not exp["images"] and not exp.get("missing_images")):
@@ -446,7 +455,7 @@ def report(exp, res):
     lines = ["%s: %d pages, exit %d, density rule %s (%d pages outside 1-50%% dark, %d spine items empty), %.2f%% dark"
              % (exp["book"], res["pages"], res["exit"], "passes" if res["naive_pass"] else "fails",
                 res["naive_outside"], res["naive_empty"], res["ink"])]
-    for k in ("text", "images", "toc", "links"):
+    for k in ("text", "raster", "images", "toc", "links"):
         if k in res:
             r = res[k]
             lines.append("  %-7s %d/%d %s" % (k, r["passed"], r["total"], "ok" if r["passed"] == r["total"] else "FAIL"))
@@ -475,6 +484,10 @@ def selftest(exp, obs):
     if base.get("text", {}).get("passed") == base.get("text", {}).get("total"):
         pages = obs["pages"]
         mid = max(i for i, p in enumerate(pages) if p["norm"]) // 2
+        if "raster" in base:
+            m = copy.deepcopy(obs)
+            m["pages"][mid]["img"] = np.full_like(pixels(pages[mid]), 255)
+            expect_fail("erase page pixels but keep text", "raster", m)
         m = copy.deepcopy(obs)
         del m["pages"][mid]
         expect_fail("drop page %d" % mid, "text", m)
@@ -562,13 +575,13 @@ def selftest(exp, obs):
 
 def summary(paths):
     """One Markdown row per book and engine from `score --json` files."""
-    print("| Book | Engine | Exit | Density rule | Text | Pictures | TOC | Links |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    print("| Book | Engine | Exit | Density rule | Text | Nonblank pages | Pictures | TOC | Links |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     rows = sorted((os.path.basename(p).split("-", 1)[1], os.path.basename(p).split("-", 1)[0], p) for p in paths)
     for _, engine, path in rows:
         r = json.load(open(path, encoding="utf-8"))
         cells = []
-        for k in ("text", "images", "toc", "links"):
+        for k in ("text", "raster", "images", "toc", "links"):
             c = r.get(k)
             cells.append("" if c is None else "%d/%d%s" % (c["passed"], c["total"], "" if c["passed"] == c["total"] else " ✗"))
         print("| %s | %s | %d | %s | %s |" % (r["book"], engine, r["exit"], "pass" if r["naive_pass"] else "fail",

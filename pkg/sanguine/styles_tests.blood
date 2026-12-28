@@ -218,6 +218,41 @@ priv layer SheetWatch: Entries needs { Entries, SheetSeen } {
     fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { Entries.head(entry, len)? }
 }
 
+test "screen links skip print and non-CSS files without reading them" {
+    let archive = zip.Archive.new()
+    archive.put("a.xhtml", "<html><head><link rel=\"stylesheet\" media=\"print\" href=\"print.css\"/><link rel=\"stylesheet\" type=\"text/plain\" href=\"other.css\"/></head><body><p>Stage</p></body></html>", .Stored)?
+    archive.put("print.css", "p { display: none }", .Stored)?
+    archive.put("other.css", "p { font-weight: bold }", .Stored)?
+    provide { InMemory(archive) } {
+        provide { SheetCount(), SheetWatch } {
+            let sheets = Sheets.new()
+            let c = sheets.chapter(0)?
+            assert SheetSeen.sheet_reads() == 0
+            assert c.text == "Stage" && faces(c, 0) == "Stage"
+        }
+    }
+}
+
+test "the sheet budget stops reads of both imports and later links" {
+    let archive = zip.Archive.new()
+    let css = ""
+    for i in 0..MAX_SHEETS {
+        css.push("@import '$i.css';")
+        archive.put("$i.css", "p { font-style: italic }", .Stored)?
+    }
+    archive.put("main.css", css, .Stored)?
+    archive.put("extra.css", "p { font-weight: bold }", .Stored)?
+    archive.put("a.xhtml", "<html><head><link rel=\"stylesheet\" href=\"main.css\"/><link rel=\"stylesheet\" href=\"extra.css\"/></head><body><p>Stage</p></body></html>", .Stored)?
+    provide { InMemory(archive) } {
+        provide { SheetCount(), SheetWatch } {
+            let sheets = Sheets.new()
+            let c = sheets.chapter(MAX_SHEETS + 2)?
+            assert SheetSeen.sheet_reads() == MAX_SHEETS
+            assert faces(c, 0) == "<i>Stage</i>"
+        }
+    }
+}
+
 test "links, <style> elements and their imports apply in document order, and each list reads its files once" {
     provide { std.sys.Host } {
         let archive = zip.Archive.new()

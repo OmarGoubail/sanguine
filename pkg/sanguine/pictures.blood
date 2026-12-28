@@ -346,7 +346,11 @@ pub fn Layout.load_pictures(l: Layout, p: Prepared, page: u64, s: Settings, font
         let pic = pictures[index]
         let .Some(entry) = pic.entry else { continue }
         let (bw, bh) = picture_box(para, s)
-        if c.raster(entry, bw, bh) is .Some(_) { continue }
+        if c.raster(entry, bw, bh) is .Some(hit) {
+            // Keep this page's pictures newest so a later miss evicts off-page rasters first.
+            for k in hit + 1..c.rasters.len() { c.rasters.swap(k - 1, k) }
+            continue
+        }
         let pixels: Vec<u8> = []
         let ok = false
         if !pic.inline_svg.is_empty() {

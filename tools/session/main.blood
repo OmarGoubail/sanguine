@@ -93,11 +93,13 @@ priv fn lifecycle(literata: sanguine.Fonts, other: sanguine.Fonts, base: sanguin
     for i in 0..k {
         let t = std.perf.now_ns()
         r.resize(bigger, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut page)
         sample("resize", t)?
         text("resize_bigger", r, i == 0)?
         let b = std.perf.now_ns()
         r.resize(base, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut page)
         sample("resize", b)?
         text("resize_back", r, i == 0)?
@@ -109,11 +111,13 @@ priv fn lifecycle(literata: sanguine.Fonts, other: sanguine.Fonts, base: sanguin
     for i in 0..k {
         let t = std.perf.now_ns()
         r.resize(turned, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut page)
         sample("viewport", t)?
         text("viewport_landscape", r, i == 0)?
         let b = std.perf.now_ns()
         r.resize(base, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut page)
         sample("viewport", b)?
         text("viewport_portrait", r, i == 0)?
@@ -123,12 +127,14 @@ priv fn lifecycle(literata: sanguine.Fonts, other: sanguine.Fonts, base: sanguin
         let noto = other.clone()
         let t = std.perf.now_ns()
         r.change_font(move noto, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut page)
         sample("font", t)?
         text("font_other", r, i == 0)?
         let lit = literata.clone()
         let b = std.perf.now_ns()
         r.change_font(move lit, held, y)
+        let _ = r.load_pictures()?
         r.draw(mut page)
         sample("font", b)?
         text("font_back", r, i == 0)?
