@@ -557,3 +557,143 @@ test "a header row never stays alone at the foot of a page" {
         }
     }
 }
+
+/// A table whose foot comes before its body in the source, as HTML allows, with an id and a link in the foot.
+priv fn sections() -> str {
+    """
+    <html><body><table><caption>Tablecaption words</caption>
+    <thead><tr><th>Headcell</th><th rowspan="4">Second</th></tr></thead>
+    <tfoot><tr><td id="foot">Footcell</td><td>total <a href="#body">back</a></td></tr></tfoot>
+    <tbody><tr><td id="body">Bodycell</td><td>value</td></tr>
+    <tr><td colspan="2">Spanningcell across both columns</td></tr></tbody>
+    <thead><tr><td>Latehead</td><td>drawn as a body</td></tr></thead>
+    </table><p>After the table.</p></body></html>
+    """
+}
+
+test "a table draws its head, then its bodies, then its foot, whatever their order in the source" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse(sections())?
+        let t = c.tables[0]
+        assert t.rows == 5 && t.cols == 2
+        // The cells come in drawn rows, and every block still names its own cell.
+        let rows: Vec<u32> = []
+        let texts: Vec<str> = []
+        for k in t.cell_from..t.cell_to {
+            rows.push(c.table_cells[k].row)
+            texts.push(cell_text(c, k))
+            for i in c.table_cells[k].from..c.table_cells[k].to { assert c.blocks[i].cell.to_u64() == k + 1 }
+        }
+        assert rows == [0u32, 0u32, 1u32, 1u32, 2u32, 3u32, 3u32, 4u32, 4u32]
+        assert texts[0] == "Headcell" && texts[2] == "Bodycell" && texts[4] == "Spanningcell across both columns"
+        assert texts[5] == "Latehead" && texts[7] == "Footcell" && texts[8] == "total back"
+        // A row span ends with its row group.
+        assert c.table_cells[t.cell_from + 1].rows == 1
+        // Text, ids and links keep their source offsets.
+        let .Some(body) = c.ids.lookup("body") else { assert false; return }
+        let .Some(foot) = c.ids.lookup("foot") else { assert false; return }
+        assert c.text[foot.start..foot.end] == "Footcell" && foot.start < body.start
+        assert c.links.len() == 1 && c.text[c.links[0].start..c.links[0].end] == "back"
+        let fonts = literata()?
+        let worker = Worker.new()
+        let p = c.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        for width in [900u32, 220u32] {
+            let s = Settings { width, height: 2000, margin: 20.0, size: 20.0 }
+            let l = p.lay_out(s, fonts, mut breaker)
+            assert every_glyph_once(p, l)
+            // The top of the first line of each cell, by drawn row.
+            let tops: Vec<f32> = Vec.filled(t.cell_to - t.cell_from, -1.0f32)
+            for at in l.placed {
+                let .Some(sl) = slice_of(l, at.line.to_u64()) else { continue }
+                let k = (sl.cell - 1).to_u64() - t.cell_from
+                if tops[k] < 0.0 { tops[k] = at.y }
+            }
+            for k in 1..tops.len() { assert tops[k - 1] <= tops[k] && tops[k] > 0.0 }
+            assert tops[7] > tops[4] + s.size * 0.8
+        }
+        let r = Reader.new(Chapter.parse(sections())?, literata()?, Settings { width: 900, height: 2000, margin: 20.0, size: 20.0 })
+        assert r.page_text() == "Tablecaption words\nHeadcell\tSecond\nBodycell\tvalue\nSpanningcell across both columns\nLatehead\tdrawn as a body\nFootcell\ttotal back\nAfter the table."
+    }
+}
+
+/// A long table with its foot written first.
+priv fn long_footed() -> str {
+    let s = "<body><p>Before the ledger.</p><table><thead><tr><th>No.</th><th>Item</th></tr></thead><tfoot><tr><td id=\"sum\">Sum</td><td>all the items</td></tr></tfoot><tbody>"
+    for i in 0..40 {
+        s.push(if i == 39 { "<tr><td id=\"last\">$i</td><td>Item number $i" } else { "<tr><td>$i</td><td>Item number $i" })
+        if i % 6 == 1 { s.push(", with a longer note that wraps over a few lines of its narrow column") }
+        s.push("</td></tr>")
+    }
+    s.push("</tbody></table><p>After the ledger.</p></body>")
+    s
+}
+
+test "a foot written first pages after the body, forwards, back, counted and held by its id" {
+    provide { std.sys.Host } {
+        let chapter = Chapter.parse(long_footed())?
+        let fonts = literata()?
+        let s = Settings { width: 360, height: 300, margin: 14.0, size: 17.0 }
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = chapter.prepare(fonts, mut w)
+        let all = p.lay_out(s, fonts, mut b)
+        assert every_glyph_once(p, all)
+        assert all.pages.len() > 5
+        let .Some(sum) = chapter.ids.lookup("sum") else { assert false; return }
+        let .Some(last) = chapter.ids.lookup("last") else { assert false; return }
+        let foot_page: u64 = 0
+        let body_page: u64 = 0
+        let cache = GlyphCache.new()
+        let expected: Vec<u8> = []
+        let actual: Vec<u8> = []
+        let reader = Reader.new(move chapter, literata()?, s)
+        for i in 0..all.pages.len() {
+            if i > 0 { assert reader.forward() }
+            reader.draw(mut actual)
+            all.draw(p, i, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(actual, expected)
+            if reader.contains(sum.start) { foot_page = i }
+            if reader.contains(last.start) { body_page = i }
+        }
+        // The foot follows the last body row, on its page or the next.
+        assert foot_page > 0 && (foot_page == body_page || foot_page == body_page + 1)
+        assert !reader.forward()
+        for n in 1..all.pages.len() {
+            assert reader.back()
+            reader.draw(mut actual)
+            all.draw(p, all.pages.len() - n - 1, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(actual, expected)
+        }
+        let job = reader.count_job()
+        while reader.count_step(mut job) {}
+        assert reader.page_count() == .Some(all.pages.len())
+        // Opening at the foot's id shows the foot; so does a resize that holds it.
+        let at_foot = Reader.open_at(Chapter.parse(long_footed())?, literata()?, s, sum.start)
+        assert at_foot.contains(sum.start)
+        let larger = s
+        larger.size = 22.0
+        at_foot.resize(larger, sum.start, s.margin)
+        assert at_foot.contains(sum.start)
+    }
+}
+
+test "a stacked cell stays centred when the book centres it, and other stacked cells stand flush" {
+    provide { std.sys.Host } {
+        let styles = Styles.new()
+        styles.add("td.mid { text-align: center }")
+        let words = "a passage long enough that the two columns cannot both fit beside each other on a narrow page"
+        let c = Chapter.parse_styled("<html><body><table><tr><td class=\"mid\">Name of the person</td><td>$words</td><td align=\"right\">12.50</td></tr></table></body></html>", styles)?
+        let fonts = literata()?
+        let worker = Worker.new()
+        let p = c.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        let l = p.lay_out(Settings { width: 160, height: 900, margin: 10.0, size: 18.0 }, fonts, mut breaker)
+        assert every_glyph_once(p, l)
+        let aligns: Vec<Align> = []
+        for sl in l.slices { aligns.push(sl.align) }
+        assert aligns.len() == 3 && aligns[0] == .Center && aligns[1] == .Left && aligns[2] == .Left
+        // The table is stacked: a later flush cell sits in, and the right-aligned figure starts flush too.
+        assert std.f32.abs(l.slices[1].x - STACK_INSET * 18.0) < 0.01 && l.slices[0].width > l.slices[1].width
+    }
+}

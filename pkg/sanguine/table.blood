@@ -23,14 +23,23 @@ priv const MOST_COLS: u32 = 1000
 priv const MOST_ROWS: u32 = 65534
 
 /// The grid that the parser is filling. `taken[c]` counts the rows, this one included, that a cell above still
-/// holds in column `c`.
-priv struct TableGrid { tables: Vec<Table>, cells: Vec<TableCell>, taken: Vec<u32>, rows: u32, col: u64 }
+/// holds in column `c`. Row `r` of the table is in row group `row_groups[r]`, of kind `groups[row_groups[r]]`; group
+/// 0 holds rows outside any `thead`, `tbody` or `tfoot`. `moved` says that some table drew its rows out of source order.
+priv struct TableGrid { tables: Vec<Table>, cells: Vec<TableCell>, taken: Vec<u32>, rows: u32, col: u64, row_groups: Vec<u32> = [], groups: Vec<u8> = [], moved: bool = false }
 
 priv fn new_grid() -> TableGrid { TableGrid { tables: [], cells: [], taken: [], rows: 0, col: 0 } }
 
-priv fn start_row(mut g: TableGrid) {
+/// Kinds of row group, in the order a table draws them whatever the order of its source.
+priv const GROUP_HEAD: u8 = 0
+priv const GROUP_BODY: u8 = 1
+priv const GROUP_FOOT: u8 = 2
+
+/// Starts a row in row group `group`. A cell never spans rows past the end of its group.
+priv fn start_row(mut g: TableGrid, group: u32) {
+    if g.rows > 0 && g.row_groups[(g.rows - 1).to_u64()] != group { g.taken.clear() }
     g.rows += 1
     g.col = 0
+    g.row_groups.push(group)
     for c in 0..g.taken.len() { if g.taken[c] > 0 { g.taken[c] -= 1 } }
 }
 
@@ -65,19 +74,32 @@ priv fn enter_table(mut g: TableGrid, mut o: Open, parent: Open, token: xml.Toke
         g.taken.clear()
         g.rows = 0
         g.col = 0
+        g.row_groups.clear()
+        g.groups.clear()
+        g.groups.push(GROUP_BODY)
+        o.group = 0
         return
     }
     if o.table == 0 || o.nested || parent.cell != 0 { return }
+    let head = std.bytes.eq(name, "thead")
+    let foot = std.bytes.eq(name, "tfoot")
+    if head || foot || std.bytes.eq(name, "tbody") {
+        // As in HTML, only the first head and the first foot move; a later one is drawn as a body.
+        let kind = if head && !g.groups.contains(GROUP_HEAD) { GROUP_HEAD } else if foot && !g.groups.contains(GROUP_FOOT) { GROUP_FOOT } else { GROUP_BODY }
+        g.groups.push(kind)
+        o.group = (g.groups.len() - 1).to_u32()
+        return
+    }
     let tr = std.bytes.eq(name, "tr")
     let th = std.bytes.eq(name, "th")
     if !tr && !th && !std.bytes.eq(name, "td") { return }
     let asked = align_attr(token, buf)
     if asked != .Auto { o.align = asked }
     if tr {
-        start_row(mut g)
+        start_row(mut g, o.group)
         return
     }
-    if g.rows == 0 { start_row(mut g) }
+    if g.rows == 0 { start_row(mut g, o.group) }
     let col = g.col
     while col < g.taken.len() && g.taken[col] > 0 { col += 1 }
     let cols = span_attr(token, buf, "colspan", MOST_COLS)
@@ -100,9 +122,29 @@ priv fn leave_table(mut g: TableGrid, o: Open, parent: Open, at: u64) {
     g.tables[t].to = at
     g.tables[t].rows = g.rows
     g.tables[t].cell_to = g.cells.len()
-    // A row span past the last row ends with the table.
+    let n = g.rows.to_u64()
+    // Each row ends its group's run of rows at `ends[r]`, and a row span past it ends there.
+    let ends: Vec<u32> = Vec.filled(n, g.rows)
+    for r in 1..=n {
+        let back = n - r
+        if back + 1 < n && g.row_groups[back] == g.row_groups[back + 1] { ends[back] = ends[back + 1] }
+        else if back + 1 < n { ends[back] = (back + 1).to_u32() }
+    }
+    // The head draws first and the foot last, each in source order.
+    let places: Vec<u32> = Vec.filled(n, 0u32)
+    let next: u32 = 0
+    for kind in [GROUP_HEAD, GROUP_BODY, GROUP_FOOT] {
+        for r in 0..n {
+            if g.groups[g.row_groups[r].to_u64()] != kind { continue }
+            places[r] = next
+            if next.to_u64() != r { g.moved = true }
+            next += 1
+        }
+    }
     for k in g.tables[t].cell_from..g.cells.len() {
-        g.cells[k].rows = std.num.min(g.cells[k].rows, g.rows - g.cells[k].row)
+        let r = g.cells[k].row.to_u64()
+        g.cells[k].rows = std.num.min(g.cells[k].rows, ends[r] - g.cells[k].row)
+        g.cells[k].row = places[r]
     }
 }
 
@@ -115,8 +157,9 @@ priv fn frames(t: Table, blocks: [Block]) -> bool {
 }
 
 /// Turns every table that only lays out its content back into plain paragraphs, in reading order.
+/// The cells of every kept table come in row order, so a foot written before the body follows it.
 priv fn drop_frame_tables(mut g: TableGrid, mut blocks: Vec<Block>) {
-    let any = false
+    let any = g.moved
     for t in g.tables { if frames(t, blocks) { any = true } }
     if !any { return }
     let tables: Vec<Table> = []
@@ -128,13 +171,19 @@ priv fn drop_frame_tables(mut g: TableGrid, mut blocks: Vec<Block>) {
         }
         // A kept table's cells move down by what the dropped tables before it held.
         let first = cells.len()
-        for k in t.cell_from..t.cell_to {
-            let c = g.cells[k]
+        let keys: Vec<u64> = Vec.with_capacity(t.cell_to - t.cell_from)
+        for k in t.cell_from..t.cell_to { keys.push((g.cells[k].row.to_u64() << 32) | (k - t.cell_from)) }
+        keys.sort()
+        let moved_to: Vec<u64> = Vec.filled(t.cell_to - t.cell_from, 0u64)
+        for key in keys {
+            let j = key & 0xFFFF_FFFF
+            moved_to[j] = cells.len()
+            let c = g.cells[t.cell_from + j]
             c.table = tables.len().to_u32()
             cells.push(c)
         }
         for i in t.from..t.to {
-            if blocks[i].cell != 0 { blocks[i].cell = (blocks[i].cell.to_u64() - t.cell_from + first).to_u32() }
+            if blocks[i].cell != 0 { blocks[i].cell = (moved_to[blocks[i].cell.to_u64() - 1 - t.cell_from] + 1).to_u32() }
         }
         let kept = t
         kept.cell_from = first
@@ -200,6 +249,13 @@ priv fn cell_align(c: TableCell, look: Look) -> Align {
     if c.header && look.align == .Auto { .Center } else { .Left }
 }
 
+/// How a stacked cell stands across the page: centred when the book centres it, else flush left.
+/// Right-aligned figures and centred headers would stand apart from their row once it is stacked.
+priv fn stack_align(c: TableCell, look: Look) -> Align {
+    let a = if c.align != .Auto { c.align } else { look.align }
+    if a == .Center { a } else { .Left }
+}
+
 /// The table's type size: the CSS font size of its first cell, if it sets one, within reason.
 priv fn table_size(p: Prepared, t: Table, cells: [TableCell], paras: [u64], s: Settings) -> f32 {
     for k in t.cell_from..t.cell_to {
@@ -248,7 +304,7 @@ priv fn break_cell(p: Prepared, index: u64, width: f32, fonts: Fonts, mut b: Bre
         let j = i
         while j < n {
             let e = b.stops[j]
-            let w = e.x - sx + (if e.kind == .Hyphen { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+            let w = e.x - sx + e.hyphen
             if w > width + 0.001 { break }
             if e.kind == .Hyphen { hyphen = j } else { pick = j }
             if e.kind == .Forced || e.kind == .End { break }
@@ -259,7 +315,7 @@ priv fn break_cell(p: Prepared, index: u64, width: f32, fonts: Fonts, mut b: Bre
         if pick == n { pick = n - 1 }
         let e = b.stops[pick]
         let hy = e.kind == .Hyphen
-        let w = e.x - sx + (if hy { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+        let w = e.x - sx + e.hyphen
         out.push(Line { para: index.to_u32(), glyph: sg, glyph_end: e.glyph, width: w, spaces: e.spaces - ss, stretch: 0.0, hyphen: if hy { e.font + 1u8 } else { 0u8 }, indent: 0.0 })
         sx = e.next_x
         sg = e.next_glyph
@@ -385,7 +441,7 @@ priv fn lay_out_table(p: Prepared, t: Table, cells: [TableCell], paras: [u64], w
         let left: f32 = 0.0
         let column = full
         if stacked {
-            if !first_in_row {
+            if !first_in_row && stack_align(c, p.paras[paras[c.from - t.from]].look) == .Left {
                 left = STACK_INSET
                 column = full - STACK_INSET
             }
@@ -442,6 +498,11 @@ priv fn lay_out_table(p: Prepared, t: Table, cells: [TableCell], paras: [u64], w
         if headers[r] { has_head = true }
     }
     let edged = t.border || has_head
+    // The rows ride on their first blocks in the order they are drawn, so a foot written before the body pages after it.
+    let carriers: Vec<u64> = []
+    for r in 0..nrows { if leaders[r] != std.u64.MAX { carriers.push(leaders[r]) } }
+    carriers.sort()
+    let carried: u64 = 0
     // Lines of each cell given to rows so far, for cells over several rows.
     let used: Vec<u64> = Vec.filled(n, 0u64)
     let k0 = t.cell_from
@@ -485,7 +546,7 @@ priv fn lay_out_table(p: Prepared, t: Table, cells: [TableCell], paras: [u64], w
             layout.slices.push(Slice {
                 first: line.to_u32(), count: take.to_u32(), at: at.to_u32(), cell: id.to_u32(),
                 x: lefts[j] * size, width: spans[j] * size,
-                align: if stacked { Align.Left } else { cell_align(c, p.paras[paras[c.from - t.from]].look) },
+                align: if stacked { stack_align(c, p.paras[paras[c.from - t.from]].look) } else { cell_align(c, p.paras[paras[c.from - t.from]].look) },
             })
             used[j] += take
             if stacked { at += take }
@@ -513,7 +574,8 @@ priv fn lay_out_table(p: Prepared, t: Table, cells: [TableCell], paras: [u64], w
         // A header row does not stay behind at the foot of a page without a row under it.
         rows.keep = headers[r] && r != last_row
         rows.table_wide = span * size
-        out.push(RowOf { block: leaders[r], rows })
+        out.push(RowOf { block: carriers[carried], rows })
+        carried += 1
     }
     for k in t.cell_from..t.cell_to {
         let c = cells[k]

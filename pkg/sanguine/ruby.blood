@@ -217,7 +217,7 @@ priv fn shape_rubies(c: Chapter, b: Block, lo: u64, hi: u64, fonts: Fonts, mut w
         let under: f32 = 0.0
         for q in g0..g1 {
             let key = w.keys[w.glyphs[q].to_u64()]
-            under += key.advance.to_f32() / fonts.faces[key.font.to_u64()].upem
+            under += key.advance.to_f32() * key.scale / fonts.faces[key.font.to_u64()].upem
             // A space inside a base keeps its words together.
             if key.space == .Breaks {
                 key.space = .Fixed
@@ -233,12 +233,12 @@ priv fn shape_rubies(c: Chapter, b: Block, lo: u64, hi: u64, fonts: Fonts, mut w
             lead = std.f32.max(0.0, half - (if !before && r.start > 0 && lets_overhang(char_before(c.text, r.start)) { RUBY_OVERHANG } else { 0.0f32 }))
             trail = std.f32.max(0.0, half - (if !after && r.end < c.text.len() && lets_overhang(std.text.decode_char(c.text, r.end).c) { RUBY_OVERHANG } else { 0.0f32 }))
             let head = w.keys[w.glyphs[g0].to_u64()]
-            let room = std.f32.ceil(lead * fonts.faces[head.font.to_u64()].upem).to_i32_sat()
+            let room = std.f32.ceil(lead * fonts.faces[head.font.to_u64()].upem / head.scale).to_i32_sat()
             head.dx += room
             head.advance += room
             w.glyphs[g0] = place_key(mut w, head)
             let tail = w.keys[w.glyphs[g1 - 1].to_u64()]
-            tail.advance += std.f32.ceil(trail * fonts.faces[tail.font.to_u64()].upem).to_i32_sat()
+            tail.advance += std.f32.ceil(trail * fonts.faces[tail.font.to_u64()].upem / tail.scale).to_i32_sat()
             w.glyphs[g1 - 1] = place_key(mut w, tail)
         }
         p.rubies.push(RubyMark { glyph: base + g0.to_u32(), glyph_end: base + g1.to_u32(), note: note.to_u32(), note_end: p.notes.len().to_u32(), width, font, lead, trail })

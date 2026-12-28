@@ -56,7 +56,7 @@ priv struct Open {
     kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0, pre: bool = false,
     look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto, scale: f32 = 1.0,
     role: u8 = 0, note: bool = false,
-    table: u32 = 0, cell: u32 = 0, nested: bool = false, align: Align = .Auto,
+    table: u32 = 0, cell: u32 = 0, nested: bool = false, align: Align = .Auto, group: u32 = 0,
 }
 
 priv const NO_SPACE: u8 = 0
