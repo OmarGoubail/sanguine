@@ -53,6 +53,32 @@ pub fn resolve_levels(text: str, from: u64, to: u64, dir: Dir, at: [u64], mut le
     para
 }
 
+/// `text[at[0]..to)`, whose code points start at the bytes in `at`, with an override control where each of
+/// `overrides` starts and a pop where it ends, and where each code point lands in it. `.None` when no override reaches
+/// into the text, so a book without `<bdo>` pays nothing. Rule X9 drops the controls again, so the levels resolved
+/// there are those of the chapter text, whose bytes and source positions stay as they are.
+pub fn with_overrides(text: str, to: u64, overrides: [Override], at: [u64], mut index: Vec<u64>) -> Option<str> {
+    index.clear()
+    if at.len == 0 { return .None }
+    let from = at[0]
+    let inside: Vec<Override> = []
+    for o in overrides {
+        if o.start >= to { break }
+        if o.end > from { inside.push(Override { start: std.num.max(o.start, from), end: std.num.min(o.end, to), rtl: o.rtl }) }
+    }
+    if inside.is_empty() { return .None }
+    let out = std.bytes.Bytes.with_capacity(to - from + inside.len() * 6)
+    for i in 0..at.len {
+        let pos = at[i]
+        // A pop takes off the latest override, so ends come before starts, and nested starts in document order.
+        for o in inside { if o.end == pos { out.push_str("\u{202c}") } }
+        for o in inside { if o.start == pos { out.push_str(if o.rtl { "\u{202e}" } else { "\u{202d}" }) } }
+        index.push(out.len())
+        out.push_bytes(text[pos..if i + 1 < at.len { at[i + 1] } else { to }])
+    }
+    .Some(std.text.from_utf8_lossy(out.view_of()))
+}
+
 /// Whether block text holds anything that can run right to left.
 priv fn any_rtl(cps: [u32]) -> bool {
     for c in cps { if c >= 0x0590 && opens_rtl(c) { return true } }

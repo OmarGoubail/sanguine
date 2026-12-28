@@ -44,7 +44,7 @@ priv fn add_math(mut b: Builder, move e: mathml.Expr, top: Open) {
             }
         }
         first = false
-        if !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() { settle(mut b) }
+        if waits(b) { settle(mut b) }
         let start = b.text.len()
         b.text.push_bytes(scratch.view_of())
         b.runs.push(Run { start, end: b.text.len(), style: MATH })
@@ -81,14 +81,14 @@ priv fn shape_with_math(c: Chapter, b: Block, fonts: Fonts, mut w: Worker, mut p
         if run.style != MATH {
             let e = r
             while e < b.to && c.runs[e].style != MATH { e += 1 }
-            let _ = shape_runs(c.text, c.runs.view_of()[r..e], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            let _ = shape_runs(c.text, c.runs.view_of()[r..e], b.dir, c.overrides, c.face_map, fonts, mut w, track, .None, mut source)
             r = e
             continue
         }
         r += 1
         let .Some(piece) = shape_math(c, run, fonts, mut w, mut p) else {
             let plain: Vec<Run> = [Run { start: run.start, end: run.end, style: 0 }]
-            let _ = shape_runs(c.text, plain, b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            let _ = shape_runs(c.text, plain, b.dir, c.overrides, c.face_map, fonts, mut w, track, .None, mut source)
             continue
         }
         let k = p.maths.len() - 1
