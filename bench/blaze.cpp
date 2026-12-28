@@ -61,15 +61,21 @@ int main(int c,char**v){
   LVGrayDrawBuf b(w,h,8);
   // Finding the first page with text is not timed; a reader knows its page already.
   if(spine>=0) for(int i=0;i<d.getPageCount();i++) { want=i; d.goToPage(i); lString32 s=d.getPageText(false,i); if(s.length()>40) break; }
+  // CREngine sets its start position on first use, and until then the first goToPage lands on page 0.
+  d.getCurPage();
   auto t3=C::now(); d.goToPage(want); d.Draw(b,false); auto t4=C::now();
-  { std::string s=UnicodeToUtf8(d.getPageText(false,want)).c_str(); for(char&q:s) if((unsigned char)q<32) q=' '; printf("page %d text %.60s\n",want,s.c_str()); }
+  if(d.getCurPage()!=want){ fprintf(stderr,"drew page %d, not %d\n",d.getCurPage(),want); return 8; }
+  // The whole text of the timed page, so tools/bench can check where the passage starts and ends.
+  { std::string s=UnicodeToUtf8(d.getPageText(false,want)).c_str(); for(char&q:s) if((unsigned char)q<32) q=' '; printf("page %d text %s\n",want,s.c_str()); }
+  // The page written is the timed draw itself.
+  if(v[8][0]!='-'){ FILE*f=fopen(v[8],"wb"); if(!f) return 5; fprintf(f,"P5 %d %d 255\n",w,h); for(int y=0;y<h;y++) fwrite(b.GetScanLine(y),1,w,f); fclose(f);}
   // Without a next page this would time a second drawing of the same one.
   if(want+1>=d.getPageCount()){ fprintf(stderr,"spine %d has %d pages and no next page to time\n",spine,d.getPageCount()); return 4; }
   d.goToPage(want+1);
   auto t5=C::now(); d.Draw(b,false); auto t6=C::now();
+  if(d.getCurPage()!=want+1){ fprintf(stderr,"drew page %d, not %d\n",d.getCurPage(),want+1); return 8; }
   auto peak=[]{ rusage r; getrusage(RUSAGE_SELF,&r); return r.ru_maxrss; };
   printf("pages %d | load %.0f us style+layout %.0f us draw %.0f us next draw %.0f us total %.0f us\n",d.getPageCount(),us(t0,t1),us(t1,t2),us(t3,t4),us(t5,t6),us(t0,t2)+us(t3,t4));
-  if(v[8][0]!='-'){ d.goToPage(want); d.Draw(b,false); FILE*f=fopen(v[8],"wb"); if(!f) return 5; fprintf(f,"P5 %d %d 255\n",w,h); for(int y=0;y<h;y++) fwrite(b.GetScanLine(y),1,w,f); fclose(f);}
   if(c>10){ FILE*f=fopen(v[10],"w"); lines(d.getDocument()->getRootNode(),f); fclose(f); }
   if(spine<0){ int from=d.getPageCount()/2; auto a=C::now(); for(int i=0;i<200;i++){ d.goToPage(from+i); d.Draw(b,false); } printf("200 turns %.0f us\n",us(a,C::now())); }
   if(spine<0){ d.setFontSize(size+4); auto a=C::now(); d.checkRender(); printf("font size change %.0f us pages %d\n",us(a,C::now()),d.getPageCount()); d.setFontSize(size); }

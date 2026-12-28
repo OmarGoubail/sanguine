@@ -44,11 +44,26 @@ blood build render.main -o build/render
 # Against Kobalt's engine. BLAZE_SRC is a Blaze tree with a CMake build in out/.
 bench/blaze.sh BLAZE_SRC build/blaze
 blood build bench.main -o build/bench
-# Cold first page of the middle chapter, pixels checked; exits 1 when a run fails.
+# Cold first page of the middle chapter, pixels of the timed draw checked; exits 1 when a run fails.
 # BENCH_SANGUINE=other/reader swaps build/render; tools/bench/main.blood gives its contract.
 ./build/bench first $PWD/build/blaze $PWD/BOOK.epub 11
 ./build/bench full $PWD/build/blaze $PWD/BOOK.epub 5
 ./build/bench lines $PWD/build/blaze $PWD/BOOK.epub 44
+
+# Against stock KOReader CREngine as well. CRE_SRC is a koreader/crengine tree; its out/ is built with Blaze's
+# options. CREngine has no slice: its row lays out the whole book. Each row says what it lays out, and bench
+# fails a row whose directory holds the other engine's driver. Paths may hold spaces.
+bench/koreader.sh CRE_SRC build/koreader
+./build/bench first $PWD/build/blaze $PWD/BOOK.epub 11 $PWD/build/koreader
+# A row is ranked only when the full first-page text matches after whitespace normalization. Otherwise
+# bench keeps its raw numbers, rejects the ranking and exits 2. Real books differ in line breaks, so the
+# controlled book, one verse line per paragraph over three pages, is where all engines show the same passage.
+python3 -I bench/controlled/make_epub.py bench/controlled/hiawatha.epub
+./build/bench first $PWD/build/blaze $PWD/bench/controlled/hiawatha.epub 11 $PWD/build/koreader
+# Turns, jumps, font size, viewport and font family changes; then a reopen from KOReader's document cache.
+(cd build/koreader && ./drive session BOOK.epub $PWD/../../assets/fonts/Literata 1236 1648 44 96 SPINE OUT_PREFIX PATH/NotoSerif)
+(cd build/koreader && ./drive prime BOOK.epub $PWD/../../assets/fonts/Literata 1236 1648 44 96 SPINE CACHE_DIR)
+(cd build/koreader && ./drive reopen BOOK.epub $PWD/../../assets/fonts/Literata 1236 1648 44 96 SPINE CACHE_DIR OUT.pgm)
 
 # Every glyph against HarfBuzz, which only this test tool links.
 blood build shapecheck.main -o build/shapecheck

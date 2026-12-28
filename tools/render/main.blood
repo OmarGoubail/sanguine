@@ -59,6 +59,8 @@ priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, pr
     if page.is_empty() { fail sanguine.BadBook { reason: "no text in the middle chapter" } }
     let shaped = reader.shaped
     if prefix != "-" { write_page("${prefix}first.pgm", page, s)? }
+    // The text of the page just timed, read outside the timing, so tools/bench can check the passage.
+    let shown = reader.page_text().replace("\n", " ")
     let t4 = std.perf.now_ns()
     if !reader.forward() { fail sanguine.BadBook { reason: "no second page in the middle chapter" } }
     let _ = reader.load_pictures()?
@@ -68,6 +70,7 @@ priv fn first_page(t0: u64, s: sanguine.Settings, move fonts: sanguine.Fonts, pr
     std.sys.Stdio.write_out("blocks shaped $shaped of $blocks on first page, ${reader.shaped} through second\n")?
     std.sys.Stdio.write_out("book bytes read ${Reads.total()}: ${opened} to open, ${pictures} for the first page's pictures\n")?
     say_fonts(reader.font_use())?
+    std.sys.Stdio.write_out("page text $shown\n")?
     say_peak()?
     if prefix != "-" { write_page("${prefix}second.pgm", page, s)? }
 }

@@ -9,12 +9,27 @@ priv const SIZE: str = "44"
 /// One child process: what it printed, its wall time from spawn to exit, and why it failed when it did.
 priv struct Run { ok: bool, out: str, ms: f64, why: str }
 
-/// Runs a command line on one CPU, BENCH_CPU or 8, since Blaze uses only one. Each engine goes through
-/// `env`, so both pay the same exec cost; `vars` such as "SLICE_PAGES=25" go to the child.
-priv fn run(dir: str, vars: str, line: str) -> Run needs { std.sys.Host } {
+/// A command line for messages, with each argument that holds a space in quotes.
+priv fn shown(line: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for a in line { parts.push(if std.text.contains(a, " ") { "'$a'" } else { a.clone() }) }
+    std.text.join(parts, " ")
+}
+
+/// `base` followed by `more`.
+priv fn plus(base: Vec<str>, more: Vec<str>) -> Vec<str> {
+    let all = base.clone()
+    for a in more { all.push(a.clone()) }
+    all
+}
+
+/// Runs one program on one CPU, BENCH_CPU or 8, since Blaze and CREngine use only one. Each engine goes
+/// through `env`, so all pay the same exec cost; `vars` such as "SLICE_PAGES=25" go to the child.
+/// Each argument reaches the child as it is, so paths may hold spaces.
+priv fn run(dir: str, vars: Vec<str>, line: Vec<str>) -> Run needs { std.sys.Host } {
     let all: Vec<str> = ["-c", std.sys.Env.var("BENCH_CPU") ?? "8", "env"]
-    for a in vars.split(" ") { if !a.is_empty() { all.push(a.clone()) } }
-    for a in line.split(" ") { all.push(a.clone()) }
+    for a in vars { all.push(a.clone()) }
+    for a in line { all.push(a.clone()) }
     let t = std.perf.now_ns()
     try {
         let o = std.sys.Process.run(std.sys.Command { program: "taskset", args: move all, cwd: dir.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 120000000000 })?
@@ -24,17 +39,30 @@ priv fn run(dir: str, vars: str, line: str) -> Run needs { std.sys.Host } {
             let how = match output.status { .Code { code } => "exit $code", .Signal { number } => "signal $number", .Unknown => "ended" }
             Run { ok: false, out: output.stdout, ms: 0.0, why: "$how: ${output.stderr.trim()}" }
         }
-        std.sys.IoError { .. } => Run { ok: false, out: "", ms: 0.0, why: "could not run or timed out: $line" }
+        std.sys.IoError { .. } => Run { ok: false, out: "", ms: 0.0, why: "could not run or timed out: ${shown(line)}" }
     }
 }
 
 /// The output of a run that must work, or a failure that says why.
-priv fn must(r: Run, line: str) -> str needs { std.sys.Stdio } fails { std.Malformed } {
+priv fn must(r: Run, line: Vec<str>) -> str needs { std.sys.Stdio } fails { std.Malformed } {
     if !r.ok {
-        std.sys.Stdio.eprintln("failed: $line\n  ${r.why}")
+        std.sys.Stdio.eprintln("failed: ${shown(line)}\n  ${r.why}")
         fail std.Malformed { at: 0 }
     }
     r.out.clone()
+}
+
+/// Stock CREngine's driver, bench/koreader.cpp, prints this after every run; Blaze's driver never does.
+priv const WHOLE_BOOK: str = "whole book laid out"
+
+/// The output of a run of Blaze's driver, or a failure when BLAZE_DIR holds stock CREngine's driver.
+priv fn blaze_out(r: Run, line: Vec<str>) -> str needs { std.sys.Stdio } fails { std.Malformed } {
+    let out = must(r, line)?
+    if std.text.contains(out, WHOLE_BOOK) {
+        std.sys.Stdio.eprintln("BLAZE_DIR runs stock CREngine's driver; give it to `first` as CRE_DIR instead")
+        fail std.Malformed { at: 0 }
+    }
+    out
 }
 
 /// The number after `label`, in thousands.
@@ -51,16 +79,66 @@ priv fn line_of(text: str, label: str) -> str {
     ""
 }
 
-priv fn median(xs: Vec<f64>) -> f64 {
+/// The text of the timed page, which every engine prints on a line `page text ...` or `page N text ...`, or "".
+/// Runs of spaces, tabs and line breaks become one space, since engines join lines and paragraphs differently.
+priv fn page_text(out: str) -> str {
+    let l = line_of(out, "page ")
+    let from = if l.starts_with("text ") { 5 } else { (l.find(" text ") catch { std.NotFound => return "" }) + 6 }
+    let text = std.bytes.Bytes.new()
+    let gap = false
+    for i in from..l.len() {
+        let c = l.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            gap = text.len() > 0
+            continue
+        }
+        if gap { text.push_byte(' ') }
+        gap = false
+        text.push_byte(c)
+    }
+    std.text.from_utf8_lossy(text.view_of())
+}
+
+/// About `n` bytes from the start of `s`, ending on a character boundary.
+priv fn head(s: str, n: u64) -> str {
+    if s.len() <= n { return s.clone() }
+    let end = n
+    while end < s.len() && (s.byte(end) & 0xC0u8) == 0x80u8 { end += 1 }
+    s[0..end].clone()
+}
+
+/// About `n` bytes from the end of `s`, starting on a character boundary.
+priv fn tail(s: str, n: u64) -> str {
+    if s.len() <= n { return s.clone() }
+    let at = s.len() - n
+    while at < s.len() && (s.byte(at) & 0xC0u8) == 0x80u8 { at += 1 }
+    s[at..s.len()].clone()
+}
+
+/// A matching first and last line cannot rule out a missing paragraph between them.
+priv fn passage_differs(ours: str, theirs: str) -> str {
+    if ours.is_empty() { return "Sanguine printed no page text" }
+    if theirs.is_empty() { return "this engine printed no page text" }
+    let starts = head(ours, 40) == head(theirs, 40)
+    let ends = tail(ours, 40) == tail(theirs, 40)
+    if ours == theirs { "" } else if starts && ends { "differs inside the page" } else if starts { "ends elsewhere" } else if ends { "starts elsewhere" } else { "starts and ends elsewhere" }
+}
+
+priv fn sorted(xs: Vec<f64>) -> Vec<f64> {
     let s = xs.clone()
     s.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    s
+}
+
+priv fn median(xs: Vec<f64>) -> f64 {
+    let s = sorted(xs)
     s[s.len() / 2]
 }
 
-priv fn least(xs: Vec<f64>) -> f64 {
-    let m = xs[0]
-    for x in xs { if x < m { m = x } }
-    m
+/// The nearest-rank 95th percentile: with fewer than 20 runs it is the slowest run.
+priv fn p95(xs: Vec<f64>) -> f64 {
+    let s = sorted(xs)
+    s[(s.len() * 95 + 99) / 100 - 1]
 }
 
 priv fn most(xs: Vec<f64>) -> f64 {
@@ -93,17 +171,24 @@ priv fn page_ink(path: str) -> Result<f64, str> needs { std.sys.Fs } {
 
 /// One engine in the first-page race. `line` draws `page`; `quiet` is the same job without writing files,
 /// which costs render twice what it costs drive. `first` and `next` name the numbers it prints, in microseconds.
-priv struct Engine { name: str, dir: str, vars: str, line: str, quiet: str, page: str, first: str, next: str }
+/// `scope` says what the engine lays out before it draws the first page. `cpp` marks the C++ drivers, which print
+/// the page text and page count; `cre` marks stock CREngine's driver, which must say that it laid out the whole book.
+priv struct Engine { name: str, scope: str, dir: str, vars: Vec<str>, line: Vec<str>, quiet: Vec<str>, page: str, first: str, next: str, cpp: bool, cre: bool }
 
-/// What the runs of one engine gave. Failed runs add a reason and no numbers.
-priv struct Tally { first: Vec<f64>, wall: Vec<f64>, next: Vec<f64>, peak: Vec<f64>, ink: f64, text: str, failed: Vec<str> }
+/// What the runs of one engine gave. Failed runs add a reason and no numbers. `laid` is what the engine
+/// reports it laid out, and `pages` its page count when it prints one.
+priv struct Tally { first: Vec<f64>, wall: Vec<f64>, next: Vec<f64>, peak: Vec<f64>, ink: f64, text: str, laid: str, pages: f64, failed: Vec<str> }
 
-/// Checks the page that one start of `e` draws, then times one start that writes no files.
+/// Checks the page that one timed start of `e` draws, then times one start that writes no files.
 priv fn once(e: Engine, mut t: Tally) needs { std.sys.Host } {
     std.sys.Fs.remove(e.page) catch { _ => () }
     let p = run(e.dir, e.vars, e.line)
     if !p.ok {
         t.failed.push(p.why)
+        return
+    }
+    if e.cpp && std.text.contains(p.out, WHOLE_BOOK) != e.cre {
+        t.failed.push("${e.dir} holds ${if e.cre { "Blaze's" } else { "stock CREngine's" }} driver, not the engine of this row")
         return
     }
     let ink = page_ink(e.page)
@@ -116,43 +201,59 @@ priv fn once(e: Engine, mut t: Tally) needs { std.sys.Host } {
         t.failed.push(r.why)
         return
     }
+    let text = page_text(r.out)
+    if text != page_text(p.out) || (!t.first.is_empty() && t.text != text) {
+        t.failed.push("the timed passage changed between runs")
+        return
+    }
     try {
         let first = after(r.out, e.first)?
         let next = after(r.out, e.next)?
         let peak = after(r.out, "peak ")? / 1.024
+        if e.cpp {
+            t.pages = after(r.out, "pages ")? * 1000.0
+            t.laid = "${t.pages.to_u64()} pages"
+        } else {
+            t.laid = "blocks shaped ${line_of(r.out, "blocks shaped ")}"
+        }
         t.first.push(first)
         t.next.push(next)
         t.peak.push(peak)
         t.wall.push(r.ms)
         t.ink = ink.unwrap_or(0.0)
-        t.text = line_of(p.out, "page ")
+        t.text = move text
     } catch {
-        _ => t.failed.push("printed no '${e.first}', '${e.next}' or 'peak ': ${r.out.trim()}")
+        _ => t.failed.push("printed no '${e.first}', '${e.next}', 'pages ' or 'peak ': ${r.out.trim()}")
     }
 }
 
-priv fn spread(xs: Vec<f64>) -> str { "${show(median(xs))} (${show(least(xs))} to ${show(most(xs))})" }
+priv fn spread(xs: Vec<f64>) -> str { "median ${show(median(xs))}, p95 ${show(p95(xs))}, max ${show(most(xs))}" }
 
-/// Cold first visible page: each run starts a new process that opens the book, lays out the middle
-/// chapter and draws its first page. Engines take turns, and every page is checked for real pixels.
-/// Returns how many runs failed.
-priv fn first(root: str, blaze: str, book: str, runs: u64) -> u64 needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+/// Cold first visible page: each run starts a new process that opens the book, lays out what its scope says
+/// and draws the first page of the middle chapter. Engines take turns, and the page each timed draw produced
+/// is checked for real pixels. CRE_DIR, when not empty, adds stock CREngine. Returns how many runs failed and
+/// how many rows were not ranked because their passage differs from Sanguine's.
+priv fn first(root: str, blaze: str, cre: str, book: str, runs: u64) -> (u64, u64) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.NotFound } {
     let ours = std.sys.Env.var("BENCH_SANGUINE") ?? "build/render"
-    let job = "$ours $book $FONT $WIDTH $HEIGHT $SIZE $MARGIN"
-    let line = "$job build/bench- first"
+    let none: Vec<str> = []
+    let job: Vec<str> = [ours, book.clone(), FONT, WIDTH, HEIGHT, SIZE, MARGIN]
+    let line = plus(job, ["build/bench-", "first"])
     // The warm-up run finds the middle chapter. It also fills the OS file cache, as for every engine below.
-    let chapters = after(must(run(root, "", line), line)?, "chapters ")? * 1000.0
+    let chapters = after(must(run(root, none, line), line)?, "chapters ")? * 1000.0
     let middle = chapters.to_u64() / 2
-    let drive = "./drive $book $root/$FONT $WIDTH $HEIGHT $SIZE $MARGIN $middle"
+    let drive: Vec<str> = ["./drive", book.clone(), "$root/$FONT", WIDTH, HEIGHT, SIZE, MARGIN, "$middle"]
     let engines: Vec<Engine> = [
-        Engine { name: "Sanguine", dir: root.clone(), vars: "", line: line.clone(), quiet: "$job - first", page: "$root/build/bench-first.pgm", first: "first page ", next: "next page " },
-        Engine { name: "Blaze, whole chapter", dir: blaze.clone(), vars: "SLICE_PAGES=0", line: "$drive $root/build/bench-blaze.pgm 0", quiet: "$drive - 0", page: "$root/build/bench-blaze.pgm", first: "total ", next: "next draw " },
-        Engine { name: "Blaze, 25-page slice", dir: blaze.clone(), vars: "SLICE_PAGES=25", line: "$drive $root/build/bench-slice.pgm 0", quiet: "$drive - 0", page: "$root/build/bench-slice.pgm", first: "total ", next: "next draw " },
+        Engine { name: "Sanguine", scope: "visible: parses the chapter, shapes blocks near the page", dir: root.clone(), vars: none.clone(), line: line.clone(), quiet: plus(job, ["-", "first"]), page: "$root/build/bench-first.pgm", first: "first page ", next: "next page ", cpp: false, cre: false },
+        Engine { name: "Blaze", scope: "whole chapter", dir: blaze.clone(), vars: ["SLICE_PAGES=0"], line: plus(drive, ["$root/build/bench-blaze.pgm", "0"]), quiet: plus(drive, ["-", "0"]), page: "$root/build/bench-blaze.pgm", first: "total ", next: "next draw ", cpp: true, cre: false },
+        Engine { name: "Blaze", scope: "25-page slice of the chapter", dir: blaze.clone(), vars: ["SLICE_PAGES=25"], line: plus(drive, ["$root/build/bench-slice.pgm", "0"]), quiet: plus(drive, ["-", "0"]), page: "$root/build/bench-slice.pgm", first: "total ", next: "next draw ", cpp: true, cre: false },
     ]
+    if !cre.is_empty() {
+        engines.push(Engine { name: "KOReader CREngine", scope: "whole book", dir: cre.clone(), vars: none.clone(), line: plus(drive, ["$root/build/bench-cre.pgm", "0"]), quiet: plus(drive, ["-", "0"]), page: "$root/build/bench-cre.pgm", first: "total ", next: "next draw ", cpp: true, cre: true })
+    }
     let tallies: Vec<Tally> = []
     for e in engines {
         run(e.dir, e.vars, e.line)
-        tallies.push(Tally { first: [], wall: [], next: [], peak: [], ink: 0.0, text: "", failed: [] })
+        tallies.push(Tally { first: [], wall: [], next: [], peak: [], ink: 0.0, text: "", laid: "", pages: 0.0, failed: [] })
     }
     for i in 0..runs {
         for k in 0..engines.len() {
@@ -161,25 +262,44 @@ priv fn first(root: str, blaze: str, book: str, runs: u64) -> u64 needs { std.sy
         }
     }
     let out = std.bytes.Bytes.new()
-    out.push_str("$book, chapter $middle of ${chapters.to_u64()}, $runs cold runs per engine on one CPU\n")
+    out.push_str("$book, chapter $middle of ${chapters.to_u64()}, $runs cold processes per engine on one CPU, warm OS cache\n")
+    out.push_str("  warm OS cache: one untimed run of every engine reads the book and fonts before the timed runs\n")
     out.push_str("  first page = open, parse, lay out, draw, inside the process; process = spawn to exit, with font loading\n")
-    out.push_str("  each round checks one run's page pixels, then times a run that writes no files\n")
+    out.push_str("  each round checks the pixels of the page that one timed draw produced, then times a run that writes no files\n")
+    out.push_str("  ranking requires identical full first-page text after whitespace normalization\n")
     let failures: u64 = 0
+    let rejected: Vec<str> = []
     for k in 0..engines.len() {
         let t = tallies[k]
         failures += t.failed.len()
-        out.push_str("  ${engines[k].name}: ${runs - t.failed.len()} of $runs ok\n")
+        out.push_str("  ${engines[k].name}, ${engines[k].scope}: ${runs - t.failed.len()} of $runs ok\n")
         if t.first.len() > 0 {
-            out.push_str("    first page ${spread(t.first)} ms, process ${spread(t.wall)} ms, next page ${show(median(t.next))} ms, peak ${show(median(t.peak))} MiB\n")
-            out.push_str("    page ${engines[k].page}, ${show(t.ink * 100.0)}% dark${if t.text.is_empty() { "" } else { ", page ${t.text}" }}\n")
-            if k > 0 && tallies[0].first.len() > 0 {
-                out.push_str("    first page ${show(median(t.first) / median(tallies[0].first))}x Sanguine's, process ${show(median(t.wall) / median(tallies[0].wall))}x\n")
+            out.push_str("    first page ${spread(t.first)} ms\n")
+            out.push_str("    process ${spread(t.wall)} ms\n")
+            out.push_str("    next page ${spread(t.next)} ms, peak ${show(median(t.peak))} MiB\n")
+            let whole = if k == 2 && tallies[1].pages > 0.0 && t.pages == tallies[1].pages { ", the same as the whole chapter: the chapter is shorter than the slice" } else { "" }
+            out.push_str("    laid out before the first page: ${t.laid}$whole\n")
+            out.push_str("    page ${engines[k].page}, ${show(t.ink * 100.0)}% dark\n")
+            out.push_str("    passage starts \"${head(t.text, 40)}\", ends \"${tail(t.text, 40)}\"\n")
+            if k > 0 {
+                let why = passage_differs(tallies[0].text, t.text)
+                if !why.is_empty() || tallies[0].first.len() == 0 {
+                    out.push_str("    not ranked: ${if why.is_empty() { "Sanguine has no timed runs" } else { "passage $why than Sanguine's" }}; the raw numbers above stand\n")
+                    rejected.push("${engines[k].name}, ${engines[k].scope}")
+                } else {
+                    out.push_str("    same passage as Sanguine: first page ${show(median(t.first) / median(tallies[0].first))}x Sanguine's median, process ${show(median(t.wall) / median(tallies[0].wall))}x\n")
+                }
             }
         }
         for why in t.failed { out.push_str("    failed: $why\n") }
     }
+    if rejected.is_empty() {
+        out.push_str("  every row shows Sanguine's passage, so every row is ranked\n")
+    } else {
+        out.push_str("  ranking rejected for ${std.text.join(rejected, "; ")}\n")
+    }
     std.sys.Stdio.write_out(out.view_of())?
-    failures
+    (failures, rejected.len())
 }
 
 priv const FULL: [str; 4] = ["whole book, ms", "font size change, ms", "200 page turns, ms", "memory for whole book, MiB"]
@@ -187,22 +307,23 @@ priv const FULL: [str; 4] = ["whole book, ms", "font size change, ms", "200 page
 /// Whole-book work, kept apart from the first page. Both engines run on one CPU, so Sanguine's
 /// layout on every core is not measured here.
 priv fn full(root: str, blaze: str, book: str, runs: u64) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.NotFound } {
-    let ours = "build/render $book $FONT $WIDTH $HEIGHT $SIZE $MARGIN -"
-    let theirs = "./drive $book $root/$FONT $WIDTH $HEIGHT $SIZE $MARGIN -1 - 0"
+    let none: Vec<str> = []
+    let ours: Vec<str> = ["build/render", book.clone(), FONT, WIDTH, HEIGHT, SIZE, MARGIN, "-"]
+    let theirs: Vec<str> = ["./drive", book.clone(), "$root/$FONT", WIDTH, HEIGHT, SIZE, MARGIN, "-1", "-", "0"]
     let a: Vec<Vec<f64>> = []
     let b: Vec<Vec<f64>> = []
     for i in 0..runs {
         for k in 0..2u64 {
             if (i + k) % 2 == 0 {
-                let s = must(run(root, "", ours), ours)?
+                let s = must(run(root, none, ours), ours)?
                 a.push([after(s, "whole book ")?, after(s, "font size change ")?, after(s, "200 turns ")?, after(s, "peak ")? / 1.024])
             } else {
-                let s = must(run(blaze, "", theirs), theirs)?
+                let s = blaze_out(run(blaze, none, theirs), theirs)?
                 b.push([after(s, "load ")? + after(s, "layout ")?, after(s, "font size change ")?, after(s, "200 turns ")?, after(s, "peak ")? / 1.024])
             }
         }
     }
-    std.sys.Stdio.write_out("$book, whole book, $runs runs per engine on one CPU\n")?
+    std.sys.Stdio.write_out("$book, whole book laid out by both engines, $runs runs per engine on one CPU, warm OS cache\n")?
     for r in 0..FULL.len {
         let x: Vec<f64> = []
         let y: Vec<f64> = []
@@ -210,7 +331,7 @@ priv fn full(root: str, blaze: str, book: str, runs: u64) needs { std.sys.Host }
             x.push(a[i][r])
             y.push(b[i][r])
         }
-        std.sys.Stdio.write_out("  ${FULL[r]}: Sanguine ${spread(x)}, Blaze ${spread(y)}, ${show(median(y) / median(x))}x\n")?
+        std.sys.Stdio.write_out("  ${FULL[r]}: Sanguine ${spread(x)}; Blaze ${spread(y)}; ${show(median(y) / median(x))}x by median\n")?
     }
 }
 
@@ -292,10 +413,11 @@ priv fn Score.over(s: Score, limit: f64) -> f64 {
 /// Compares how evenly the two engines set the same book. A gap is a multiple of the font's own space.
 priv fn lines(root: str, blaze: str, book: str, size: str) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, shape.BadFont } {
     let font = shape.Font.load(std.sys.Fs.read("$root/$FONT-Regular.ttf")?)?
-    let ours = "build/render $book $FONT $WIDTH $HEIGHT $size $MARGIN build/bench-"
-    must(run(root, "", ours), ours)?
-    let theirs = "./drive $book $root/$FONT $WIDTH $HEIGHT $size $MARGIN -1 - 0 $root/build/bench-blaze.tsv"
-    must(run(blaze, "", theirs), theirs)?
+    let none: Vec<str> = []
+    let ours: Vec<str> = ["build/render", book.clone(), FONT, WIDTH, HEIGHT, size.clone(), MARGIN, "build/bench-"]
+    must(run(root, none, ours), ours)?
+    let theirs: Vec<str> = ["./drive", book.clone(), "$root/$FONT", WIDTH, HEIGHT, size.clone(), MARGIN, "-1", "-", "0", "$root/build/bench-blaze.tsv"]
+    blaze_out(run(blaze, none, theirs), theirs)?
     let a = score(std.sys.Fs.read_text("$root/build/bench-lines.tsv")?, size, font)?
     let b = score(std.sys.Fs.read_text("$root/build/bench-blaze.tsv")?, size, font)?
     std.sys.Stdio.write_out("$book at size $size\n")?
@@ -312,13 +434,17 @@ priv fn lines(root: str, blaze: str, book: str, size: str) needs { std.sys.Host 
     table("tallest hyphen stack", a.tallest.to_f64(), b.tallest.to_f64())?
 }
 
-/// bench first BLAZE_DIR BOOK RUNS   cold first visible page; exits 1 when any run fails
-/// bench full BLAZE_DIR BOOK RUNS    whole book, font size change, page turns
+/// bench first BLAZE_DIR BOOK RUNS [CRE_DIR]   cold first visible page; exits 1 when any run fails, else 2
+///                                                when a row shows another passage than Sanguine and is not ranked
+/// bench full BLAZE_DIR BOOK RUNS                 whole book, font size change, page turns
+/// bench speed BLAZE_DIR BOOK RUNS [CRE_DIR]      first, then full
 /// bench lines BLAZE_DIR BOOK SIZE...
 ///
-/// Run it from the repository. All paths are absolute. BLAZE_DIR is what bench/blaze.sh builds: drive, out/
-/// and hyph/. BENCH_CPU picks the one CPU (8). BENCH_SANGUINE replaces build/render in `first`; it takes
-/// render's arguments, prints `chapters N`, `first page N us`, `next page N us` and `peak N kB`, and writes
+/// Run it from the repository. All paths are absolute and may hold spaces. BLAZE_DIR is what bench/blaze.sh
+/// builds: drive, out/ and hyph/. CRE_DIR is what bench/koreader.sh builds for stock KOReader CREngine; `first`
+/// then times it in its own row, after it checks that each directory holds the driver its row names.
+/// BENCH_CPU picks the one CPU (8). BENCH_SANGUINE replaces build/render in `first`; it takes
+/// render's arguments, prints `chapters N`, `first page N us`, `next page N us`, `page text ...` and `peak N kB`, and writes
 /// OUT_PREFIX + "first.pgm" for the first page of chapter N / 2.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
@@ -329,15 +455,22 @@ pub fn main() -> u8 {
             if a[0] == "first" || a[0] == "speed" || a[0] == "full" {
                 let runs = std.num.parse_u64(a[3])?
                 if runs == 0 { return 1 }
-                if a[0] != "full" && first(root, a[1], a[2], runs)? > 0 { return 1 }
+                let cre = if a.len() > 4 && a[0] != "full" { a[4].clone() } else { "" }
+                let code: u8 = 0
+                if a[0] != "full" {
+                    let (failed, rejected) = first(root, a[1], cre, a[2], runs)?
+                    if failed > 0 { return 1 }
+                    if rejected > 0 { code = 2 }
+                }
                 if a[0] != "first" { full(root, a[1], a[2], runs)? }
+                return code
             } else if a[0] == "lines" {
                 for i in 3..a.len() { lines(root, a[1], a[2], a[i])? }
             } else { return 1 }
             0
         } catch {
             _ => {
-                std.sys.Stdio.eprintln("bench failed: check the arguments, build/render and BLAZE_DIR/drive")
+                std.sys.Stdio.eprintln("bench failed: check the arguments, build/render, BLAZE_DIR/drive and CRE_DIR/drive")
                 1
             }
         }
