@@ -233,6 +233,66 @@ test "an SVG label draws in the reader's face, and a label it cannot draw crosse
     }
 }
 
+test "an SVG styled by its own sheet and gradients draws, and one with a rule it cannot apply crosses the picture out" {
+    provide { std.sys.Host, Counter() } {
+        let styled = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\"><defs><style>.ink{fill:black}</style><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"100\" x2=\"200\"><stop offset=\"0\" stop-color=\"black\"/><stop offset=\"1\" stop-color=\"white\"/></linearGradient></defs><rect class=\"ink\" width=\"100\" height=\"50\"/><rect x=\"100\" width=\"100\" height=\"50\" fill=\"url(#g)\"/></svg>"
+        let nested = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\"><style>g rect{fill:white}</style><g><rect width=\"200\" height=\"50\"/></g></svg>"
+        let archive = book_of([("a.xhtml", "<body>$styled</body>"), ("b.xhtml", "<body>$nested</body>")], [], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 400, height: 500, margin: 20.0, size: 16.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let .Some(box) = box_on_page(r) else { assert false; return }
+            let (x, y, bw, bh) = box
+            let w = bw.to_i64()
+            let h = bh.to_i64()
+            let page: Vec<u8> = []
+            r.draw(mut page)
+            // The class rule fills the left half; the gradient darkens toward the middle and lightens to the right.
+            let mid = y + h / 2
+            assert gray_at(page, s, x + w / 4, mid) == 0 && gray_at(page, s, x, y) == 0
+            let near_middle = gray_at(page, s, x + w / 2 + w / 10, mid)
+            let near_right = gray_at(page, s, x + w - w / 10, mid)
+            assert near_middle > 10 && near_middle < 60 && near_right > 200 && near_right < 245
+            assert r.turn(book, false)?
+            let .Some(other) = box_on_page(r) else { assert false; return }
+            let (ox, oy, _, _) = other
+            r.draw(mut page)
+            // The crossed frame is a mid gray on the box's edge.
+            assert gray_at(page, s, ox, oy) == 96
+        }
+    }
+}
+
+test "an SVG document as a chapter gives the page the sides it leaves open, as a browser window does" {
+    provide { std.sys.Host, Counter() } {
+        let tall = "<rect width=\"10\" height=\"20\"/>"
+        let open = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 20\">$tall</svg>"
+        let sized = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\" viewBox=\"0 0 10 20\">$tall</svg>"
+        let wide = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\" height=\"50\" viewBox=\"0 0 10 20\">$tall</svg>"
+        let archive = book_of([("a.svg", open.clone()), ("b.svg", sized), ("c.svg", wide), ("d.xhtml", "<body>$open</body>")], [], [])?
+        provide { Watched(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 400, height: 500, margin: 20.0, size: 16.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            // The whole text area, an absolute size, the width alone, and the 300-pixel default inside a chapter.
+            let boxes: [(u32, u32); 4] = [(360, 460), (100, 50), (360, 50), (230, 460)]
+            for i in 0..4u64 {
+                if i != 0 { assert r.turn(book, false)? }
+                let .Some(box) = box_on_page(r) else { assert false; return }
+                let (x, y, w, h) = box
+                assert (w, h) == boxes[i]
+                if i == 0 {
+                    // The view box sits in the middle of the page, as preserveAspectRatio says.
+                    let page: Vec<u8> = []
+                    r.draw(mut page)
+                    assert gray_at(page, s, x + 180, y + 230) == 0 && gray_at(page, s, x + 40, y + 230) == 255 && gray_at(page, s, x + 320, y + 230) == 255
+                }
+            }
+        }
+    }
+}
+
 test "a picture keeps its shape, order and place on the page across resizes" {
     provide { std.sys.Host, Counter() } {
         let body = "<body><p>Before the picture, a line of words that the reader sees first.</p><p><img src=\"q.png\" alt=\"Quarter\"/></p><p>After.</p></body>"

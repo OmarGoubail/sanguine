@@ -47,7 +47,7 @@ pub struct Stop {
 }
 
 /// A `.Picture` paragraph with a size `pw × ph` draws `pictures[picture - 1]`. One without a size shows its note as text.
-/// `side` is the block's float, and `cell` its table cell, as in Block.
+/// `side` is the block's float, and `cell` its table cell, as in Block. `fill` is the picture's `fill`.
 @derive(Copy)
 pub struct Para {
     pub math: u32 = 0,
@@ -56,6 +56,7 @@ pub struct Para {
     pub bidi: u32 = NO_BIDI, pub rtl: bool = false,
     pub ruby_from: u32 = 0, pub ruby_to: u32 = 0,
     pub cell: u32 = 0,
+    pub fill: u8 = 0,
 }
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
@@ -360,6 +361,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
         let math: u32 = 0
         let pw: u32 = 0
         let ph: u32 = 0
+        let fill: u8 = 0
         let first_level = w.glyph_levels.len()
         let bidi: Option<bool> = .None
         if b.kind == .Picture {
@@ -369,6 +371,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 // One glyph that draws nothing holds the picture's place in the text.
                 pw = picture.width
                 ph = picture.height
+                fill = picture.fill
                 w.glyphs.push(w.place(Key { id: 0, font: 0, space: .No, advance: 0, dx: 0, dy: 0, hang: 0.0 }))
                 if track { source.push(mark) }
             } else {
@@ -389,7 +392,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
             w.src_on = false
             if ruby_hi > ruby_lo { shape_rubies(c, b, ruby_lo, ruby_hi, fonts, mut w, mut p, base, first_glyph.to_u64(), first_break.to_u64()) }
         }
-        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side,
+        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, fill, side: b.side,
             look: if b.look == 0 { Look.plain() } else { c.looks[(b.look - 1).to_u64()] },
             ruby_from, ruby_to: p.rubies.len().to_u32(), cell: b.cell, math,
             bidi: if bidi is .Some(_) { (p.levels.len() + first_level).to_u32() } else { NO_BIDI }, rtl: bidi ?? false })

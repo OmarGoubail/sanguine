@@ -40,7 +40,13 @@ pub struct Picture {
     pub jpeg: bool
     pub vector: bool = false
     pub inline_svg: str = ""
+    /// The sides that an SVG document read as a chapter leaves to its viewport, by a percentage or no size: `FILL_WIDTH` and
+    /// `FILL_HEIGHT`. Each takes the whole text area, as a browser gives a standalone SVG document its window.
+    pub fill: u8 = 0
 }
+
+pub const FILL_WIDTH: u8 = 1
+pub const FILL_HEIGHT: u8 = 2
 
 /// A picture with more pixels than this is not decoded. 16 Mi pixels take 64 MiB while they decode.
 pub const MAX_PICTURE_PIXELS: u64 = 16_777_216
@@ -116,9 +122,11 @@ pub fn size_hint(b: [u8]) -> Hint {
     .Unsupported
 }
 
-priv fn vector_size(mut p: Picture, data: [u8]) {
+/// Sizes an SVG picture. A `page`, an SVG document read as a chapter, also notes the sides it leaves to the page.
+priv fn vector_size(mut p: Picture, data: [u8], page: bool) {
     let dims: Option<svg.Dimensions> = try svg.dimensions(data)
     let .Some(d) = dims else { p.shown = .Unsupported; return }
+    if page { p.fill = (if d.width.is_none() { FILL_WIDTH } else { 0u8 }) | (if d.height.is_none() { FILL_HEIGHT } else { 0u8 }) }
     let (w, h) = d.size()
     if !(w > 0.0 && h > 0.0 && w <= 1000000.0 && h <= 1000000.0) { p.shown = .Unsized; return }
     p.width = std.num.max(1u32, (w + 0.5).to_u32())
@@ -148,7 +156,7 @@ priv fn size_from_head(mut p: Picture, entry: u64) needs { Entries } {
                 return
             },
             .Unsupported => {
-                vector_size(mut p, head)
+                vector_size(mut p, head, false)
                 if p.vector && (Entries.size(entry) ?? 0) > svg.Limits.standard().max_bytes { p.shown = .TooLarge }
                 return
             },
@@ -230,16 +238,18 @@ pub fn Picture.note(p: Picture) -> str {
 }
 
 /// The picture's box on the page, in whole pixels: its own size in CSS pixels, scaled down to fit the text column
-/// and the page, keeping its aspect ratio.
+/// and the page, keeping its aspect ratio. A side that the picture leaves to the page takes all of it.
 pub fn picture_box(para: Para, s: Settings) -> (u32, u32) {
     let room_w = std.f32.max(s.width.to_f32() - s.margin * 2.0, 1.0)
     let room_h = std.f32.max(s.height.to_f32() - s.margin * 2.0, 1.0)
     let k = s.size / CSS_PX_PER_EM
-    let w = para.pw.to_f32() * k
-    let h = para.ph.to_f32() * k
-    let fit = std.f32.min(1.0, std.f32.min(room_w / w, room_h / h))
-    let bw = std.f32.max(1.0, std.f32.floor(w * fit + 0.5))
-    let bh = std.f32.max(1.0, std.f32.floor(h * fit + 0.5))
+    let fill_w = para.fill & FILL_WIDTH != 0u8
+    let fill_h = para.fill & FILL_HEIGHT != 0u8
+    let w = if fill_w { room_w } else { para.pw.to_f32() * k }
+    let h = if fill_h { room_h } else { para.ph.to_f32() * k }
+    let fit = std.f32.min(1.0, std.f32.min(if fill_w { 1.0f32 } else { room_w / w }, if fill_h { 1.0f32 } else { room_h / h }))
+    let bw = std.f32.max(1.0, std.f32.floor(if fill_w { w } else { w * fit } + 0.5))
+    let bh = std.f32.max(1.0, std.f32.floor(if fill_h { h } else { h * fit } + 0.5))
     (std.f32.min(bw, room_w).to_u32(), std.f32.min(bh, room_h).to_u32())
 }
 
