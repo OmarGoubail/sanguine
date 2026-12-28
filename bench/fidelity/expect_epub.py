@@ -10,8 +10,10 @@ image placements match the ones make_refs.py wrote, so the deriver is tested on 
 It reads the package, the spine documents and the EPUB 3 nav (or the NCX when there is no nav). No
 engine is involved. Text tokens are words of 7 or more letters that occur once in the whole book,
 sampled evenly through each spine item (default 25 per item), so each can show on one page only.
-Only Latin, Greek and Cyrillic words count, since Japanese or Chinese text has no spaces to split
-words. Links (default 40, sampled through the book) carry the last unique word in the 25 before the
+Only words in scripts that separate words with spaces count, since Japanese or Chinese text has
+none. Images under 64 pixels a side are counted in small_images and not checked. Text inside SVG is drawn as a picture, so an inline SVG is expected as a picture and its text is
+not expected as page text; an image in the spine is expected as a picture too. Links (default 40,
+sampled through the book) carry the last unique word in the 25 before the
 link and the first unique word in the 12 after the target, when there are such words. Images (default 30) carry their size and the sampled tokens either side.
 
 The tokens ignore CSS: text that the book hides with a class shows up as an expected word. check.py
@@ -19,6 +21,7 @@ prints each failure, so read them before blaming an engine.
 """
 import io
 import json
+import os
 import posixpath
 import re
 import sys
@@ -30,8 +33,9 @@ from html.parser import HTMLParser
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 SKIP = {"head", "script", "style", "title"}
 WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
-# Tokens come only from scripts that put spaces between words; a run of Japanese is a whole sentence.
-SPACED = re.compile(r"^[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff]+$")
+# Tokens come only from scripts that put spaces between words (Latin, Greek, Cyrillic, Hebrew, Arabic);
+# a run of Japanese is a whole sentence.
+SPACED = re.compile(r"^[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff]+$")
 
 
 class Doc(HTMLParser):
@@ -40,8 +44,9 @@ class Doc(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.words, self.ids, self.links, self.images = [], {}, [], []
-        self.stack = []  # (tag, hides)
+        self.stack = []  # (tag, hides, in svg)
         self.hidden = 0
+        self.svg = 0  # text inside SVG is drawn as a picture, not as page text
 
     def start(self, tag, attrs, closes):
         a = dict(attrs)
@@ -58,9 +63,12 @@ class Doc(HTMLParser):
                 src = a.get("xlink:href") or a.get("href")
                 if src:
                     self.images.append((src, len(self.words), ""))
+            elif tag == "svg" and not self.svg:
+                self.images.append((None, len(self.words), ""))
         if not closes and tag not in VOID:
-            self.stack.append((tag, hides))
+            self.stack.append((tag, hides, tag == "svg"))
             self.hidden += hides
+            self.svg += tag == "svg"
 
     def handle_starttag(self, tag, attrs):
         self.start(tag, attrs, False)
@@ -71,13 +79,14 @@ class Doc(HTMLParser):
     def handle_endtag(self, tag):
         for i in range(len(self.stack) - 1, -1, -1):
             if self.stack[i][0] == tag:
-                for _, hides in self.stack[i:]:
+                for _, hides, svg in self.stack[i:]:
                     self.hidden -= hides
+                    self.svg -= svg
                 del self.stack[i:]
                 return
 
     def handle_data(self, data):
-        if not self.hidden:
+        if not self.hidden and not self.svg:
             # Soft hyphens and zero-width spaces sit inside words.
             self.words += WORD.findall(data.replace("\u00ad", "").replace("\u200b", ""))
 
@@ -170,7 +179,6 @@ def row(label, depth, href, base, spine, docs, after):
 
 def agree(book, generated):
     """Exit 1 when derived TOC rows, links or images differ from the generator's."""
-    import os
     import tempfile
     gen = json.load(open(generated, encoding="utf-8"))
     with tempfile.TemporaryDirectory() as t:
@@ -220,7 +228,16 @@ def main():
                                it.get("media-type"), (it.get("properties") or "").split())
     spine_el = opf.find("{*}spine")
     spine = [items[r.get("idref")][0] for r in spine_el if r.get("idref") in items]
-    docs = {p: parse(z.read(p)) if p in names else parse(b"") for p in spine}
+    kinds = {path: mt for path, mt, _ in items.values()}
+    docs = {}
+    for p in spine:
+        if kinds.get(p, "").startswith("image/"):
+            # A picture in the spine is a page that shows that picture.
+            d = parse(b"")
+            d.images.append((posixpath.basename(p), 0, ""))
+            docs[p] = d
+        else:
+            docs[p] = parse(z.read(p)) if p in names else parse(b"")
     counts = {}
     for d in docs.values():
         for w in d.words:
@@ -237,7 +254,7 @@ def main():
             return None
         return next((w for w in d.words[at:at + reach] if unique(w)), None)
 
-    exp = {"book": book.rsplit("/", 1)[-1], "version": version, "spine": spine, "text": [], "images": [],
+    exp = {"book": book.rsplit("/", 1)[-1], "epub": os.path.abspath(book), "version": version, "spine": spine, "text": [], "images": [],
            "missing_images": [], "links": [], "toc": None, "derived": True}
     sampled = {}
     for i, p in enumerate(spine):
@@ -274,17 +291,22 @@ def main():
         for k, (src, at, alt) in enumerate(docs[p].images):
             if len(exp["images"]) >= most_images:
                 break
-            path, _ = resolve(p, src)
-            e = {"id": "%d.%d:%s" % (i, k, posixpath.basename(src)), "kind": "real", "spine": i, "src": path,
-                 "grey": None, "intrinsic": None,
+            path = resolve(p, src)[0] if src else None
+            e = {"id": "%d.%d:%s" % (i, k, posixpath.basename(src) if src else "inline-svg"), "kind": "real",
+                 "spine": i, "src": path, "grey": None, "intrinsic": None,
                  "after_token": next((w for kk, w in reversed(sampled[p]) if kk <= at), None),
                  "before_token": next((w for kk, w in sampled[p] if kk > at), None)}
-            if path not in names:
-                continue
-            try:
-                e["intrinsic"] = list(Image.open(io.BytesIO(z.read(path))).size)
-            except Exception:
-                continue  # SVG and other files PIL cannot size
+            if path is not None:
+                if path not in names:
+                    continue
+                if kinds.get(path) != "image/svg+xml":
+                    try:
+                        e["intrinsic"] = list(Image.open(io.BytesIO(z.read(path))).size)
+                    except Exception:
+                        continue  # a file PIL cannot size
+                    if min(e["intrinsic"]) < 64:
+                        exp["small_images"] = exp.get("small_images", 0) + 1
+                        continue  # an icon this small leaves too little ink to find
             exp["images"].append(e)
 
     nav = next((path for path, mt, props in items.values() if "nav" in props), None)

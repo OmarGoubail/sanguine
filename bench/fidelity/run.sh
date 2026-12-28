@@ -2,18 +2,19 @@
 # Runs the fidelity benchmark: reference books, then real books, through Sanguine and Blaze.
 #
 # usage: bench/fidelity/run.sh [BOOK.epub...]
-#   With no books it uses the real books listed below, from REAL_BOOKS (default ../stored-layouts/lab/books).
+#   With no books it uses the real books listed below, from REAL_BOOKS (default ../stored-layouts/lab/books),
+#   and MOBY (default ../engine/books/moby.epub), the timing book.
 #
 # env: BLAZE_SRC (default ../engine/blaze, a Blaze tree with a CMake build in out/), FONT (Literata prefix),
 #      BLAZE_BOOK_STYLES=0 (Blaze ignores book stylesheets; default 1),
 #      SANGUINE_PROBE (default build/fidelity-probe; any program with the probe's arguments and output).
-# Writes build/fidelity/: refs/, expect/, obs/ENGINE/BOOK/, results/ENGINE-BOOK.json, report.txt,
+# Writes OUT (default build/fidelity): refs/, expect/, obs/ENGINE/BOOK/, results/ENGINE-BOOK.json, report.txt,
 # summary.md, selftest.txt and wave2.tsv. Exits 1 when the references do not reproduce, the deriver
 # disagrees with the generator, the plain control fails on an engine, or a self-test damage passes.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 here=bench/fidelity
-out=build/fidelity
+out=${OUT:-build/fidelity}
 BLAZE_SRC=${BLAZE_SRC:-../engine/blaze}
 FONT=${FONT:-assets/fonts/Literata}
 REAL_BOOKS=${REAL_BOOKS:-../stored-layouts/lab/books}
@@ -39,6 +40,7 @@ books=("$here"/refs/*.epub)
 if [ $# -gt 0 ]; then books+=("$@"); else
     for b in samples/internallinks samples/epub30-spec samples/childrens-literature samples/figure-gallery-bindings \
         samples/haruko-html-jpeg samples/accessible_epub_3 gutenberg/11 gutenberg/84; do books+=("$REAL_BOOKS/$b.epub"); done
+    books+=("${MOBY:-../engine/books/moby.epub}")
 fi
 
 : >"$out/report.txt"
@@ -54,7 +56,13 @@ for book in "${books[@]}"; do
         else timeout 300 build/blaze-fidelity/probe "$book" "$PWD/$FONT" $W $H $SIZE $MARGIN "$PWD/$BLAZE_SRC" "$o" >"$o/log" 2>&1; fi
         echo $? >"$o/exit"
         touch "$o/pages.tsv"
-        python3 -I "$here/check.py" score "$exp" "$o" --json "$out/results/$engine-$name.json" >>"$out/report.txt"
+        result="$out/results/$engine-$name.json"
+        python3 -I "$here/check.py" score "$exp" "$o" --json "$result" >>"$out/report.txt" || fail=1
+        if [[ $engine == sanguine && $book == "$here"/refs/* ]]; then
+            python3 -I -c 'import json,sys
+r = json.load(open(sys.argv[1]))
+sys.exit(r["exit"] != 0 or not r["pages"] or any(v["passed"] != v["total"] for v in r.values() if isinstance(v, dict) and "total" in v))' "$result" || { echo "FAIL: Sanguine reference $name"; fail=1; }
+        fi
         # Real books keep their text but not their page images, which take about 0.8 MB a page.
         case $book in "$here"/refs/*) ;; *) rm -f "$o"/*.pgm ;; esac
     done

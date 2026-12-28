@@ -117,7 +117,7 @@ def load_obs(d):
 
 def pixels(page):
     if "img" not in page:
-        page["img"] = read_pgm(page["pgm"]) if page["pgm"] else None
+        page["img"] = read_pgm(page["pgm"]) if page["pgm"] and os.path.exists(page["pgm"]) else None
     return page["img"]
 
 
@@ -212,10 +212,55 @@ def flat_regions(img, grey, tol=10, min_area=400):
 
 def picture_regions(img, cell=16, dark=245, fill=0.85, min_cells=12):
     """Regions of 16-pixel cells that are nearly all ink. Text at reading sizes never fills a cell, so
-    these are pictures; a line drawing on white may not be found."""
+    these are pictures. A line drawing on white is not found here; matches_picture finds it when it has
+    the page to itself."""
     h, w = img.shape[0] // cell * cell, img.shape[1] // cell * cell
     cells = (img[:h, :w] < dark).reshape(h // cell, cell, w // cell, cell).mean(axis=(1, 3)) >= fill
     return [(x0 * cell, y0 * cell, x1 * cell, y1 * cell) for x0, y0, x1, y1, _ in components(cells, min_cells)]
+
+
+def ink_box(a):
+    ink = np.argwhere(a < 235)
+    if len(ink) < 100:
+        return None
+    (y0, x0), (y1, x1) = ink.min(0), ink.max(0) + 1
+    return x0, y0, x1, y1
+
+
+def matches_picture(img, picture):
+    """Whether the page's ink is this picture: a page that shows one picture alone, such as a cover or a
+    plate, has an ink box of the shape of the picture's own ink box, and its pixels follow the picture's
+    when scaled to it."""
+    from PIL import Image
+    if "grey" not in picture.info:
+        white = Image.new("RGBA", picture.size, (255, 255, 255, 255))
+        flat = Image.alpha_composite(white, picture.convert("RGBA")).convert("L")
+        picture.info["grey"] = flat
+        picture.info["box"] = ink_box(np.asarray(flat))
+    page_box, pic_box = ink_box(img), picture.info["box"]
+    if page_box is None or pic_box is None:
+        return False
+    x0, y0, x1, y1 = page_box
+    px0, py0, px1, py1 = pic_box
+    if abs((x1 - x0) / (y1 - y0) / ((px1 - px0) / (py1 - py0)) - 1) > 0.06:
+        return False
+    a = img[y0:y1, x0:x1].astype(np.float64)
+    b = np.asarray(picture.info["grey"].crop(pic_box).resize((x1 - x0, y1 - y0), Image.BILINEAR), np.float64)
+    a, b = a - a.mean(), b - b.mean()
+    den = np.sqrt((a * a).sum() * (b * b).sum())
+    return den > 0 and (a * b).sum() / den > 0.6
+
+
+def load_picture(exp, src):
+    if not exp.get("epub"):
+        return None
+    import io
+    import zipfile
+    from PIL import Image
+    try:
+        return Image.open(io.BytesIO(zipfile.ZipFile(exp["epub"]).read(src)))
+    except Exception:
+        return None
 
 
 def token_page(obs, token, spine):
@@ -241,6 +286,11 @@ def check_images(exp, obs):
                 if p["spine"] != e["spine"]:
                     continue
                 boxes = picture_regions(img)
+                if not boxes:
+                    if "picture" not in e:
+                        e["picture"] = load_picture(exp, e["src"])
+                    if e["picture"] is not None and matches_picture(img, e["picture"]):
+                        boxes = [(0, 0, img.shape[1], img.shape[0])]
             found += [(i, b) for b in boxes]
         if not found:
             fails.append("%s (%s, spine %d) not visible" % (e["id"], e["kind"], e["spine"]))
