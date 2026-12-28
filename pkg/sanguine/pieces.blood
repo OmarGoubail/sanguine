@@ -95,17 +95,19 @@ priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
         let to = c.runs[b.to - 1].end
         let start = c.runs[b.from].start
         let r = b.from
+        // Every piece takes the direction of the whole paragraph.
+        let dir = if b.dir == .Auto && to - start > long { fixed_dir(c.text, start, to) } else { b.dir }
         while to - start > long {
             let target = start + piece
             let .Some(cut) = choose_cut(c.text, start, target, start + piece / 2, target + piece / 2, to) else { break }
             let first = runs.len()
             r = clip_runs(c.runs, r, b.to, start, cut.at, mut runs)
-            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look })
+            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look, dir })
             start = cut.at + cut.skip
         }
         let first = runs.len()
         let _ = clip_runs(c.runs, r, b.to, start, to, mut runs)
-        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, look: b.look, side: b.side })
+        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, look: b.look, side: b.side, dir })
     }
     c.runs = move runs
     c.blocks = move blocks

@@ -26,21 +26,17 @@ pub fn Reader.link_at(r: Reader, x: f32, y: f32) -> Option<Link> {
     let .Some(at) = nearest(r, y) else { return .None }
     if std.f32.abs(at.y - at.size * 0.33 - y) > at.size { return .None }
     let line = r.layout.lines[at.line.to_u64()]
-    let spread = r.ready.spread(line, r.fonts)
+    let pens: Vec<Pen> = []
+    r.ready.pens(line, at, r.fonts, mut [], mut [], mut pens)
     let slop = at.size * 0.25
-    let pen = at.x
     let best = slop
     let found: Option<u64> = .None
-    for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
-        let gl = r.ready.cell(g)
-        let left = pen
-        if gl.space != .No { pen += spread.gap * at.size }
-        else if gl.is_letter() && g > line.glyph.to_u64() { pen += spread.letter * at.size }
-        pen += gl.advance * at.size
-        if left > x + slop { break }
-        let miss = if x < left { left - x } else if x >= pen { x - pen } else { 0.0f32 }
+    for pen in pens {
+        if pen.left > x + slop { break }
+        if pen.glyph == HYPHEN_SLOT { continue }
+        let miss = if x < pen.left { pen.left - x } else if x >= pen.right { x - pen.right } else { 0.0f32 }
         if miss > best { continue }
-        if r.chapter.link_index(r.source[g]) is .Some(k) {
+        if r.chapter.link_index(r.source[pen.glyph.to_u64()]) is .Some(k) {
             best = miss
             found = .Some(k)
         }

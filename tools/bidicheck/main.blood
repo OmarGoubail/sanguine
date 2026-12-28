@@ -1,0 +1,214 @@
+namespace bidicheck
+
+// bidicheck BidiCharacterTest.txt BidiTest.txt
+// bidicheck touch BOOK.epub FONT_PREFIX WIDTH HEIGHT SIZE MARGIN SPINE OUT
+//   Touches every quarter pixel of every page of one chapter. OUT.txt gets the chapter text, OUT.blocks each
+//   block's byte range and dir, and OUT.lines each line's bytes from left to right as `position` reports them.
+//   It prints how often `link_at` gives another link than the one that holds the byte under the touch.
+// BidiTest.txt gives classes, which stand here for one character of each class, and checks every direction that
+// its bit set names. In BidiCharacterTest.txt each case is one paragraph shown as one line: code points; direction 0 (LTR), 1 (RTL) or 2 (auto); the
+// paragraph level; each character's level, or x for one that rule X9 removes; and the drawing order of the rest.
+
+priv fn hex(s: str) -> u32 {
+    let v: u32 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { (b - 'a').to_u32() + 10 }
+        v = v * 16 + d
+    }
+    v
+}
+
+priv fn utf8(c: u32, mut out: std.bytes.Bytes) {
+    if c < 0x80 { out.push_byte(c.to_u8()) }
+    else if c < 0x800 {
+        out.push_byte((0xC0 | (c >> 6)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 | (c >> 12)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (c >> 18)).to_u8())
+        out.push_byte((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    }
+}
+
+/// Characters that X9 removes, which the test leaves out of levels and order.
+priv fn removed(c: u32) -> bool {
+    let k = textbreak.bidi_classify(c)
+    k == .BN || k == .LRE || k == .RLE || k == .LRO || k == .RLO || k == .PDF
+}
+
+priv fn touch(a: Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook, std.Malformed, std.Overflow } {
+    let data: Vec<Vec<u8>> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("${a[2]}-$f.ttf")?) }
+    let fonts = sanguine.Fonts.load(move data)?
+    let s = sanguine.Settings { width: std.num.parse_u64(a[3])?.to_u32(), height: std.num.parse_u64(a[4])?.to_u32(), size: std.num.parse_f64(a[5])?.to_f32(), margin: std.num.parse_f64(a[6])?.to_f32() }
+    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[1])?, zip.Options.default())?
+    let c = provide { sanguine.InMemory(archive) } {
+        let book = sanguine.Book.open()?
+        let sheets = sanguine.Sheets.new()
+        sheets.chapter(book.spine[std.num.parse_u64(a[7])?])?
+    }
+    let out = a[8]
+    std.sys.Fs.write("$out.txt", std.bytes.of_str(c.text))?
+    let blocks = std.bytes.Bytes.new()
+    for b in c.blocks { blocks.push_str("${c.runs[b.from].start} ${c.runs[b.to - 1].end} ${if b.dir == .Rtl { "rtl" } else if b.dir == .Ltr { "ltr" } else { "auto" }}\n") }
+    std.sys.Fs.write("$out.blocks", blocks.into_vec())?
+    let links: Vec<sanguine.Link> = []
+    for l in c.links { links.push(l.clone()) }
+    let r = sanguine.Reader.new(move c, move fonts, s)
+    let lines = std.bytes.Bytes.new()
+    let touches: u64 = 0
+    let on_links: u64 = 0
+    let missed: u64 = 0
+    let none: u64 = 0
+    let beside: u64 = 0
+    let seq: Vec<u64> = []
+    let prev = ""
+    loop {
+        for y in 0..s.height {
+            seq.clear()
+            let x: f32 = 0.0
+            while x < s.width.to_f32() {
+                let b = r.position(x, y.to_f32())
+                if seq.is_empty() || seq[seq.len() - 1] != b { seq.push(b) }
+                touches += 1
+                let k: Option<u64> = .None
+                for i in 0..links.len() { if links[i].start <= b && b < links[i].end { k = .Some(i) } }
+                if k is .Some(i) {
+                    on_links += 1
+                    let hit = r.link_at(x, y.to_f32())
+                    if hit is .Some(h) {
+                        if h.start != links[i].start {
+                            // A touch on a space between two links on the line may give either one: link_at reaches a
+                            // quarter of the type size, and position the next letter drawn.
+                            let reach = s.size * 0.25
+                            let l = r.position(x - reach, y.to_f32())
+                            let rr = r.position(x + reach, y.to_f32())
+                            if (h.start <= l && l < h.end) || (h.start <= rr && rr < h.end) { beside += 1 } else { missed += 1 }
+                        }
+                    } else { none += 1 }
+                }
+                x += 0.25
+            }
+            let row = ""
+            for b in seq { row.push(" $b") }
+            if row != prev { lines.push_str("${row.trim()}\n") }
+            prev = row
+        }
+        if !r.forward() { break }
+    }
+    std.sys.Fs.write("$out.lines", lines.into_vec())?
+    std.sys.Stdio.write_out("$touches touches, $on_links on link text: link_at gave another link $missed times, a link beside it within reach $beside times, and none $none times, which a touch above or below the line or on a space can give\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let a = std.os.args()
+            if a[0] == "touch" {
+                touch(a)?
+                return 0
+            }
+            let tally = Tally { cases: 0, para: 0, level: 0, order: 0, shown: 0 }
+            let text = std.bytes.Bytes.new()
+            for line in std.sys.Fs.read_text(a[0])?.lines() {
+                if line.is_empty() || line.starts_with("#") { continue }
+                let f = line.split(";")
+                if f.len() < 5 { continue }
+                let cps: Vec<u32> = []
+                for h in f[0].trim().split(" ") { cps.push(hex(h)) }
+                let d = f[1].trim()
+                let dir: sanguine.Dir = if d == "0" { .Ltr } else if d == "1" { .Rtl } else { .Auto }
+                check(cps, mut text, dir, f[2].trim(), f[3].trim().split(" "), f[4].trim(), line, mut tally)?
+            }
+            // BidiTest.txt: levels and order apply to the case lines below them.
+            let want_levels: Vec<str> = []
+            let want_order = ""
+            for line in std.sys.Fs.read_text(a[1])?.lines() {
+                if line.is_empty() || line.starts_with("#") { continue }
+                if line.starts_with("@Levels:") {
+                    want_levels = line[8..line.len()].trim().split(" ")
+                    continue
+                }
+                if line.starts_with("@Reorder:") {
+                    want_order = line[9..line.len()].trim().clone()
+                    continue
+                }
+                if line.starts_with("@") { continue }
+                let f = line.split(";")
+                let cps: Vec<u32> = []
+                for k in f[0].trim().split(" ") { cps.push(sample(k)) }
+                let bits = hex(f[1].trim())
+                if bits & 1 != 0 { check(cps, mut text, .Auto, "", want_levels, want_order, line, mut tally)? }
+                if bits & 2 != 0 { check(cps, mut text, .Ltr, "", want_levels, want_order, line, mut tally)? }
+                if bits & 4 != 0 { check(cps, mut text, .Rtl, "", want_levels, want_order, line, mut tally)? }
+            }
+            let cases = tally.cases
+            let bad_para = tally.para
+            let bad_level = tally.level
+            let bad_order = tally.order
+            std.sys.Stdio.write_out("$cases cases: $bad_para paragraph levels, $bad_level level lists and $bad_order orders differ\n")?
+            if bad_level + bad_order > 0 { 1 } else { 0 }
+        } catch { e => 2 }
+    }
+}
+
+priv struct Tally { cases: u64, para: u64, level: u64, order: u64, shown: u64 }
+
+/// One case. An empty `want_para` leaves the paragraph level unchecked.
+priv fn check(cps: [u32], mut text: std.bytes.Bytes, dir: sanguine.Dir, want_para: str, want_levels: [str], want_order: str, line: str, mut tally: Tally) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    text.clear()
+    for c in cps { utf8(c, mut text) }
+    let s = std.text.from_utf8_lossy(text.view_of())
+    let at: Vec<u64> = []
+    let p: u64 = 0
+    while p < s.len() {
+        at.push(p)
+        p += std.text.decode_char(s, p).len
+    }
+    let levels: Vec<u8> = []
+    let para = sanguine.resolve_levels(s, 0, s.len(), dir, at, mut levels)
+    tally.cases += 1
+    let ok_level = true
+    if !want_para.is_empty() && "$para" != want_para {
+        tally.para += 1
+        ok_level = false
+    }
+    let kept: Vec<u8> = []
+    let order: Vec<u32> = []
+    for i in 0..cps.len {
+        if removed(cps[i]) { continue }
+        if want_levels[i] != "${levels[i]}" { ok_level = false }
+        kept.push(levels[i])
+        order.push(i.to_u32())
+    }
+    if !ok_level { tally.level += 1 }
+    sanguine.reorder(kept, mut order)
+    let got = ""
+    for k in 0..order.len() {
+        if k > 0 { got.push(" ") }
+        got.push("${order[k]}")
+    }
+    let ok_order = got == want_order
+    if !ok_order { tally.order += 1 }
+    if (!ok_level || !ok_order) && tally.shown < 8 {
+        tally.shown += 1
+        let ours = ""
+        for lv in levels { ours.push(" ${lv}") }
+        std.sys.Stdio.write_out("$line (dir ${if dir == .Ltr { "ltr" } else if dir == .Rtl { "rtl" } else { "auto" }})\n  ours: para $para levels$ours order $got\n")?
+    }
+}
+
+/// One character of each bidi class.
+priv fn sample(k: str) -> u32 {
+    if k == "L" { 0x61 } else if k == "R" { 0x5D0 } else if k == "AL" { 0x627 } else if k == "EN" { 0x30 } else if k == "ES" { 0x2B }
+    else if k == "ET" { 0x24 } else if k == "AN" { 0x660 } else if k == "CS" { 0x2C } else if k == "NSM" { 0x300 } else if k == "BN" { 0xAD }
+    else if k == "B" { 0x2029 } else if k == "S" { 0x09 } else if k == "WS" { 0x20 } else if k == "ON" { 0x21 } else if k == "LRE" { 0x202A }
+    else if k == "LRO" { 0x202D } else if k == "RLE" { 0x202B } else if k == "RLO" { 0x202E } else if k == "PDF" { 0x202C } else if k == "LRI" { 0x2066 }
+    else if k == "RLI" { 0x2067 } else if k == "FSI" { 0x2068 } else { 0x2069 }
+}

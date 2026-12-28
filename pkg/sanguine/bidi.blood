@@ -1,0 +1,162 @@
+namespace sanguine
+
+// Mixed direction text. A block's text stays in reading order through shaping, line breaking and the source map,
+// so pages, bookmarks and counts work as for any other text. Each glyph of a block with right-to-left text keeps
+// its embedding level, and a line puts its glyphs in drawing order only when it is drawn or touched.
+
+/// The direction that a block's markup gives it, from `dir` on the block or an element around it.
+/// `Auto` takes the direction of the first strong letter, as UAX #9 rules P2 and P3 say.
+@derive(Copy, Eq)
+pub enum Dir { Auto, Ltr, Rtl }
+
+/// `Para.bidi` for a paragraph whose glyphs all run left to right.
+pub const NO_BIDI: u32 = 0xFFFF_FFFF
+
+/// Stands for a line-end hyphen in a drawing order.
+pub const HYPHEN_SLOT: u32 = 0xFFFF_FFFF
+
+/// Whether `c` can make text run right to left: a letter or digit of a right-to-left script, or a control that
+/// opens such text. Text without any of these needs no reordering, so a plain novel never pays for it.
+pub fn opens_rtl(c: u32) -> bool {
+    if c < 0x0590 { return false }
+    c <= 0x08FF || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFE) || (c >= 0x10800 && c <= 0x10FFF)
+        || (c >= 0x1E800 && c <= 0x1EFFF) || c == 0x200F || c == 0x202B || c == 0x202E || c == 0x2067 || c == 0x2068
+}
+
+/// Whether UAX #9 rule L1 resets a character of this class at the end of a line, or before a separator.
+priv fn trails(k: textbreak.BidiClass) -> bool {
+    k == .WS || k == .FSI || k == .LRI || k == .RLI || k == .PDI || k == .BN || k == .LRE || k == .RLE || k == .LRO || k == .RLO || k == .PDF
+}
+
+/// Resolves the embedding level of each code point of `text[from..to)`, which starts at the bytes in `at`, into
+/// `levels`, and gives the paragraph level. Every forced break in the block ends a bidi paragraph, and all of
+/// them take the block's direction. Rule L1 is applied for separators and the end of the block; the end of
+/// each line is left to `Prepared.visual`.
+pub fn resolve_levels(text: str, from: u64, to: u64, dir: Dir, at: [u64], mut levels: Vec<u8>) -> u8 {
+    let part = text[from..to]
+    let para: u8 = if dir == .Rtl { 1 } else if dir == .Ltr { 0 } else { textbreak.paragraph_level(part) }
+    let info = textbreak.bidi_info_dir(part, para)
+    levels.clear()
+    for i in 0..at.len { levels.push(info.levels[at[i] - from]) }
+    // L1: separators, and the spaces and isolate marks before them or at the end, take the paragraph level.
+    let reset = true
+    let i = at.len
+    while i > 0 {
+        i -= 1
+        let k = info.classes[at[i] - from]
+        if k == .S || k == .B {
+            levels[i] = para
+            reset = true
+        } else if reset && trails(k) { levels[i] = para }
+        else { reset = false }
+    }
+    para
+}
+
+/// Whether block text holds anything that can run right to left.
+priv fn any_rtl(cps: [u32]) -> bool {
+    for c in cps { if opens_rtl(c) { return true } }
+    false
+}
+
+/// The direction of a whole block of `text[from..to)` with `Auto` direction, so that every piece of a long
+/// paragraph takes the same direction.
+pub fn fixed_dir(text: str, from: u64, to: u64) -> Dir {
+    let part = text[from..to]
+    if textbreak.paragraph_level(part) == 1 { .Rtl } else { .Ltr }
+}
+
+/// Puts the glyphs of `line` in the order they are drawn from left to right: UAX #9 rule L1 for the spaces at
+/// the end of the line, then rule L2. A line-end hyphen shows as `HYPHEN_SLOT` next to the glyph it follows.
+/// `line` must belong to a paragraph with `bidi` levels.
+pub fn Prepared.visual(p: Prepared, line: Line, mut levels: Vec<u8>, mut order: Vec<u32>) {
+    let para = p.paras[line.para.to_u64()]
+    let base: u8 = if para.rtl { 1 } else { 0 }
+    levels.clear()
+    order.clear()
+    let from = (para.bidi + line.glyph - para.glyph).to_u64()
+    let n = (line.glyph_end - line.glyph).to_u64()
+    for i in 0..n {
+        levels.push(p.levels[from + i])
+        order.push(line.glyph + i.to_u32())
+    }
+    let k = n
+    while k > 0 && p.cell((line.glyph.to_u64() + k - 1)).space != .No {
+        k -= 1
+        levels[k] = base
+    }
+    if line.hyphen > 0u8 {
+        levels.push(if n > 0 { levels[n - 1] } else { base })
+        order.push(HYPHEN_SLOT)
+    }
+    reorder(levels, mut order)
+}
+
+/// Reverses `order` as UAX #9 rule L2 says for a line with these levels: each run at or above every level from
+/// the highest down to the lowest odd one.
+pub fn reorder(levels: [u8], mut order: Vec<u32>) {
+    let high: u8 = 0
+    let low_odd: u8 = 255
+    for lv in levels {
+        if lv > high { high = lv }
+        if lv % 2 == 1 && lv < low_odd { low_odd = lv }
+    }
+    if low_odd == 255 { return }
+    let lv = high
+    while lv >= low_odd {
+        let a: u64 = 0
+        while a < levels.len {
+            if levels[a] < lv {
+                a += 1
+                continue
+            }
+            let b = a + 1
+            while b < levels.len && levels[b] >= lv { b += 1 }
+            let lo = a
+            let hi = b - 1
+            while lo < hi {
+                let t = order[lo]
+                order[lo] = order[hi]
+                order[hi] = t
+                lo += 1
+                hi -= 1
+            }
+            a = b
+        }
+        lv -= 1
+    }
+}
+
+/// A glyph of a placed line, or its hyphen, in drawing order. `left` is where the space it takes starts, with the
+/// spacing before it; `x` is its pen position; `right` is where the next one starts. All are pixels on the page.
+@derive(Copy)
+pub struct Pen { pub glyph: u32, pub left: f32, pub x: f32, pub right: f32 }
+
+/// The pens of a placed line from left to right, with the same spacing as `Layout.draw`.
+pub fn Prepared.pens(p: Prepared, line: Line, at: Placed, fonts: Fonts, mut levels: Vec<u8>, mut order: Vec<u32>, mut out: Vec<Pen>) {
+    out.clear()
+    let spread = p.spread(line, fonts)
+    if p.paras[line.para.to_u64()].bidi == NO_BIDI {
+        order.clear()
+        for g in line.glyph..line.glyph_end { order.push(g) }
+        if line.hyphen > 0u8 { order.push(HYPHEN_SLOT) }
+    } else { p.visual(line, mut levels, mut order) }
+    let pen = at.x
+    for k in 0..order.len() {
+        let g = order[k]
+        let left = pen
+        if g == HYPHEN_SLOT {
+            let f = (line.hyphen - 1u8).to_u64()
+            if k > 0 { pen += spread.letter * at.size }
+            out.push(Pen { glyph: g, left, x: pen, right: pen + fonts.hyphen[f] * at.size })
+            pen += fonts.hyphen[f] * at.size
+            continue
+        }
+        let gl = p.cell(g.to_u64())
+        if gl.space != .No { pen += spread.gap * at.size }
+        else if gl.is_letter() && k > 0 { pen += spread.letter * at.size }
+        let x = pen
+        pen += gl.advance * at.size
+        out.push(Pen { glyph: g, left, x, right: pen })
+    }
+}

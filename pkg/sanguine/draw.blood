@@ -8,9 +8,9 @@ priv struct Bitmap { at: u64, left: i32, top: i32, width: u64, height: u64 }
 priv struct Sheet { font: u8, size: f32, places: Vec<u32> }
 
 /// Drawn glyphs, and the pictures of recent pages at their drawn size, reused between pages.
-pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32>, rasters: Vec<Raster> }
+pub struct GlyphCache { sheets: Vec<Sheet>, bitmaps: Vec<Bitmap>, coverage: Vec<u8>, curves: Vec<shape.Curve>, area: Vec<f32>, rasters: Vec<Raster>, levels: Vec<u8>, order: Vec<u32>, pens: Vec<Pen> }
 
-pub fn GlyphCache.new() -> GlyphCache { GlyphCache { sheets: [], bitmaps: [], coverage: [], curves: [], area: [], rasters: [] } }
+pub fn GlyphCache.new() -> GlyphCache { GlyphCache { sheets: [], bitmaps: [], coverage: [], curves: [], area: [], rasters: [], levels: [], order: [], pens: [] } }
 
 /// Glyphs are drawn at this many places between two pixels.
 priv const PHASES: u64 = 4
@@ -173,8 +173,12 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         let line = l.lines[at.line.to_u64()]
         // A picture's one glyph draws nothing. Layout.draw_pictures draws the picture.
         if p.paras[line.para.to_u64()].pw > 0 { continue }
-        let spread = p.spread(line, fonts)
         let baseline = std.f32.floor(at.y + 0.5)
+        if p.paras[line.para.to_u64()].bidi != NO_BIDI {
+            draw_mixed(p, line, at, baseline, fonts, mut c, mut out, w, h)
+            continue
+        }
+        let spread = p.spread(line, fonts)
         let extra: f32 = 0.0
         let pen: f32 = 0.0
         let font: u8 = 255
@@ -202,6 +206,31 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         }
     }
     if !p.pictures.is_empty() { l.draw_pictures(p, page, s, p.pictures, c, mut out) }
+}
+
+/// Draws a line with right-to-left text in its drawing order.
+priv fn draw_mixed(p: Prepared, line: Line, at: Placed, baseline: f32, fonts: Fonts, mut c: GlyphCache, mut out: Vec<u8>, w: u64, h: u64) {
+    p.pens(line, at, fonts, mut c.levels, mut c.order, mut c.pens)
+    let font: u8 = 255
+    let sheet: u64 = 0
+    for i in 0..c.pens.len() {
+        let pen = c.pens[i]
+        if pen.glyph == HYPHEN_SLOT {
+            let f = line.hyphen - 1u8
+            sheet = c.sheet(fonts, f, at.size)
+            font = f
+            place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], pen.x, baseline)
+            continue
+        }
+        let gl = p.cell(pen.glyph.to_u64())
+        if gl.space != .No { continue }
+        if gl.font != font {
+            font = gl.font
+            sheet = c.sheet(fonts, font, at.size)
+        }
+        let y = if gl.dy == 0.0 { baseline } else { std.f32.floor(at.y - gl.dy * at.size + 0.5) }
+        place(mut out, w, h, mut c, fonts, sheet, gl.id, pen.x + gl.dx * at.size, y)
+    }
 }
 
 priv fn place(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, x: f32, y: f32) {

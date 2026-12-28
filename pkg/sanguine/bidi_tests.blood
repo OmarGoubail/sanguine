@@ -1,0 +1,203 @@
+namespace sanguine
+
+// Mixed direction text with real faces: the book's Noto Naskh Arabic for the paragraphs that ask for it, and
+// Literata for every character Naskh lacks. Expected orders are written out by hand from UAX #9, not taken from
+// the code under test.
+
+priv fn naskh_css() -> str { "@font-face { font-family: Naskh; src: url(../fonts/naskh.ttf); }\n.a { font-family: Naskh, serif }" }
+
+/// A book of `chapters` that links Naskh as a publisher face.
+priv fn naskh_book(chapters: [str]) -> zip.Archive needs { std.sys.Fs } fails { zip.Error, std.sys.IoError } {
+    let a = zip.Archive.new()
+    for i in 0..chapters.len {
+        a.put("OEBPS/text/$i.xhtml", "<html><head><link rel=\"stylesheet\" href=\"../css/book.css\"/></head><body>${chapters[i]}</body></html>", .Deflated)?
+    }
+    a.put("OEBPS/css/book.css", naskh_css(), .Deflated)?
+    a.put("OEBPS/fonts/naskh.ttf", std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?, .Deflated)?
+    a
+}
+
+/// The pens of the placed line `k` of the page.
+priv fn line_pens(r: Reader, k: u64) -> Vec<Pen> {
+    let at = r.layout.placed[k]
+    let pens: Vec<Pen> = []
+    r.ready.pens(r.layout.lines[at.line.to_u64()], at, r.fonts, mut [], mut [], mut pens)
+    pens
+}
+
+/// The text of each cluster of placed line `k`, from left to right. A cluster runs to the next one in reading order.
+priv fn seen(r: Reader, k: u64) -> str {
+    let starts: Vec<u64> = []
+    for pen in line_pens(r, k) {
+        if pen.glyph == HYPHEN_SLOT { continue }
+        let b = r.source[pen.glyph.to_u64()]
+        if starts.is_empty() || starts[starts.len() - 1] != b { starts.push(b) }
+    }
+    let out = ""
+    for b in starts {
+        let end = b + std.text.decode_char(r.chapter.text, b).len
+        let next = std.u64.MAX
+        for o in starts { if o > b && o < next { next = o } }
+        if next != std.u64.MAX { end = next }
+        out.push(r.chapter.text[b..end])
+    }
+    out
+}
+
+/// `s` with its characters in the other order.
+priv fn backwards(s: str) -> str {
+    let cs: Vec<u64> = []
+    let p: u64 = 0
+    while p < s.len() {
+        cs.push(p)
+        p += std.text.decode_char(s, p).len
+    }
+    let out = ""
+    let i = cs.len()
+    while i > 0 {
+        i -= 1
+        let e = if i + 1 < cs.len() { cs[i + 1] } else { s.len() }
+        out.push(s[cs[i]..e])
+    }
+    out
+}
+
+/// Where the middle of placed line `k` is, as touches see it.
+priv fn middle(r: Reader, k: u64) -> f32 {
+    let at = r.layout.placed[k]
+    at.y - at.size * 0.33
+}
+
+test "Arabic words inside a left-to-right paragraph draw right to left, and touches and links find the letter under them" {
+    provide { std.sys.Host } {
+        let text = "<p class=\"a\">The word <a href=\"#n1\">\u{643}\u{62a}\u{627}\u{628}</a> means book; Tolstoy wrote <a href=\"#n2\">\u{627}\u{644}\u{62d}\u{631}\u{628}</a> in 1869.</p><p id=\"n1\">Kitab.</p><p id=\"n2\">War.</p>"
+        provide { InMemory(naskh_book([text])?) } {
+            let r = spine(1).read_at(literata()?, Settings { width: 1400, height: 400, margin: 20.0, size: 24.0 }, Location { spine: 0, offset: 0 })?
+            let para = r.ready.paras[0]
+            assert para.bidi != NO_BIDI && !para.rtl
+            assert r.layout.lines[r.layout.placed[0].line.to_u64()].para == 0u32
+            assert seen(r, 0) == "The word ${backwards("\u{643}\u{62a}\u{627}\u{628}")} means book; Tolstoy wrote ${backwards("\u{627}\u{644}\u{62d}\u{631}\u{628}")} in 1869."
+            // The Arabic letters are Naskh and the Latin ones Literata, whose missing glyph never shows.
+            assert all_from(faces_at(r, "\u{643}\u{62a}"), true) && all_from(faces_at(r, "Tolstoy"), false) && !any_missing(r)
+            // The middle of each glyph gives its own byte, and of a link's glyph that link.
+            let y = middle(r, 0)
+            let links: u64 = 0
+            for pen in line_pens(r, 0) {
+                if pen.glyph == HYPHEN_SLOT || r.ready.cell(pen.glyph.to_u64()).space == .Breaks || pen.right - pen.left < 1.0 { continue }
+                let x = (pen.left + pen.right) * 0.5
+                let b = r.source[pen.glyph.to_u64()]
+                assert r.position(x, y) == b
+                if r.chapter.link_index(b) is .Some(k) {
+                    links += 1
+                    let hit = r.link_at(x, y)
+                    assert hit is .Some(l) && l.start == r.chapter.links[k].start
+                }
+            }
+            assert links >= 9
+            // The page text stays in reading order.
+            assert r.page_text().starts_with("The word \u{643}\u{62a}\u{627}\u{628} means book")
+        }
+    }
+}
+
+test "a right-to-left paragraph wraps at spaces into right-aligned lines that need no new shaping" {
+    provide { std.sys.Host } {
+        let words = ["\u{641}\u{64a}", "\u{627}\u{644}\u{628}\u{62f}\u{621}", "\u{643}\u{627}\u{646}\u{62a}", "\u{627}\u{644}\u{643}\u{644}\u{645}\u{629}\u{60c}", "\u{648}\u{643}\u{627}\u{646}\u{62a}", "\u{627}\u{644}\u{643}\u{644}\u{645}\u{629}", "\u{639}\u{646}\u{62f}", "\u{627}\u{644}\u{644}\u{647}."]
+        let body = ""
+        for i in 0..24 {
+            if i > 0 { body.push(" ") }
+            body.push(words[i % words.len()])
+        }
+        let s = Settings { width: 300, height: 900, margin: 20.0, size: 22.0 }
+        provide { InMemory(naskh_book(["<p class=\"a\">${words[0]} ${words[1]}</p><p class=\"a\">$body</p>"])?) } {
+            let r = spine(1).read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            assert r.ready.paras[0].rtl && r.ready.paras[1].rtl && !any_missing(r)
+            let n = r.layout.placed.len()
+            assert n >= 4
+            let shaper = shape.Shaper.new()
+            for k in 0..n {
+                let at = r.layout.placed[k]
+                let line = r.layout.lines[at.line.to_u64()]
+                // The first line starts its indent from the right edge, and every line ends there.
+                let right = at.x + (line.width + line.stretch) * at.size
+                assert std.f32.abs(right - (s.width.to_f32() - s.margin - line.indent * at.size)) < 0.05
+                if k == 1 { assert line.indent > 0.0 }
+                // All of it is right to left: the bytes fall from left to right.
+                let pens = line_pens(r, k)
+                for i in 1..pens.len() { assert r.source[pens[i - 1].glyph.to_u64()] >= r.source[pens[i].glyph.to_u64()] }
+                // Shaping the line's text alone gives the same glyphs, so breaking at these spaces is safe.
+                let from = r.source[line.glyph.to_u64()]
+                let next = if k + 1 < n { r.layout.lines[r.layout.placed[k + 1].line.to_u64()] } else { line }
+                let block = r.chapter.blocks[line.para.to_u64()]
+                let to = if k + 1 < n && next.para == line.para { r.source[next.glyph.to_u64()] - 1 } else { r.chapter.runs[block.to - 1].end }
+                let cps: Vec<u32> = []
+                let q = from
+                while q < to {
+                    let d = std.text.decode_char(r.chapter.text, q)
+                    let c: u32 = d.c
+                    cps.push(c)
+                    q += d.len
+                }
+                let f = r.ready.cell(line.glyph.to_u64()).font.to_u64()
+                r.fonts.faces[f].shape_run(cps, true, mut shaper)
+                assert shaper.cells.len() == pens.len()
+                for i in 0..pens.len() {
+                    let cell = r.ready.cell(pens[i].glyph.to_u64())
+                    assert cell.id == shaper.cells[i].id && cell.font.to_u64() == f
+                    assert std.f32.abs(cell.advance - shaper.cells[i].advance.to_f32() / r.fonts.faces[f].upem) < 1.0e-6
+                }
+            }
+            // The bookmark is the first byte of the top line in reading order, at its right end, and a resize keeps it in view.
+            let top = r.bookmark().offset
+            assert top == 0
+            let deep = r.source[r.layout.lines[r.layout.placed[n - 1].line.to_u64()].glyph.to_u64()]
+            assert r.position(s.width.to_f32() - s.margin - 1.0, middle(r, n - 1)) == deep
+            r.resize(Settings { width: 360, height: 300, margin: 20.0, size: 26.0 }, deep, 150.0)
+            assert r.contains(deep)
+        }
+    }
+}
+
+test "a direction change inside a right-to-left line keeps English and digits left to right in their place" {
+    provide { std.sys.Host } {
+        // Read right to left: "I read [Anna Karenina] in 1878, then [War]."
+        let text = "<p dir=\"rtl\" class=\"a\">\u{642}\u{631}\u{623}\u{62a} Anna Karenina \u{633}\u{646}\u{629} 1878\u{60c} \u{62b}\u{645} <a href=\"#w\">War</a>.</p><p id=\"w\">W.</p>"
+        provide { InMemory(naskh_book([text])?) } {
+            let r = spine(1).read_at(literata()?, Settings { width: 1400, height: 400, margin: 20.0, size: 24.0 }, Location { spine: 0, offset: 0 })?
+            assert r.ready.paras[0].rtl
+            // The full stop ends the paragraph on the left; English and digits keep their own order.
+            let want = ".War ${backwards("\u{62b}\u{645}")} \u{60c}1878 ${backwards("\u{633}\u{646}\u{629}")} Anna Karenina ${backwards("\u{642}\u{631}\u{623}\u{62a}")}"
+            assert seen(r, 0) == want
+            // A selection from the first Arabic word to "War" covers the text between them in reading order,
+            // though on the line they lie at its two ends.
+            let pens = line_pens(r, 0)
+            let y = middle(r, 0)
+            let right = pens[pens.len() - 1]
+            let first = r.position((right.left + right.right) * 0.5, y)
+            assert first == 0
+            let war = r.chapter.text.find("War")?
+            let w: Option<Pen> = .None
+            for pen in pens { if pen.glyph != HYPHEN_SLOT && r.source[pen.glyph.to_u64()] == war { w = .Some(pen) } }
+            let .Some(wp) = w else {
+                std.test.fail_msg("War is not drawn")
+                return
+            }
+            assert wp.left < right.left
+            let last = r.position((wp.left + wp.right) * 0.5, y)
+            assert last == war
+            assert r.chapter.text[first..last + 3].ends_with("\u{62b}\u{645} War")
+            assert r.link_at((wp.left + wp.right) * 0.5, y) is .Some(l) && l.href == "#w"
+        }
+    }
+}
+
+test "plain left-to-right text keeps no levels" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<p>\u{201c}Quite\u{201d}, she said\u{2014}twice\u{2026} caf\u{e9}, na\u{ef}ve \u{3b1}\u{3b8}\u{3b7}\u{3bd}\u{3b1}.</p><p dir=\"ltr\">\u{5e9}\u{5dc}\u{5d5}\u{5dd}</p>")?
+        let p = c.prepare(literata()?, mut Worker.new())
+        assert p.paras[0].bidi == NO_BIDI
+        // Hebrew in a left-to-right block still needs its levels.
+        assert p.paras[1].bidi != NO_BIDI && !p.paras[1].rtl
+        assert p.levels.len() == (p.paras[1].glyph_end - p.paras[1].glyph).to_u64()
+    }
+}

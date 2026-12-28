@@ -263,6 +263,9 @@ priv fn prepare_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
     let shapers: Vec<shape.Shaper> = []
     for _ in 0..4 { shapers.push(shape.Shaper.new()) }
     let cps: Vec<u32> = []
+    let all: Vec<u32> = []
+    let at: Vec<u64> = []
+    let levels: Vec<u8> = []
     let forced: Vec<u32> = []
     let g: u32 = 0
     let q: u32 = 0
@@ -272,6 +275,26 @@ priv fn prepare_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
         if para.kind != b.kind || para.level != b.level { return .Some("paragraph $i changed kind\n${spec.source}") }
         if para.glyph != g || para.break_from != q { return .Some("paragraph $i starts at glyph ${para.glyph} and break ${para.break_from}, want $g and $q\n${spec.source}") }
         forced.clear()
+        // Each embedding level is shaped on its own, and right-to-left glyphs are kept in reading order.
+        all.clear()
+        at.clear()
+        let from = c.runs[b.from].start
+        let to = c.runs[b.to - 1].end
+        let pos = from
+        while pos < to {
+            let d = std.text.decode_char(c.text, pos)
+            let ch: u32 = d.c
+            all.push(ch)
+            at.push(pos)
+            pos += d.len
+        }
+        let mixed = b.dir == .Rtl
+        for ch in all { if opens_rtl(ch) { mixed = true } }
+        if mixed != (para.bidi != NO_BIDI) { return .Some("paragraph $i keeps levels ${para.bidi != NO_BIDI}, want $mixed\n${spec.source}") }
+        levels.clear()
+        let rtl = mixed && resolve_levels(c.text, from, to, b.dir, at, mut levels) == 1u8
+        if para.rtl != rtl { return .Some("paragraph $i runs right to left: ${para.rtl}, want $rtl\n${spec.source}") }
+        let ci: u64 = 0
         for r in b.from..b.to {
             let run = c.runs[r]
             let f = run.style.to_u64()
@@ -281,14 +304,23 @@ priv fn prepare_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
             while true {
                 let cut = pos == run.end || c.text.byte(pos) == '\n'
                 if cut && cps.len() > 0 {
-                    fonts.faces[f].shape(cps.view_of(), mut shapers[f])
-                    for j in 0..shapers[f].cells.len() {
-                        let sc = shapers[f].cells[j]
+                  let first = ci - cps.len()
+                  let a: u64 = 0
+                  while a < cps.len() {
+                    let lv: u8 = if mixed { levels[first + a] } else { 0 }
+                    let e = if mixed { a + 1 } else { cps.len() }
+                    while e < cps.len() && levels[first + e] == lv { e += 1 }
+                    let back = lv % 2u8 == 1u8
+                    fonts.faces[f].shape_run(cps.view_of()[a..e], back, mut shapers[f])
+                    let n = shapers[f].cells.len()
+                    for j in 0..n {
+                        let sc = shapers[f].cells[if back { n - 1 - j } else { j }]
                         if g >= para.glyph_end { return .Some("paragraph $i has ${para.glyph_end - para.glyph} glyphs, fewer than its text\n${spec.source}") }
                         let cell = p.cell(g.to_u64())
-                        let ch = cps[sc.cluster.to_u64()]
-                        let extra = j > 0 && shapers[f].cells[j - 1].cluster == sc.cluster
-                        let marked = j + 1 < shapers[f].cells.len() && shapers[f].cells[j + 1].cluster == sc.cluster
+                        let ch = cps[a + sc.cluster.to_u64()]
+                        let extra = j > 0 && shapers[f].cells[if back { n - j } else { j - 1 }].cluster == sc.cluster
+                        let marked = j + 1 < n && shapers[f].cells[if back { n - 2 - j } else { j + 1 }].cluster == sc.cluster
+                        if mixed && p.levels[(para.bidi + g - para.glyph).to_u64()] != lv { return .Some("glyph $g of paragraph $i has level ${p.levels[(para.bidi + g - para.glyph).to_u64()]}, want $lv\n${spec.source}") }
                         let space: Space = if extra { .No } else if ch == 0x20 && !marked { .Breaks } else if ch == 0xA0 || ch == 0x20 { .Fixed } else { .No }
                         let near = std.f32.abs(cell.advance - sc.advance.to_f32() * em) <= 1.0e-6 && std.f32.abs(cell.dx - sc.dx.to_f32() * em) <= 1.0e-6 && std.f32.abs(cell.dy - sc.dy.to_f32() * em) <= 1.0e-6
                         if cell.id != sc.id || cell.font != run.style || cell.space != space || !near {
@@ -296,18 +328,22 @@ priv fn prepare_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
                         }
                         g += 1
                     }
-                    cps.clear()
+                    a = e
+                  }
+                  cps.clear()
                 }
                 if pos == run.end { break }
                 if cut {
                     forced.push(g)
                     pos += 1
+                    ci += 1
                     continue
                 }
                 let d = std.text.decode_char(c.text, pos)
                 let cp: u32 = d.c
                 cps.push(cp)
                 pos += d.len
+                ci += 1
             }
         }
         if para.glyph_end != g { return .Some("paragraph $i has ${para.glyph_end - para.glyph} glyphs, more than its text\n${spec.source}") }
@@ -431,13 +467,19 @@ priv fn check_layout(p: Prepared, l: Layout, s: Settings, fonts: Fonts) -> Optio
             // A centred heading shares the room its last character may hang with its left side.
             let left_edge = if heading { s.margin - hang * size * 0.5 } else { s.margin + inset + line.indent * size }
             let right = pl.x + (line.width + line.stretch) * size
+            // A right-to-left line must be the mirror image of a left-to-right one.
+            let start = pl.x
+            if para.rtl && !heading {
+                start = width - right
+                right = width - pl.x
+            }
             let limit = width - s.margin - right_inset + hang * size
             let spread = p.spread(line, fonts)
             if spread.gap < 0.0 - 0.3 * space - 1.0e-4 { return .Some("line $k of paragraph $pi squeezes its ${line.spaces} spaces by ${line.stretch} ems, to gap ${spread.gap}") }
-            let fits = right <= limit + 0.02 && pl.x >= left_edge - 0.02
-            if !heading && std.f32.abs(pl.x - left_edge) > 0.02 { return .Some("line $k starts at x ${pl.x}, want $left_edge") }
+            let fits = right <= limit + 0.02 && start >= left_edge - 0.02
+            if !heading && std.f32.abs(start - left_edge) > 0.02 { return .Some("line $k starts at x $start from its starting edge, want $left_edge") }
             if !fits && interior {
-                return .Some("line $k of paragraph $pi runs from ${pl.x} to $right past $limit, with gap ${spread.gap}, though it could break earlier")
+                return .Some("line $k of paragraph $pi runs from $start to $right past $limit, with gap ${spread.gap}, though it could break earlier")
             }
             let step = if heading { size * 1.25 } else { body_step }
             let top = pl.y - step * 0.5 - size * 0.33

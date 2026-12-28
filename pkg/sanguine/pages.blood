@@ -84,6 +84,7 @@ priv struct Rows {
     /// The first `beside` lines stand beside a float: `narrow` shorter, and moved right by `shift`.
     beside: u64 = 0,
     shift: f32 = 0.0,
+    rtl: bool = false,
     narrow: f32 = 0.0,
     /// A floated picture: one line that takes no height, with a box `tall` pixels high from its top.
     float: bool = false,
@@ -117,6 +118,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
     let full = s.width.to_f32() - s.margin * 2.0
     let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
     let right = if para.kind == .Quote { inset } else { 0.0f32 }
+    if para.kind == .Item && para.rtl { right = inset; inset = 0.0 }
     if (look.sets & LOOK_SIDES) != 0 {
         inset = std.f32.max(0.0, look.left_em * s.size + look.left_pct * full)
         right = std.f32.max(0.0, look.right_em * s.size + look.right_pct * full)
@@ -165,7 +167,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
     let reach = wrap.reach - gap - count.to_f32() * step
     let after = if reach > 0.01 { Wrap { reach, room: wrap.room, side: wrap.side } } else { NO_WRAP }
     Rows {
-        first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, wide, align,
+        first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, wide, align, rtl: para.rtl && look.align != .Left,
         beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after,
     }
 }
@@ -182,6 +184,7 @@ priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, fro
         let x = left + l.indent * rows.size
         if rows.align == CENTRE { x = left + (room - (l.indent + l.width) * rows.size) * 0.5 + l.indent * rows.size }
         if rows.align == RIGHT { x = left + room - l.width * rows.size }
+        if rows.align == FLUSH && rows.rtl { x = left + room - (l.indent + l.width + l.stretch) * rows.size }
         layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
         y += rows.step
     }

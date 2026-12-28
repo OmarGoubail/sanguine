@@ -14,7 +14,7 @@ pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
 /// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0 }
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0, pub dir: Dir = .Auto }
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
@@ -43,7 +43,7 @@ pub const PICTURE_MARK: str = "\u{fffc}"
 @derive(Copy)
 priv struct Open {
     kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0,
-    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0,
+    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto,
 }
 
 priv const NO_SPACE: u8 = 0
@@ -218,7 +218,7 @@ priv fn close_block(mut b: Builder, o: Open) {
             }
             if lk != Look.plain() { look = intern(mut b.looks, lk) }
         }
-        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look })
+        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look, dir: o.dir })
     }
     b.block_run = b.runs.len()
 }
@@ -358,6 +358,12 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             }
                         }
                         o.side = picture_side(d, top.side)
+                        if o.block || std.bytes.eq(name, "html") {
+                            if token.attr(buf, "dir") is .Some(attr) {
+                                let v = attr.raw_value(buf)
+                                if eq_lower(v, "rtl") { o.dir = .Rtl } else if eq_lower(v, "ltr") { o.dir = .Ltr } else if eq_lower(v, "auto") { o.dir = .Auto }
+                            }
+                        }
                         if o.block { close_block(mut b, top) }
                         // The page belongs to the reader, so `html` and `body` pass on their font size and nothing else.
                         let root = std.bytes.eq(name, "html") || std.bytes.eq(name, "body")

@@ -88,8 +88,16 @@ pub fn Reader.load_pictures(mut r: Reader) -> bool needs { Entries } fails { std
 /// What the publisher fonts of this reader cost so far.
 pub fn Reader.font_use(r: Reader) -> FontUse { r.fonts.usage() }
 
+/// The first byte in reading order of the top line, which is its left end only in left-to-right text.
 pub fn Reader.bookmark(r: Reader) -> Location {
-    Location { spine: r.spine, offset: r.position(0.0, 0.0) }
+    let offset: u64 = 0
+    if nearest(r, 0.0) is .Some(at) {
+        let line = r.layout.lines[at.line.to_u64()]
+        let g = line.glyph.to_u64()
+        while g + 1 < line.glyph_end.to_u64() && r.ready.cell(g).space == .Breaks { g += 1 }
+        offset = r.source[g]
+    }
+    Location { spine: r.spine, offset }
 }
 
 /// Cross a spine boundary only when the current chapter runs out of pages.
@@ -331,22 +339,19 @@ priv fn nearest(r: Reader, y: f32) -> Option<Placed> {
     nearest
 }
 
-/// Resolve a touch to the source cluster using the same spacing as Layout.draw.
+/// Resolve a touch to the source cluster drawn under it, from left to right as Layout.draw places them.
 pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
     let .Some(at) = nearest(r, y) else { return 0 }
     let line = r.layout.lines[at.line.to_u64()]
-    let spread = r.ready.spread(line, r.fonts)
-    let pen = at.x
+    let pens: Vec<Pen> = []
+    r.ready.pens(line, at, r.fonts, mut [], mut [], mut pens)
     let offset = r.source[line.glyph.to_u64()]
-    for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
-        let gl = r.ready.cell(g)
-        if gl.space != .No { pen += spread.gap * at.size }
-        else if gl.is_letter() && g > line.glyph.to_u64() { pen += spread.letter * at.size }
-        pen += gl.advance * at.size
-        // A space may vanish at the next line break. Hold the next letter instead.
-        if gl.space == .Breaks { continue }
-        offset = r.source[g]
-        if pen > x { break }
+    for pen in pens {
+        if pen.glyph == HYPHEN_SLOT { continue }
+        // A space may vanish at the next line break. Hold the next letter drawn instead.
+        if r.ready.cell(pen.glyph.to_u64()).space == .Breaks { continue }
+        offset = r.source[pen.glyph.to_u64()]
+        if pen.right > x { break }
     }
     offset
 }

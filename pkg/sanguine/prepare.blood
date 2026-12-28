@@ -44,7 +44,11 @@ pub struct Stop {
 /// A `.Picture` paragraph with a size `pw × ph` draws `pictures[picture - 1]`. One without a size shows its note as text.
 /// `side` is the block's float.
 @derive(Copy)
-pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam, pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0, pub look: Look, pub side: u8 = 0 }
+pub struct Para {
+    pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam,
+    pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0, pub look: Look, pub side: u8 = 0,
+    pub bidi: u32 = NO_BIDI, pub rtl: bool = false,
+}
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
 pub struct Prepared {
@@ -56,6 +60,8 @@ pub struct Prepared {
     pub paras: Vec<Para>
     /// The chapter's pictures, for Layout.draw. The reader keeps them with its chapter instead.
     pub pictures: Vec<Picture> = []
+    /// The embedding level of each glyph of a paragraph with right-to-left text, from `Para.bidi`.
+    pub levels: Vec<u8> = []
 }
 
 priv const SOFT: u32 = 0
@@ -138,6 +144,9 @@ pub struct Worker {
     slots: Vec<u16>
     glyphs: Vec<u16>
     breaks: Vec<u32>
+    /// The embedding level of each code point in `cps`, and of each glyph in `glyphs`, for a block with right-to-left text.
+    bidi: Vec<u8>
+    glyph_levels: Vec<u8>
 }
 
 /// What makes two cells the same, in font units.
@@ -185,7 +194,7 @@ priv struct HyphenWord { at: u32, count: u32 }
 pub fn Worker.new() -> Worker {
     let shapers: Vec<shape.Shaper> = []
     for _ in 0u64..4u64 { shapers.push(shape.Shaper.new()) }
-    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [], keys: [], slots: Vec.filled(2048, 0u16), glyphs: [], breaks: [] }
+    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [], keys: [], slots: Vec.filled(2048, 0u16), glyphs: [], breaks: [], bidi: [], glyph_levels: [] }
 }
 
 pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
@@ -300,6 +309,7 @@ priv fn grapheme_after(text: str, w: Worker, from: u64, end: u64) -> u64 {
 priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, mut p: Prepared, track: bool, mut source: Vec<u64>) {
     w.glyphs.clear()
     w.breaks.clear()
+    w.glyph_levels.clear()
     let base = p.glyphs.len().to_u32()
     let stops = p.breaks.len().to_u32()
     for b in blocks {
@@ -307,6 +317,8 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
         let first_break = w.breaks.len().to_u32()
         let pw: u32 = 0
         let ph: u32 = 0
+        let first_level = w.glyph_levels.len()
+        let bidi: Option<bool> = .None
         if b.kind == .Picture {
             let picture = c.pictures[(b.picture - 1).to_u64()]
             let mark = c.runs[b.from].start
@@ -319,12 +331,14 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
             } else {
                 let note = picture.note()
                 let runs: Vec<Run> = [Run { start: 0, end: note.len(), style: ITALIC }]
-                shape_runs(note, runs, c.face_map, fonts, mut w, track, .Some(mark), mut source)
+                bidi = shape_runs(note, runs, b.dir, c.face_map, fonts, mut w, track, .Some(mark), mut source)
             }
         } else {
-            shape_runs(c.text, c.runs.view_of()[b.from..b.to], c.face_map, fonts, mut w, track, .None, mut source)
+            bidi = shape_runs(c.text, c.runs.view_of()[b.from..b.to], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
         }
-        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side, look: if b.look == 0 { Look.plain() } else { c.looks[(b.look - 1).to_u64()] } })
+        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side,
+            look: if b.look == 0 { Look.plain() } else { c.looks[(b.look - 1).to_u64()] },
+            bidi: if bidi is .Some(_) { (p.levels.len() + first_level).to_u32() } else { NO_BIDI }, rtl: bidi ?? false })
     }
     for i in p.cells.len()..w.keys.len() {
         let k = w.keys[i]
@@ -333,13 +347,15 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
         p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
     }
     p.glyphs.append_copy(w.glyphs)
+    p.levels.append_copy(w.glyph_levels)
     if base == 0 { p.breaks.append_copy(w.breaks) }
     else { for mark in w.breaks { p.breaks.push(mark + (base << 2)) } }
 }
 
 /// Shapes one paragraph's runs of `text` onto `w.glyphs` and `w.breaks`. Each glyph's source is its byte in `text`,
-/// or `fixed` for text that is not in the chapter, such as a picture's note.
-priv fn shape_runs(text: str, runs: [Run], face_map: [u8], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) {
+/// or `fixed` for text that is not in the chapter, such as a picture's note. A paragraph with right-to-left text
+/// also gets each glyph's level onto `w.glyph_levels`, and gives whether it runs right to left; others give `.None`.
+priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Fonts, mut w: Worker, track: bool, fixed: Option<u64>, mut source: Vec<u64>) -> Option<bool> {
         w.cps.clear()
         w.at.clear()
         let from = runs[0].start
@@ -353,6 +369,8 @@ priv fn shape_runs(text: str, runs: [Run], face_map: [u8], fonts: Fonts, mut w: 
             pos += d.len
         }
         mark_breaks(text, mut w)
+        let bidi = dir == .Rtl || any_rtl(w.cps)
+        let rtl = bidi && resolve_levels(text, from, to, dir, w.at, mut w.bidi) == 1u8
         let cp: u64 = 0
         for r in 0..runs.len {
             let run = runs[r]
@@ -380,30 +398,43 @@ priv fn shape_runs(text: str, runs: [Run], face_map: [u8], fonts: Fonts, mut w: 
                     }
                     while w.shapers.len() <= f { w.shapers.push(shape.Shaper.new()) }
                 }
-                fonts.faces[f].shape(w.cps.view_of()[cp..end], mut w.shapers[f])
                 let last: u64 = 0xFFFF_FFFF
                 let marked_space = false
-                for i in 0..w.shapers[f].cells.len() {
-                    let cell = w.shapers[f].cells[i]
-                    let at = cp + cell.cluster.to_u64()
-                    let ch = w.cps[at]
-                    // A marked space stays on the line. Break after its last glyph instead.
-                    if at != last && marked_space {
-                        w.breaks.push((w.glyphs.len().to_u32() << 2) | SOFT)
-                    } else if at != last && ch != 0x20 && w.marks[at] != 0 {
-                        w.breaks.push((w.glyphs.len().to_u32() << 2) | (if w.marks[at] == HYPHENATE { HYPHEN } else { SOFT }))
+                // Each embedding level is shaped on its own. Right-to-left glyphs come back in drawing order and are kept in reading order.
+                let a = cp
+                while a < end {
+                    let level: u8 = if bidi { w.bidi[a] } else { 0 }
+                    let stop = if bidi { a + 1 } else { end }
+                    while stop < end && w.bidi[stop] == level { stop += 1 }
+                    let back = level % 2u8 == 1u8
+                    fonts.faces[f].shape_run(w.cps.view_of()[a..stop], back, mut w.shapers[f])
+                    let n = w.shapers[f].cells.len()
+                    for k in 0..n {
+                        let cell = w.shapers[f].cells[if back { n - 1 - k } else { k }]
+                        let at = a + cell.cluster.to_u64()
+                        let ch = w.cps[at]
+                        // A marked space stays on the line. Break after its last glyph instead. Joined or reordered
+                        // letters never break inside a word: only Latin words take hyphens and dash breaks.
+                        if at != last && marked_space {
+                            w.breaks.push((w.glyphs.len().to_u32() << 2) | SOFT)
+                        } else if at != last && ch != 0x20 && w.marks[at] != 0 {
+                            w.breaks.push((w.glyphs.len().to_u32() << 2) | (if w.marks[at] == HYPHENATE { HYPHEN } else { SOFT }))
+                        }
+                        // Only a standalone space may disappear at a line break.
+                        if at != last {
+                            marked_space = ch == 0x20 && k + 1 < n && w.shapers[f].cells[if back { n - 2 - k } else { k + 1 }].cluster == cell.cluster
+                        }
+                        let space: Space = if at == last { .No } else if marked_space || ch == 0xA0 { .Fixed } else if ch == 0x20 { .Breaks } else { .No }
+                        last = at
+                        let key = w.place(Key { id: cell.id, font: f.to_u8(), space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
+                        w.glyphs.push(key)
+                        if bidi { w.glyph_levels.push(level) }
+                        if track { source.push(fixed ?? w.at[at]) }
                     }
-                    // Only a standalone space may disappear at a line break.
-                    if at != last {
-                        marked_space = ch == 0x20 && i + 1 < w.shapers[f].cells.len() && w.shapers[f].cells[i + 1].cluster == cell.cluster
-                    }
-                    let space: Space = if at == last { .No } else if marked_space || ch == 0xA0 { .Fixed } else if ch == 0x20 { .Breaks } else { .No }
-                    last = at
-                    let k = w.place(Key { id: cell.id, font: f.to_u8(), space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
-                    w.glyphs.push(k)
-                    if track { source.push(fixed ?? w.at[at]) }
+                    a = stop
                 }
                 cp = end
             }
         }
+        if bidi { .Some(rtl) } else { .None }
 }
