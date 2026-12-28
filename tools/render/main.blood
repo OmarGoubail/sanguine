@@ -97,7 +97,7 @@ priv fn write_page(path: str, pixels: Vec<u8>, s: sanguine.Settings) needs { std
 ///
 /// `-` as OUT_PREFIX writes no files. `first` only times the first pages; otherwise the whole book is laid out.
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         try {
             let a = std.os.args()
             let data: Vec<Vec<u8>> = []
@@ -113,19 +113,12 @@ pub fn main() -> u8 {
                 first_page(a[0], s, fonts, a[6])?
                 return 0
             }
-            let worker = sanguine.Worker.new()
-            let breaker = sanguine.Breaker.new()
             let opts = zip.Options.default()
             let t0 = std.perf.now_ns()
             let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(a[0])?, opts)?
             let book = sanguine.Book.open(archive)?
-            let ready: Vec<sanguine.Prepared> = []
-            let laid: Vec<sanguine.Layout> = []
-            for e in book.spine {
-                let p = sanguine.Chapter.parse(archive.bytes_at(e, opts)?)?.prepare(fonts, mut worker)
-                laid.push(p.lay_out(s, fonts, mut breaker))
-                ready.push(move p)
-            }
+            let ready = book.prepare(archive, fonts)?
+            let laid = sanguine.lay_out_all(ready, s, fonts)
             let t1 = std.perf.now_ns()
             let pages: u64 = 0
             for l in laid { pages += l.pages.len() }
@@ -134,7 +127,7 @@ pub fn main() -> u8 {
             bigger.size = s.size + 4.0
             let b0 = std.perf.now_ns()
             let resized: u64 = 0
-            for p in ready { resized += p.lay_out(bigger, fonts, mut breaker).pages.len() }
+            for l in sanguine.lay_out_all(ready, bigger, fonts) { resized += l.pages.len() }
             std.sys.Stdio.write_out("font size change ${ms(b0, std.perf.now_ns())} pages $resized\n")?
             turn_pages(ready, laid, s, fonts, 200)?
             say_peak()?

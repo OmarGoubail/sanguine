@@ -92,3 +92,44 @@ pub fn Book.open(archive: zip.Archive) -> Book fails { zip.Error, xml.Error, Bad
     if spine.is_empty() { fail BadBook { reason: "no readable chapters" } }
     Book { spine }
 }
+
+/// Reads and shapes every chapter, spread over the cores. A chapter that cannot be read fails the book.
+pub fn Book.prepare(book: Book, archive: zip.Archive, fonts: Fonts) -> Vec<Prepared> needs { std.tasks.Tasks } fails { BadBook } {
+    // A worker is worth keeping for a few chapters, because it remembers words and kerning.
+    let n = book.spine.len()
+    let each = n / (std.tasks.Tasks.width() * 4) + 1
+    let firsts: Vec<u64> = []
+    let i: u64 = 0
+    while i < n {
+        firsts.push(i)
+        i += each
+    }
+    let parts = std.tasks.par_map_dynamic(firsts, 1, |first: u64| -> Vec<Option<Prepared>> {
+        let w = Worker.new()
+        let out: Vec<Option<Prepared>> = []
+        for c in first..std.num.min(first + each, n) { out.push(chapter(archive, book.spine[c], fonts, mut w)) }
+        out
+    })
+    let all: Vec<Prepared> = Vec.with_capacity(n)
+    for part in move parts {
+        for c in move part {
+            let .Some(ready) = move c else { fail BadBook { reason: "a chapter cannot be read" } }
+            all.push(move ready)
+        }
+    }
+    all
+}
+
+priv fn chapter(archive: zip.Archive, entry: u64, fonts: Fonts, mut w: Worker) -> Option<Prepared> {
+    let raw = archive.bytes_at(entry, zip.Options.default()) catch { _ => return .None }
+    let c = Chapter.parse(raw) catch { _ => return .None }
+    .Some(c.prepare(fonts, mut w))
+}
+
+/// Lays out every chapter for the same settings, spread over the cores.
+pub fn lay_out_all(ready: [Prepared], s: Settings, fonts: Fonts) -> Vec<Layout> needs { std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(ready, 1, |p: Prepared| -> Layout {
+        let b = Breaker.new()
+        p.lay_out(s, fonts, mut b)
+    })
+}

@@ -16,6 +16,7 @@ It is early. It reads headings, paragraphs, quotes, lists, bold and italic in le
 ```sh
 blood check && blood test pkg/sanguine
 blood build render.main -o build/render
+# Uses every core; BLOOD_THREADS=1 keeps it to one.
 ./build/render BOOK.epub assets/fonts/Literata 1236 1648 44 96 build/page- 30
 
 # Against Kobalt's engine; bench/blaze.cpp says how to build it.

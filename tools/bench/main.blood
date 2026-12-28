@@ -5,7 +5,7 @@ priv const WIDTH: str = "1236"
 priv const HEIGHT: str = "1648"
 priv const MARGIN: str = "96"
 
-/// Runs a command line on one core and returns what it printed.
+/// Runs a command line on one core, since Blaze uses only one, and returns what it printed.
 priv fn run(dir: str, line: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let all: Vec<str> = ["-c", "8"]
     for a in line.split(" ") { all.push(a.clone()) }
@@ -33,19 +33,19 @@ priv fn show(x: f64) -> str {
     "${n / 100}.${if part < 10 { "0" } else { "" }}$part"
 }
 
-priv const ROWS: [str; 6] = ["first page, ms", "next page, ms", "memory for first page, MB", "whole book, ms", "font size change, ms", "memory for whole book, MB"]
+priv const ROWS: [str; 7] = ["first page, ms", "next page, ms", "memory for first page, MB", "whole book, ms", "font size change, ms", "200 page turns, ms", "memory for whole book, MB"]
 
 /// One timing of every row, each job in a new process.
 priv fn ours(root: str, book: str) -> Vec<f64> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.NotFound, std.Malformed } {
     let one = run(root, "build/render $book $FONT $WIDTH $HEIGHT 44 $MARGIN - first")?
     let all = run(root, "build/render $book $FONT $WIDTH $HEIGHT 44 $MARGIN -")?
-    [after(one, "first page ")?, after(one, "next page ")?, after(one, "peak ")? / 1.024, after(all, "whole book ")?, after(all, "font size change ")?, after(all, "peak ")? / 1.024]
+    [after(one, "first page ")?, after(one, "next page ")?, after(one, "peak ")? / 1.024, after(all, "whole book ")?, after(all, "font size change ")?, after(all, "200 turns ")?, after(all, "peak ")? / 1.024]
 }
 
 priv fn theirs(root: str, blaze: str, book: str, middle: u64) -> Vec<f64> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.NotFound, std.Malformed } {
     let one = run(blaze, "./drive $book $root/$FONT $WIDTH $HEIGHT 44 $MARGIN $middle - 0")?
     let all = run(blaze, "./drive $book $root/$FONT $WIDTH $HEIGHT 44 $MARGIN -1 - 0")?
-    [after(one, "total ")?, after(one, "next draw ")?, after(one, "peak ")? / 1.024, after(all, "load ")? + after(all, "layout ")?, after(all, "font size change ")?, after(all, "peak ")? / 1.024]
+    [after(one, "total ")?, after(one, "next draw ")?, after(one, "peak ")? / 1.024, after(all, "load ")? + after(all, "layout ")?, after(all, "font size change ")?, after(all, "200 turns ")?, after(all, "peak ")? / 1.024]
 }
 
 /// Alternates the two engines and prints medians.
