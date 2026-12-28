@@ -6,6 +6,7 @@
 | `pkg/raster` | jmorrell/typst-blood, `pkg/render/src/pixglyph.blood` | 60c2e16 | Apache-2.0, see its NOTICE |
 | `assets/fonts/Literata-*` | The Literata Project | | SIL Open Font License 1.1 |
 | `assets/fonts/test/Fira*` | Subsets of Fira Sans (Mozilla, Telefonica, Carrois, bBox Type), made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-FiraSans.txt` |
+| `assets/fonts/test/Noto*` | Noto Sans Armenian, Noto Sans Georgian (Noto Project Authors), a subset of Noto Serif Armenian and a Han subset of Noto Sans CJK (Adobe), subsets made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-Noto.txt` |
 | `pkg/bloodbuzz` | jpowersdev/bloodbuzz, without `cli.blood` and `wasm.blood`, with `pkg/bloodbuzz/patches/` | bf21431 | MIT, `pkg/bloodbuzz/LICENSE` |
 | `pkg/bloodbuzz` is a port of | harfbuzz/harfrust | 61fa435 | MIT, `HarfRust-MIT.txt`; its Unicode tables, `Unicode-LICENSE-V3.txt` |
 | `assets/fonts/NotoNaskhArabic-Regular.ttf`, version 2.021 | The Noto Project, through Arch Linux `noto-fonts` 2026.12.01 | | SIL Open Font License 1.1, `OFL-Noto.txt` |

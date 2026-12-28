@@ -114,11 +114,16 @@ priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } 
     for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
     let fonts = sanguine.Fonts.load(move data)?
     fonts.publisher = (std.sys.Env.var("SANGUINE_PUBLISHER_FONTS") ?? "1") != "0"
+    // `SANGUINE_FALLBACK_FONTS=A.ttf:B.otf` adds script fallback faces in that order.
+    let more = std.sys.Env.var("SANGUINE_FALLBACK_FONTS") ?? ""
+    if !more.is_empty() {
+        for path in more.split(":") { if !path.is_empty() { fonts.add_fallback(std.sys.Fs.read(path)?)? } }
+    }
     fonts
 }
 
 priv fn say_fonts(f: sanguine.FontUse) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("publisher fonts ${if f.publisher { "on" } else { "off" }}: ${f.faces} faces loaded, ${f.refused} refused, font bytes read ${f.bytes_read}\n")?
+    std.sys.Stdio.write_out("publisher fonts ${if f.publisher { "on" } else { "off" }}: ${f.faces} faces loaded, ${f.refused} refused, font bytes read ${f.bytes_read}; ${f.fallbacks} fallback faces\n")?
 }
 
 /// Exercise the reading path separately from the benchmark. No file access during a resize or turn within a chapter.

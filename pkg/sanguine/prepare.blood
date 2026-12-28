@@ -126,6 +126,10 @@ pub struct Fonts {
     /// Bytes of publisher faces kept, and bytes of font files read from the book.
     priv font_bytes: u64
     priv font_reads: u64
+    /// The places in `faces` of the reader's script fallback faces, in the order they were given; only the first
+    /// `fallbacks` are in use. Places stay reserved when a change of font drops some, so that they are reused.
+    priv fallback: Vec<u8>
+    priv fallbacks: u64
 }
 
 /// Per-thread shaping state.
@@ -211,7 +215,7 @@ pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
         hyphen_id.push(f.glyph(0x2D).to_u16())
         faces.push(move f)
     }
-    Fonts { faces: move faces, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id, publisher: true, stand_in: move stand_in, entries: [], slots: [], font_bytes: 0, font_reads: 0 }
+    Fonts { faces: move faces, space: move space, hyphen: move hyphen, hyphen_id: move hyphen_id, publisher: true, stand_in: move stand_in, entries: [], slots: [], font_bytes: 0, font_reads: 0, fallback: [], fallbacks: 0 }
 }
 
 /// The share of a line's last character that hangs in the margin, so that the edge looks straight.
@@ -375,6 +379,7 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
         for r in 0..runs.len {
             let run = runs[r]
             let chosen = face_of(run, face_map)
+            let split_to: u64 = 0
             while cp < w.cps.len() && w.at[cp] < run.end {
                 if w.cps[cp] == 0x0A {
                     w.breaks.push((w.glyphs.len().to_u32() << 2) | FORCED)
@@ -383,11 +388,15 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
                 }
                 let f = chosen
                 let end = cp + 1
-                if chosen < READER_FACES {
+                if chosen < READER_FACES && cp >= split_to {
                     while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A { end += 1 }
-                } else {
-                    // A publisher face shapes the graphemes it has every character of, and the reader's face of the
-                    // run's style the rest, so that no character shows as a missing glyph the reader's face has.
+                    // With script fallback faces, a reader run that lacks a character is split by grapheme below, once
+                    // for the rest of the line; one that has all of them is shaped whole, as without fallback faces.
+                    if fonts.fallbacks > 0 && !has_all(fonts.faces[chosen], w.cps.view_of()[cp..end]) { split_to = end }
+                }
+                if chosen >= READER_FACES || cp < split_to {
+                    // A publisher face shapes the graphemes it has every character of. The rest go to the reader's
+                    // face of the run's style, or else to the first script fallback face that has all of them.
                     let style = run.style.to_u64()
                     end = grapheme_after(text, w, cp, run.end)
                     f = cover(fonts, chosen, style, w.cps.view_of()[cp..end])

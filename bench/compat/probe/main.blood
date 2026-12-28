@@ -77,14 +77,16 @@ priv fn page_records(mut out: std.bytes.Bytes, r: sanguine.Reader) {
     }
 }
 
-priv fn walk(fonts: str, s: sanguine.Settings, dir: str, list: str, most: u64) -> std.bytes.Bytes needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+priv fn walk(fonts: str, s: sanguine.Settings, dir: str, list: str, most: u64, fallback: [str]) -> std.bytes.Bytes needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
     let book = sanguine.Book.open()?
     let out = std.bytes.Bytes.new()
     let faces: Vec<str> = []
     for i in 0..book.spine.len() {
         if !wanted(list, i) { continue }
         let path = sanguine.Entries.path(book.spine[i]) ?? "?"
-        let opened: Option<sanguine.Reader> = try book.read_at(family(fonts)?, s, sanguine.Location { spine: i, offset: 0 })
+        let fs = family(fonts)?
+        for path in fallback { fs.add_fallback(std.sys.Fs.read(path)?)? }
+        let opened: Option<sanguine.Reader> = try book.read_at(move fs, s, sanguine.Location { spine: i, offset: 0 })
         let .Some(r) = move opened else {
             out.push_str("error\t$i\tthe chapter cannot be opened\n")
             continue
@@ -103,7 +105,7 @@ priv fn walk(fonts: str, s: sanguine.Settings, dir: str, list: str, most: u64) -
             if page == most || !r.forward() { break }
             let _ = r.load_pictures()?
         }
-        // Faces are the reader's four, then publisher faces in the order chapters loaded them.
+        // The four reader faces come first, then fallback faces and publisher faces.
         for k in faces.len()..r.face_count() {
             let name = if r.face_entry(k.to_u8()) is .Some(e) { "book:${sanguine.Entries.path(e) ?? "?"}" } else { "" }
             faces.push(name)
@@ -111,7 +113,7 @@ priv fn walk(fonts: str, s: sanguine.Settings, dir: str, list: str, most: u64) -
     }
     let names = ["Regular", "Italic", "Bold", "BoldItalic"]
     for k in 0..faces.len() {
-        let file = if k < 4 { "$fonts-${names[k]}.ttf" } else { faces[k] }
+        let file = if k < 4 { "$fonts-${names[k]}.ttf" } else if k - 4 < fallback.len { fallback[k - 4] } else { faces[k] }
         out.push_str("face\t$k\t$file\n")
     }
     out
@@ -129,7 +131,7 @@ pub fn main() -> u8 {
                 margin: std.num.parse_f64(a[5])?.to_f32(),
             }
             let most = std.num.parse_u64(a[8])?
-            let out = provide { bookfile.Open(a[0]) } { walk(a[1], s, a[6], a[7], most)? }
+            let out = provide { bookfile.Open(a[0]) } { walk(a[1], s, a[6], a[7], most, a.view_of()[9..a.len()])? }
             std.sys.Fs.write("${a[6]}/probe.tsv", out.into_vec())?
             0
         } catch {

@@ -692,6 +692,8 @@ def probe_case(case, epub, probe):
     corpus.deobfuscate(unpacked, corpus.spine_paths(unpacked)[1])
     cmd = [probe, epub, corpus.family_prefix(case["family"]), str(corpus.WIDTH), str(corpus.HEIGHT), str(corpus.SIZE),
            str(corpus.MARGIN), out, str(case["spine"]), str(case["pages"])]
+    if case["feature"] == "font-fallback":
+        cmd.extend(corpus.family_prefix(name) + "-Regular.ttf" for name in ("arabic", "deva", "dejavu", "cjk"))
     p = subprocess.run(cmd, capture_output=True, timeout=600, env=dict(os.environ, BLOOD_THREADS="1"))
     if p.returncode != 0:
         raise RuntimeError(f"probe exit {p.returncode}: {p.stderr.decode('utf-8', 'replace').strip()[-200:]}")

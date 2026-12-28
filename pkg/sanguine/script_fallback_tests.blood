@@ -1,0 +1,153 @@
+namespace sanguine
+
+// Script fallback faces against real Noto faces that Literata does not cover: Armenian (sans, and a serif subset),
+// Georgian and a Han subset of Noto Sans CJK, which has PostScript outlines.
+
+priv fn cjk_face() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("assets/fonts/test/NotoSansCJKSub-Regular.otf")? }
+
+/// Literata with the named test faces as script fallback faces, in order.
+priv fn with_fallback(names: [str]) -> Fonts needs { std.sys.Fs } fails { std.sys.IoError, BadBook } {
+    let f = literata()?
+    for n in names {
+        if n == "cjk" { f.add_fallback(cjk_face()?)? } else { f.add_fallback(test_face(n)?)? }
+    }
+    f
+}
+
+priv fn mixed() -> str {
+    "<p>English \u{531}\u{580}\u{561}\u{580}\u{587}, <i>\u{562}\u{561}\u{580}\u{587} \u{571}\u{565}\u{566}</i>, \u{10d2}\u{10d0}\u{10db}\u{10d0}\u{10e0}\u{10ef}\u{10dd}\u{10d1}\u{10d0} \u{6f22}\u{5b57}\u{66f8} and caf\u{e9}.</p><p>Plain words only.</p>"
+}
+
+/// The places in Fonts of the faces that draw each listed word of `mixed()`.
+priv fn script_faces(r: Reader) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for word in ["English", "\u{531}\u{580}", "\u{562}\u{561}", "\u{10d2}\u{10d0}", "\u{6f22}\u{5b57}", "caf\u{e9}"] {
+        let f = faces_at(r, word)
+        out.push(if f.is_empty() { 255u8 } else { f[0] })
+        for g in f { if g != f[0] { out.push(254u8) } }
+    }
+    out
+}
+
+priv fn page(mut r: Reader) -> Vec<u8> {
+    let out: Vec<u8> = []
+    r.draw(mut out)
+    out
+}
+
+test "each script that the reader's face lacks comes from the first fallback face that has it" {
+    provide { std.sys.Host } {
+        let s = font_settings()
+        let none = Reader.new(Chapter.parse(mixed())?, literata()?, s)
+        // Without fallback faces the other scripts show as missing glyphs.
+        assert any_missing(none)
+        let r = Reader.new(Chapter.parse(mixed())?, with_fallback(["NotoSansArmenian-Regular", "NotoSansGeorgian-Regular", "cjk"])?, s)
+        let armenian = READER_FACES.to_u8()
+        // Italic Armenian has no italic fallback face, so the same face draws it upright.
+        assert script_faces(r) == [0u8, armenian, armenian, armenian + 1u8, armenian + 2u8, 0u8]
+        assert !any_missing(r) && r.font_use().fallbacks == 3 && r.font_use().faces == 0
+        assert !std.bytes.eq(page(mut r), page(mut none))
+        // The order decides: a serif Armenian face first draws the Armenian, the sans one second draws nothing.
+        let serif = Reader.new(Chapter.parse(mixed())?, with_fallback(["NotoSerifArmenianSub-Regular", "NotoSansArmenian-Regular", "NotoSansGeorgian-Regular", "cjk"])?, s)
+        assert script_faces(serif) == [0u8, armenian, armenian, armenian + 2u8, armenian + 3u8, 0u8]
+        assert !std.bytes.eq(page(mut serif), page(mut r))
+        // Four is the limit.
+        let full = with_fallback(["NotoSansArmenian-Regular", "NotoSansGeorgian-Regular", "cjk", "FiraLetters-Regular"])?
+        let over: Option<()> = try full.add_fallback(test_face("NotoSansArmenian-Regular")?)
+        assert over is .None
+    }
+}
+
+test "text the reader's face covers shapes and draws the same with fallback faces as without them" {
+    provide { std.sys.Host } {
+        let s = font_settings()
+        let text = "<p>English caf\u{e9} na\u{ef}ve \u{3b1}\u{3b8}\u{3b7}\u{3bd}\u{3b1} \u{41c}\u{43e}\u{441}\u{43a}\u{432}\u{430} <i>and italic</i> well-known extraordinarily.</p>"
+        let w = Worker.new()
+        let plain = Chapter.parse(text)?.prepare(literata()?, mut w)
+        let with = Chapter.parse(text)?.prepare(with_fallback(["NotoSansArmenian-Regular", "cjk"])?, mut w)
+        assert plain.glyphs.len() == with.glyphs.len() && plain.cells.len() == with.cells.len() && plain.breaks.len() == with.breaks.len()
+        for g in 0..plain.glyphs.len() {
+            let a = plain.cell(g)
+            let b = with.cell(g)
+            assert a.id == b.id && a.font == b.font && a.advance == b.advance && a.dx == b.dx
+        }
+        let a = Reader.new(Chapter.parse(text)?, literata()?, s)
+        let b = Reader.new(Chapter.parse(text)?, with_fallback(["NotoSansArmenian-Regular", "cjk"])?, s)
+        assert std.bytes.eq(page(mut a), page(mut b))
+    }
+}
+
+test "change_font turns fallback faces off and on again without moving publisher faces or reading the book" {
+    provide { std.sys.Host } {
+        let css = "@font-face { font-family: Fira; src: url(../fonts/fira.ttf) } .f { font-family: Fira }"
+        let text = "<p class=\"f\">Fira \u{531}\u{580}\u{561}\u{580}\u{587} text.</p><p>Body \u{10d2}\u{10d0}\u{10db}\u{10d0}\u{10e0}\u{10ef}\u{10dd}\u{10d1}\u{10d0}.</p>"
+        let s = font_settings()
+        let at = Location { spine: 0, offset: 0 }
+        let without: Vec<u8> = []
+        provide { InMemory(font_book(css, [text.clone()], ["fira.ttf", "FiraAscii-Regular"])?) } {
+            let r = spine(1).read_at(literata()?, s, at)?
+            r.draw(mut without)
+        }
+        provide { InMemory(font_book(css, [text.clone()], ["fira.ttf", "FiraAscii-Regular"])?) } {
+            provide { FontCount(), FontWatch } {
+                let r = spine(1).read_at(with_fallback(["NotoSansArmenian-Regular", "NotoSansGeorgian-Regular"])?, s, at)?
+                let fira = faces_at(r, "Fira")[0]
+                assert fira.to_u64() == READER_FACES + 2
+                // A grapheme the publisher face and Literata both lack, inside the publisher family, takes the fallback.
+                assert faces_at(r, "\u{531}\u{580}")[0].to_u64() == READER_FACES && faces_at(r, "\u{10d2}")[0].to_u64() == READER_FACES + 1
+                assert !any_missing(r) && FontSeen.font_reads() == 1 && r.font_use().faces == 1
+                let on = page(mut r)
+                let count = r.fonts.faces.len()
+                r.change_font(literata()?, 0, 0.0)
+                assert std.bytes.eq(page(mut r), without) && r.font_use().fallbacks == 0 && faces_at(r, "Fira")[0] == fira
+                r.change_font(with_fallback(["NotoSansArmenian-Regular", "NotoSansGeorgian-Regular"])?, 0, 0.0)
+                assert std.bytes.eq(page(mut r), on) && faces_at(r, "Fira")[0] == fira
+                // One fallback face instead of two reuses a place, and growing again reuses the other.
+                r.change_font(with_fallback(["NotoSansGeorgian-Regular"])?, 0, 0.0)
+                assert faces_at(r, "\u{10d2}")[0].to_u64() == READER_FACES && any_missing(r)
+                r.change_font(with_fallback(["NotoSansArmenian-Regular", "NotoSansGeorgian-Regular"])?, 0, 0.0)
+                assert std.bytes.eq(page(mut r), on) && r.fonts.faces.len() == count && FontSeen.font_reads() == 1
+            }
+        }
+    }
+}
+
+test "fallback faces do not count against the book's face limit" {
+    provide { std.sys.Host } {
+        let css = ""
+        let body = ""
+        let faces: Vec<str> = []
+        for i in 0..MAX_BOOK_FACES + 1 {
+            css.push("@font-face { font-family: F$i; src: url(../fonts/f$i.ttf) } .c$i { font-family: F$i }\n")
+            body.push("<p class=\"c$i\">Face $i \u{531}\u{580}</p>")
+            faces.push("f$i.ttf")
+            faces.push("FiraLetters-Regular")
+        }
+        provide { InMemory(font_book(css, [body], faces)?) } {
+            let fonts = with_fallback(["NotoSansArmenian-Regular", "NotoSansGeorgian-Regular", "cjk", "FiraAscii-Regular"])?
+            let r = spine(1).read_at(move fonts, font_settings(), Location { spine: 0, offset: 0 })?
+            assert r.font_use().faces == MAX_BOOK_FACES && r.font_use().refused == 1 && r.font_use().fallbacks == 4
+            // FiraLetters has no digits; Literata draws them, and Armenian still comes from the first fallback.
+            assert faces_at(r, "\u{531}\u{580}")[0].to_u64() == READER_FACES && !any_missing(r)
+        }
+    }
+}
+
+test "a line ending in a fallback face without a hyphen draws the reader's hyphen at its width" {
+    provide { std.sys.Host } {
+        let f = literata()?
+        f.add_fallback(test_face("FiraLetters-Regular")?)?
+        f.add_fallback(test_face("NotoSansArmenian-Regular")?)?
+        let letters = READER_FACES.to_u8()
+        assert f.hyphen_face(letters) == 0u8 && f.hyphen[letters.to_u64()] == f.hyphen[0]
+        assert f.hyphen_face(letters + 1u8) == letters + 1u8 && f.hyphen[letters.to_u64() + 1] != f.hyphen[0]
+        // A new reader family brings its own hyphen width to the face that borrows it.
+        let mono: Vec<Vec<u8>> = []
+        for _ in 0..4 { mono.push(test_face("FiraAscii-Regular")?) }
+        let fresh = Fonts.load(move mono)?
+        fresh.add_fallback(test_face("FiraLetters-Regular")?)?
+        let want = fresh.hyphen[0]
+        f.replace_reader(move fresh)
+        assert f.hyphen[letters.to_u64()] == want && f.fallbacks == 1 && f.hyphen_face(letters) == 0u8
+    }
+}
