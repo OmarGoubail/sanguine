@@ -1,0 +1,144 @@
+namespace bookfile
+
+/// Refuses every whole-file read and every ranged read that touches bytes `lo..hi`.
+priv layer Fence(lo: u64, hi: u64): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io(std.sys.IoKind.Denied, path) }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at < hi && at + len > lo { fail std.sys.io(std.sys.IoKind.Denied, "fenced") }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+
+priv const BIG: u64 = 1_048_576
+
+/// A small book with a large picture filed between its two chapters.
+priv fn sample() -> zip.Archive fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", "application/epub+zip", .Stored)?
+    a.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>", .Deflated)?
+    a.put("OEBPS/content.opf", "<package><manifest><item id=\"a\" href=\"a%20one.xhtml\"/><item id=\"b\" href=\"text/b.xhtml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>", .Deflated)?
+    a.put("OEBPS/a one.xhtml", "<body><p>Call me Ishmael.</p></body>", .Stored)?
+    let picture = std.bytes.Bytes.with_capacity(BIG)
+    for _ in 0..BIG { picture.push_byte(0xabu8) }
+    a.put("OEBPS/picture.bin", picture.into_vec(), .Stored)?
+    a.put("OEBPS/text/b.xhtml", "<body><p>Some years ago.</p></body>", .Deflated)?
+    a
+}
+
+/// Where `needle` first starts in `hay`.
+priv fn find(hay: [u8], needle: [u8]) -> u64 {
+    for i in 0..hay.len - needle.len {
+        if std.bytes.eq(hay[i..i + needle.len], needle) { return i }
+    }
+    hay.len
+}
+
+test "the file reader serves the memory reader's entries without reading an unrelated picture" {
+    let archive = sample()?
+    let bytes = zip.Archive.to_bytes(archive)
+    let run = std.bytes.Bytes.new()
+    for _ in 0..64 { run.push_byte(0xabu8) }
+    let lo = find(bytes, run.into_vec())
+    assert lo + BIG < bytes.len()
+    let entries = zip.Archive.entries(archive).len
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/book.epub", bytes)?
+        let want = provide { sanguine.InMemory(archive) } { sanguine.Book.open()?.spine }
+        provide { Fence(lo, lo + BIG) } {
+            provide { Open("/book.epub") } {
+                let book = sanguine.Book.open()?
+                assert book.spine == want && book.spine.len() == 2
+                for i in 0..entries {
+                    assert sanguine.Entries.path(i) == .Some(zip.Archive.entries(archive)[i].path.clone())
+                    assert sanguine.Entries.find(zip.Archive.entries(archive)[i].path) == .Some(i)
+                    if i == 4 { continue }
+                    assert std.bytes.eq(sanguine.Entries.read(i)?, archive.bytes_at(i, zip.Options.default())?)
+                }
+                assert sanguine.Entries.path(entries) is .None
+                let chapter = sanguine.Chapter.parse(sanguine.Entries.read(book.spine[1])?)?
+                assert chapter.text.contains("Some years ago.")
+                // The fence covers the picture: reading it is the only refused read.
+                let picture: Option<Vec<u8>> = try sanguine.Entries.read(4)
+                assert picture is .None
+            }
+        }
+    }
+}
+
+test "a damaged chapter fails when it is read, in both readers, and the rest of the book still reads" {
+    let bytes = zip.Archive.to_bytes(sample()?)
+    let at = find(bytes, "Ishmael")
+    bytes[at] = 'i'
+    let memory = zip.Archive.from_bytes(bytes)?
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/book.epub", bytes)?
+        provide { sanguine.InMemory(memory) } {
+            let book = sanguine.Book.open()?
+            let damaged = try {
+                let _ = sanguine.Entries.read(book.spine[0])?
+                0u8
+            } catch {
+                zip.Error.CrcMismatch => 1u8,
+                e => fail e,
+            }
+            assert damaged == 1u8
+        }
+        provide { Open("/book.epub") } {
+            let book = sanguine.Book.open()?
+            let damaged = try {
+                let _ = sanguine.Entries.read(book.spine[0])?
+                0u8
+            } catch {
+                zip.Error.CrcMismatch => 1u8,
+                e => fail e,
+            }
+            assert damaged == 1u8
+            assert sanguine.Chapter.parse(sanguine.Entries.read(book.spine[1])?)?.text.contains("Some years ago.")
+        }
+    }
+}
+
+test "an unread entry cannot claim the following entry's bytes" {
+    let bytes = zip.Archive.to_bytes(sample()?)
+    let directory = u32_at(bytes, bytes.len() - END_LEN + 16)
+    // Increase the mimetype's packed size by one, without changing its neighbour's offset.
+    bytes[directory + 20] += 1u8
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/overlap.epub", bytes)?
+        let rejected = try { provide { Open("/overlap.epub") } { false } } catch {
+            zip.Error.Overlap => true,
+            e => fail e,
+        }
+        assert rejected
+    }
+}
+
+test "a cut file fails to open and a file replaced after opening fails to read" {
+    let bytes = zip.Archive.to_bytes(sample()?)
+    let cut = std.bytes.Bytes.new()
+    cut.push_bytes(bytes[0..bytes.len() - 30])
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/cut.epub", cut.into_vec())?
+        let opened = try { provide { Open("/cut.epub") } { 0u8 } } catch {
+            zip.Error.Malformed => 1u8,
+            e => fail e,
+        }
+        assert opened == 1u8
+        std.sys.Fs.write("/book.epub", bytes)?
+        provide { Open("/book.epub") } {
+            let book = sanguine.Book.open()?
+            let other = zip.Archive.new()
+            other.put("x", "y", .Stored)?
+            std.sys.Fs.write("/book.epub", zip.Archive.to_bytes(other))?
+            let read = try {
+                let _ = sanguine.Entries.read(book.spine[1])?
+                0u8
+            } catch {
+                std.sys.IoError { .. } => 1u8,
+                e => fail e,
+            }
+            assert read == 1u8
+        }
+    }
+}

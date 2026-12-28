@@ -283,6 +283,22 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln(reason)
                 1
             }
+            zip.Error.Truncated => {
+                std.sys.Stdio.eprintln("archive cut short")
+                1
+            }
+            zip.Error.Malformed => {
+                std.sys.Stdio.eprintln("archive malformed")
+                1
+            }
+            zip.Error.CrcMismatch => {
+                std.sys.Stdio.eprintln("entry checksum mismatch")
+                1
+            }
+            bookfile.Refused { reason } => {
+                std.sys.Stdio.eprintln(reason)
+                1
+            }
             _ => 1
         }
     }

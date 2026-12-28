@@ -9,14 +9,17 @@ It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right b
 | Package | Job |
 | --- | --- |
 | `pkg/sanguine` | Book, chapters, line breaking, pages, drawing |
+| `pkg/bookfile` | Reads the ZIP directory and selected records. Blood's `zip` checks and decompresses each selected record. |
 | `pkg/shape` | Reads fonts, chooses and places glyphs |
 | `pkg/otf`, `pkg/raster` | Font files, glyph shapes |
 | `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | Hyphenation and Unicode data |
 
-`pkg/sanguine` and `pkg/shape` are our own. `pkg/shape` covers left-to-right Latin, Greek, Cyrillic, Armenian and Georgian; it does not yet join Arabic or reorder Indic text. The other packages are imported, and `licenses/` lists their origins. All code is in this repository except Blood's own `zip` and `xml` packages, which `package.lock` pins.
+The file reader rejects ZIP64. It checks local headers and checksums only when it reads the entry. It reopens the file for each record and rejects changes to the file metadata.
+
+`pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` covers left-to-right Latin, Greek, Cyrillic, Armenian and Georgian; it does not yet join Arabic or reorder Indic text. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
 
 ```sh
-blood check && blood test pkg/sanguine
+blood check && blood test pkg/sanguine pkg/bookfile
 # Blood's verify package is a test-only dependency. The parser tape runs in the VM.
 blood test tools/countcheck && tools/countcheck/mutate.sh
 bench/limits/check.sh

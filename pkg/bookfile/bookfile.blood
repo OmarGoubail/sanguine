@@ -53,21 +53,27 @@ priv fn directory(path: str, opts: zip.Options) -> Directory needs { std.sys.Fs 
     let size = stamp.len
     if size > opts.max_archive_bytes { fail zip.Error.ArchiveTooLarge { size, limit: opts.max_archive_bytes } }
     if size < END_LEN { fail zip.Error.Truncated }
-    let span = std.num.min(size, END_SCAN)
-    let base = size - span
-    let tail = read_exact(fd, base, span)?
-    // The last end record whose comment reaches the end of the file.
-    let p = span - END_LEN
-    let found = false
-    loop {
-        if std.bytes.load_u32_le(tail, p) == SIG_END && p + END_LEN + u16_at(tail, p + 20) == span {
-            found = true
-            break
+    // Most archives have no comment, so their end record is the last 22 bytes. Otherwise find the
+    // last end record whose comment reaches the end of the file.
+    let span = END_LEN
+    let tail = read_exact(fd, size - span, span)?
+    let p: u64 = 0
+    if std.bytes.load_u32_le(tail, 0) != SIG_END || u16_at(tail, 20) != 0 {
+        span = std.num.min(size, END_SCAN)
+        tail = read_exact(fd, size - span, span)?
+        p = span - END_LEN
+        let found = false
+        loop {
+            if std.bytes.load_u32_le(tail, p) == SIG_END && p + END_LEN + u16_at(tail, p + 20) == span {
+                found = true
+                break
+            }
+            if p == 0 { break }
+            p -= 1
         }
-        if p == 0 { break }
-        p -= 1
+        if !found { fail zip.Error.Malformed }
     }
-    if !found { fail zip.Error.Malformed }
+    let base = size - span
     let count = u16_at(tail, p + 10)
     let length = u32_at(tail, p + 12)
     let start = u32_at(tail, p + 16)
@@ -77,14 +83,7 @@ priv fn directory(path: str, opts: zip.Options) -> Directory needs { std.sys.Fs 
     }
     if count > opts.max_entries { fail zip.Error.TooManyEntries { count, limit: opts.max_entries } }
     if start + length != base + p { fail zip.Error.Malformed }
-    // Small books keep their directory inside the tail that was already read.
-    let central: Vec<u8> = if start >= base {
-        let copy = std.bytes.Bytes.with_capacity(length)
-        copy.push_bytes(tail[start - base..start - base + length])
-        copy.into_vec()
-    } else {
-        read_exact(fd, start, length)?
-    }
+    let central = read_exact(fd, start, length)?
     let items: Vec<Item> = Vec.with_capacity(count)
     let paths: Vec<str> = Vec.with_capacity(count)
     let names: Map<str, u64> = Map.new()
@@ -122,7 +121,14 @@ priv fn directory(path: str, opts: zip.Options) -> Directory needs { std.sys.Fs 
     for k in 1..starts.len() {
         if starts[k] == starts[k - 1] { fail zip.Error.Overlap }
     }
-    for i in 0..items.len() { items[i].to = next_start(starts, items[i].from) }
+    for it in mut items {
+        it.to = next_start(starts, it.from)
+        // A local record must fit its fixed header, filename and packed data before the next one.
+        let minimum = 30 + u16_at(central, it.at + 28) + u32_at(central, it.at + 20)
+        if it.to - it.from < minimum { fail zip.Error.Overlap }
+        // At most a 16-bit extra field and a signed data descriptor can follow those bytes.
+        it.to = std.num.min(it.to, it.from + minimum + WIDE16 + 16)
+    }
     Directory { path: path.clone(), stamp, central: move central, items: move items, paths: move paths, names: move names }
 }
 
