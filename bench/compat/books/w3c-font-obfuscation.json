@@ -1,0 +1,13 @@
+{
+  "title": "W3C ocf-font_obfuscation",
+  "feature": "embedded-fonts",
+  "w3c": "ocf-font_obfuscation",
+  "spine": 0,
+  "checks": [
+    {
+      "type": "width",
+      "text": "This should be an unusual TrueType font.",
+      "font": "EPUB/fonts/Lobster.ttf"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "title": "An inline SVG rectangle is painted and takes room",
+  "feature": "svg",
+  "about": "The rectangle is 400 by 200 pixels at the top left of the text area.",
+  "checks": [
+    {"type": "ink", "box": [80, 80, 400, 220], "min": 0.9, "what": "the black SVG rectangle"},
+    {"type": "y_min", "text": "Aftersvg", "y": 248, "why": "a 200-pixel SVG"}
+  ]
+}

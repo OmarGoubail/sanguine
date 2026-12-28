@@ -1,0 +1,13 @@
+{
+  "title": "display: none and the hidden attribute hide text",
+  "feature": "css-inheritance",
+  "about": "Books hide answer keys, print-only notes and duplicate headings this way. Hidden text must not be drawn.",
+  "checks": [
+    {"type": "drawn", "text": "Visible opening sentence"},
+    {"type": "absent", "text": "SECRETWORD", "why": "a display: none rule hides its span"},
+    {"type": "absent", "text": "HIDDENBLOCK", "why": "its parent div has display: none"},
+    {"type": "absent", "text": "HIDDENATTR", "why": "the hidden attribute hides the paragraph"},
+    {"type": "drawn", "text": "Beforeafter"},
+    {"type": "drawn", "text": "Visible closing sentence"}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "title": "The Waste Land in its embedded Old Standard (otf-obf)",
+  "feature": "embedded-fonts",
+  "book": "wasteland-otf-obf.epub",
+  "spine": 0,
+  "about": "The body font comes from @font-face rules in fonts.css, which wasteland.css pulls in with @import. The font is obfuscated.",
+  "checks": [
+    {
+      "type": "width",
+      "text": "April is the cruellest month, breeding",
+      "font": "EPUB/OldStandard-Regular.obf.otf",
+      "tolerance": 0.04
+    },
+    {
+      "type": "drawn",
+      "text": "The Waste Land"
+    }
+  ]
+}

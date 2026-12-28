@@ -1,0 +1,12 @@
+{
+  "title": "Specificity, inline style and !important",
+  "feature": "css-inheritance",
+  "control": true,
+  "about": "A control: Sanguine ranks tag and class rules, inline style and !important already.",
+  "checks": [
+    {"type": "style", "text": "Tagclass", "italic": false},
+    {"type": "style", "text": "Twoclasses", "italic": true},
+    {"type": "style", "text": "Inlinewins", "bold": false},
+    {"type": "style", "text": "Importantwins", "italic": true}
+  ]
+}

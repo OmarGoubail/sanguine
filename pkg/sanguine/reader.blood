@@ -461,3 +461,90 @@ pub fn Reader.draw(mut r: Reader, mut pixels: Vec<u8>) {
     r.layout.draw(r.ready, 0, r.settings, r.fonts, mut r.cache, mut pixels)
     if !r.chapter.pictures.is_empty() { r.layout.draw_pictures(r.ready, 0, r.settings, r.chapter.pictures, r.cache, mut pixels) }
 }
+
+// What the page in view shows, glyph by glyph and picture by picture, for checks that compare it with a
+// reference. Nothing here reads the book or changes the reader.
+
+/// One glyph of the page in view, where Layout.draw puts it, in pixels. `ch` is the first character of the text
+/// it draws and `source` that character's byte in Chapter.text; a line-end hyphen has neither and sets `hyphen`.
+/// Glyph id 0 is the face's missing-glyph box.
+@derive(Copy)
+pub struct PageGlyph {
+    pub face: u8
+    pub id: u16
+    pub x: f32
+    pub baseline: f32
+    pub dy: f32
+    pub advance: f32
+    pub size: f32
+    /// The placed line of the page, from 0.
+    pub row: u32
+    pub source: u64
+    pub ch: u32
+    pub hyphen: bool
+}
+
+/// A picture box on the page in view, in pixels, with what the book says about the file and what is drawn.
+pub struct PagePicture { pub x: i64, pub y: i64, pub w: u32, pub h: u32, pub src: str, pub shown: Shown, pub painted: Painted }
+
+pub fn Reader.page_glyphs(r: Reader) -> Vec<PageGlyph> {
+    let out: Vec<PageGlyph> = []
+    if r.layout.pages.is_empty() { return out }
+    let pg = r.layout.pages[0]
+    let text: str = r.chapter.text
+    let levels: Vec<u8> = []
+    let order: Vec<u32> = []
+    let pens: Vec<Pen> = []
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = r.layout.placed[i]
+        let line = r.layout.lines[at.line.to_u64()]
+        if r.ready.paras[line.para.to_u64()].pw > 0 { continue }
+        r.ready.pens(line, at, r.fonts, mut levels, mut order, mut pens)
+        let row = (i - pg.from.to_u64()).to_u32()
+        for pen in pens {
+            if pen.glyph == HYPHEN_SLOT {
+                let f = r.fonts.hyphen_face(line.hyphen - 1u8)
+                out.push(PageGlyph { face: f, id: r.fonts.hyphen_id[f.to_u64()], x: pen.x, baseline: at.y, dy: 0.0, advance: 0.0, size: at.size, row,
+                    source: 0, ch: 0x2D, hyphen: true })
+                continue
+            }
+            let g = pen.glyph.to_u64()
+            let gl = r.ready.cell(g)
+            let x_drawn = pen.x + gl.dx * at.size
+            let src = if g < r.source.len() { r.source[g] } else { 0u64 }
+            let ch: u32 = if src < text.len() { std.text.decode_char(text, src).c } else { 0u32 }
+            out.push(PageGlyph { face: gl.font, id: gl.id, x: x_drawn, baseline: at.y, dy: gl.dy * at.size, advance: gl.advance * at.size,
+                size: at.size, row, source: src, ch, hyphen: false })
+        }
+    }
+    out
+}
+
+pub fn Reader.page_pictures(r: Reader) -> Vec<PagePicture> {
+    let out: Vec<PagePicture> = []
+    if r.layout.pages.is_empty() { return out }
+    let s = r.settings
+    let pg = r.layout.pages[0]
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = r.layout.placed[i]
+        let para = r.ready.paras[r.layout.lines[at.line.to_u64()].para.to_u64()]
+        if para.kind != .Picture || para.pw == 0 { continue }
+        let (bw, bh) = picture_box(para, s)
+        let x = std.f32.floor(at.x + 0.5).to_i64()
+        let above = if float_box(para, s) is .Some(_) { 0.0f32 } else { picture_step(bh, s) * 0.5 }
+        let y = std.f32.floor(at.y - above - at.size * 0.33 + 0.5).to_i64()
+        let index = (para.picture - 1).to_u64()
+        if index >= r.chapter.pictures.len() { continue }
+        let pic = r.chapter.pictures[index]
+        let entry = pic.entry ?? std.u64.MAX
+        let painted = r.cache.painted(entry, bw, bh)
+        out.push(PagePicture { x, y, w: bw, h: bh, src: pic.src.clone(), shown: pic.shown, painted })
+    }
+    out
+}
+
+/// The faces a reader draws with: the four reader faces, then the publisher faces its chapters loaded.
+pub fn Reader.face_count(r: Reader) -> u64 { r.fonts.faces.len() }
+
+/// The archive entry that publisher face `face` came from, or `.None` for a reader face.
+pub fn Reader.face_entry(r: Reader, face: u8) -> Option<u64> { r.fonts.face_entry(face) }

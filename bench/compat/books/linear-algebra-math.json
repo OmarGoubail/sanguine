@@ -1,0 +1,29 @@
+{
+  "title": "Textbook MathML: subscripts in a system of equations",
+  "feature": "mathml",
+  "book": "linear-algebra.epub",
+  "spine": 15,
+  "pages": 4,
+  "checks": [
+    {
+      "type": "drawn",
+      "text": "2x+3y−4z"
+    },
+    {
+      "type": "above",
+      "a": "4x",
+      "b": "1",
+      "near": true,
+      "min_em": 0.1
+    },
+    {
+      "type": "size",
+      "text": "1",
+      "ratio": [
+        0.55,
+        0.85
+      ],
+      "after": "4x"
+    }
+  ]
+}

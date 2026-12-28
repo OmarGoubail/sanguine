@@ -1,0 +1,19 @@
+{
+  "title": "An SVG cover as the first spine item",
+  "feature": "svg",
+  "book": "svg-in-spine.epub",
+  "spine": 0,
+  "checks": [
+    {
+      "type": "ink",
+      "box": [
+        0,
+        0,
+        800,
+        1100
+      ],
+      "min": 0.08,
+      "what": "the cover illustration"
+    }
+  ]
+}

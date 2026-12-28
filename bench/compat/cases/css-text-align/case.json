@@ -1,0 +1,9 @@
+{
+  "title": "text-align inherits from a block to its paragraphs",
+  "feature": "css-inheritance",
+  "checks": [
+    {"type": "centered", "text": "Centred dedication"},
+    {"type": "right_edge", "text": "Signed, the author"},
+    {"type": "x_between", "text": "An ordinary", "range": [0.0, 0.08]}
+  ]
+}

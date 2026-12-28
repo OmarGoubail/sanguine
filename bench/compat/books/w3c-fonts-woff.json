@@ -1,0 +1,15 @@
+{
+  "title": "W3C cnt-css-fonts_woff",
+  "feature": "embedded-fonts",
+  "w3c": "cnt-css-fonts_woff",
+  "spine": 0,
+  "about": "Rules in a <style> element give a list item an embedded font.",
+  "checks": [
+    {
+      "type": "width",
+      "text": "This should be an unusual font in WOFF format.",
+      "font": "EPUB/fonts/Pacifico.woff",
+      "tolerance": 0.03
+    }
+  ]
+}

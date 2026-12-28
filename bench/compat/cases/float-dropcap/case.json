@@ -1,0 +1,9 @@
+{
+  "title": "A floated drop cap with text wrapped beside it",
+  "feature": "floats",
+  "checks": [
+    {"type": "size", "text": "O", "ratio": [3.0, 3.4]},
+    {"type": "left_of", "a": "O", "b": "nceupon"},
+    {"type": "x_between", "text": "nceupon", "range": [0.05, 0.2]}
+  ]
+}

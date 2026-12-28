@@ -304,3 +304,10 @@ pub fn Fonts.usage(f: Fonts) -> FontUse {
     for s in f.slots { if s == 0u8 { refused += 1 } }
     FontUse { publisher: f.publisher, faces: f.faces.len() - READER_FACES, refused, bytes_read: f.font_reads }
 }
+
+/// The archive entry that publisher face `face` came from, or `.None` for a reader face.
+pub fn Fonts.face_entry(f: Fonts, face: u8) -> Option<u64> {
+    if face.to_u64() < READER_FACES { return .None }
+    for k in 0..f.slots.len() { if f.slots[k] == face { return .Some(f.entries[k]) } }
+    .None
+}

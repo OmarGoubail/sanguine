@@ -1,0 +1,15 @@
+file	source	source_sha256	license
+dejavu-Regular.ttf	TTF/DejaVuSans.ttf#0	6038a160b491e121c1f12c7bccb4a9c8730296e3adc1086a059404ed84b7451c	Bitstream-Vera (DejaVu changes public domain)
+dejavu-Italic.ttf	TTF/DejaVuSans-Oblique.ttf#0	cf41fd01245e40e783ce3eae0bba5c38927a2497889dde1266d8757b9c84de1a	Bitstream-Vera (DejaVu changes public domain)
+dejavu-Bold.ttf	TTF/DejaVuSans-Bold.ttf#0	b5d64817b6331723b5e59eaaa6db90057cbed58e9733f65687f110638192359f	Bitstream-Vera (DejaVu changes public domain)
+dejavu-BoldItalic.ttf	TTF/DejaVuSans-BoldOblique.ttf#0	ec93b91f398f68f5522d227afd5ed8e84b9cb0c6ad56c1172dcb1035a1542a80	Bitstream-Vera (DejaVu changes public domain)
+deva-Regular.ttf	noto/NotoSansDevanagari-Regular.ttf#0	4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313	OFL-1.1
+deva-Bold.ttf	noto/NotoSansDevanagari-Bold.ttf#0	6a09c8d797cfc803d32cdc731e809424d74cbaff59f503de34ade421a08e5bc2	OFL-1.1
+tamil-Regular.ttf	noto/NotoSansTamil-Regular.ttf#0	3c0a186feb3c63c7f6d63e1511dcdc144e745ae09b98e217c83f3e317974f6f9	OFL-1.1
+tamil-Bold.ttf	noto/NotoSansTamil-Bold.ttf#0	683682d585698b8b44da066d4903762d8aaa471bdffb919ac869753689ba3950	OFL-1.1
+arabic-Regular.ttf	noto/NotoSansArabic-Regular.ttf#0	bdff3e5659d67e67def05b33f749683b9376ae819d65d3dd62ac4640b3aaef48	OFL-1.1
+arabic-Bold.ttf	noto/NotoSansArabic-Bold.ttf#0	4e5462d2e8be880317b9f49b5b2da109ddb6a3563d91cc604b67f3535832a555	OFL-1.1
+cjk-Regular.ttf	noto-cjk/NotoSansCJK-Regular.ttc#0	b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a	OFL-1.1
+cjk-Bold.ttf	noto-cjk/NotoSansCJK-Bold.ttc#0	faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb	OFL-1.1
+mono.ttf/.woff/.woff2	noto/NotoSansMono-Regular.ttf#0	65b5e2b2c4a1fba9ae8be1f026cb35b03dcb8886d9b2a4147054fde12f7e767d	OFL-1.1
+mono-bold.ttf/.woff/.woff2	noto/NotoSansMono-Bold.ttf#0	a21ea0ba6ea49fda7b34ca39a504b487f1130885d36e1a4f9f4255b3ba6994bc	OFL-1.1

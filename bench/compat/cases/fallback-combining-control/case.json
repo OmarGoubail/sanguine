@@ -1,0 +1,10 @@
+{
+  "title": "Combining marks on Latin letters",
+  "feature": "font-fallback",
+  "control": true,
+  "about": "A control: Literata has the marks, so nothing falls back.",
+  "checks": [
+    {"type": "no_tofu"},
+    {"type": "drawn", "text": "Precomposed café"}
+  ]
+}

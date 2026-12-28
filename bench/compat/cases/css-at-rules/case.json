@@ -1,0 +1,10 @@
+{
+  "title": "Rules inside @media and @supports",
+  "feature": "css-inheritance",
+  "about": "Publisher sheets often wrap their rules in @media screen or @supports. A reading system is a screen.",
+  "checks": [
+    {"type": "style", "text": "Screenbold", "bold": true},
+    {"type": "style", "text": "Supportsitalic", "italic": true},
+    {"type": "style", "text": "Printonly", "bold": false}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "title": "Sanskrit epic in the reader's Latin font",
+  "feature": "font-fallback",
+  "book": "mahabharata.epub",
+  "spine": 2,
+  "checks": [
+    {
+      "type": "no_tofu",
+      "text": "नारायणं नमस्कृत्य"
+    },
+    {
+      "type": "chars",
+      "text": "नारायणं"
+    }
+  ]
+}

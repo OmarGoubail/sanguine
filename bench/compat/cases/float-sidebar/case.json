@@ -1,0 +1,9 @@
+{
+  "title": "Text flows beside a right float",
+  "feature": "floats",
+  "checks": [
+    {"type": "same_line", "a": "Sidebar", "b": "Mainbody"},
+    {"type": "x_between", "text": "Sidebar", "range": [0.6, 1.0]},
+    {"type": "left_of", "a": "Mainbody", "b": "Sidebar"}
+  ]
+}

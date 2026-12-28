@@ -1,0 +1,30 @@
+{
+  "title": "SVG text is drawn; title and desc are not",
+  "feature": "svg",
+  "checks": [
+    {
+      "type": "ocr",
+      "words": [
+        "Svglabel"
+      ],
+      "box": [
+        48,
+        130,
+        752,
+        330
+      ],
+      "what": "the SVG picture"
+    },
+    {
+      "type": "absent",
+      "text": "Svgtitle",
+      "why": "SVG <title> is a tooltip"
+    },
+    {
+      "type": "absent",
+      "text": "Svgdesc",
+      "why": "SVG <desc> is not drawn"
+    }
+  ],
+  "about": "SVG text is part of the picture, so the check reads it off the page image with OCR. A crossed or light frame where the picture should be fails first."
+}

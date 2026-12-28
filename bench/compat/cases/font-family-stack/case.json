@@ -1,0 +1,14 @@
+{
+  "title": "The first available family in a font-family list",
+  "feature": "embedded-fonts",
+  "fonts": [
+    "mono.ttf"
+  ],
+  "checks": [
+    {
+      "type": "width",
+      "text": "iiiiiiiiiiii second choice",
+      "font": "EPUB/fonts/mono.ttf"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Hebrew novel: order, alignment and glyphs",
+  "feature": "bidi",
+  "book": "israelsailing.epub",
+  "spine": 2,
+  "about": "The book embeds DejaVu Sans for its Hebrew. Read in Literata, the Hebrew must come from the embedded font or a fallback, then read right to left; the last line of a paragraph ends at the right edge.",
+  "checks": [
+    {
+      "type": "no_tofu",
+      "text": "פרק ראשון"
+    },
+    {
+      "type": "visual",
+      "text": "ןושאר קרפ"
+    },
+    {
+      "type": "right_edge",
+      "text": "לא התקיימה."
+    }
+  ]
+}

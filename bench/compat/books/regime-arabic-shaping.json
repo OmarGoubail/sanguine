@@ -1,0 +1,25 @@
+{
+  "title": "Arabic book: joined headings",
+  "feature": "arabic",
+  "book": "regime-anticancer-arabic.epub",
+  "spine": 2,
+  "family": "arabic",
+  "checks": [
+    {
+      "type": "glyphs",
+      "text": "الفصل الثاني",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 0
+    },
+    {
+      "type": "glyphs",
+      "text": "ما هو السرطان؟",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 1
+    }
+  ]
+}

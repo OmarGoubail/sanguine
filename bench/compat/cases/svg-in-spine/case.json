@@ -1,0 +1,34 @@
+{
+  "title": "An SVG document as a spine item",
+  "feature": "svg",
+  "spine_files": [
+    "picture.svg"
+  ],
+  "checks": [
+    {
+      "type": "ink",
+      "box": [
+        150,
+        150,
+        650,
+        350
+      ],
+      "min": 0.9,
+      "what": "the black SVG rectangle"
+    },
+    {
+      "type": "ocr",
+      "words": [
+        "Spinesvg",
+        "words"
+      ],
+      "box": [
+        40,
+        460,
+        780,
+        680
+      ],
+      "what": "the SVG page"
+    }
+  ]
+}

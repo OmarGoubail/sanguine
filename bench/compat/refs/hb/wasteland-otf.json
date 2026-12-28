@@ -1,0 +1,11 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "width",
+   "text": "April is the cruellest month, breeding",
+   "em": 16.02099609375,
+   "reader_em": 17.776
+  }
+ ]
+}

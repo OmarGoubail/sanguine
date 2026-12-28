@@ -1,0 +1,12 @@
+{
+  "title": "Characters the reader font lacks still show",
+  "feature": "font-fallback",
+  "about": "Literata has none of these characters. A missing-glyph box is a failure; any face that has the character is fine.",
+  "checks": [
+    {"type": "no_tofu", "text": "שלום سلام नमस्ते 漢字 ∮ ⟶ ♞"},
+    {"type": "chars", "text": "שלום"},
+    {"type": "chars", "text": "漢字"},
+    {"type": "chars", "text": "∮⟶♞"},
+    {"type": "drawn", "text": "Hebrew"}
+  ]
+}

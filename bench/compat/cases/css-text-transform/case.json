@@ -1,0 +1,9 @@
+{
+  "title": "text-transform inherits and changes the drawn letters",
+  "feature": "css-inheritance",
+  "checks": [
+    {"type": "drawn", "text": "SMALL WORDS GROW TALL"},
+    {"type": "drawn", "text": "Every Word Starts Big"},
+    {"type": "drawn", "text": "quiet now"}
+  ]
+}

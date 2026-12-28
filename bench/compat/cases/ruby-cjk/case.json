@@ -1,0 +1,13 @@
+{
+  "title": "Furigana over kanji",
+  "feature": "ruby",
+  "family": "cjk",
+  "lang": "ja",
+  "checks": [
+    {"type": "above", "a": "かん", "b": "漢", "min_em": 0.5},
+    {"type": "size", "text": "かん", "ratio": [0.4, 0.65]},
+    {"type": "visual", "text": "漢字を読む"},
+    {"type": "visual", "text": "東京の本"},
+    {"type": "absent", "text": "（とうきょう）", "why": "<rp> is hidden where ruby is supported"}
+  ]
+}

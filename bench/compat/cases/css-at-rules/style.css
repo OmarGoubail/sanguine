@@ -1,0 +1,3 @@
+@media screen { .m { font-weight: bold; } }
+@supports (display: block) { .s { font-style: italic; } }
+@media print { .p { font-weight: bold; } }

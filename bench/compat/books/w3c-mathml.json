@@ -1,0 +1,25 @@
+{
+  "title": "W3C cnt-mathml-support",
+  "feature": "mathml",
+  "w3c": "cnt-mathml-support",
+  "spine": 0,
+  "about": "mfenced is deprecated and Chromium does not draw its parentheses, so the checks leave them out.",
+  "checks": [
+    {
+      "type": "above",
+      "a": "2",
+      "b": "b",
+      "after": "x=",
+      "min_em": 0.2
+    },
+    {
+      "type": "size",
+      "text": "2",
+      "after": "x=",
+      "ratio": [
+        0.55,
+        0.85
+      ]
+    }
+  ]
+}

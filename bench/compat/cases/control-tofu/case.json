@@ -1,0 +1,11 @@
+{
+  "title": "A missing-glyph box does not pass as its character",
+  "feature": "harness",
+  "negative": true,
+  "family": "literata",
+  "about": "A negative control: Literata has no Arabic and the book embeds no font, so every letter is a missing-glyph box. Sanguine must fail both checks even though Reader.page_text holds the words. Chromium falls back to a system font, so its side is not used.",
+  "checks": [
+    {"type": "drawn", "text": "سلام"},
+    {"type": "chars", "text": "سلام"}
+  ]
+}

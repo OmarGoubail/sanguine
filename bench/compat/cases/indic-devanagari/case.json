@@ -1,0 +1,44 @@
+{
+  "title": "Devanagari reordering, conjuncts and reph",
+  "feature": "indic",
+  "family": "deva",
+  "lang": "hi",
+  "about": "The i-matra is drawn before the consonant it follows; क्ष is one conjunct; र् before a consonant becomes a reph above it.",
+  "checks": [
+    {
+      "type": "glyphs",
+      "text": "किताब",
+      "script": "Deva",
+      "lang": "hi",
+      "line": 0
+    },
+    {
+      "type": "glyphs",
+      "text": "हिन्दी",
+      "script": "Deva",
+      "lang": "hi",
+      "line": 1
+    },
+    {
+      "type": "glyphs",
+      "text": "क्षमा",
+      "script": "Deva",
+      "lang": "hi",
+      "line": 2
+    },
+    {
+      "type": "glyphs",
+      "text": "धर्म",
+      "script": "Deva",
+      "lang": "hi",
+      "line": 3
+    },
+    {
+      "type": "glyphs",
+      "text": "श्रीमान्",
+      "script": "Deva",
+      "lang": "hi",
+      "line": 4
+    }
+  ]
+}

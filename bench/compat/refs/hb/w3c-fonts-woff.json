@@ -1,0 +1,11 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "width",
+   "text": "This should be an unusual font in WOFF format.",
+   "em": 20.674,
+   "reader_em": 22.744
+  }
+ ]
+}

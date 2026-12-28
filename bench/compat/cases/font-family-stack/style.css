@@ -1,0 +1,3 @@
+@font-face { font-family: "CompatMono"; src: url(fonts/mono.ttf); }
+.stack { font-family: "No Such Font", "CompatMono", serif; }
+.none { font-family: "Missing One", "Missing Two"; }

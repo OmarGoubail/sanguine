@@ -1,0 +1,31 @@
+{
+  "title": "Ruby inside an epub:switch fallback",
+  "feature": "ruby",
+  "book": "hefty-water.epub",
+  "spine": 0,
+  "pages": 6,
+  "checks": [
+    {
+      "type": "apart",
+      "a": "hydrogen",
+      "b": "2H",
+      "after": "on the same line as the formula segments",
+      "min_em": 0.4
+    },
+    {
+      "type": "size",
+      "text": "hydrogen",
+      "after": "on the same line as the formula segments",
+      "ratio": [
+        0.4,
+        0.65
+      ]
+    },
+    {
+      "type": "absent",
+      "text": "(hydrogen)",
+      "why": "<rp> is hidden where ruby is supported"
+    }
+  ],
+  "about": "The book asks for ruby under the base with -epub-ruby-position, so the check accepts either side."
+}

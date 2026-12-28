@@ -1,0 +1,11 @@
+{
+  "title": "Characters an embedded font lacks fall back to another face",
+  "feature": "font-fallback",
+  "fonts": ["mono.ttf"],
+  "about": "The embedded font is cut to Latin. The Latin run must use it; Greek and the sum sign must come from elsewhere without a missing-glyph box.",
+  "checks": [
+    {"type": "width", "text": "iiiiiiiiiiii", "font": "EPUB/fonts/mono.ttf"},
+    {"type": "chars", "text": "λόγος∑"},
+    {"type": "no_tofu", "text": "λόγος ∑"}
+  ]
+}

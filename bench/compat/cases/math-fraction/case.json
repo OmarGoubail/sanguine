@@ -1,0 +1,10 @@
+{
+  "title": "A fraction stacks; annotations stay hidden",
+  "feature": "mathml",
+  "checks": [
+    {"type": "above", "a": "numer", "b": "denom", "min_em": 0.6},
+    {"type": "aligned", "a": "numer", "b": "denom"},
+    {"type": "absent", "text": "TEXSOURCE", "why": "an <annotation> inside <semantics> is not drawn"},
+    {"type": "drawn", "text": "Mathtext words"}
+  ]
+}

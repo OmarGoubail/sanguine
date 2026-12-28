@@ -1,0 +1,3 @@
+@font-face { font-family: "CompatMono"; src: url(fonts/mono.ttf); font-weight: normal; }
+@font-face { font-family: "CompatMono"; src: url(fonts/mono-bold.ttf); font-weight: bold; }
+.code { font-family: "CompatMono"; }

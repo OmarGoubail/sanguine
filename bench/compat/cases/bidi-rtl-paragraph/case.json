@@ -1,0 +1,26 @@
+{
+  "title": "dir=rtl sets paragraph direction and alignment",
+  "feature": "bidi",
+  "family": "dejavu",
+  "lang": "he",
+  "progression": "rtl",
+  "about": "In a right-to-left paragraph the first Hebrew word sits at the right edge; the number and the Latin word follow to its left.",
+  "checks": [
+    {
+      "type": "visual",
+      "text": "abc 123 םלוע םולש"
+    },
+    {
+      "type": "right_edge",
+      "text": "שלום"
+    },
+    {
+      "type": "x_between",
+      "text": "Latin paragraph",
+      "range": [
+        0.0,
+        0.08
+      ]
+    }
+  ]
+}

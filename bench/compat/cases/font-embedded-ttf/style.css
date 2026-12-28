@@ -1,0 +1,2 @@
+@font-face { font-family: "CompatMono"; src: url(fonts/mono.ttf) format("truetype"); }
+.code { font-family: "CompatMono", monospace; }

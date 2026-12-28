@@ -1,0 +1,48 @@
+{
+  "title": "Rows lie across, columns line up",
+  "feature": "tables",
+  "checks": [
+    {
+      "type": "same_line",
+      "a": "Mercury",
+      "b": "zero"
+    },
+    {
+      "type": "same_line",
+      "a": "zero",
+      "b": "lacking"
+    },
+    {
+      "type": "left_of",
+      "a": "Mercury",
+      "b": "zero"
+    },
+    {
+      "type": "above",
+      "a": "Mercury",
+      "b": "Saturn",
+      "min_em": 0.8
+    },
+    {
+      "type": "aligned",
+      "a": "Moons",
+      "b": "zero"
+    },
+    {
+      "type": "aligned",
+      "a": "zero",
+      "b": "many"
+    },
+    {
+      "type": "style",
+      "text": "PlanetMoons",
+      "bold": true
+    },
+    {
+      "type": "above",
+      "a": "Saturn",
+      "b": "Afterthetable",
+      "min_em": 0.8
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "title": "A font obfuscated with the IDPF algorithm",
+  "feature": "embedded-fonts",
+  "fonts": ["mono.ttf"],
+  "obfuscate": ["fonts/mono.ttf"],
+  "about": "META-INF/encryption.xml lists the font; its first 1040 bytes are XORed with the SHA-1 of the unique identifier.",
+  "checks": [
+    {"type": "width", "text": "iiiiiiiiiiii hidden font", "font": "compat:mono.ttf"}
+  ]
+}

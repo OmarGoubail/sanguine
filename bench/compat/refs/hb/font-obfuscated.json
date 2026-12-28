@@ -1,0 +1,11 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "width",
+   "text": "iiiiiiiiiiii hidden font",
+   "em": 14.4,
+   "reader_em": 9.755
+  }
+ ]
+}

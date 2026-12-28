@@ -1,0 +1,10 @@
+{
+  "title": "Rules in a <style> element apply",
+  "feature": "css-inheritance",
+  "about": "Many books, and every W3C font test, put their rules in a <style> element in the head. Sanguine reads only linked sheets.",
+  "checks": [
+    {"type": "style", "text": "loudvoice", "bold": true},
+    {"type": "style", "text": "Whisperedremark", "italic": true},
+    {"type": "style", "text": "Quietwords", "bold": false, "italic": false}
+  ]
+}

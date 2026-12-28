@@ -1,0 +1,17 @@
+{
+  "title": "Arabic book in the reader's Latin font",
+  "feature": "font-fallback",
+  "book": "regime-anticancer-arabic.epub",
+  "spine": 2,
+  "about": "Literata has no Arabic. Every letter must still come from some face.",
+  "checks": [
+    {
+      "type": "no_tofu",
+      "text": "الفصل الثاني"
+    },
+    {
+      "type": "chars",
+      "text": "الفصل الثاني"
+    }
+  ]
+}

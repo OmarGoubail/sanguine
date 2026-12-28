@@ -1,0 +1,236 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "glyphs",
+   "text": "الفصل الثاني",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 300,
+     "cluster": 21,
+     "x_advance": 0,
+     "x_offset": 185,
+     "y_offset": -232
+    },
+    {
+     "gid": 97,
+     "cluster": 21,
+     "x_advance": 736,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 264,
+     "cluster": 19,
+     "x_advance": 0,
+     "x_offset": 52,
+     "y_offset": -59
+    },
+    {
+     "gid": 15,
+     "cluster": 19,
+     "x_advance": 269,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 6,
+     "cluster": 17,
+     "x_advance": 291,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 274,
+     "cluster": 15,
+     "x_advance": 0,
+     "x_offset": 54,
+     "y_offset": -180
+    },
+    {
+     "gid": 14,
+     "cluster": 15,
+     "x_advance": 373,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 13,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 5,
+     "cluster": 11,
+     "x_advance": 238,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 2,
+     "cluster": 10,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 64,
+     "cluster": 8,
+     "x_advance": 730,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 35,
+     "cluster": 6,
+     "x_advance": 949,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 264,
+     "cluster": 4,
+     "x_advance": 0,
+     "x_offset": 171,
+     "y_offset": -48
+    },
+    {
+     "gid": 47,
+     "cluster": 4,
+     "x_advance": 495,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 2,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 5,
+     "cluster": 0,
+     "x_advance": 238,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "ما هو السرطان؟",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 172,
+     "cluster": 24,
+     "x_advance": 434,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 264,
+     "cluster": 22,
+     "x_advance": 0,
+     "x_offset": 256,
+     "y_offset": -168
+    },
+    {
+     "gid": 75,
+     "cluster": 22,
+     "x_advance": 685,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 6,
+     "cluster": 20,
+     "x_advance": 291,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 40,
+     "cluster": 18,
+     "x_advance": 677,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 26,
+     "cluster": 16,
+     "x_advance": 366,
+     "x_offset": -30,
+     "y_offset": 0
+    },
+    {
+     "gid": 31,
+     "cluster": 14,
+     "x_advance": 850,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 12,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 5,
+     "cluster": 10,
+     "x_advance": 238,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 2,
+     "cluster": 9,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 93,
+     "cluster": 7,
+     "x_advance": 472,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 80,
+     "cluster": 5,
+     "x_advance": 574,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 2,
+     "cluster": 4,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 6,
+     "cluster": 2,
+     "x_advance": 291,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 74,
+     "cluster": 0,
+     "x_advance": 525,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  }
+ ]
+}

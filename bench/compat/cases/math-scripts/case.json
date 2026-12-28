@@ -1,0 +1,11 @@
+{
+  "title": "Superscripts and subscripts in MathML",
+  "feature": "mathml",
+  "checks": [
+    {"type": "drawn", "text": "x=(a+b)"},
+    {"type": "above", "a": "2", "b": "b", "min_em": 0.2},
+    {"type": "size", "text": "2", "ratio": [0.55, 0.85]},
+    {"type": "above", "a": "y", "b": "7", "min_em": 0.1},
+    {"type": "size", "text": "7", "ratio": [0.55, 0.85]}
+  ]
+}

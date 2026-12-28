@@ -1,0 +1,13 @@
+{
+  "title": "Italic and bold inherit through tags and classes",
+  "feature": "css-inheritance",
+  "control": true,
+  "about": "A control: Sanguine already inherits italic and bold from tag and class rules in a linked sheet, so this case must pass. If it fails, the harness is broken, not the engine.",
+  "checks": [
+    {"type": "style", "text": "Underthe", "italic": true, "bold": false},
+    {"type": "style", "text": "quiet", "italic": true},
+    {"type": "style", "text": "Shouting", "bold": true, "italic": false},
+    {"type": "style", "text": "across", "bold": true, "italic": true},
+    {"type": "style", "text": "Plainclosing", "bold": false, "italic": false}
+  ]
+}

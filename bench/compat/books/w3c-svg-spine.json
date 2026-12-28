@@ -1,0 +1,33 @@
+{
+  "title": "W3C cnt-svg-support",
+  "feature": "svg",
+  "w3c": "cnt-svg-support",
+  "spine": 0,
+  "checks": [
+    {
+      "type": "ink",
+      "box": [
+        0,
+        0,
+        800,
+        700
+      ],
+      "min": 0.05,
+      "what": "the red heart"
+    },
+    {
+      "type": "ocr",
+      "words": [
+        "Test",
+        "passes"
+      ],
+      "box": [
+        0,
+        100,
+        800,
+        330
+      ],
+      "what": "the SVG page"
+    }
+  ]
+}

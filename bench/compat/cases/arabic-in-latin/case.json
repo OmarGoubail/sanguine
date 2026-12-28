@@ -1,0 +1,24 @@
+{
+  "title": "Arabic order and joining in DejaVu Sans",
+  "feature": "arabic",
+  "family": "dejavu",
+  "about": "DejaVu Sans draws joined letters with presentation-form glyphs, so the drawn letters read back as text in visual order.",
+  "checks": [
+    {
+      "type": "visual",
+      "text": "Read بتك today"
+    },
+    {
+      "type": "right_edge",
+      "text": "مكتبة"
+    },
+    {
+      "type": "glyphs",
+      "text": "مكتبة كبيرة",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 1
+    }
+  ]
+}

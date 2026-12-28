@@ -1,0 +1,14 @@
+{
+  "title": "W3C cnt-css-fonts_woff2",
+  "feature": "embedded-fonts",
+  "w3c": "cnt-css-fonts_woff2",
+  "spine": 0,
+  "about": "Rules in a <style> element give a list item an embedded font.",
+  "checks": [
+    {
+      "type": "width",
+      "text": "This should be an unusual font in WOFF2 format.",
+      "font": "EPUB/fonts/Macondo.woff2"
+    }
+  ]
+}

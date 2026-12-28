@@ -1,0 +1,9 @@
+{
+  "title": "A crossed frame does not pass as the picture",
+  "feature": "harness",
+  "negative": true,
+  "about": "A negative control: the PNG has a valid header and broken data. Both engines must fail the ink check: Chromium draws a small broken-image icon, Sanguine a crossed frame, which the picture guard refuses however much ink it has.",
+  "checks": [
+    {"type": "ink", "box": [48, 48, 448, 248], "min": 0.001, "what": "the picture"}
+  ]
+}

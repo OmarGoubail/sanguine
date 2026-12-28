@@ -1,0 +1,110 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "glyphs",
+   "text": "नमस्कृत्य",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 73,
+     "cluster": 0,
+     "x_advance": 555,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 78,
+     "cluster": 3,
+     "x_advance": 598,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 234,
+     "cluster": 6,
+     "x_advance": 389,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 54,
+     "cluster": 12,
+     "x_advance": 768,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 34,
+     "cluster": 12,
+     "x_advance": 0,
+     "x_offset": -221,
+     "y_offset": 0
+    },
+    {
+     "gid": 220,
+     "cluster": 18,
+     "x_advance": 290,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 79,
+     "cluster": 24,
+     "x_advance": 580,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "सरस्वतीं",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 85,
+     "cluster": 0,
+     "x_advance": 676,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 80,
+     "cluster": 3,
+     "x_advance": 409,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 234,
+     "cluster": 6,
+     "x_advance": 389,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 82,
+     "cluster": 12,
+     "x_advance": 556,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 69,
+     "cluster": 15,
+     "x_advance": 570,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 610,
+     "cluster": 15,
+     "x_advance": 259,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  }
+ ]
+}

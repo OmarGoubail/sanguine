@@ -1,0 +1,10 @@
+{
+  "title": "Bold text picks the bold face of an embedded family",
+  "feature": "embedded-fonts",
+  "fonts": ["mono.ttf", "mono-bold.ttf"],
+  "checks": [
+    {"type": "width", "text": "iiiiiiiiiiii plain and", "font": "EPUB/fonts/mono.ttf"},
+    {"type": "width", "text": "iiiiiiiiiiii heavy", "font": "EPUB/fonts/mono-bold.ttf"},
+    {"type": "style", "text": "iiiiiiiiiiiiheavy", "bold": true}
+  ]
+}

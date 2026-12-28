@@ -1,0 +1,11 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "width",
+   "text": "iiiiiiiiiiii second choice",
+   "em": 15.6,
+   "reader_em": 10.785
+  }
+ ]
+}

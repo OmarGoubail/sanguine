@@ -1,0 +1,13 @@
+{
+  "title": "Caption, header, body and footer in their places",
+  "feature": "tables",
+  "about": "The footer row comes first in the source but is drawn last. The caption sits above the table.",
+  "checks": [
+    {"type": "above", "a": "Tablecaption", "b": "Headcell", "min_em": 0.8},
+    {"type": "above", "a": "Headcell", "b": "Bodycell", "min_em": 0.8},
+    {"type": "above", "a": "Bodycell", "b": "Footcell", "min_em": 0.8},
+    {"type": "above", "a": "Spanningcell", "b": "Footcell", "min_em": 0.8},
+    {"type": "same_line", "a": "Headcell", "b": "Second"},
+    {"type": "aligned", "a": "Bodycell", "b": "Spanningcell"}
+  ]
+}

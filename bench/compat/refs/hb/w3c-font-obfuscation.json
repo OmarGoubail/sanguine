@@ -1,0 +1,11 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "width",
+   "text": "This should be an unusual TrueType font.",
+   "em": 15.634,
+   "reader_em": 19.707
+  }
+ ]
+}

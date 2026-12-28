@@ -1,0 +1,18 @@
+{
+  "title": "Arabic book: order and alignment",
+  "feature": "bidi",
+  "book": "regime-anticancer-arabic.epub",
+  "spine": 2,
+  "family": "dejavu",
+  "about": "The chapter's root has dir=rtl. Headings read from the right; a short last line sits at the right edge.",
+  "checks": [
+    {
+      "type": "visual",
+      "text": "يناثلا لصفلا"
+    },
+    {
+      "type": "right_edge",
+      "text": "فالكائن البشري"
+    }
+  ]
+}

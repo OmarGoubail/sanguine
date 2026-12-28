@@ -1,0 +1,10 @@
+{
+  "title": "inherit and initial keywords",
+  "feature": "css-inheritance",
+  "about": "`font-style: inherit` takes the parent's value even on <em>; `initial` resets to normal.",
+  "checks": [
+    {"type": "style", "text": "inheritsupright", "italic": false},
+    {"type": "style", "text": "heavyslant", "italic": true, "bold": true},
+    {"type": "style", "text": "resetflat", "italic": false}
+  ]
+}

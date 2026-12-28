@@ -1,0 +1,10 @@
+{
+  "title": "font-size in em and percent, relative to the parent",
+  "feature": "css-inheritance",
+  "checks": [
+    {"type": "size", "text": "baseline", "ratio": [0.95, 1.05]},
+    {"type": "size", "text": "Doubled", "ratio": [1.9, 2.1]},
+    {"type": "size", "text": "halfback", "ratio": [0.95, 1.05]},
+    {"type": "size", "text": "Smallprint", "ratio": [0.7, 0.8]}
+  ]
+}

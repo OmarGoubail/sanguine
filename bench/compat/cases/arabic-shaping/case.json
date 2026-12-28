@@ -1,0 +1,42 @@
+{
+  "title": "Joining, lam-alef and marks in Noto Sans Arabic",
+  "feature": "arabic",
+  "family": "arabic",
+  "lang": "ar",
+  "progression": "rtl",
+  "about": "Each paragraph is one line. Its glyphs, left to right, must be the ones HarfBuzz picks with the same font: initial, medial and final forms, the lam-alef ligature and raised marks.",
+  "checks": [
+    {
+      "type": "glyphs",
+      "text": "بيت",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 0
+    },
+    {
+      "type": "glyphs",
+      "text": "كتب الطالب",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 1
+    },
+    {
+      "type": "glyphs",
+      "text": "السلام عليكم",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 2
+    },
+    {
+      "type": "glyphs",
+      "text": "بِسْمِ ٱللَّهِ",
+      "direction": "rtl",
+      "script": "Arab",
+      "lang": "ar",
+      "line": 3
+    }
+  ]
+}

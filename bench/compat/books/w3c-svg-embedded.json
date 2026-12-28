@@ -1,0 +1,19 @@
+{
+  "title": "W3C cnt-svg-embedded",
+  "feature": "svg",
+  "w3c": "cnt-svg-embedded",
+  "spine": 0,
+  "checks": [
+    {
+      "type": "ink",
+      "box": [
+        48,
+        100,
+        600,
+        600
+      ],
+      "min": 0.05,
+      "what": "the red heart"
+    }
+  ]
+}

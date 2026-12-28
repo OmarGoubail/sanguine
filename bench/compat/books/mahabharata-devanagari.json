@@ -1,0 +1,23 @@
+{
+  "title": "Sanskrit epic: Devanagari conjuncts",
+  "feature": "indic",
+  "book": "mahabharata.epub",
+  "spine": 2,
+  "family": "deva",
+  "checks": [
+    {
+      "type": "glyphs",
+      "text": "नमस्कृत्य",
+      "script": "Deva",
+      "lang": "sa",
+      "contains": true
+    },
+    {
+      "type": "glyphs",
+      "text": "सरस्वतीं",
+      "script": "Deva",
+      "lang": "sa",
+      "contains": true
+    }
+  ]
+}

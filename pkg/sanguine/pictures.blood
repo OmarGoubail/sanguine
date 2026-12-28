@@ -447,3 +447,16 @@ pub fn Layout.draw_pictures(l: Layout, p: Prepared, page: u64, s: Settings, pict
         }
     }
 }
+
+/// What a picture box on the page shows: the picture, a dark crossed frame for a file that failed to read or
+/// decode, or a light frame for one not loaded.
+@derive(Copy, Eq)
+pub enum Painted { Picture, Crossed, Frame }
+
+/// What `draw_pictures` shows for a box of picture file `entry`.
+pub fn GlyphCache.painted(c: GlyphCache, entry: u64, bw: u32, bh: u32) -> Painted {
+    match c.raster(entry, bw, bh) {
+        .Some(k) => if c.rasters[k].ok { .Picture } else { .Crossed },
+        .None => .Frame,
+    }
+}

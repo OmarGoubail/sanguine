@@ -1,0 +1,30 @@
+{
+  "title": "Tamil two-part vowels",
+  "feature": "indic",
+  "family": "tamil",
+  "lang": "ta",
+  "about": "ொ and ோ split into a part before the consonant and a part after it; ெ is drawn before its consonant.",
+  "checks": [
+    {
+      "type": "glyphs",
+      "text": "கொடு",
+      "script": "Taml",
+      "lang": "ta",
+      "line": 0
+    },
+    {
+      "type": "glyphs",
+      "text": "கோயில்",
+      "script": "Taml",
+      "lang": "ta",
+      "line": 1
+    },
+    {
+      "type": "glyphs",
+      "text": "பெண்",
+      "script": "Taml",
+      "lang": "ta",
+      "line": 2
+    }
+  ]
+}

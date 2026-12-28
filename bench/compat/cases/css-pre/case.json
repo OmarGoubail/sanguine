@@ -1,0 +1,9 @@
+{
+  "title": "<pre> keeps line breaks",
+  "feature": "css-inheritance",
+  "about": "white-space: pre comes from the user agent sheet; poetry and code depend on it.",
+  "checks": [
+    {"type": "above", "a": "firstline", "b": "secondline", "min_em": 0.8},
+    {"type": "aligned", "a": "firstline", "b": "secondline"}
+  ]
+}

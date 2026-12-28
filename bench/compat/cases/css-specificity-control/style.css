@@ -1,0 +1,5 @@
+p.note { font-style: normal; }
+.note { font-style: italic; }
+.note.other { font-style: italic; }
+.strong { font-weight: bold; }
+.must { font-style: italic !important; }

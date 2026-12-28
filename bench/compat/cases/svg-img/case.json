@@ -1,0 +1,9 @@
+{
+  "title": "An SVG file in <img>",
+  "feature": "svg",
+  "checks": [
+    {"type": "ink", "box": [80, 80, 400, 220], "min": 0.9, "what": "the black SVG image"},
+    {"type": "absent", "text": "Altboxtext", "why": "alt text is for when the image cannot show"},
+    {"type": "y_min", "text": "Afterimage", "y": 248, "why": "a 200-pixel image"}
+  ]
+}

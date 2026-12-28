@@ -1,0 +1,8 @@
+{
+  "title": "::before and ::after content, and quotes on <q>",
+  "feature": "css-inheritance",
+  "checks": [
+    {"type": "drawn", "text": "Chapter One ends"},
+    {"type": "drawn", "text": "“hello there”"}
+  ]
+}

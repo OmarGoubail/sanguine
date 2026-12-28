@@ -1,0 +1,17 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "width",
+   "text": "iiiiiiiiiiii plain and",
+   "em": 13.2,
+   "reader_em": 8.664
+  },
+  {
+   "type": "width",
+   "text": "iiiiiiiiiiii heavy",
+   "em": 10.8,
+   "reader_em": 7.038
+  }
+ ]
+}

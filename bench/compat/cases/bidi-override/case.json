@@ -1,0 +1,9 @@
+{
+  "title": "<bdo dir=rtl> and U+202E reverse Latin text",
+  "feature": "bidi",
+  "about": "Latin only, so the result shows the bidi algorithm without any font or shaping question.",
+  "checks": [
+    {"type": "visual", "text": "Mirror desserts done"},
+    {"type": "visual", "text": "Override reward end"}
+  ]
+}

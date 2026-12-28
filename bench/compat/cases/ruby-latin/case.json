@@ -1,0 +1,11 @@
+{
+  "title": "Ruby text sits small above its base",
+  "feature": "ruby",
+  "about": "Latin base and annotation, so the result does not depend on a CJK font. <rp> parentheses are for readers without ruby and are not drawn.",
+  "checks": [
+    {"type": "above", "a": "note", "b": "base", "min_em": 0.5},
+    {"type": "size", "text": "note", "ratio": [0.4, 0.65]},
+    {"type": "visual", "text": "Read base words"},
+    {"type": "absent", "text": "(note)", "why": "<rp> is hidden where ruby is supported"}
+  ]
+}

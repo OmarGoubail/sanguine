@@ -1,0 +1,11 @@
+{
+  "title": "Descendant and child selectors",
+  "feature": "css-inheritance",
+  "about": "Rules with combinators are common in publisher sheets. Sanguine drops every rule whose selector has a combinator.",
+  "checks": [
+    {"type": "style", "text": "uprightword", "italic": false},
+    {"type": "style", "text": "slantedword", "italic": true},
+    {"type": "style", "text": "boldchild", "bold": true},
+    {"type": "style", "text": "plainchild", "bold": false}
+  ]
+}

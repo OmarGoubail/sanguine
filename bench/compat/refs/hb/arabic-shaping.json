@@ -1,0 +1,369 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "glyphs",
+   "text": "بيت",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 269,
+     "cluster": 4,
+     "x_advance": 0,
+     "x_offset": 345,
+     "y_offset": -165
+    },
+    {
+     "gid": 12,
+     "cluster": 4,
+     "x_advance": 1093,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 300,
+     "cluster": 2,
+     "x_advance": 0,
+     "x_offset": 39,
+     "y_offset": -5
+    },
+    {
+     "gid": 14,
+     "cluster": 2,
+     "x_advance": 373,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 298,
+     "cluster": 0,
+     "x_advance": 0,
+     "x_offset": 31,
+     "y_offset": -3
+    },
+    {
+     "gid": 15,
+     "cluster": 0,
+     "x_advance": 269,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "كتب الطالب",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 298,
+     "cluster": 17,
+     "x_advance": 0,
+     "x_offset": 387,
+     "y_offset": -23
+    },
+    {
+     "gid": 12,
+     "cluster": 17,
+     "x_advance": 1093,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 15,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 6,
+     "cluster": 13,
+     "x_advance": 291,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 39,
+     "cluster": 11,
+     "x_advance": 710,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 9,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 5,
+     "cluster": 7,
+     "x_advance": 238,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 2,
+     "cluster": 6,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 298,
+     "cluster": 4,
+     "x_advance": 0,
+     "x_offset": 387,
+     "y_offset": -23
+    },
+    {
+     "gid": 12,
+     "cluster": 4,
+     "x_advance": 1093,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 269,
+     "cluster": 2,
+     "x_advance": 0,
+     "x_offset": 54,
+     "y_offset": -180
+    },
+    {
+     "gid": 14,
+     "cluster": 2,
+     "x_advance": 373,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 56,
+     "cluster": 0,
+     "x_advance": 412,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "السلام عليكم",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 72,
+     "cluster": 21,
+     "x_advance": 562,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 55,
+     "cluster": 19,
+     "x_advance": 508,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 300,
+     "cluster": 17,
+     "x_advance": 0,
+     "x_offset": 39,
+     "y_offset": -5
+    },
+    {
+     "gid": 14,
+     "cluster": 17,
+     "x_advance": 373,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 65,
+     "cluster": 15,
+     "x_advance": 300,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 44,
+     "cluster": 13,
+     "x_advance": 503,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 2,
+     "cluster": 12,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 69,
+     "cluster": 10,
+     "x_advance": 484,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 8,
+     "cluster": 8,
+     "x_advance": 379,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 66,
+     "cluster": 6,
+     "x_advance": 220,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 31,
+     "cluster": 4,
+     "x_advance": 850,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 2,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 5,
+     "cluster": 0,
+     "x_advance": 238,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "بِسْمِ ٱللَّهِ",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 390,
+     "cluster": 23,
+     "x_advance": 0,
+     "x_offset": 111,
+     "y_offset": 0
+    },
+    {
+     "gid": 78,
+     "cluster": 23,
+     "x_advance": 486,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 338,
+     "cluster": 17,
+     "x_advance": 0,
+     "x_offset": -35,
+     "y_offset": 456
+    },
+    {
+     "gid": 335,
+     "cluster": 17,
+     "x_advance": 0,
+     "x_offset": -27,
+     "y_offset": 256
+    },
+    {
+     "gid": 65,
+     "cluster": 17,
+     "x_advance": 300,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 67,
+     "cluster": 15,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 282,
+     "cluster": 13,
+     "x_advance": 0,
+     "x_offset": -73,
+     "y_offset": 126
+    },
+    {
+     "gid": 9,
+     "cluster": 13,
+     "x_advance": 235,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 2,
+     "cluster": 12,
+     "x_advance": 260,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 390,
+     "cluster": 8,
+     "x_advance": 0,
+     "x_offset": 139,
+     "y_offset": 0
+    },
+    {
+     "gid": 72,
+     "cluster": 8,
+     "x_advance": 562,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 346,
+     "cluster": 4,
+     "x_advance": 0,
+     "x_offset": 301,
+     "y_offset": -126
+    },
+    {
+     "gid": 31,
+     "cluster": 4,
+     "x_advance": 850,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 390,
+     "cluster": 0,
+     "x_advance": 0,
+     "x_offset": -35,
+     "y_offset": -191
+    },
+    {
+     "gid": 298,
+     "cluster": 0,
+     "x_advance": 0,
+     "x_offset": 31,
+     "y_offset": -3
+    },
+    {
+     "gid": 15,
+     "cluster": 0,
+     "x_advance": 269,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  }
+ ]
+}

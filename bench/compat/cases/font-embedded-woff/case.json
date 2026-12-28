@@ -1,0 +1,10 @@
+{
+  "title": "An embedded woff font in @font-face",
+  "feature": "embedded-fonts",
+  "fonts": ["mono.woff"],
+  "about": "Twelve i's are 7.2 em in the embedded monospace and about 4 em in Literata, so the width shows which font drew them.",
+  "checks": [
+    {"type": "width", "text": "iiiiiiiiiiii in the book font", "font": "EPUB/fonts/mono.woff"},
+    {"type": "drawn", "text": "The reader font sets this line"}
+  ]
+}

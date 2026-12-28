@@ -1,0 +1,117 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "glyphs",
+   "text": "கொடு",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 44,
+     "cluster": 0,
+     "x_advance": 901,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 16,
+     "cluster": 0,
+     "x_advance": 825,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 39,
+     "cluster": 0,
+     "x_advance": 625,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 114,
+     "cluster": 6,
+     "x_advance": 1015,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "கோயில்",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 45,
+     "cluster": 0,
+     "x_advance": 720,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 16,
+     "cluster": 0,
+     "x_advance": 825,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 39,
+     "cluster": 0,
+     "x_advance": 640,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 28,
+     "cluster": 6,
+     "x_advance": 963,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 163,
+     "cluster": 6,
+     "x_advance": 262,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 90,
+     "cluster": 12,
+     "x_advance": 1013,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  },
+  {
+   "type": "glyphs",
+   "text": "பெண்",
+   "upem": 1000,
+   "glyphs": [
+    {
+     "gid": 44,
+     "cluster": 0,
+     "x_advance": 901,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 26,
+     "cluster": 0,
+     "x_advance": 778,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 81,
+     "cluster": 6,
+     "x_advance": 1649,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  }
+ ]
+}

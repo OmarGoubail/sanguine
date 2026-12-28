@@ -1,0 +1,89 @@
+{
+ "harfbuzz": "15.2.0",
+ "checks": [
+  {
+   "type": "glyphs",
+   "text": "مكتبة كبيرة",
+   "upem": 2048,
+   "glyphs": [
+    {
+     "gid": 498,
+     "cluster": 19,
+     "x_advance": 1073,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 978,
+     "cluster": 17,
+     "x_advance": 1130,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 1048,
+     "cluster": 15,
+     "x_advance": 618,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 950,
+     "cluster": 13,
+     "x_advance": 618,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 1023,
+     "cluster": 11,
+     "x_advance": 975,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 1,
+     "cluster": 10,
+     "x_advance": 651,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 952,
+     "cluster": 8,
+     "x_advance": 1098,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 950,
+     "cluster": 6,
+     "x_advance": 618,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 956,
+     "cluster": 4,
+     "x_advance": 618,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 1024,
+     "cluster": 2,
+     "x_advance": 1131,
+     "x_offset": 0,
+     "y_offset": 0
+    },
+    {
+     "gid": 1031,
+     "cluster": 0,
+     "x_advance": 1097,
+     "x_offset": 0,
+     "y_offset": 0
+    }
+   ]
+  }
+ ]
+}

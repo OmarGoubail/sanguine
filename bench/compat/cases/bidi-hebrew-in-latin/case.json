@@ -1,0 +1,11 @@
+{
+  "title": "A Hebrew run inside left-to-right text",
+  "feature": "bidi",
+  "family": "dejavu",
+  "about": "DejaVu Sans has Latin and Hebrew, so nothing falls back. Hebrew letters run right to left inside the English line, and two Hebrew words keep their order from the right.",
+  "checks": [
+    {"type": "visual", "text": "word םולש means"},
+    {"type": "visual", "text": "words לודג םלוע in"},
+    {"type": "no_tofu"}
+  ]
+}
