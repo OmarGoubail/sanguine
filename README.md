@@ -16,6 +16,8 @@ It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right b
 
 The file reader rejects ZIP64. It checks local headers and checksums only when it reads the entry. It reopens the file for each record and rejects changes to the file metadata.
 
+The reader still parses the selected chapter in full. It splits paragraphs above 16 KiB near 8 KiB intervals before shaping. These fixed breaks can change page counts or leave short lines on narrow screens. Cuts in long unspaced text can interrupt ligatures. A single oversized grapheme can split between code points.
+
 `pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` covers left-to-right Latin, Greek, Cyrillic, Armenian and Georgian; it does not yet join Arabic or reorder Indic text. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
 
 ```sh

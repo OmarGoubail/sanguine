@@ -34,7 +34,7 @@ pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) 
     let group = Headings { pending: [], height: 0.0 }
     for i in 0..p.paras.len() {
         let after_heading = i == 0 || p.paras[i - 1].kind == .Heading
-        let rows = break_block(p, i, after_heading, s, fonts, mut b, mut l.lines)
+        let rows = break_block(p, i, after_heading, i > 0 && p.paras[i - 1].seam != .None, s, fonts, mut b, mut l.lines)
         let more = rows.heading && i + 1 < p.paras.len() && p.paras[i + 1].kind == .Heading
         let _ = place_group(mut group, rows, more, s, mut l, mut y, Cursor { block: i, line: 0 }, false)
     }
@@ -48,20 +48,28 @@ priv fn finish_page(mut l: Layout) {
 }
 
 @derive(Copy)
-priv struct Rows { first: u64, count: u64, size: f32, step: f32, gap: f32, inset: f32, heading: bool }
+priv struct Rows {
+    first: u64, count: u64, size: f32, step: f32, gap: f32, inset: f32, heading: bool,
+    /// Carries on the paragraph of the block above, so its first line is not the paragraph's first.
+    cont: bool,
+    after_heading: bool,
+    /// The next block carries on this paragraph, so its last line is not the paragraph's last.
+    joins: bool,
+}
 
-priv fn break_block(p: Prepared, i: u64, after_heading: bool, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
+/// `cont` says that this block carries on the paragraph of the block before it.
+priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
     let para = p.paras[i]
     let size = s.size * scale(para)
     let heading = para.kind == .Heading
     let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
     let wide = s.width.to_f32() - s.margin * 2.0 - inset * (if para.kind == .Quote { 2.0f32 } else { 1.0f32 })
-    let indent = if para.kind == .Body && !after_heading { 1.5f32 } else { 0.0f32 }
+    let indent = if para.kind == .Body && !after_heading && !cont { 1.5f32 } else { 0.0f32 }
     let step = if heading { size * 1.25 } else { s.size * s.leading }
-    let gap = if heading { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
+    let gap = if cont { 0.0f32 } else if heading { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
     let first = lines.len()
     p.break_para(i, wide / size, indent, s.justify && !heading, fonts, mut b, mut lines)
-    Rows { first, count: lines.len() - first, size, step, gap, inset, heading }
+    Rows { first, count: lines.len() - first, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None }
 }
 
 priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
@@ -79,7 +87,9 @@ priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, fro
 priv struct Headings { pending: Vec<Rows>, height: f32 }
 
 priv fn place_group(mut h: Headings, rows: Rows, more: bool, s: Settings, mut layout: Layout, mut y: f32, at: Cursor, single: bool) -> Option<Cursor> {
-    if more && at.line == 0 && h.height < s.height.to_f32() - 2.0 * s.margin {
+    // A page turn inside an oversized title group must not start another keep-together decision.
+    let first_title = at.block == 0 || !rows.after_heading
+    if more && (first_title || !h.pending.is_empty()) && at.line == 0 && h.height < s.height.to_f32() - 2.0 * s.margin {
         h.pending.push(rows)
         h.height += rows.gap + rows.step * rows.count.to_f32()
         return .None
@@ -97,7 +107,7 @@ priv fn place_group(mut h: Headings, rows: Rows, more: bool, s: Settings, mut la
         h.pending.clear()
         h.height = 0.0
     }
-    if place_block(rows, s, mut layout, mut y, at.line, single, !grouped, 0.0) is .Some(line) {
+    if place_block(rows, s, mut layout, mut y, at.line, single, first_title, 0.0) is .Some(line) {
         return .Some(Cursor { block: at.block, line })
     }
     .None
@@ -125,9 +135,9 @@ priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, ski
         let left = rows.count - done
         let take = std.num.min(fit, left)
         if take < left {
-            // Never leave one line of a paragraph alone on a page.
-            if left - take == 1 && take > 0 { take -= 1 }
-            if take == 1 && done == 0 && left > 1 { take = 0 }
+            // Never leave one line of a paragraph alone on a page. A seam inside a paragraph is no paragraph end.
+            if left - take == 1 && take > 0 && !rows.joins { take -= 1 }
+            if take == 1 && done == 0 && left > 1 && !rows.cont { take = 0 }
             if take == 0 && layout.placed.len() == page_from { take = if fit > 0 { fit } else { 1 } }
         }
         place_lines(rows, s, mut layout, mut y, done, done + take)

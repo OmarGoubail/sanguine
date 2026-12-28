@@ -42,7 +42,7 @@ pub struct Stop {
 }
 
 @derive(Copy)
-pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32 }
+pub struct Para { pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam }
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
 pub struct Prepared {
@@ -307,15 +307,23 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 while end < w.cps.len() && w.at[end] < run.end && w.cps[end] != 0x0A { end += 1 }
                 fonts.faces[f].shape(w.cps.view_of()[cp..end], mut w.shapers[f])
                 let last: u64 = 0xFFFF_FFFF
+                let marked_space = false
                 for i in 0..w.shapers[f].cells.len() {
                     let cell = w.shapers[f].cells[i]
                     let at = cp + cell.cluster.to_u64()
                     let ch = w.cps[at]
-                    if at != last && ch != 0x20 && w.marks[at] != 0 {
+                    // A marked space stays on the line. Break after its last glyph instead.
+                    if at != last && marked_space {
+                        w.breaks.push((w.glyphs.len().to_u32() << 2) | SOFT)
+                    } else if at != last && ch != 0x20 && w.marks[at] != 0 {
                         w.breaks.push((w.glyphs.len().to_u32() << 2) | (if w.marks[at] == HYPHENATE { HYPHEN } else { SOFT }))
                     }
+                    // Only a standalone space may disappear at a line break.
+                    if at != last {
+                        marked_space = ch == 0x20 && i + 1 < w.shapers[f].cells.len() && w.shapers[f].cells[i + 1].cluster == cell.cluster
+                    }
+                    let space: Space = if at == last { .No } else if marked_space || ch == 0xA0 { .Fixed } else if ch == 0x20 { .Breaks } else { .No }
                     last = at
-                    let space: Space = if ch == 0x20 { .Breaks } else if ch == 0xA0 { .Fixed } else { .No }
                     let k = w.place(Key { id: cell.id, font: run.style, space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
                     w.glyphs.push(k)
                     if track { source.push(w.at[at]) }
@@ -323,7 +331,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 cp = end
             }
         }
-        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32() })
+        p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam })
     }
     for i in p.cells.len()..w.keys.len() {
         let k = w.keys[i]

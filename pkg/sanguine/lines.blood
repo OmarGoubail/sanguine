@@ -70,6 +70,8 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
     let n = b.stops.len()
     let space = fonts.space[0]
     let hyphen_cost = if para.kind == .Heading { HEADING_HYPHEN_COST } else { HYPHEN_COST }
+    // A piece that runs on into the next one ends in a full line, not a paragraph's last line.
+    let fills = para.seam.fills()
     let grow = space * GROW
     let shrink = if justify { space * SHRINK } else { 0.0f32 }
     let letter_shrink = if justify { LETTER_SHRINK } else { 0.0f32 }
@@ -89,7 +91,7 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
         }
         let e = b.stops[j]
         let hyphen = e.kind == .Hyphen
-        let closes = e.kind == .Forced || e.kind == .End
+        let closes = e.kind == .Forced || (e.kind == .End && !fills)
         let right = width - e.x + e.hang - (if hyphen { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
         let spaces = e.spaces.to_f32()
         let letters = e.letters.to_f32()
@@ -123,7 +125,7 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
             // Later starts make a shorter and looser line, so none of them can do better either.
             if slack >= 0.0 && !closes && least + cost * cost >= best { break }
             if hyphen { cost += hyphen_cost + LADDER_COST * s.ladder.to_f64() }
-            if e.kind == .End && k > 0 && gaps == 0.0 { cost += RUNT_COST }
+            if e.kind == .End && !fills && k > 0 && gaps == 0.0 { cost += RUNT_COST }
             let total = s.cost + cost * cost
             if total < best {
                 best = total
@@ -160,7 +162,7 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
         let ind = if first { indent } else { 0.0f32 }
         let slack = width - ind - w + e.hang
         let gaps = e.spaces - ss
-        let closes = e.kind == .Forced || e.kind == .End
+        let closes = e.kind == .Forced || (e.kind == .End && !fills)
         let letters = std.f32.max(0.0, e.letters.to_f32() - b.starts[prev].letters - (if hy { 0.0f32 } else { 1.0f32 }))
         let stretch: f32 = 0.0
         if slack < 0.0 {

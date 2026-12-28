@@ -1,0 +1,112 @@
+namespace sanguine
+
+// A paragraph is shaped and broken as a whole, so one paragraph of a whole book would make the first page wait
+// for all of it. The parser cuts such a paragraph into pieces at fixed places in the text, which do not depend
+// on the settings. Every path (the reader, counting and whole-chapter layout) sees the same pieces, so they agree.
+// A piece that continues a paragraph starts flush, with no gap above it, and the line before the seam is
+// justified to the full width, so the seam looks like any other line break.
+
+/// A paragraph with more text than this, in bytes, is cut into pieces.
+pub const LONG_BYTES: u64 = 16384
+/// About how much text each piece of a cut paragraph holds.
+pub const PIECE_BYTES: u64 = 8192
+
+/// How a block runs on into the next one.
+@derive(Copy, Eq)
+pub enum Seam {
+    /// The paragraph ends here.
+    None,
+    /// At a space, which is in the text but in neither block. The last line is justified.
+    Space,
+    /// At a forced break, which is in the text but in neither block. The last line ends ragged.
+    Line,
+    /// Inside text with no space for a whole piece, between two graphemes. The last line is justified.
+    Cut,
+}
+
+/// Whether the last line of a block with this seam is a full line inside its paragraph.
+pub fn Seam.fills(s: Seam) -> bool { s == .Space || s == .Cut }
+
+/// Whether block `i` carries on the paragraph of the block before it.
+pub fn Chapter.continues(c: Chapter, i: u64) -> bool { i > 0 && c.blocks[i - 1].seam != .None }
+
+/// A place to end a piece: the piece ends at `at` and the next one starts at `at + skip`.
+@derive(Copy)
+priv struct Cut { at: u64, skip: u64, seam: Seam }
+
+/// A space or forced break that stands alone as a grapheme, so no mark or joiner hangs on it.
+priv fn separator(text: str, p: u64) -> bool {
+    let b: [u8] = text
+    (b[p] == ' ' || b[p] == '\n') && unicode.grapheme_end(text, p) == p + 1
+}
+
+/// Picks the separator nearest to `target` in `[lo, hi)`, or else the grapheme boundary nearest after `target`
+/// within `hi`, or before it; or else a character boundary inside `(start, to)`. `.None` when the rest is one character.
+priv fn choose_cut(text: str, start: u64, target: u64, lo: u64, hi: u64, to: u64) -> Option<Cut> {
+    let b: [u8] = text
+    let after = target
+    while after < hi && !separator(text, after) { after += 1 }
+    let before = target
+    while before > lo && !separator(text, before - 1) { before -= 1 }
+    let found: Option<u64> = .None
+    if after < hi { found = .Some(after) }
+    if before > lo && (after >= hi || target - (before - 1) < after - target) { found = .Some(before - 1) }
+    if found is .Some(p) { return .Some(Cut { at: p, skip: 1, seam: if b[p] == ' ' { .Space } else { .Line } }) }
+    let q = start
+    let last = start
+    while q < target {
+        last = q
+        q = unicode.grapheme_end(text, q)
+    }
+    if q < hi { return .Some(Cut { at: q, skip: 0, seam: .Cut }) }
+    if last > start { return .Some(Cut { at: last, skip: 0, seam: .Cut }) }
+    // One grapheme longer than a piece, such as a letter with thousands of marks: cut it between two characters.
+    let c = target
+    while c > start && (b[c] & 0xC0u8) == 0x80u8 { c -= 1 }
+    if c == start { c = start + std.text.decode_char(text, start).len }
+    if c >= to { return .None }
+    .Some(Cut { at: c, skip: 0, seam: .Cut })
+}
+
+/// Copies the parts of `runs[r..end)` inside `[lo, hi)` and returns the first run that reaches past `hi`.
+priv fn clip_runs(runs: [Run], r: u64, end: u64, lo: u64, hi: u64, mut out: Vec<Run>) -> u64 {
+    let i = r
+    while i < end && runs[i].start < hi {
+        let run = runs[i]
+        let s = std.num.max(run.start, lo)
+        let e = std.num.min(run.end, hi)
+        if e > s { out.push(Run { start: s, end: e, style: run.style }) }
+        if run.end > hi { break }
+        i += 1
+    }
+    i
+}
+
+/// Cuts every block over `long` bytes into pieces of about `piece` bytes. Shorter blocks keep their runs.
+priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
+    let any = false
+    for b in c.blocks {
+        if c.runs[b.to - 1].end - c.runs[b.from].start > long { any = true }
+    }
+    if !any { return }
+    let runs: Vec<Run> = Vec.with_capacity(c.runs.len() + c.text.len() / piece * 2)
+    let blocks: Vec<Block> = Vec.with_capacity(c.blocks.len() + c.text.len() / piece)
+    for b in c.blocks {
+        let to = c.runs[b.to - 1].end
+        let start = c.runs[b.from].start
+        let r = b.from
+        while to - start > long {
+            let target = start + piece
+            let .Some(cut) = choose_cut(c.text, start, target, start + piece / 2, target + piece / 2, to) else { break }
+            let first = runs.len()
+            r = clip_runs(c.runs, r, b.to, start, cut.at, mut runs)
+            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam })
+            start = cut.at + cut.skip
+        }
+        let first = runs.len()
+        let _ = clip_runs(c.runs, r, b.to, start, to, mut runs)
+        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam })
+    }
+    c.runs = move runs
+    c.blocks = move blocks
+}

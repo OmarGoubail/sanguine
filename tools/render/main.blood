@@ -14,9 +14,11 @@ priv fn line_rows(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, fon
             for g in l.glyph.to_u64()..l.glyph_end.to_u64() {
                 if ready[c].cell(g).font != 0u8 { plain = false }
             }
-            let last = i + 1 == laid[c].lines.len() || laid[c].lines[i + 1].para != l.para
-            let closes = last
             let para = ready[c].paras[l.para.to_u64()]
+            // The piece of a long paragraph ends where the next piece goes on, not where the paragraph ends.
+            let piece_end = i + 1 == laid[c].lines.len() || laid[c].lines[i + 1].para != l.para
+            let last = piece_end && para.seam == .None
+            let closes = last || (piece_end && para.seam == .Line)
             for q in para.break_from.to_u64()..para.break_to.to_u64() {
                 // 2 marks a forced break.
                 if ready[c].breaks[q] == (l.glyph_end << 2 | 2) { closes = true }

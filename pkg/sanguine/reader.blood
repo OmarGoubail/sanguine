@@ -118,7 +118,7 @@ priv fn Reader.lines_for(mut r: Reader, i: u64) -> Rows {
     if r.rows.lookup(i) is .Some(rows) { return rows }
     let at = r.slot(i)
     let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
-    let rows = break_block(r.ready, at, after, r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
+    let rows = break_block(r.ready, at, after, r.chapter.continues(i), r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
     r.rows.insert(i, rows)
     rows
 }

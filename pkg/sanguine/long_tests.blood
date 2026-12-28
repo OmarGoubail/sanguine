@@ -1,0 +1,484 @@
+namespace sanguine
+
+// Long paragraphs are cut into pieces. These properties run the generated chapters of render_props_tests with
+// pieces of a few bytes, so that nearly every paragraph has seams, next to marks, emoji, no-break spaces and
+// words too long for a piece. The fixed cases at the end use the real limits on a paragraph of a whole book.
+
+/// Each cut paragraph reads back as its pieces with one separator dropped at each seam, and no piece is longer
+/// than it must be. A paragraph no longer than the limit stays one block. Only a grapheme longer than half a
+/// piece is cut inside.
+priv fn pieces_prop(mut t: std.Tape) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let piece = 2 + t.pick(30)
+    let long = piece + piece / 2 + t.pick(20)
+    let c = parse_pieces(spec.source, long, piece, Styles.new()) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    let whole = Chapter.parse(spec.source) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    if c.text != whole.text { return .Some("cutting changed the chapter text\n${spec.source}") }
+    for b in whole.blocks { if b.seam != .None { return .Some("a short paragraph was cut at the real limits\n${spec.source}") } }
+    let i: u64 = 0
+    for w in 0..spec.wants.len() {
+        let want = spec.wants[w]
+        if i >= c.blocks.len() { return .Some("paragraph $w is missing\n${spec.source}") }
+        let base = c.runs[c.blocks[i].from].start
+        let end = base + want.text.len()
+        let at = base
+        let pieces: u64 = 0
+        loop {
+            let b = c.blocks[i]
+            if b.kind != want.kind || b.level != want.level { return .Some("piece $i of paragraph $w changed kind\n${spec.source}") }
+            if b.to <= b.from { return .Some("piece $i of paragraph $w has no runs\n${spec.source}") }
+            if c.runs[b.from].start != at { return .Some("piece $i of paragraph $w starts at ${c.runs[b.from].start}, want $at\n${spec.source}") }
+            for r in b.from..b.to {
+                let run = c.runs[r]
+                if run.end <= run.start { return .Some("piece $i has an empty run\n${spec.source}") }
+                if r > b.from && c.runs[r - 1].end != run.start { return .Some("piece $i has text outside its runs\n${spec.source}") }
+                for k in run.start..run.end {
+                    let style = want.styles[k - base]
+                    if style != ANY && style != run.style { return .Some("byte ${k - base} of paragraph $w has style ${run.style}, want $style\n${spec.source}") }
+                }
+            }
+            let stop = c.runs[b.to - 1].end
+            pieces += 1
+            i += 1
+            if b.seam == .None {
+                // Only a piece that is one character may stay longer.
+                let one = std.text.decode_char(c.text, at).len == stop - at
+                if stop - at > long && pieces > 1 && !one { return .Some("the last piece of paragraph $w has ${stop - at} bytes, over $long\n${spec.source}") }
+                at = stop
+                break
+            }
+            if end - at <= long { return .Some("paragraph $w is cut with only ${end - at} bytes left\n${spec.source}") }
+            let rel = stop - base
+            if b.seam == .Space || b.seam == .Line {
+                let sep = if b.seam == .Space { ' ' } else { '\n' }
+                if c.text.byte(stop) != sep { return .Some("seam of piece ${i - 1} is not at its separator\n${spec.source}") }
+                if unicode.grapheme_end(want.text, rel) != rel + 1 { return .Some("seam of piece ${i - 1} takes a mark or joiner off its separator\n${spec.source}") }
+            } else {
+                // Walk the paragraph alone, as the text of the next paragraph may join a grapheme at its edge.
+                let q: u64 = 0
+                let grapheme: u64 = 0
+                while q < rel {
+                    grapheme = q
+                    q = unicode.grapheme_end(want.text, q)
+                }
+                if q != rel && q - grapheme <= piece / 2 { return .Some("piece ${i - 1} is cut inside a grapheme of ${q - grapheme} bytes\n${spec.source}") }
+            }
+            // A cut in text with no separator may be short, before a grapheme longer than the rest of the piece.
+            let one = std.text.decode_char(c.text, at).len == stop - at
+            if (stop - at < piece / 2 && b.seam != .Cut) || (stop - at > piece + piece / 2 && !one) { return .Some("piece ${i - 1} of paragraph $w has ${stop - at} bytes, for pieces of $piece\n${spec.source}") }
+            if b.seam != .Cut { at = stop + 1 } else { at = stop }
+        }
+        if at != end { return .Some("paragraph $w ends at byte ${at - base}, want ${want.text.len()}\n${spec.source}") }
+        if want.text.len() <= long && pieces != 1 { return .Some("paragraph $w of ${want.text.len()} bytes is cut\n${spec.source}") }
+    }
+    if i != c.blocks.len() { return .Some("${c.blocks.len() - i} pieces are left over\n${spec.source}") }
+    .None
+}
+
+// Natively, as the VM's memory cap allows too few chapters: a seam lands on a space before a mark only about
+// once in a few hundred.
+test "a long paragraph is cut into pieces that hold all its text and styles, at spaces where it can" (seed: u64) {
+    let bad = hunt(seed) { mut t =>
+        let found: Option<str> = .None
+        for _ in 0..12 { if found is .None { found = pieces_prop(mut t) } }
+        found
+    }
+    if bad is .Some(m) { std.test.fail_msg(m) }
+}
+
+/// Piece sizes of a few bytes, so that most generated paragraphs are cut.
+@derive(Copy)
+priv struct Cuts { long: u64, piece: u64 }
+
+priv fn draw_cuts(mut t: std.Tape) -> Cuts {
+    let piece = 8 + t.pick(60)
+    Cuts { long: piece + piece / 2 + t.pick(40), piece }
+}
+
+priv fn cut(source: str, k: Cuts) -> Chapter fails { xml.Error } { parse_pieces(source, k.long, k.piece, Styles.new())? }
+
+/// A glyph as a number: its source byte, its face, whether it is a breaking space, and its id.
+priv fn glyph_key(source: u64, cell: Cell) -> u64 {
+    (source << 20) | (cell.font.to_u64() << 17) | (if cell.space == .Breaks { 1u64 << 16 } else { 0u64 }) | cell.id.to_u64()
+}
+
+priv fn key_source(key: u64) -> u64 { key >> 20 }
+
+/// Every glyph in the chapter, in reading order.
+priv fn sources(c: Chapter, fonts: Fonts) -> Vec<u64> {
+    let p = Prepared { cells: [], glyphs: [], breaks: [], paras: [] }
+    let at: Vec<u64> = []
+    shape_blocks(c, c.blocks, fonts, mut Worker.new(), mut p, true, mut at)
+    let out: Vec<u64> = []
+    for g in 0..at.len() { out.push(glyph_key(at[g], p.cell(g))) }
+    out
+}
+
+/// The glyph sources of each line on the reader's page, top to bottom.
+priv fn page_lines(r: Reader, mut out: Vec<Vec<u64>>) {
+    for at in r.layout.placed {
+        let line = r.layout.lines[at.line.to_u64()]
+        let one: Vec<u64> = []
+        for g in line.glyph.to_u64()..line.glyph_end.to_u64() { one.push(glyph_key(r.source[g], r.ready.cell(g))) }
+        out.push(move one)
+    }
+}
+
+/// Every line from the start of the chapter to its end: back from the page `back` shows, then forward from the
+/// page `ahead` shows. The two readers must show the same page.
+priv fn read_through(mut back: Reader, mut ahead: Reader) -> Vec<Vec<u64>> {
+    let before: Vec<Vec<Vec<u64>>> = []
+    while back.back() {
+        let page: Vec<Vec<u64>> = []
+        page_lines(back, mut page)
+        before.push(move page)
+    }
+    let all: Vec<Vec<u64>> = []
+    let n = before.len()
+    while n > 0 {
+        n -= 1
+        for line in before[n] { all.push(line.clone()) }
+    }
+    loop {
+        page_lines(ahead, mut all)
+        if !ahead.forward() { break }
+    }
+    all
+}
+
+/// The lines hold every glyph of the chapter once and in order. Only one breaking space may go missing, where
+/// one line ends and the next begins, as check_layout allows. A space with a mark must stay visible.
+priv fn continuous(text: str, want: [u64], lines: [Vec<u64>]) -> Option<str> {
+    let e: u64 = 0
+    for n in 0..lines.len() {
+        let line = lines[n]
+        let skips = n > 0 && e < want.len && (want[e] & (1u64 << 16)) != 0
+        if skips && (line.len() == 0 || line[0] != want[e]) { e += 1 }
+        for j in 0..line.len() {
+            let v = line[j]
+            if e >= want.len { return .Some("line $n shows byte ${key_source(v)} after the chapter ended") }
+            let due = key_source(want[e])
+            if want[e] != v { return .Some("line $n shows glyph ${v & 0xFFFF} of byte ${key_source(v)} where glyph ${want[e] & 0xFFFF} of byte $due is due: text [${text[due..text.floor_char_boundary(std.num.min(due + 24, text.len()))]}]") }
+            e += 1
+        }
+    }
+    if e != want.len { return .Some("the lines stop at byte ${key_source(want[e])} of ${text.len()}") }
+    .None
+}
+
+/// A source byte that a glyph draws, not a breaking space, so a page that shows it must contain it.
+priv fn drawn_byte(mut t: std.Tape, text: str, want: [u64]) -> Option<u64> {
+    if want.len == 0 { return .None }
+    let at = key_source(want[t.pick(want.len)])
+    if text.byte(at) == ' ' { return .None }
+    .Some(at)
+}
+
+priv fn layout_pieces_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let s = gen_settings(mut t, 1600)
+    let c = cut(spec.source, draw_cuts(mut t)) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    let p = c.prepare(fonts, mut Worker.new())
+    let l = p.lay_out(s, fonts, mut Breaker.new())
+    let bad = check_layout(p, l, s, fonts)
+    if bad is .Some(m) { return .Some("$m\n${show_settings(s)}\n${spec.source}") }
+    .None
+}
+
+test "a chapter of tiny pieces at any settings keeps every glyph once, inside its column and its page" (seed: u64) {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let bad = hunt(seed) { mut t => layout_pieces_prop(mut t, fonts) }
+        if bad is .Some(m) { std.test.fail_msg(m) }
+    }
+}
+
+/// Settings with room for a few lines, which the reader needs to hold a line in place.
+priv fn page_settings(mut t: std.Tape) -> Settings {
+    let s = gen_settings(mut t, 700)
+    s.size = 6.0 + (s.size % 40.0)
+    s.margin = s.margin % 30.0
+    s.width = std.num.max(s.width, (s.margin * 2.0 + s.size * 6.0).to_u32() + 1)
+    s.height = std.num.max(s.height, (s.margin * 2.0 + s.size * 2.0 * 8.0).to_u32() + 1)
+    s
+}
+
+/// With seams everywhere, the reader shows the pages of the whole-chapter layout and counts them; and from a
+/// jump to any glyph, and after a resize that holds any touched glyph, its pages back to the start and on to the
+/// end hold every glyph once and in order, and it counts the pages of the new settings.
+priv fn reader_pieces_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let s = page_settings(mut t)
+    let k = draw_cuts(mut t)
+    let c = cut(spec.source, k) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    if c.blocks.is_empty() { return .None }
+    let text = c.text.clone()
+    let want = sources(c, fonts)
+    let p = c.prepare(fonts, mut Worker.new())
+    let l = p.lay_out(s, fonts, mut Breaker.new())
+    let where = "${show_settings(s)}, pieces of ${k.piece} over ${k.long}\n${spec.source}"
+    let r = Reader.new(move c, fonts.clone(), s)
+    {
+        let cache = GlyphCache.new()
+        let shown: Vec<u8> = []
+        let expected: Vec<u8> = []
+        for i in 0..l.pages.len() {
+            if i > 0 && !r.forward() { return .Some("the reader stops after page $i of ${l.pages.len()}\n$where") }
+            r.draw(mut shown)
+            l.draw(p, i, s, fonts, mut cache, mut expected)
+            if !std.bytes.eq(shown, expected) { return .Some("page $i differs from the whole-chapter layout\n$where") }
+        }
+        if r.forward() { return .Some("the reader goes past page ${l.pages.len()}\n$where") }
+    }
+    let job = r.count_job()
+    while r.count_step(mut job) {}
+    if r.page_count() != .Some(l.pages.len()) { return .Some("the reader counts ${r.page_count() ?? 0} pages, want ${l.pages.len()}\n$where") }
+    let .Some(jump) = drawn_byte(mut t, text, want) else { return .None }
+    let x = t.pick(s.width.to_u64()).to_f32()
+    let y = t.pick(s.height.to_u64()).to_f32()
+    let s2 = page_settings(mut t)
+    let l2 = p.lay_out(s2, fonts, mut Breaker.new())
+    let ca = cut(spec.source, k) catch { _ => return .None }
+    let cb = cut(spec.source, k) catch { _ => return .None }
+    let a = Reader.open_at(move ca, fonts.clone(), s, jump)
+    let b = Reader.open_at(move cb, fonts.clone(), s, jump)
+    if !a.contains(jump) { return .Some("a jump to byte $jump does not show it\n$where") }
+    let bad = continuous(text, want, read_through(mut a, mut b))
+    if bad is .Some(m) { return .Some("from a jump to byte $jump: $m\n$where") }
+    let cc = cut(spec.source, k) catch { _ => return .None }
+    let cd = cut(spec.source, k) catch { _ => return .None }
+    let c1 = Reader.open_at(move cc, fonts.clone(), s, jump)
+    let c2 = Reader.open_at(move cd, fonts.clone(), s, jump)
+    let held = c1.position(x, y)
+    c1.resize(s2, held, y)
+    c2.resize(s2, held, y)
+    let near = "after a jump to byte $jump and a resize holding byte $held at $x, $y to ${show_settings(s2)}"
+    if text.byte(held) != ' ' && !c1.contains(held) { return .Some("$near, the page does not show it\n$where") }
+    let job2 = c1.count_job()
+    while c1.count_step(mut job2) {}
+    if c1.page_count() != .Some(l2.pages.len()) { return .Some("$near, the reader counts ${c1.page_count() ?? 0} pages, want ${l2.pages.len()}\n$where") }
+    let moved = continuous(text, want, read_through(mut c1, mut c2))
+    if moved is .Some(m) { return .Some("$near: $m\n$where") }
+    .None
+}
+
+test "with seams everywhere, opening, turning, jumping, resizing and counting keep the text whole" (seed: u64) {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let bad = hunt(seed) { mut t => reader_pieces_prop(mut t, fonts) }
+        if bad is .Some(m) { std.test.fail_msg(m) }
+    }
+}
+
+test "oversized heading groups paginate the same way after a turn" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let c = Chapter.parse("<body><h1>a</h1><h1>b</h1><h1>c</h1><h1>d</h1><h1>e</h1><h1>f</h1><h1>g</h1><h1>h</h1><h1>i</h1></body>")?
+        let s = Settings { width: 43, height: 113, margin: 0.0, size: 7.0 }
+        let p = c.prepare(fonts, mut Worker.new())
+        let l = p.lay_out(s, fonts, mut Breaker.new())
+        let r = Reader.new(move c, fonts.clone(), s)
+        assert l.pages.len() == 2 && r.forward()
+        assert r.layout.placed.len() == (l.pages[1].to - l.pages[1].from).to_u64() && !r.forward()
+    }
+}
+
+test "a marked space keeps its accent on the same line" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let c = Chapter.parse("<p>aoffice ́“Quite”</p>")?
+        let p = c.prepare(fonts, mut Worker.new())
+        let l = p.lay_out(Settings { width: 43, height: 113, margin: 0.0, size: 7.0 }, fonts, mut Breaker.new())
+        assert l.lines.len() > 1
+        for i in 0..p.glyphs.len() { assert p.cell(i).space != .Breaks }
+    }
+}
+
+// The real limits, on one paragraph of a whole book.
+
+/// A paragraph of about `words` words: prose in three styles whose runs cross seams, no-break spaces, marks,
+/// emoji, Greek, Cyrillic, soft hyphens, forced breaks and every kind of source white space, then 20,000 letters
+/// with no space and 9,000 bytes of Han, which can only be cut between graphemes.
+priv fn giant(words: u64) -> str {
+    let pool = [
+        "Anna", "P\u{e1}vlovna\u{2019}s", "drawing", "room", "was", "<i>gradually", "filling;</i>", "the", "highest",
+        "<b>Petersburg</b>", "society", "e&#769;clair", "10&#160;km", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", "\u{3b1}\u{3b8}\u{3b7}\u{3bd}\u{3b1}",
+        "\u{41c}\u{43e}\u{441}\u{43a}\u{432}\u{430}", "co&#173;operate", "well-known", "\u{201c}Quite\u{201d}", "word\u{2014}word",
+        "<b><i>assembled</i></b>", "there,", "people", "differing", "widely", "in", "age", "and", "character.",
+    ]
+    let gaps = [" ", "  ", "\n", "\t", " \r\n "]
+    let out = "<p>"
+    for i in 0..words {
+        if i > 0 { out.push(gaps[i * 7 % 5]) }
+        out.push(pool[i * 13 % pool.len])
+        if i % 997 == 996 { out.push("<br/>") }
+        if i == words / 2 {
+            out.push(" ")
+            for _ in 0..20000 { out.push("a") }
+            out.push(" ")
+            for _ in 0..1500 { out.push("\u{6f22}\u{5b57}") }
+        }
+    }
+    out.push("</p>")
+    out
+}
+
+priv fn giant_chapter() -> str {
+    "<html><body><h1>Opening</h1><p>A short paragraph before the long one, which stays whole.</p>${giant(36000)}<p>A short one after it.</p></body></html>"
+}
+
+/// The text of every line that ends a piece and runs on into the next one, when its paragraph is justified.
+priv fn ragged_seams(p: Prepared, l: Layout) -> u64 {
+    let ragged: u64 = 0
+    for i in 0..l.lines.len() {
+        let line = l.lines[i]
+        let para = p.paras[line.para.to_u64()]
+        let ends = i + 1 == l.lines.len() || l.lines[i + 1].para != line.para
+        if ends && para.seam == .Space && line.stretch == 0.0 { ragged += 1 }
+    }
+    ragged
+}
+
+test "a paragraph of a whole book opens, turns, jumps, resizes and counts in pieces without losing a glyph" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let src = giant_chapter()
+        let c = Chapter.parse(src)?
+        assert c.blocks[0].kind == .Heading && c.blocks[1].seam == .None && c.blocks[c.blocks.len() - 1].seam == .None
+        let seams: Vec<u64> = []
+        let cuts: u64 = 0
+        for i in 0..c.blocks.len() {
+            let b = c.blocks[i]
+            let bytes = c.runs[b.to - 1].end - c.runs[b.from].start
+            assert bytes <= LONG_BYTES
+            if b.seam != .None {
+                assert bytes >= PIECE_BYTES / 2 && bytes <= PIECE_BYTES + PIECE_BYTES / 2
+                seams.push(c.runs[b.to - 1].end)
+            }
+            if b.seam == .Cut { cuts += 1 }
+        }
+        assert seams.len() > 20 && cuts >= 2
+        let text = c.text.clone()
+        let want = sources(c, fonts)
+        let s = Settings { width: 600, height: 800, margin: 30.0, size: 20.0 }
+        let p = c.prepare(fonts, mut Worker.new())
+        let l = p.lay_out(s, fonts, mut Breaker.new())
+        assert ragged_seams(p, l) == 0
+        // A seam is no paragraph end: every page inside the long paragraph is full.
+        let full = ((s.height.to_f32() - 2.0 * s.margin + 0.01) / (s.size * s.leading)).to_i32_sat().to_u64()
+        let inside: u64 = 0
+        for n in 0..l.pages.len() - 1 {
+            let pg = l.pages[n]
+            let first = l.lines[pg.from.to_u64()].para.to_u64()
+            let next = l.lines[l.pages[n + 1].from.to_u64()].para.to_u64()
+            // Pieces 2 to the one before last are the long paragraph.
+            if first >= 2 && next + 2 <= p.paras.len() {
+                assert (pg.to - pg.from).to_u64() == full
+                inside += 1
+            }
+        }
+        assert inside * 2 > l.pages.len()
+        let blocks = c.blocks.len()
+        let r = Reader.new(move c, literata()?, s)
+        let cache = GlyphCache.new()
+        let shown: Vec<u8> = []
+        let expected: Vec<u8> = []
+        for i in 0..l.pages.len() {
+            if i > 0 { assert r.forward() }
+            if i == 0 { assert r.shaped <= 3 }
+            r.draw(mut shown)
+            l.draw(p, i, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(shown, expected)
+        }
+        assert !r.forward()
+        let job = r.count_job()
+        let steps: u64 = 0
+        while r.count_step(mut job) { steps += 1 }
+        assert steps + 1 == blocks && r.page_count() == .Some(l.pages.len())
+        // With a seam every few lines, an indent or a gap that counting put at a seam would change the count.
+        let tiny = parse_pieces(src, 300, 200, Styles.new())?
+        let tl = tiny.prepare(fonts, mut Worker.new()).lay_out(s, fonts, mut Breaker.new())
+        let tr = Reader.new(move tiny, literata()?, s)
+        let tj = tr.count_job()
+        while tr.count_step(mut tj) {}
+        assert tr.page_count() == .Some(tl.pages.len())
+        // Jump next to seams: the last glyph before one, its separator, and the first glyph after it.
+        for k in [0u64, 7u64, seams.len() / 2, seams.len() - 1] {
+            for at in [seams[k] - 1, seams[k], seams[k] + 1] {
+                let a = Reader.open_at(Chapter.parse(src)?, literata()?, s, at)
+                let b = Reader.open_at(Chapter.parse(src)?, literata()?, s, at)
+                if text.byte(at) != ' ' && (text.byte(at) & 0xC0u8) != 0x80u8 { assert a.contains(at) }
+                // The pieces around the page, not the paragraph: under a tenth of its glyphs.
+                assert a.source.len() <= 3 * LONG_BYTES && a.source.len() * 10 < want.len()
+                assert continuous(text, want, read_through(mut a, mut b)) is .None
+            }
+        }
+        // Resize and change the font while holding the glyph after a seam, at the top, middle and bottom of a page.
+        let held = seams[seams.len() / 3] + 1
+        for y in [40.0f32, 400.0f32, 760.0f32] {
+            for size in [28.0f32, 14.0f32] {
+                let bigger = s
+                bigger.size = size
+                bigger.width = 480
+                let a = Reader.open_at(Chapter.parse(src)?, literata()?, s, held)
+                let b = Reader.open_at(Chapter.parse(src)?, literata()?, s, held)
+                a.resize(bigger, held, y)
+                b.resize(bigger, held, y)
+                assert a.contains(held)
+                let resized = p.lay_out(bigger, fonts, mut Breaker.new())
+                let count = a.count_job()
+                while a.count_step(mut count) {}
+                assert a.page_count() == .Some(resized.pages.len())
+                a.change_font(literata()?, held, y)
+                b.change_font(literata()?, held, y)
+                assert a.contains(held)
+                assert continuous(text, want, read_through(mut a, mut b)) is .None
+            }
+        }
+    }
+}
+
+test "turns cross into and out of a paragraph of a whole book, and back through all of it" {
+    let archive = zip.Archive.new()
+    archive.put("a.xhtml", giant_chapter(), .Deflated)?
+    archive.put("b.xhtml", "<body><p>The next chapter.</p></body>", .Stored)?
+    provide { std.sys.Host, InMemory(archive) } {
+        let fonts = literata()?
+        let book = Book { spine: [0, 1] }
+        let c = Chapter.parse(giant_chapter())?
+        let text = c.text.clone()
+        let want = sources(c, fonts)
+        let s = Settings { width: 700, height: 900, margin: 40.0, size: 24.0 }
+        // Enter the long chapter backwards from the next one: its last page comes from the end, not from a count.
+        let r = book.read_at(literata()?, s, Location { spine: 1, offset: 0 })?
+        assert r.turn(book, true)?
+        assert r.bookmark().spine == 0 && r.source.len() <= 3 * LONG_BYTES
+        let pages: Vec<Vec<Vec<u64>>> = []
+        loop {
+            let page: Vec<Vec<u64>> = []
+            page_lines(r, mut page)
+            pages.push(move page)
+            if !r.turn(book, true)? { break }
+        }
+        let lines: Vec<Vec<u64>> = []
+        let n = pages.len()
+        while n > 0 {
+            n -= 1
+            for line in pages[n] { lines.push(line.clone()) }
+        }
+        assert continuous(text, want, lines) is .None
+        // Forward through the long chapter into the next one, and back again to the same page.
+        let ahead = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+        while ahead.bookmark().spine == 0 { assert ahead.turn(book, false)? }
+        let next: Vec<u8> = []
+        let last: Vec<u8> = []
+        let again: Vec<u8> = []
+        assert ahead.turn(book, true)?
+        ahead.draw(mut last)
+        assert ahead.turn(book, false)?
+        ahead.draw(mut next)
+        assert ahead.turn(book, true)?
+        ahead.draw(mut again)
+        assert std.bytes.eq(last, again) && !std.bytes.eq(last, next)
+    }
+}

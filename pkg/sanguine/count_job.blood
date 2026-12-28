@@ -44,7 +44,7 @@ pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
             let source: Vec<u64> = []
             shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut job.worker, mut job.ready, false, mut source)
             let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
-            break_block(job.ready, 0, after, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
+            break_block(job.ready, 0, after, r.chapter.continues(i), r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
         }
         let more = block.heading && i + 1 < r.chapter.blocks.len() && r.chapter.blocks[i + 1].kind == .Heading
         let _ = place_group(mut job.group, block, more, r.settings, mut job.layout, mut job.y, Cursor { block: i, line: 0 }, false)

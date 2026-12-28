@@ -12,7 +12,7 @@ pub struct Run { pub start: u64, pub end: u64, pub style: u8 }
 
 /// One paragraph: `runs[from..to)`.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64 }
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None }
 
 /// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
 pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block> }
@@ -105,6 +105,10 @@ pub fn Chapter.parse(raw: [u8]) -> Chapter fails { xml.Error } { Chapter.parse_s
 
 /// Reads one XHTML file into paragraphs, with emphasis from its tags, the book's `styles` and inline `style`.
 pub fn Chapter.parse_styled(raw: [u8], styles: Styles) -> Chapter fails { xml.Error } {
+    parse_pieces(raw, LONG_BYTES, PIECE_BYTES, styles)?
+}
+
+priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapter fails { xml.Error } {
     let s = xml.Scanner.new()
     s.push(raw)
     s.finish()
@@ -149,5 +153,7 @@ pub fn Chapter.parse_styled(raw: [u8], styles: Styles) -> Chapter fails { xml.Er
         }
     }
     close_block(mut b, stack[0])
-    Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks }
+    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks }
+    split_long(mut c, long, piece)
+    c
 }

@@ -208,7 +208,9 @@ test "reading a chapter three times the shaped window forward and back shows eve
     provide { std.sys.Host } {
         let p = long_plan()
         let c = Chapter.parse(p.src)?
-        assert c.blocks.len() == p.first.len() - 1 && c.text.len() == p.bytes[p.bytes.len() - 1]
+        let paragraphs: u64 = 0
+        for b in c.blocks { if b.seam == .None { paragraphs += 1 } }
+        assert paragraphs == p.first.len() - 1 && c.text.len() == p.bytes[p.bytes.len() - 1]
         let abc = letters(literata()?)
         let s = Settings { width: 900, height: 1300, margin: 30.0, size: 15.0 }
         let r = Reader.new(move c, literata()?, s)
@@ -437,7 +439,7 @@ test "count work outlives evicting turns but not a resize or font change, and gi
         let expected_bold = sweep(p, s, true)?
         assert expected != expected_wide && expected != expected_bold
         let r = Reader.new(Chapter.parse(p.src)?, literata()?, s)
-        let blocks = p.first.len() - 1
+        let blocks = r.chapter.blocks.len()
         // Turns that evict the window between count steps leave the count wanted and right.
         let job = r.count_job()
         let steps: u64 = 0
