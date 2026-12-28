@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sanguine · Ink Studio</title>
+<!--styles-->
+<style>
+body{background:light-dark(#e6e5e2,#242424)}
+header,footer{max-width:1200px;margin:auto;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;gap:8px}
+header strong{font: bold 22px Georgia;letter-spacing:-1px}
+header small{font:12px var(--mono);margin-left:9px}
+.seg{border-radius:4px}.seg button{height:36px}
+footer{font-size:13px;justify-content:center;flex-wrap:wrap;text-align:center}
+footer button{text-decoration:underline;padding:6px}
+.screen{--line:var(--ink);--muted:color-mix(in srgb,var(--ink) 73%,var(--paper));--soft:color-mix(in srgb,var(--ink) 8%,var(--paper));--press:color-mix(in srgb,var(--ink) 20%,var(--paper))}
+.screen img:is(.page,.note-img){filter:url(#tint)}
+.screen .opts button img.swatch{filter:url(#tint)}
+.screen .opts button[aria-pressed=true] img.swatch{filter:invert(1) url(#tint)}
+.screen :is(.opts,.sq,.notecard,.toast,.returnbar){border-radius:var(--radius)}
+.screen.fine :is(.bar.top,.bar.tabs,.panel,.opts,.sq,.pager,.prog){border-width:1px!important}
+.screen .strip{pointer-events:none}
+.screen .strip i{height:3px;background:var(--ink)}
+.screen .strip b{width:100%;background:var(--press);display:flex}
+.screen .panel.studio{padding:0 18px 6px}
+.desktop .screen .studio{top:88px;display:flex;flex-direction:column;justify-content:center;border-top:0;border-left:3px solid}
+.screen .hot,.screen .hot.on{border:0}
+.screen .hot:after{content:'';position:absolute;width:12px;left:calc(50% - 6px);top:62%;border-bottom:2px solid}
+.studio h2{display:flex;align-items:center;justify-content:space-between;margin:0;font: bold 22px/1.2 var(--serif);height:54px}
+.studio h2 button{font:600 13px var(--ui);padding:12px 0 12px 16px}
+.palette{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;padding:3px 0 15px;border-bottom:1px solid}
+.palette button{display:flex;align-items:center;justify-content:space-evenly;position:relative;height:58px;font:600 12px var(--ui);border:1px solid var(--ink);border-radius:var(--radius)}
+.palette button span{font: bold 24px var(--serif);letter-spacing:-1.5px}
+.palette button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
+.palette button[aria-pressed=true]:after{content:'';position:absolute;right:4px;top:4px;border-top:9px solid;border-left:9px solid transparent}
+.palette [data-arg=Blood]{grid-column:1/-1;height:44px;justify-content:center;gap:12px}
+.t-Blood .mast h1,.t-Blood .section,.t-Blood .hot,.t-Blood .nh .t,.t-Blood .studio h2,.t-Blood .snav:before{color:var(--red)}
+.t-Blood .solid,.t-Blood .snav [aria-pressed=true],.t-Blood .meter i,.t-Blood .strip i,.t-Blood .bar .tab[aria-selected=true],.t-Blood .opts button[aria-pressed=true]{background:var(--red);color:var(--paper)}
+.t-Blood .resume .jacket{color:var(--red);border-color:currentColor}
+.t-Blood .lineband{border-color:var(--red)}
+.studio .row{min-height:58px}.studio .row .lbl{width:75px}.studio .opts button{min-height:40px;font-weight:600}
+.studio .row:last-child{min-height:46px;justify-content:space-between;font:12px var(--mono)}
+.studio .row:last-child button{text-decoration:underline;padding:10px 0}
+.dirA [data-act=sim]{display:none}
+.shelf{position:absolute;inset-inline:0;display:flex;flex-direction:column;--rule:3px solid var(--ink);--hair:1px solid var(--ink)}
+.fine .shelf{--rule:var(--hair)}
+.mast,.snav,.tools,.section,.entry,.resume,.details,.catalog{display:flex;align-items:center}
+.mast{border-bottom:var(--rule);height:64px;flex:none;padding-left:18px}
+.mast h1{font:bold 34px/1 var(--serif);letter-spacing:-1.5px;flex:1;margin:0}
+.mast button,.tools button{height:100%;min-width:54px;border-left:var(--hair);display:grid;place-items:center}
+.snav{border-top:var(--rule);height:62px;flex:none}
+.snav button{height:100%;flex:1;display:grid;place-content:center;justify-items:center;gap:4px;border-left:var(--hair);font:600 11px var(--mono);text-transform:uppercase;letter-spacing:1px}
+.snav button:first-child{border:0}.shelf [aria-pressed=true],.solid{background:var(--ink);color:var(--paper)}
+.bodylib{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:0 18px 12px}
+.section{font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;justify-content:space-between;height:44px}
+.section small,.metaLib,.shelf select,.shelf .pctLib{font:12px var(--mono);letter-spacing:0;color:var(--muted)}
+.resume{gap:19px;padding-bottom:18px;width:100%;text-align:left}.resume .jacket{width:119px;flex:none}
+.jacket{width:100%;height:auto;display:block;border:1px solid var(--ink);background:var(--paper)}
+.resume strong,.details strong{font:bold 26px/1.03 var(--serif);letter-spacing:-.8px;display:block;margin-bottom:6px}
+.authorLib{display:block;font:14px/1.3 var(--ui);color:var(--muted)}
+.resume .metaLib{display:block;margin:18px 0 10px}.solid{display:flex;align-items:center;justify-content:space-between;gap:14px;border-radius:var(--radius);padding:0 14px;min-height:43px;font-weight:600}
+.resume>span{flex:1}.resume .solid{margin-top:15px}.solid svg{transform:rotate(180deg)}
+.shelf hr{margin:0;border:0;border-top:var(--rule)}
+.covers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.covers button{text-align:left;align-self:start;min-width:0}
+.covers .metaLib{display:flex;align-items:center;gap:7px;margin-top:8px}.meter{flex:1;height:6px;display:block;border:var(--hair)}.meter i{background:var(--ink);display:block;height:100%}
+.queue{margin-top:14px}.entry{width:100%;min-height:63px;text-align:left;border-top:var(--hair);gap:12px}
+.queue .entry{min-height:56px}.bodylib>.covers{column-gap:25px;row-gap:10px;padding:0 4px}
+.details .palette button{padding:0}.details .palette{border:0}
+.entry b{display:block;font:bold 17px/1.12 var(--serif)}.entry .authorLib{font-size:13px;margin-top:3px}.entry>span:nth-child(2){flex:1}.entry .pctLib{white-space:nowrap}
+.tools{height:48px;border-bottom:var(--hair);flex:none}.tools select,.tools input{flex:1;min-width:0;background:var(--paper);color:var(--ink);padding:0 12px;border:0;height:100%;font-size:14px}.tools select+select{border-left:var(--hair)}
+.tools input{font:16px var(--ui)}.tools button{padding:0 12px}.catalog{justify-content:space-between;height:46px;font:600 12px var(--mono);text-transform:uppercase}
+.catalog button{height:44px;text-decoration:underline}.details{position:absolute;inset:0;background:var(--paper);flex-direction:column;justify-content:center;gap:16px;text-align:center;padding:20px}.details .jacket{width:174px}.details button{min-height:44px;padding:0 20px;border:var(--hair);border-radius:var(--radius)}
+.details .dismiss{position:absolute;top:8px;right:12px;border:0;padding:8px}.details p{margin:0;color:var(--muted)}
+.desktop .shelf{padding-left:215px}.desktop .snav{position:absolute;left:0;top:0;bottom:0;width:215px;height:auto;flex-direction:column;border:0;border-right:var(--rule)}
+.desktop .snav:before{content:'Ink';font:bold 34px/61px var(--serif);padding-left:22px;align-self:stretch;border-bottom:var(--rule)}
+.desktop .snav button{display:flex;align-items:center;justify-content:start;padding-left:22px;gap:16px;flex:none;width:100%;height:60px;border:0;border-bottom:var(--hair);font-size:13px}
+.desktop .bodylib{padding:0 32px 24px}.desktop .covers{grid-template-columns:repeat(5,minmax(0,1fr));gap:24px}.desktop .deskHome{display:grid;grid-template-columns:38% 1fr;gap:36px;padding-top:28px}.desktop .deskHome .covers{grid-template-columns:repeat(3,1fr)}
+.desktop .resume{display:block}.desktop .resume .jacket{width:212px;margin:0 0 20px}.desktop .resume strong{font-size:34px}.desktop .queue{margin-top:32px}.desktop .entry{min-height:74px}.desktop .entry b{font-size:21px}
+.desktop .details{left:215px}.desktop .tools select{max-width:240px}.desktop .tools button{margin-left:auto}
+@media(max-width:550px){header small{display:none}header{padding:6px 10px}.seg button{padding:6px 9px}footer{font-size:12px}}
+</style></head><body>
+<header><div><strong>Ink</strong><small>Sanguine prototype</small></div>
+<nav class="seg"><button data-plat="ios">iOS</button><button data-plat="android">Android</button><button data-plat="desktop">Desktop</button></nav>
+<button id="reset">Reset</button></header>
+<svg width="0" height="0" style="position:absolute"><filter id="tint" color-interpolation-filters="sRGB"><feComponentTransfer>
+<feFuncR type="table"/><feFuncG type="table"/><feFuncB type="table"/>
+</feComponentTransfer></filter></svg>
+<main class="stage" id="stage"><div class="dev-wrap"><div id="device"></div></div></main>
+<footer><button id="read">Read</button> · <button id="style">Theme</button> · <button id="shelf">Library</button> · <button id="note">Footnote</button></footer>
+<footer>Compare Reading, Covers and Index. Open War and Peace to read Chapter II. Tap the middle for controls.</footer>
+<footer>Sanguine drew the pages. This prototype simulates colors, library data and device controls. Changes last until you reload.</footer>
+<script>
+const DATA = /*data*/null;
+/*reader*/
+// Can the same Ink controls serve a bright screen, a dim room and a monochrome reader?
+const colors = {
+  Blood:['#fff8f0','#261518','#991b32'],
+  Ink:['#ffffff','#101010'], Linen:['#f6e7c9','#392416'], Sage:['#d8e6d7','#142f28'],
+  Slate:['#dfe8f5','#152d50'], Ember:['#311a19','#ffd6b6'], Night:['#111519','#e0e5ea']
+};
+const defaults = {theme:'Blood',rules:'Bold', corners:'Soft', progress:'Pages', turns:'Right', tone:'Full'};
+// Three ways to browse the same sample: a reading desk, a cover wall or a compact index.
+const jackets=[['War and','Peace'],['Moby-Dick'],['Anna','Karenina'],['Dubliners'],['Middlemarch'],['Bleak House'],['The Brothers','Karamazov'],['Pride and','Prejudice']];
+function jacket(b){
+  const n=BOOKS.indexOf(b), title=jackets[n];
+  const repeat=(count,draw)=>Array.from({length:count},(_,i)=>draw(i)).join('');
+  const art=[
+    `<circle cx="86" cy="41" r="28"/>${repeat(8,i=>`<path d="M0 ${55+i*5} L45 ${32+i*6} 90 ${63+i*4} 140 ${39+i*6} V105H0Z" stroke="var(--paper)" stroke-width="1.5"/>`)}${repeat(7,i=>`<path d="M${i*9} 105l8 -${35+i%3*12} 8 ${35+i%3*12}"/>`)}`,
+    `<path d="M62 81Q72 40 24 23L6 5Q49 5 70 28Q81 4 134 6L117 23Q75 41 81 81Z"/>${repeat(6,i=>`<path d="M0 ${68+i*7}q18 -11 35 0t35 0t35 0t35 0v8H0" stroke="var(--paper)"/>`)}`,
+    `<circle cx="70" cy="34" r="27"/>${repeat(12,i=>`<path d="M0 ${57+i*4}H140" stroke="currentColor"/>`)}<path d="M15 105L68 54H72L125 105Z"/><path d="M35 105L70 58L105 105Z" fill="var(--paper)"/>`,
+    repeat(6,i=>`<path d="M${i*24} 104v-${48+i%3*10}l12 -14 12 14V104Z"/>${repeat(3,j=>`<path fill="var(--paper)" d="M${i*24+6} ${61+j*14}h4v8h-4zm9 0h4v8h-4z"/>`)}`),
+    repeat(18,i=>`<ellipse cx="70" cy="51" rx="15" ry="47" transform="rotate(${10*i} 70 51)" fill="none" stroke="currentColor" stroke-width="2"/>`),
+    repeat(7,i=>`<path d="M${i*20} 105v-${55+i%2*28}h14V105Z"/>`),
+    repeat(3,i=>`<path d="M${i*46+3} 99V53q0 -18 21 -41q21 23 21 41v46Z"/>`),
+    repeat(12,i=>`<circle cx="${i*7+30}" cy="52" r="28" fill="none" stroke="currentColor" stroke-width="2"/>`)
+  ][n];
+  return `<svg class="jacket" viewBox="0 0 140 208" role="img" aria-label="${esc(b.t)}" fill="currentColor" style="${[1,3,6].includes(n)?'color:var(--paper);background:var(--ink)':''}"><path d="M6 6H134V202H6Z" fill="none" stroke="currentColor"/><text x="70" y="24" text-anchor="middle" font-family="serif" font-size="12">${esc(b.a)}</text>${title.map((line,i)=>`<text x="70" y="${(title.length===1?68:56)+i*22}" font-family="serif" font-weight="bold" font-size="${line.length>10?17:21}" text-anchor="middle">${line}</text>`).join('')}<g transform="translate(8 104) scale(.885)" style="${[1,3,6].includes(n)?'--paper:var(--ink)':''}">${art}</g></svg>`;
+}
+class Ink extends App {
+  library(g){
+    const s=this.s,view=s.libView,home=view==='home';
+    const nav=[['home','home','Reading'],['grid','grid','Covers'],['list','list','Index']];
+    const selected=BOOKS.find(b=>b.id===s.detail);
+    const tools=`<div class="tools">${s.query!=null?`<input type="search" placeholder="Title or author" aria-label="Title or author" value="${esc(s.query)}"><button data-act="search">Cancel</button>`:
+      [['filter',['All books','Reading','Unread','Finished','Up next']],['order',['Recent','Title','Author','Progress']]].map(([key,items])=>`<select aria-label="${key}">${items.map(x=>`<option ${s[key]===x?'selected':''}>${x}</option>`).join('')}</select>`).join('')}</div>`;
+    return `<section class="shelf" style="top:${g.top}px;bottom:${g.H-g.bottom}px"><div class="mast"><h1>Library</h1><button data-act="search" aria-label="Search library">${ic('search')}</button><button data-act="palette" aria-label="Library theme">${ic('theme')}</button></div>
+      ${home?'':tools}<div class="bodylib">${this.results()}</div>
+      <div class="snav">${nav.map(([key,icon,label])=>`<button data-act="libview" data-arg="${key}" aria-pressed="${key===view}">${ic(icon)}${label}</button>`).join('')}</div>
+      ${selected?`<div class="details"><button class="dismiss" data-act="dismiss" aria-label="Close">${ic('close')}</button>${jacket(selected)}<div><strong>${esc(selected.t)}</strong>${esc(selected.a)}</div><p>${selected.at|| (selected.p?'Finished':'Unread')} · ${Math.round(selected.p*100)}%</p><button class="solid" data-act="queue" data-arg="${selected.id}">${s.queue.includes(selected.id)?'Remove from Up next':'Add to Up next'}</button><p>Sample cover only. Open War and Peace to read.</p></div>`:''}
+      ${s.panel==='palette'?`<div class="details"><button class="dismiss" data-act="dismiss" aria-label="Close">${ic('close')}</button><strong>Library theme</strong><div class="palette" style="width:340px">${this.swatches()}</div><button data-act="dismiss">Done</button></div>`:''}</section>`;
+  }
+  results(){
+    const s=this.s, pct=b=>Math.round(b.p*100)+'%';
+    const cover=b=>`<button data-act="pick" data-arg="${b.id}">${jacket(b)}<span class="metaLib">${b.st==='reading'?`<span class="meter"><i style="width:${pct(b)}"></i></span>${pct(b)}`:b.p?'Finished':'Unread'}</span></button>`;
+    const row=(b,i)=>`<button class="entry" data-act="pick" data-arg="${b.id}"><span class="metaLib">${String(i+1).padStart(2,'0')}</span><span><b>${esc(b.t)}</b><span class="authorLib">${esc(b.a)}</span></span><span class="pctLib">${b.st==='reading'?pct(b):b.p?'Finished':'Unread'}</span>${ic('back').replace('class="icon"','class="icon" style="transform:rotate(180deg)"')}</button>`;
+    if(s.libView==='home'){
+      const b=BOOKS[0],queue=(s.queue||[]).map(id=>BOOKS.find(b=>b.id===id));
+      return `<div class="deskHome"><div><div class="section">Continue reading<small>${pct(b)}</small></div><button class="resume" data-act="pick" data-arg="warpeace">${jacket(b)}<span><strong>${b.t}</strong><span class="authorLib">${b.a}</span><span class="metaLib">${b.at} · ${s.page+1} / ${this.cfg().total}</span><span class="solid">Resume ${ic('arrow')}</span></span></button></div><div><hr><div class="section">In progress<small>03</small></div><div class="covers">${BOOKS.slice(1,4).map(cover).join('')}</div><div class="queue"><hr><div class="section">Up next<small>${String(queue.length).padStart(2,'0')}</small></div>${queue.map(row).join('')||'Choose a book in Covers to add it here.'}</div></div></div>`;
+    }
+    const books=BOOKS.filter(b=>s.query!=null?`${b.t} ${b.a}`.toLowerCase().includes(s.query.trim().toLowerCase()):s.filter==='Up next'?s.queue.includes(b.id):!s.filter||s.filter==='All books'||b.st===({Reading:'reading',Unread:'new',Finished:'done'})[s.filter]);
+    if(s.order==='Title'||s.order==='Author'){const k=s.order==='Title'?'t':'a';books.sort((a,b)=>a[k].localeCompare(b[k]))}
+    if(s.order==='Progress')books.sort((a,b)=>b.p-a.p);
+    return `<div class="catalog">${books.length} ${books.length===1?'book':'books'}<button data-act="clear">Show all</button></div>${!books.length?'No books match.':s.libView==='grid'?`<div class="covers">${books.map(cover).join('')}</div>`:books.map(row).join('')}`;
+  }
+  swatches(){return Object.entries(colors).map(([name,[bg,fg,accent]])=>`<button data-act="theme" data-arg="${name}" aria-pressed="${this.s.theme===name}" style="background:${accent||bg};color:${accent?bg:fg}"><span>Aa</span>${name}</button>`).join('')}
+  back(how){
+    if(this.s.screen==='library'){
+      if(this.s.detail||this.s.panel)return this.act('dismiss');
+      if(this.s.query!=null)return this.act('search');
+      return this.act('libview','home');
+    }
+    super.back(how);
+  }
+  appearance(bottom) {
+    const s=this.s;
+    const sides=this.plat==='desktop'?'left:50%;padding:0 54px':'';
+    const row=(label,key,values)=>`<div class="row"><span class="lbl">${label}</span><div class="opts">${values.map(v=>`<button data-act="${key}" data-arg="${v}" aria-pressed="${s[key]===v}">${v}</button>`).join('')}</div></div>`;
+    return `<section class="panel studio" style="bottom:${bottom}px;${sides}">
+      <h2>Appearance<button data-act="read">Done</button></h2>
+      <div class="palette">${this.swatches()}</div>
+      ${row('Contrast','tone',['Soft','Full'])}${row('Rules','rules',['Fine','Bold'])}${row('Corners','corners',['Sharp','Soft'])}
+      ${row('Progress','progress',['Pages','Line','Off'])}${row('Next tap','turns',['Left','Right','Both'])}
+      <div class="row"><button data-act="restore">Restore defaults</button><span>${s.theme} · ${FAMS[s.fam]} · ${SIZES[this.form][s.size]} px</span></div></section>`;
+  }
+  act(a,arg) {
+    const s=this.s;
+    if(a==='libview')return this.set({libView:arg,query:arg==='home'?null:s.query,detail:null,panel:null});
+    if(a==='palette')return this.set({panel:'palette'});
+    if(a==='dismiss')return this.set({detail:null,panel:null});
+    if(a==='pick')return arg==='warpeace'?super.act('open',arg):this.set({detail:arg});
+    if(a==='queue')return this.set({queue:s.queue.includes(arg)?s.queue.filter(id=>id!==arg):[...s.queue,arg],detail:null});
+    if(a==='clear')return this.set({query:null,filter:'All books',order:'Recent'});
+    if(a==='search'){
+      this.set({libView:s.libView==='home'?'list':s.libView,query:s.query==null?'':null});
+      this.host.querySelector('input')?.focus();return;
+    }
+    if(a==='read')s.detail=null;
+    if (Object.hasOwn(defaults,a)) return this.set({[a]:arg});
+    if (a==='restore') return this.set(defaults);
+    if (a==='read') return this.set({screen:'reader',chrome:false,panel:null,note:false,followed:false,toast:null});
+    super.act(a,arg);
+  }
+  zone(f) {
+    if (!this.s.panel && !this.s.note && (f<.33 || f>.67)) {
+      if(this.s.turns==='Both') return this.turn(1,'tap');
+      if(this.s.turns==='Left') f=1-f;
+    }
+    super.zone(f);
+  }
+  stripsA(g,c) {
+    if(this.s.followed || this.s.progress==='Pages') return super.stripsA(g,c);
+    if(this.s.progress==='Off') return '';
+    const pct=Math.min(100,100*(this.s.page+this.step())/c.total);
+    return `<div class="strip" style="top:${g.footTop}px;height:${g.footH}px"><b><i style="width:${pct}%"></i></b></div>`;
+  }
+  render() {
+    super.render();
+    const s=this.s,screen=this.host.firstElementChild;
+    screen.querySelectorAll('.tools select').forEach(el=>el.onchange=()=>this.set({[el.getAttribute('aria-label')]:el.value}));
+    const search=screen.querySelector('.tools input');
+    if(search)search.oninput=()=>{s.query=search.value;screen.querySelector('.bodylib').innerHTML=this.results()};
+    const [bg,fg,accent]=colors[s.theme] || colors.Blood;
+    screen.style.setProperty('--red',accent||fg);
+    const rgb=[1,3,5].map((i,k)=>{
+      const paper=parseInt(bg.slice(i,i+2),16),ink=parseInt(fg.slice(i,i+2),16);
+      const value=s.tone==='Soft'?Math.round(.8*ink+.2*paper):ink;
+      document.querySelector('feFunc'+'RGB'[k]).setAttribute('tableValues',`${value/255} ${paper/255}`);
+      return value;
+    });
+    screen.style.setProperty('--paper',bg);
+    screen.style.setProperty('--ink',`rgb(${rgb.join(',')})`);
+    screen.style.setProperty('--radius',s.corners==='Soft'?'6px':'0px');
+    screen.classList.toggle('fine',s.rules==='Fine');
+  }
+}
+const device=document.querySelector('#device');
+let reader;
+function fit(){
+  const scale=Math.min(1,document.querySelector('#stage').clientWidth/device.offsetWidth,Math.max(.5,(innerHeight-103)/device.offsetHeight));
+  device.style.transform=`scale(${scale})`;
+  device.parentElement.style.cssText=`width:${device.offsetWidth*scale}px;height:${device.offsetHeight*scale}px`;
+}
+function build(reset=false){
+  const plat=['ios','android','desktop'].find(p=>location.hash==='#'+p)||'ios';
+  const host=document.createElement('div');device.replaceChildren(host);
+  device.className='device '+plat;
+  const anchor=reader?.cfg().pages[reader.s.page].offset || 0;
+  const state=reset||!reader?{...defaults,screen:'library',libView:'home',queue:['mid','bleak']}:{...reader.s,toast:null};
+  if(reader)clearTimeout(reader.tt);
+  reader=new Ink(host,'A',plat,plat);
+  Object.assign(reader.s,state);
+  reader.reanchor(reader.cfg(),anchor && !reset?anchor:0,reader.s.fam,reader.s.size);
+  if(state.note)showNote();
+  document.querySelectorAll('[data-plat]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.plat===plat));
+  fit();
+}
+function showNote(){
+  reader.act('read');
+  reader.s.page=Math.floor(reader.cfg().marker.page/reader.step())*reader.step();
+  reader.openNote('preview');
+}
+document.querySelectorAll('[data-plat]').forEach(b=>b.onclick=()=>location.hash=b.dataset.plat);
+document.querySelector('#reset').onclick=()=>build(true);
+document.querySelector('#read').onclick=()=>reader.act('read');
+document.querySelector('#style').onclick=()=>{reader.act('read');reader.act('tab','theme')};
+document.querySelector('#shelf').onclick=()=>{reader.act('read');reader.act('lib')};
+document.querySelector('#note').onclick=showNote;
+addEventListener('hashchange',()=>build());addEventListener('resize',fit);
+addEventListener('keydown',e=>{if(e.key===' '&&e.target.closest('button'))return;if(reader.key(e))e.preventDefault()});
+build();
+</script></body></html>

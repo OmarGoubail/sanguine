@@ -1,0 +1,190 @@
+namespace sanguine_server
+
+/// What an EPUB says about itself in its package file. The server reads this once, at import.
+@derive(Eq, Show)
+pub struct EpubInfo {
+    title: str = "",
+    authors: Vec<str> = [],
+    language: str = "",
+    publisher: str = "",
+    published: str = "",
+    description: str = "",
+    series: str = "",
+    series_index: f64 = 1.0,
+    /// `scheme:value` pairs such as `isbn:9780140449136`, in document order.
+    identifiers: Vec<str> = [],
+    /// Archive path of the cover picture, when the package names one that exists.
+    cover: str = "",
+}
+
+@derive(Show)
+pub struct BadEpub { reason: str }
+
+priv fn scan_all(bytes: [u8]) -> xml.Scanner {
+    let s = xml.Scanner.new()
+    s.push(bytes)
+    s.finish()
+    s
+}
+
+priv fn percent_decoded(href: str) -> str {
+    let b: [u8] = href
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    let i: u64 = 0
+    while i < b.len && b[i] != '#' && b[i] != '?' {
+        if b[i] == '%' && i + 2 < b.len {
+            if hex_digit(b[i + 1]) is .Some(hi) {
+                if hex_digit(b[i + 2]) is .Some(lo) {
+                    out.push_byte(hi * 16u8 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    .None
+}
+
+/// Collapses runs of whitespace and trims, so titles from hand-made package files compare cleanly.
+pub fn tidy(s: str) -> str {
+    let out = ""
+    let gap = false
+    for part in s.split(" ") {
+        for w in part.split("\n") {
+            for x in w.split("\t") {
+                let t = x.trim()
+                if t.is_empty() { continue }
+                if gap { out.push(" ") }
+                out.push(t)
+                gap = true
+            }
+        }
+    }
+    out
+}
+
+/// Reads `META-INF/container.xml` and the package file of an EPUB held in memory. The bytes are not changed.
+pub fn read_epub(bytes: [u8]) -> EpubInfo fails { BadEpub } {
+    let opts = zip.Options.default()
+    let archive = try { zip.Archive.from_bytes_with(bytes, opts)? } catch { _ => fail BadEpub { reason: "not a ZIP archive" } }
+    let container = try { zip.Archive.bytes(archive, "META-INF/container.xml", opts)? } catch {
+        _ => fail BadEpub { reason: "no META-INF/container.xml" }
+    }
+    let opf = ""
+    let s = scan_all(container.view_of())
+    loop {
+        let step = try { s.next()? } catch { _ => fail BadEpub { reason: "container.xml is not XML" } }
+        match step {
+            .Token { token } => {
+                if opf.is_empty() && token.named(s.buffer(), "rootfile") {
+                    if token.attr(s.buffer(), "full-path") is .Some(a) { opf = a.value(s.buffer()) }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    if opf.is_empty() { fail BadEpub { reason: "container.xml names no package file" } }
+    let package = try { zip.Archive.bytes(archive, opf, opts)? } catch { _ => fail BadEpub { reason: "package file missing" } }
+    let base = std.path.parent(opf) ?? ""
+    let info = EpubInfo {}
+    let hrefs: Map<str, str> = Map.new()
+    let cover_id = ""
+    let cover_href = ""
+    let spine_items: u64 = 0
+    // The element whose text is being collected, and the text so far.
+    let open = ""
+    let scheme = ""
+    let text = ""
+    let p = scan_all(package.view_of())
+    loop {
+        let step = try { p.next()? } catch { _ => fail BadEpub { reason: "package file is not XML" } }
+        match step {
+            .Token { token } => {
+                let buf = p.buffer()
+                if token.kind is .StartTag || token.kind is .EmptyTag {
+                    let prefix = std.text.from_utf8_lossy(token.prefix(buf))
+                    let local = std.text.from_utf8_lossy(token.local(buf))
+                    if prefix == "dc" && token.kind is .StartTag {
+                        open = local.clone()
+                        text = ""
+                        scheme = ""
+                        if token.attr(buf, "scheme") is .Some(a) { scheme = a.value(buf).trim().clone() }
+                    } else if local == "item" {
+                        if token.attr(buf, "id") is .Some(id) {
+                            if token.attr(buf, "href") is .Some(href) {
+                                let path = percent_decoded(href.value(buf))
+                                let full = if base.is_empty() { path.clone() } else { std.path.normalize(std.path.join(base, path)) }
+                                if token.attr(buf, "properties") is .Some(props) {
+                                    if props.value(buf).split(" ").contains("cover-image") { cover_href = full.clone() }
+                                }
+                                hrefs.insert(id.value(buf), full)
+                            }
+                        }
+                    } else if local == "meta" {
+                        if token.attr(buf, "name") is .Some(n) {
+                            let content = if token.attr(buf, "content") is .Some(c) { c.value(buf) } else { "" }
+                            let name = n.value(buf)
+                            if name == "cover" { cover_id = content.trim().clone() }
+                            else if name == "calibre:series" { info.series = tidy(content) }
+                            else if name == "calibre:series_index" { info.series_index = std.num.parse_f64(content.trim()) ?? 1.0 }
+                        }
+                    } else if local == "itemref" {
+                        spine_items += 1
+                    }
+                } else if token.kind is .Text || token.kind is .Cdata {
+                    if !open.is_empty() {
+                        if token.kind is .Cdata { text.push(std.text.from_utf8_lossy(token.content(p.buffer()))) }
+                        else { text.push(xml.decode(token.content(p.buffer()))) }
+                    }
+                } else if token.kind is .EndTag {
+                    let local = std.text.from_utf8_lossy(token.local(p.buffer()))
+                    if !open.is_empty() && local == open {
+                        let value = if open == "description" { text.trim().clone() } else { tidy(text) }
+                        if !value.is_empty() {
+                            if open == "title" && info.title.is_empty() { info.title = value }
+                            else if open == "creator" { info.authors.push(value) }
+                            else if open == "language" && info.language.is_empty() { info.language = value }
+                            else if open == "publisher" && info.publisher.is_empty() { info.publisher = value }
+                            else if open == "date" && info.published.is_empty() { info.published = value }
+                            else if open == "description" && info.description.is_empty() { info.description = value }
+                            else if open == "identifier" { info.identifiers.push(identifier(scheme, value)) }
+                        }
+                        open = ""
+                    }
+                }
+            },
+            .NeedMore | .Eof => break,
+        }
+    }
+    if spine_items == 0 { fail BadEpub { reason: "package file has an empty spine" } }
+    if cover_href.is_empty() && !cover_id.is_empty() {
+        if hrefs.lookup(cover_id) is .Some(h) { cover_href = h }
+    }
+    if !cover_href.is_empty() && zip.Archive.find(archive, cover_href).is_some() { info.cover = cover_href }
+    info
+}
+
+/// `scheme:value`, lowercasing the scheme. `urn:isbn:978…` becomes `isbn:978…` and `urn:uuid:…` becomes `uuid:…`.
+priv fn identifier(scheme: str, value: str) -> str {
+    let lower = value.lower()
+    if lower.starts_with("urn:isbn:") { return "isbn:${value[9..value.len()]}" }
+    if lower.starts_with("urn:uuid:") { return "uuid:${value[9..value.len()]}" }
+    if !scheme.is_empty() { return "${scheme.lower()}:$value" }
+    "id:$value"
+}
+
+/// The bytes of one archive entry, such as the cover.
+pub fn epub_entry(bytes: [u8], path: str) -> Vec<u8> fails { BadEpub } {
+    let opts = zip.Options.default()
+    let archive = try { zip.Archive.from_bytes_with(bytes, opts)? } catch { _ => fail BadEpub { reason: "not a ZIP archive" } }
+    try { zip.Archive.bytes(archive, path, opts)? } catch { _ => fail BadEpub { reason: "entry unreadable" } }
+}

@@ -1,0 +1,124 @@
+namespace proto
+
+// proto BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN SPINE PAGES OUT_PREFIX NOTE_W NOTE_H
+// proto BOOK toc OUT_FILE
+//
+// Draws PAGES pages from the start of spine item SPINE with Book.read_at and Reader.turn. For each page it writes
+// OUT_PREFIX-N.pgm and OUT_PREFIX-N.txt (Reader.page_text). For the first '*' glyph that Reader.link_at resolves,
+// it asks Reader.note for the floating preview, lays the note out in its own NOTE_W x NOTE_H Reader and writes
+// OUT_PREFIX-note.pgm. It then follows the link, draws the destination, returns and checks the page pixels match.
+// OUT_PREFIX.tsv gets one row per fact: kind, then values. The toc form writes Book.contents, one heading a line.
+
+priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs } fails { std.sys.IoError, sanguine.BadBook } {
+    let data: Vec<Vec<u8>> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
+    sanguine.Fonts.load(move data)?
+}
+
+priv fn write_page(path: str, pixels: Vec<u8>, w: u32, h: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("P5 $w $h 255\n")
+    out.push_bytes(pixels)
+    std.sys.Fs.write(path, out.into_vec())?
+}
+
+priv fn write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    std.sys.Fs.write(path, out.into_vec())?
+}
+
+priv fn pages(a: Vec<str>, s: sanguine.Settings, spine: u64, count: u64, note_s: sanguine.Settings) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let prefix = a[8]
+    let facts = std.bytes.Bytes.new()
+    let book = sanguine.Book.open()?
+    let r = book.read_at(family(a[1])?, s, sanguine.Location { spine, offset: 0 })?
+    let job = r.count_job()
+    while r.count_step(mut job) {}
+    let total = r.page_count() ?? 0u64
+    facts.push_str("chapter\t$spine\t$total\n")
+    let pixels: Vec<u8> = []
+    let noted = false
+    for p in 0..count {
+        let _ = r.load_pictures()?
+        r.draw(mut pixels)
+        write_page("$prefix-$p.pgm", pixels, s.width, s.height)?
+        write_text("$prefix-$p.txt", r.page_text())?
+        let at = r.bookmark()
+        facts.push_str("page\t$p\t${at.spine}\t${at.offset}\n")
+        for g in r.page_glyphs() {
+            if g.ch != 0x2Au32 || noted { continue }
+            let tx = g.x + g.advance * 0.5
+            let ty = g.baseline - g.size * 0.33
+            let .Some(link) = r.link_at(tx, ty) else { continue }
+            let .Some(note) = r.note(book, link.clone())? else { continue }
+            noted = true
+            facts.push_str("marker\t$p\t${g.x}\t${g.baseline}\t${g.size}\t${g.advance}\t${link.href}\t${note.more}\n")
+            let nr = sanguine.Reader.new(move note.chapter, family(a[1])?, note_s)
+            let np: Vec<u8> = []
+            nr.draw(mut np)
+            write_page("$prefix-note.pgm", np, note_s.width, note_s.height)?
+            write_text("$prefix-note.txt", nr.page_text())?
+            // The full passage, then back: the page must come back pixel for pixel.
+            if !r.follow(book, link)? { fail sanguine.BadBook { reason: "follow failed" } }
+            let there: Vec<u8> = []
+            let _ = r.load_pictures()?
+            r.draw(mut there)
+            write_page("$prefix-followed.pgm", there, s.width, s.height)?
+            write_text("$prefix-followed.txt", r.page_text())?
+            if !r.return_from_link(book)? { fail sanguine.BadBook { reason: "return failed" } }
+            let back: Vec<u8> = []
+            let _ = r.load_pictures()?
+            r.draw(mut back)
+            facts.push_str("returned\t${std.bytes.eq(back, pixels)}\t${r.returns()}\n")
+        }
+        if !r.turn(book, false)? { break }
+    }
+    std.sys.Fs.write("$prefix.tsv", facts.into_vec())?
+}
+
+priv fn toc(out: str) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let book = sanguine.Book.open()?
+    let rows = std.bytes.Bytes.new()
+    for e in book.contents()? {
+        let place = if e.target is .Some(t) { "${t.spine}\t${t.fragment ?? ""}" } else { "-\t" }
+        rows.push_str("${e.depth}\t$place\t${e.label}\n")
+    }
+    std.sys.Fs.write(out, rows.into_vec())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        try {
+            let a = std.os.args()
+            provide { bookfile.Open(a[0]) } {
+                if a.len() == 3 && a[1] == "toc" { toc(a[2])? } else {
+                    let s = sanguine.Settings {
+                        width: std.num.parse_u64(a[2])?.to_u32(),
+                        height: std.num.parse_u64(a[3])?.to_u32(),
+                        size: std.num.parse_f64(a[4])?.to_f32(),
+                        margin: std.num.parse_f64(a[5])?.to_f32(),
+                    }
+                    let note_s = sanguine.Settings {
+                        width: std.num.parse_u64(a[9])?.to_u32(),
+                        height: std.num.parse_u64(a[10])?.to_u32(),
+                        size: s.size,
+                        margin: s.size * 0.5,
+                        justify: false,
+                    }
+                    pages(a, s, std.num.parse_u64(a[6])?, std.num.parse_u64(a[7])?, note_s)?
+                }
+            }
+            0
+        } catch {
+            sanguine.BadBook { reason } => {
+                std.sys.Stdio.eprintln(reason)
+                1
+            }
+            _ => {
+                std.sys.Stdio.eprintln("failed")
+                1
+            }
+        }
+    }
+}

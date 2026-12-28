@@ -1,0 +1,221 @@
+namespace sanguine_server
+
+/// What a running server needs to know. Secrets come from the environment and never reach a response or log.
+pub struct ServerCfg {
+    paths: Paths,
+    /// Bearer token for the app and for administration.
+    token: str,
+    /// KOSync account for e-readers. `reader_key` is the MD5 hex KOReader sends, and is itself a secret.
+    reader_user: str = "",
+    reader_key: str = "",
+}
+
+priv enum Access { Open, App, Reader }
+
+@derive(std.Json)
+priv struct ErrorOut { code: i64, message: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct RevertInput { seq: i64, revision: i64 }
+
+@derive(std.Json)
+priv struct StatusOut { books: i64, trashed: i64, collections: i64, changes: i64, generation: str, schema: str }
+
+priv fn route_access(id: u32) -> Access {
+    if id == 0u32 { return .Open }
+    if id >= 22u32 && id <= 26u32 { return .Reader }
+    .App
+}
+
+priv fn error_response(status: u16, message: str) -> http.Response {
+    let code: i64 = if status == 401u16 { 2001 } else { 2003 }
+    http.Response.json(status, ErrorOut { code, message: message.clone() }).with_header("cache-control", "no-store")
+}
+
+priv fn json_text(status: u16, body: str) -> http.Response {
+    http.Response.text(status, body.clone()).with_content_type("application/json").with_header("cache-control", "no-store")
+}
+
+priv fn ok_json<T: std.Json>(value: T) -> http.Response {
+    http.Response.json(200u16, value).with_header("cache-control", "no-store")
+}
+
+priv fn body_json<T: std.Json>(req: http.Request) -> T fails { Reject } {
+    try { std.json.decode_bytes<T>(req.body_bytes())? } catch { e => fail reject(422, "Invalid JSON body: ${e.format()}") }
+}
+
+priv fn param_id(req: http.Request, i: u64) -> i64 fails { Reject } { parse_id(req.param(i) ?? "")? }
+
+priv fn query_text(req: http.Request) -> str { std.text.from_utf8_lossy(req.query()) }
+
+priv fn query_int(q: str, key: str, fallback: i64, lo: i64, hi: i64) -> i64 fails { Reject } {
+    let .Some(v) = query_param(q, key) else { return fallback }
+    let n = std.num.parse_i64(v) ?? fail reject(400, "Invalid $key")
+    if n < lo || n > hi { fail reject(400, "$key must be $lo to $hi") }
+    n
+}
+
+/// An ASCII file name for downloads, from the title.
+priv fn file_name(b: BookOut) -> str {
+    let out = std.bytes.Bytes.new()
+    let b2: [u8] = b.title
+    for c in b2 {
+        let keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_' || c == '.' || c == ','
+        if keep && out.len() < 120 { out.push_byte(c) }
+    }
+    let name = (out.to_str() ?? "").trim().clone()
+    if name.is_empty() { "book-${b.id}.epub" } else { "$name.epub" }
+}
+
+priv fn authorized(cfg: ServerCfg, req: http.Request, access: Access) -> bool {
+    match access {
+        .Open => true,
+        .App => same_secret(req.header("authorization") ?? "", "Bearer ${cfg.token}"),
+        .Reader => same_secret(req.header("x-auth-user") ?? "", cfg.reader_user) && same_secret(req.header("x-auth-key") ?? "", cfg.reader_key),
+    }
+}
+
+/// Runs `route` with the database open and, for writes, inside one immediate transaction. Closing without
+/// `COMMIT` rolls the transaction back, so a refused request leaves no partial change.
+priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    let id = req.route_id()
+    if id != 11u32 && req.body_bytes().len > 1024u64 * 1024 { fail reject(413, "Request too large") }
+    let p = cfg.paths
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    let q = query_text(req)
+    let at = now_text()
+    let write = !(req.method() is .Get)
+    if write { let _ = db.exec("BEGIN IMMEDIATE")? }
+    let resp = match id {
+        0u32 => json_text(200u16, "{\"ok\":true}"),
+        1u32 => {
+            let s = Search {
+                text: query_param(q, "q") ?? "",
+                collection: query_int(q, "collection", 0, 0, 9_007_199_254_740_991)?,
+                trashed: (query_param(q, "trashed") ?? "") == "1",
+                order: query_param(q, "order") ?? "title",
+                offset: query_int(q, "offset", 0, 0, 1_000_000_000)?,
+                limit: query_int(q, "limit", 100, 1, 500)?,
+            }
+            ok_json(search_books(mut db, s)?)
+        },
+        2u32 => ok_json(get_book(mut db, param_id(req, 0)?)?),
+        3u32 => ok_json(edit_book(mut db, param_id(req, 0)?, body_json<BookEdit>(req)?, at)?),
+        4u32 => ok_json(trash_book(mut db, param_id(req, 0)?, at)?),
+        5u32 => ok_json(restore_book(mut db, param_id(req, 0)?, at)?),
+        6u32 => {
+            let b = get_book(mut db, param_id(req, 0)?)?
+            let bytes = read_blob(p, b.digest)?
+            http.Response.bytes(200u16, bytes)
+                .with_content_type("application/epub+zip")
+                .with_header("etag", "\"${b.digest}\"")
+                .with_header("x-content-sha256", b.digest)
+                .with_header("content-disposition", "attachment; filename=\"${file_name(b)}\"")
+                .with_header("cache-control", "private, no-cache")
+        },
+        7u32 | 8u32 => {
+            let b = get_book(mut db, param_id(req, 0)?)?
+            let pq: Vec<bsqlite.OwnedVal> = [int(b.id)]
+            let rows = db.query_params("SELECT cover FROM books WHERE id=?", pq.view_of())?
+            let cover = cell_str(rows, 0, 0)
+            if cover.is_empty() { fail reject(404, "No cover") }
+            let bytes = read_blob(p, cover)?
+            let png = bytes.len() > 4 && bytes[0] == 0x89u8 && bytes[1] == 'P'
+            http.Response.bytes(200u16, bytes).with_content_type(if png { "image/png" } else { "image/jpeg" })
+                .with_header("etag", "\"$cover\"").with_header("cache-control", "private, max-age=86400")
+        },
+        9u32 => ok_json(book_history(mut db, param_id(req, 0)?)?),
+        10u32 => {
+            let input = body_json<RevertInput>(req)?
+            ok_json(revert_book(mut db, param_id(req, 0)?, input.seq, input.revision, at)?)
+        },
+        11u32 => ok_json(import_epub(mut db, p, req.body_bytes(), Origin {}, at)?),
+        12u32 => ok_json(import_status(mut db, req.param(0) ?? "")?),
+        13u32 => ok_json(list_collections(mut db, (query_param(q, "trashed") ?? "") == "1")?),
+        14u32 => ok_json(create_collection(mut db, body_json<CollectionInput>(req)?.name, at)?),
+        15u32 => ok_json(rename_collection(mut db, param_id(req, 0)?, body_json<CollectionInput>(req)?, at)?),
+        16u32 => ok_json(trash_collection(mut db, param_id(req, 0)?, at)?),
+        17u32 => ok_json(restore_collection(mut db, param_id(req, 0)?, at)?),
+        18u32 => ok_json(set_membership(mut db, param_id(req, 0)?, param_id(req, 1)?, true, at)?),
+        19u32 => ok_json(set_membership(mut db, param_id(req, 0)?, param_id(req, 1)?, false, at)?),
+        20u32 => json_text(200u16, receive_operation(mut db, req.body_bytes())?),
+        21u32 => json_text(200u16, changes_page(mut db, query_param(q, "after") ?? "", query_int(q, "limit", 50, 1, 100)?)?),
+        22u32 => json_text(200u16, "{\"authorized\":\"OK\"}"),
+        23u32 => json_text(200u16, put_kosync(mut db, req.body_bytes(), now_seconds())?),
+        24u32 => json_text(200u16, get_kosync(mut db, req.param(0) ?? "")?),
+        25u32 => fail reject(403, "Registration is closed"),
+        26u32 => json_text(200u16, "{\"state\":\"OK\"}"),
+        27u32 => {
+            let none: Vec<bsqlite.OwnedVal> = []
+            ok_json(StatusOut {
+                books: scalar_int(mut db, "SELECT count(*) FROM books WHERE trashed_at IS NULL", none.view_of())?,
+                trashed: scalar_int(mut db, "SELECT count(*) FROM books WHERE trashed_at IS NOT NULL", none.view_of())?,
+                collections: scalar_int(mut db, "SELECT count(*) FROM collections WHERE trashed_at IS NULL", none.view_of())?,
+                changes: scalar_int(mut db, "SELECT count(*) FROM changes", none.view_of())?,
+                generation: meta_value(mut db, "generation")?,
+                schema: meta_value(mut db, "schema")?,
+            })
+        },
+        28u32 => ok_json(list_unmatched(mut db)?),
+        29u32 => json_text(200u16, link_document(mut db, req.param(0) ?? "", query_int(q, "book", 0, 1, 9_007_199_254_740_991)?)?),
+        _ => fail reject(404, "Not found"),
+    }
+    if write { let _ = db.exec("COMMIT")? }
+    resp
+}
+
+layer Server(move cfg: ServerCfg): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/healthz", 0)?
+        b.add(.Get, "/v1/books", 1)?
+        b.add(.Get, "/v1/books/{id}", 2)?
+        b.add(.Patch, "/v1/books/{id}", 3)?
+        b.add(.Delete, "/v1/books/{id}", 4)?
+        b.add(.Post, "/v1/books/{id}/restore", 5)?
+        b.add(.Get, "/v1/books/{id}/epub", 6)?
+        b.add(.Get, "/v1/books/{id}/cover", 7)?
+        b.add(.Get, "/v1/books/{id}/thumb", 8)?
+        b.add(.Get, "/v1/books/{id}/history", 9)?
+        b.add(.Post, "/v1/books/{id}/revert", 10)?
+        b.add(.Post, "/v1/imports", 11)?
+        b.add(.Get, "/v1/imports/{digest}", 12)?
+        b.add(.Get, "/v1/collections", 13)?
+        b.add(.Post, "/v1/collections", 14)?
+        b.add(.Patch, "/v1/collections/{id}", 15)?
+        b.add(.Delete, "/v1/collections/{id}", 16)?
+        b.add(.Post, "/v1/collections/{id}/restore", 17)?
+        b.add(.Put, "/v1/collections/{id}/books/{book}", 18)?
+        b.add(.Delete, "/v1/collections/{id}/books/{book}", 19)?
+        b.add(.Post, "/v1/operations", 20)?
+        b.add(.Get, "/v1/changes", 21)?
+        b.add(.Get, "/users/auth", 22)?
+        b.add(.Put, "/syncs/progress", 23)?
+        b.add(.Get, "/syncs/progress/{document}", 24)?
+        b.add(.Post, "/users/create", 25)?
+        b.add(.Get, "/healthcheck", 26)?
+        b.add(.Get, "/v1/status", 27)?
+        b.add(.Get, "/v1/unmatched", 28)?
+        b.add(.Put, "/v1/documents/{hash}", 29)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) {
+            return error_response(answer.status, if answer.status == 405u16 { "Method not allowed" } else { "Not found" })
+        }
+        if !authorized(cfg, req, route_access(req.route_id())) { return error_response(401, "Unauthorized") }
+        try { route(cfg, req)? } catch {
+            Reject { status, message } => error_response(status, message),
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("sanguine: file error on route ${req.route_id()}")
+                error_response(500, "Request failed")
+            },
+            e => {
+                std.sys.Stdio.eprintln("sanguine: database error on route ${req.route_id()}: $e")
+                error_response(500, "Request failed")
+            },
+        }
+    }
+}

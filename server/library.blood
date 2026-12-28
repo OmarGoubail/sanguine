@@ -1,0 +1,336 @@
+namespace sanguine_server
+
+/// The editable description of a book. History entries keep this shape, so any edit can be reverted.
+@derive(std.Json, Eq, Show)
+pub struct Meta {
+    title: str,
+    authors: Vec<str>,
+    series: str,
+    @std.Json(rename: "seriesIndex") series_index: f64,
+    language: str,
+    publisher: str,
+    published: str,
+    description: str,
+    identifiers: Vec<str>,
+}
+
+@derive(std.Json, Show)
+pub struct BookOut {
+    id: i64,
+    uuid: str,
+    title: str,
+    sort: str,
+    authors: Vec<str>,
+    series: str,
+    @std.Json(rename: "seriesIndex") series_index: f64,
+    language: str,
+    publisher: str,
+    published: str,
+    description: str,
+    identifiers: Vec<str>,
+    collections: Vec<i64>,
+    /// SHA-256 of the original EPUB, which the server never rewrites.
+    digest: str,
+    /// KOReader's partial MD5 of the same file; KOSync names the book by it.
+    document: str,
+    edition: str,
+    @std.Json(rename: "progressID") progress_id: str,
+    size: i64,
+    @std.Json(rename: "hasCover") has_cover: bool,
+    @std.Json(rename: "calibreID") calibre_id: i64,
+    source: str,
+    added: str,
+    updated: str,
+    revision: i64,
+    trashed: bool,
+}
+
+@derive(std.Json)
+pub struct BookPage { items: Vec<BookOut>, total: i64, offset: i64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct BookEdit {
+    revision: i64,
+    title: Option<str> = .None,
+    authors: Option<Vec<str>> = .None,
+    series: Option<str> = .None,
+    @std.Json(rename: "seriesIndex") series_index: Option<f64> = .None,
+    language: Option<str> = .None,
+    publisher: Option<str> = .None,
+    published: Option<str> = .None,
+    description: Option<str> = .None,
+    identifiers: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+pub struct EditionData {
+    id: i64,
+    uuid: str,
+    title: str,
+    document: str,
+    digest: str,
+    @std.Json(rename: "progressID") progress_id: str,
+}
+
+priv const BOOK_COLS: str = "id, uuid, title, sort, authors, series, series_index, language, publisher, published, description, identifiers, epub, document, size, cover, calibre_id, source, added_at, updated_at, revision, trashed_at, progress_id, (SELECT group_concat(m.collection_id) FROM memberships m JOIN collections c ON c.id = m.collection_id WHERE m.book_id = books.id AND c.trashed_at IS NULL)"
+
+pub fn edition_key(uuid: str, digest: str) -> str { "sanguine:$uuid:EPUB:$digest" }
+
+priv fn book_at(rows: bsqlite.RowSet, r: u64) -> BookOut {
+    let collections: Vec<i64> = []
+    for part in cell_str(rows, r, 23).split(",") {
+        let n = std.num.parse_i64(part) ?? 0
+        if n > 0 { collections.push(n) }
+    }
+    collections.sort()
+    let uuid = cell_str(rows, r, 1)
+    let digest = cell_str(rows, r, 12)
+    BookOut {
+        id: cell_int(rows, r, 0),
+        uuid: uuid.clone(),
+        title: cell_str(rows, r, 2),
+        sort: cell_str(rows, r, 3),
+        authors: decode_strs(cell_str(rows, r, 4)),
+        series: cell_str(rows, r, 5),
+        series_index: cell_real(rows, r, 6),
+        language: cell_str(rows, r, 7),
+        publisher: cell_str(rows, r, 8),
+        published: cell_str(rows, r, 9),
+        description: cell_str(rows, r, 10),
+        identifiers: decode_strs(cell_str(rows, r, 11)),
+        collections,
+        edition: edition_key(uuid, digest),
+        digest,
+        document: cell_str(rows, r, 13),
+        size: cell_int(rows, r, 14),
+        has_cover: !cell_null(rows, r, 15),
+        calibre_id: cell_int(rows, r, 16),
+        source: cell_str(rows, r, 17),
+        added: cell_str(rows, r, 18),
+        updated: cell_str(rows, r, 19),
+        revision: cell_int(rows, r, 20),
+        trashed: !cell_null(rows, r, 21),
+        progress_id: cell_str(rows, r, 22),
+    }
+}
+
+pub fn BookOut.meta(b: BookOut) -> Meta {
+    Meta {
+        title: b.title.clone(), authors: b.authors.clone(), series: b.series.clone(), series_index: b.series_index,
+        language: b.language.clone(), publisher: b.publisher.clone(), published: b.published.clone(),
+        description: b.description.clone(), identifiers: b.identifiers.clone(),
+    }
+}
+
+/// One book, trashed or not.
+pub fn find_book(mut db: bsqlite.Database, id: i64) -> Option<BookOut> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [int(id)]
+    let rows = db.query_params("SELECT $BOOK_COLS FROM books WHERE id = ?", p.view_of())?
+    if rows.len() == 0 { return .None }
+    .Some(book_at(rows, 0))
+}
+
+pub fn get_book(mut db: bsqlite.Database, id: i64) -> BookOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    find_book(mut db, id)? ?? fail reject(404, "No such book")
+}
+
+pub fn find_by_digest(mut db: bsqlite.Database, digest: str) -> Option<BookOut> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(digest)]
+    let rows = db.query_params("SELECT $BOOK_COLS FROM books WHERE epub = ?", p.view_of())?
+    if rows.len() == 0 { return .None }
+    .Some(book_at(rows, 0))
+}
+
+pub fn find_by_document(mut db: bsqlite.Database, document: str) -> Vec<BookOut> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(document)]
+    let rows = db.query_params("SELECT $BOOK_COLS FROM books WHERE document = ? AND trashed_at IS NULL", p.view_of())?
+    let out: Vec<BookOut> = []
+    for r in 0..rows.len() { out.push(book_at(rows, r)) }
+    out
+}
+
+pub struct Search {
+    text: str = "",
+    collection: i64 = 0,
+    trashed: bool = false,
+    order: str = "title",
+    offset: i64 = 0,
+    limit: i64 = 100,
+}
+
+/// Books matching every word of `s.text` in the title, authors, series, publisher, identifiers or description.
+pub fn search_books(mut db: bsqlite.Database, s: Search) -> BookPage needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filter = if s.trashed { "trashed_at IS NOT NULL" } else { "trashed_at IS NULL" }
+    let params: Vec<bsqlite.OwnedVal> = []
+    for word in s.text.split(" ") {
+        let w = word.trim()
+        if w.is_empty() { continue }
+        filter.push(" AND (title || ' ' || authors || ' ' || series || ' ' || publisher || ' ' || identifiers || ' ' || description) LIKE ? ESCAPE '\\'")
+        params.push(txt("%${like_escape(w)}%"))
+    }
+    if s.collection > 0 {
+        filter.push(" AND id IN (SELECT book_id FROM memberships WHERE collection_id = ?)")
+        params.push(int(s.collection))
+    }
+    let total = scalar_int(mut db, "SELECT count(*) FROM books WHERE $filter", params.view_of())?
+    let order = if s.order == "added" { "added_at DESC, id DESC" }
+        else if s.order == "author" { "authors COLLATE NOCASE, sort COLLATE NOCASE, id" }
+        else if s.order == "updated" { "updated_at DESC, id DESC" }
+        else { "sort COLLATE NOCASE, id" }
+    params.push(int(s.limit))
+    params.push(int(s.offset))
+    let rows = db.query_params("SELECT $BOOK_COLS FROM books WHERE $filter ORDER BY $order LIMIT ? OFFSET ?", params.view_of())?
+    let items: Vec<BookOut> = []
+    for r in 0..rows.len() { items.push(book_at(rows, r)) }
+    BookPage { items, total, offset: s.offset }
+}
+
+priv fn like_escape(w: str) -> str { w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") }
+
+/// A sort key that files "The Big Short" under B, as Calibre does.
+pub fn title_sort(title: str) -> str {
+    let lower = title.lower()
+    for article in ["the ", "a ", "an "] {
+        if lower.starts_with(article) && title.len() > article.len() {
+            return "${title[article.len()..title.len()]}, ${title[0..article.len() - 1]}"
+        }
+    }
+    title.clone()
+}
+
+/// Checks the limits every stored description must meet.
+pub fn check_meta(m: Meta) fails { Reject } {
+    if m.title.trim().is_empty() { fail reject(422, "Title is required") }
+    if m.title.len() > 1024 { fail reject(422, "Title is too long") }
+    if m.authors.len() > 64 { fail reject(422, "Too many authors") }
+    for a in m.authors {
+        if a.trim().is_empty() || a.len() > 512 { fail reject(422, "Each author needs a name under 512 bytes") }
+    }
+    if m.identifiers.len() > 64 { fail reject(422, "Too many identifiers") }
+    for i in m.identifiers {
+        if !i.contains(":") || i.len() > 512 { fail reject(422, "Identifiers look like scheme:value") }
+    }
+    if m.series.len() > 512 || m.language.len() > 64 || m.publisher.len() > 512 || m.published.len() > 64 {
+        fail reject(422, "A field is too long")
+    }
+    if m.description.len() > 65536 { fail reject(422, "Description is too long") }
+    if !(m.series_index >= 0.0 && m.series_index < 100000.0) { fail reject(422, "Series index is out of range") }
+}
+
+priv fn record(mut db: bsqlite.Database, at: str, action: str, book: i64, collection: i64, before: str, after: str)
+    needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [txt(at), txt(action), if book > 0 { int(book) } else { null() },
+        if collection > 0 { int(collection) } else { null() }, txt(before), txt(after)]
+    let _ = db.exec_params("INSERT INTO history(at, action, book_id, collection_id, before, after) VALUES (?,?,?,?,?,?)", p.view_of())?
+}
+
+/// Writes `m` over a book's description when `revision` is still current, keeping the old one in history.
+pub fn write_meta(mut db: bsqlite.Database, id: i64, revision: i64, m: Meta, action: str, at: str) -> BookOut
+    needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    check_meta(m)?
+    let current = get_book(mut db, id)?
+    if current.trashed { fail reject(409, "Book is in the trash") }
+    if current.revision != revision { fail reject(409, "Book changed since revision $revision; it is now ${current.revision}") }
+    let p: Vec<bsqlite.OwnedVal> = [txt(m.title.trim()), txt(title_sort(m.title.trim())), txt(json_strs(m.authors)),
+        txt(m.series), real(m.series_index), txt(m.language), txt(m.publisher), txt(m.published), txt(m.description),
+        txt(json_strs(m.identifiers)), txt(at), int(id), int(revision)]
+    let n = db.exec_params("UPDATE books SET title=?, sort=?, authors=?, series=?, series_index=?, language=?, publisher=?, published=?, description=?, identifiers=?, updated_at=?, revision=revision+1 WHERE id=? AND revision=?", p.view_of())?
+    if n != 1 { fail reject(409, "Book changed during the edit") }
+    record(mut db, at, action, id, 0, std.json.encode(current.meta()), std.json.encode(m))?
+    let after = get_book(mut db, id)?
+    if after.title != current.title { append_edition(mut db, after, false, at)? }
+    after
+}
+
+pub fn edit_book(mut db: bsqlite.Database, id: i64, e: BookEdit, at: str) -> BookOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let current = get_book(mut db, id)?
+    let m = current.meta()
+    if e.title is .Some(v) { m.title = v.clone() }
+    if e.authors is .Some(v) { m.authors = v.clone() }
+    if e.series is .Some(v) { m.series = v.clone() }
+    if e.series_index is .Some(v) { m.series_index = v }
+    if e.language is .Some(v) { m.language = v.clone() }
+    if e.publisher is .Some(v) { m.publisher = v.clone() }
+    if e.published is .Some(v) { m.published = v.clone() }
+    if e.description is .Some(v) { m.description = v.clone() }
+    if e.identifiers is .Some(v) { m.identifiers = v.clone() }
+    write_meta(mut db, id, e.revision, m, "edit", at)?
+}
+
+/// Moves a book to the trash. Its file, collections and reading data stay; restore brings all of it back.
+pub fn trash_book(mut db: bsqlite.Database, id: i64, at: str) -> BookOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let b = get_book(mut db, id)?
+    if b.trashed { return b }
+    let p: Vec<bsqlite.OwnedVal> = [txt(at), txt(at), int(id)]
+    let _ = db.exec_params("UPDATE books SET trashed_at=?, updated_at=?, revision=revision+1 WHERE id=?", p.view_of())?
+    record(mut db, at, "trash", id, 0, "{}", "{}")?
+    let after = get_book(mut db, id)?
+    append_edition(mut db, after, true, at)?
+    after
+}
+
+pub fn restore_book(mut db: bsqlite.Database, id: i64, at: str) -> BookOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let b = get_book(mut db, id)?
+    if !b.trashed { return b }
+    let p: Vec<bsqlite.OwnedVal> = [txt(at), int(id)]
+    let _ = db.exec_params("UPDATE books SET trashed_at=NULL, updated_at=?, revision=revision+1 WHERE id=?", p.view_of())?
+    record(mut db, at, "restore", id, 0, "{}", "{}")?
+    let after = get_book(mut db, id)?
+    append_edition(mut db, after, false, at)?
+    after
+}
+
+@derive(std.Json)
+pub struct HistoryEntry { seq: i64, at: str, action: str, before: str, after: str }
+
+pub fn book_history(mut db: bsqlite.Database, id: i64) -> Vec<HistoryEntry> needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let _ = get_book(mut db, id)?
+    let p: Vec<bsqlite.OwnedVal> = [int(id)]
+    let rows = db.query_params("SELECT seq, at, action, before, after FROM history WHERE book_id=? ORDER BY seq DESC LIMIT 200", p.view_of())?
+    let out: Vec<HistoryEntry> = []
+    for r in 0..rows.len() {
+        out.push(HistoryEntry { seq: cell_int(rows, r, 0), at: cell_str(rows, r, 1), action: cell_str(rows, r, 2),
+            before: cell_str(rows, r, 3), after: cell_str(rows, r, 4) })
+    }
+    out
+}
+
+/// Puts back the description a book had before history entry `seq`.
+pub fn revert_book(mut db: bsqlite.Database, id: i64, seq: i64, revision: i64, at: str) -> BookOut
+    needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let p: Vec<bsqlite.OwnedVal> = [int(seq), int(id)]
+    let rows = db.query_params("SELECT before FROM history WHERE seq=? AND book_id=? AND action IN ('edit','revert','import')", p.view_of())?
+    if rows.len() == 0 { fail reject(404, "No such edit for this book") }
+    let m = try { std.json.decode<Meta>(cell_str(rows, 0, 0))? } catch { _ => fail reject(409, "That entry holds no description to restore") }
+    write_meta(mut db, id, revision, m, "revert", at)?
+}
+
+/// Adds the book for an EPUB already stored as a file. `uuid` and `calibre_id` come from Calibre when imported from it.
+pub fn insert_book(mut db: bsqlite.Database, m: Meta, digest: str, document: str, size: i64, cover: str,
+    uuid: str, calibre_id: i64, source: str, added: str, at: str) -> BookOut
+    needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, Reject } {
+    check_meta(m)?
+    let progress = new_uuid()
+    let p: Vec<bsqlite.OwnedVal> = [txt(uuid), txt(m.title.trim()), txt(title_sort(m.title.trim())), txt(json_strs(m.authors)),
+        txt(m.series), real(m.series_index), txt(m.language), txt(m.publisher), txt(m.published), txt(m.description),
+        txt(json_strs(m.identifiers)), txt(digest), txt(document), int(size), opt_txt(cover), txt(progress),
+        if calibre_id > 0 { int(calibre_id) } else { null() }, txt(source), txt(added), txt(at)]
+    let _ = db.exec_params("INSERT INTO books(uuid, title, sort, authors, series, series_index, language, publisher, published, description, identifiers, epub, document, size, cover, progress_id, calibre_id, source, added_at, updated_at, revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)", p.view_of())?
+    let id = db.last_insert_rowid()
+    record(mut db, at, "import", id, 0, "{}", std.json.encode(m))?
+    let b = get_book(mut db, id)?
+    append_edition(mut db, b, false, at)?
+    b
+}
+
+/// Publishes the edition record that readers sync against. A trashed book's edition is a tombstone.
+pub fn append_edition(mut db: bsqlite.Database, b: BookOut, deleted: bool, at: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = at
+    let data = EditionData { id: b.id, uuid: b.uuid.clone(), title: b.title.clone(), document: b.document.clone(),
+        digest: b.digest.clone(), progress_id: b.progress_id.clone() }
+    let _ = append_change(mut db, Change {
+        kind: "edition", entity_id: b.edition.clone(), edition: b.edition.clone(), status: "confirmed",
+        deleted, data: std.json.encode(data),
+    })?
+}
