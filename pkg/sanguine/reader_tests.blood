@@ -1,5 +1,12 @@
 namespace sanguine
 
+// Revisit a warmed size with no file service, new allocations or buffer clones.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn warm_resize(mut r: Reader, s: Settings, held: u64, mut pixels: Vec<u8>) {
+    r.resize(s, held, 160.0)
+    r.draw(mut pixels)
+}
+
 test "first page ignores the tail and turns match full pagination" {
     provide { std.sys.Host } {
         let text = "<body><h1>Opening</h1>"
@@ -34,6 +41,22 @@ test "first page ignores the tail and turns match full pagination" {
             assert std.bytes.eq(actual, expected)
         }
         assert !reader.back()
+        let stale = reader.count_job()
+        assert reader.count_step(mut stale)
+        let larger = s
+        larger.size = 27.0
+        reader.resize(larger, 0, 0.0)
+        assert !reader.count_step(mut stale)
+        assert reader.page_count() is .None
+        let job = reader.count_job()
+        while reader.count_step(mut job) {}
+        let .Some(total) = reader.page_count() else { assert false; return }
+        let resized = p.lay_out(larger, fonts, mut b)
+        assert total == resized.pages.len()
+        assert total != all.pages.len()
+        reader.draw(mut actual)
+        resized.draw(p, 0, larger, fonts, mut cache, mut expected)
+        assert std.bytes.eq(actual, expected)
     }
 }
 
@@ -44,9 +67,11 @@ test "a source position survives changes to width, size and font without a chapt
         text.push("</body>")
         let c = Chapter.parse(text)?
         let target = c.runs[c.blocks[405].from].start + 18
+        let plain = c.text.clone()
         let s = Settings { width: 340, height: 410, margin: 16.0, size: 21.0 }
         let r = Reader.open_at(move c, literata()?, s, target)
         assert r.contains(target)
+        for x in 0..340 { assert plain.byte(r.position(x.to_f32(), 160.0)) != ' ' }
         let held = r.position(140.0, 160.0)
         let first: Vec<u8> = []
         let again: Vec<u8> = []
@@ -55,9 +80,16 @@ test "a source position survives changes to width, size and font without a chapt
             s.size = size
             s.width = 420
             r.resize(s, held, 160.0)
+            r.draw(mut first)
             assert r.contains(held)
         }
         assert r.shaped < 20
+        r.draw(mut again)
+        for size in [27.0f32, 18.0f32, 21.0f32] {
+            s.size = size
+            warm_resize(mut r, s, held, mut again)
+        }
+        assert std.bytes.eq(first, again)
         r.change_font(literata()?, held, 160.0)
         assert r.contains(held)
         r.draw(mut first)
@@ -74,5 +106,33 @@ test "a source position survives changes to width, size and font without a chapt
         assert r.forward()
         r.draw(mut again)
         assert std.bytes.eq(first, again)
+    }
+}
+
+test "turns load only the chapter they enter and a failed turn keeps the page" {
+    provide { std.sys.Host } {
+        let archive = zip.Archive.new()
+        archive.put("a.xhtml", "<body><p>First.</p></body>", .Stored)?
+        archive.put("b.xhtml", "<body><p>Second.</p></body>", .Deflated)?
+        // The third spine reference is unreadable. Opening and the first turn must not touch it.
+        let book = Book { spine: [0, 1, 999] }
+        let s = Settings { width: 300, height: 400, margin: 20.0, size: 24.0 }
+        let start = Location { spine: 0, offset: 0 }
+        let r = book.read_at(archive, literata()?, s, start)?
+        assert r.shaped == 1
+        let a: Vec<u8> = []
+        let b: Vec<u8> = []
+        r.draw(mut a)
+        assert r.turn(book, archive, false)?
+        assert r.shaped == 2 && r.bookmark().spine == 1
+        r.draw(mut b)
+        assert !std.bytes.eq(a, b)
+        let failed: Option<bool> = try r.turn(book, archive, false)
+        assert failed is .None
+        assert r.bookmark().spine == 1
+        assert r.turn(book, archive, true)?
+        r.draw(mut b)
+        assert r.bookmark() == start && std.bytes.eq(a, b)
+        assert !r.turn(book, archive, true)?
     }
 }

@@ -1,0 +1,7 @@
+/// Model checks sanguine.PageCount with Blood's verify package, which only this test tool uses.
+Package {
+    name: "countcheck"
+    deps: [Dep { name: "sanguine" }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+    caps: []
+}

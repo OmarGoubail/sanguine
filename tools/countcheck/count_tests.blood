@@ -1,0 +1,324 @@
+namespace countcheck
+
+// A model of sanguine.PageCount during resizes, checked with Blood's verify package.
+//
+// The reader asks for at most `requests` counts, each for a small or a big page size. Each request
+// starts one piece of counting work under its own ticket. Work may finish at any time, even after
+// newer requests (the race), and stale work may notice through `wanted` that it is cancelled and
+// stop. Tickets are 1..requests and bit t of a mask stands for ticket t.
+
+/// Pages the work under a ticket reports: a different count for each size, so a stale count shows.
+pub fn pages_for(big: bool) -> u8 { if big { 30u8 } else { 20u8 } }
+
+priv fn bit(t: u8) -> u8 { 1u8 << t }
+
+priv fn without(mask: u8, t: u8) -> u8 { mask & (255u8 ^ bit(t)) }
+
+@derive(Eq, Ord, Hash, Copy)
+pub struct CountState {
+    /// Requests so far; the newest ticket is `asked`.
+    pub asked: u8,
+    /// Bit t: request t asked for the big size.
+    pub big: u8,
+    /// Bit t: the work for ticket t still runs.
+    pub running: u8,
+    /// The count the reader sees; 0 while unknown.
+    pub pages: u8,
+    /// The ticket that set `pages`; 0 while unknown.
+    pub from: u8,
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum CountAct {
+    /// The reader resizes and asks for a new count.
+    Resize { big: bool },
+    /// The work for ticket `t` reports its count.
+    Finish { t: u8 },
+    /// The work for ticket `t` sees it is not wanted and stops without reporting.
+    Stop { t: u8 },
+    /// Nothing happens.
+    Idle,
+}
+
+/// Planted model bugs, so the checks are shown to bite.
+@derive(Eq, Copy)
+pub enum Bug {
+    None,
+    /// Any finish sets the count: the last finish wins instead of the latest request.
+    StaleWins,
+    /// Stale work can never stop early: cancellation does not exist.
+    NoCancel,
+    /// The newest work can be cancelled too, so the newest request may never be counted.
+    StopCurrent,
+}
+
+@derive(Copy)
+pub struct CountModel {
+    pub requests: u8,
+    pub bug: Bug = Bug.None,
+}
+
+impl verify.Named<CountAct> for CountModel {
+    fn action_name(_m: Self, a: CountAct) -> str {
+        match (a) {
+            CountAct.Resize { big } => if big { "resize-big" } else { "resize-small" },
+            CountAct.Finish { t } => "finish-$t",
+            CountAct.Stop { t } => "stop-$t",
+            CountAct.Idle => "idle",
+        }
+    }
+}
+
+impl verify.Model<CountState, CountAct> for CountModel {
+    fn init(_m: Self, mut out: Vec<CountState>) {
+        out.push(CountState { asked: 0u8, big: 0u8, running: 0u8, pages: 0u8, from: 0u8 })
+    }
+    fn actions(m: Self, s: CountState, mut out: Vec<CountAct>) {
+        if s.asked < m.requests {
+            out.push(CountAct.Resize { big: false })
+            out.push(CountAct.Resize { big: true })
+        }
+        for t in 1u8..(s.asked + 1u8) {
+            if s.running & bit(t) != 0u8 {
+                out.push(CountAct.Finish { t })
+                // Offered for every running ticket; `step` refuses it for the wanted one.
+                out.push(CountAct.Stop { t })
+            }
+        }
+        out.push(CountAct.Idle)
+    }
+    fn step(m: Self, s: CountState, a: CountAct) -> Option<CountState> {
+        match (a) {
+            CountAct.Resize { big } => {
+                if s.asked >= m.requests { return .None }
+                let t = s.asked + 1u8
+                let mask = if big { s.big | bit(t) } else { s.big }
+                .Some(CountState { asked: t, big: mask, running: s.running | bit(t), pages: 0u8, from: 0u8 })
+            },
+            CountAct.Finish { t } => {
+                if s.running & bit(t) == 0u8 { return .None }
+                let running = without(s.running, t)
+                let takes = (t == s.asked && s.pages == 0u8) || m.bug == Bug.StaleWins
+                if takes {
+                    .Some(CountState { asked: s.asked, big: s.big, running, pages: pages_for(s.big & bit(t) != 0u8), from: t })
+                } else {
+                    .Some(CountState { asked: s.asked, big: s.big, running, pages: s.pages, from: s.from })
+                }
+            },
+            CountAct.Stop { t } => {
+                if s.running & bit(t) == 0u8 || m.bug == Bug.NoCancel { return .None }
+                if t == s.asked && m.bug != Bug.StopCurrent { return .None }
+                .Some(CountState { asked: s.asked, big: s.big, running: without(s.running, t), pages: s.pages, from: s.from })
+            },
+            CountAct.Idle => .Some(s),
+        }
+    }
+    fn check(_m: Self, s: CountState, mut broken: Vec<verify.FailureId>) {
+        if s.pages != 0u8 && s.from != s.asked {
+            broken.push(verify.FailureId.invariant("stale", verify.FailureKind.Custom("count-from-older-request")))
+        }
+        if s.pages != 0u8 && s.pages != pages_for(s.big & bit(s.asked) != 0u8) {
+            broken.push(verify.FailureId.invariant("pages", verify.FailureKind.Custom("count-for-other-size")))
+        }
+        if s.asked > 0u8 && s.pages == 0u8 && s.running & bit(s.asked) == 0u8 {
+            broken.push(verify.FailureId.invariant("lost", verify.FailureKind.Custom("newest-request-never-counted")))
+        }
+    }
+}
+
+@derive(Eq, Ord, Hash, Copy)
+pub enum CountPred {
+    /// The newest request has no count yet.
+    Counting,
+    /// The reader sees a count.
+    Known,
+    /// No stale work runs.
+    NoStale,
+    /// No work runs, and the newest request, if any, has its count.
+    Settled,
+}
+
+/// Fairness: the work for ticket t, while it runs, eventually finishes (it may stop first).
+@derive(Eq, Ord, Hash, Copy)
+pub enum CountLaw { Finish { t: u8 } }
+
+impl verify.Temporal<CountState, CountAct, CountPred, CountLaw> for CountModel {
+    fn law(_m: Self, a: CountAct) -> Option<CountLaw> {
+        match (a) {
+            CountAct.Finish { t } => .Some(CountLaw.Finish { t }),
+            _ => .None,
+        }
+    }
+    fn law_bit(_m: Self, law: CountLaw) -> u8 {
+        match (law) { CountLaw.Finish { t } => t }
+    }
+    fn holds(_m: Self, p: CountPred, s: CountState) -> bool {
+        match (p) {
+            CountPred.Counting => s.asked > 0u8 && s.pages == 0u8,
+            CountPred.Known => s.pages != 0u8,
+            CountPred.NoStale => without(s.running, s.asked) == 0u8,
+            CountPred.Settled => s.running == 0u8 && (s.asked == 0u8 || s.pages != 0u8),
+        }
+    }
+    fn properties(m: Self, mut props: Vec<verify.Property<CountPred>>, mut fair: Vec<verify.Fairness<CountLaw>>) {
+        props.push(verify.Property.LeadsTo { trigger: CountPred.Counting, response: CountPred.Known })
+        props.push(verify.Property.AlwaysEventually { pred: CountPred.NoStale })
+        props.push(verify.Property.EventuallyAlways { pred: CountPred.Settled })
+        for t in 1u8..(m.requests + 1u8) { fair.push(verify.Fairness.Weak { law: CountLaw.Finish { t } }) }
+    }
+}
+
+/// Everything the code under test holds: the real sanguine.PageCount, plus the bookkeeping of the
+/// reader and its counting work. The count, the ticket checks and cancellation come from PageCount.
+@derive(Eq)
+pub struct CountSnap {
+    pub count: sanguine.PageCount,
+    /// The real ticket for model ticket t is `tickets[t - 1]`.
+    pub tickets: Vec<u64>,
+    pub big: u8,
+    pub running: u8,
+    pub from: u8,
+}
+
+priv fn fresh() -> CountSnap {
+    CountSnap { count: sanguine.PageCount.new(), tickets: [], big: 0u8, running: 0u8, from: 0u8 }
+}
+
+/// What the model can see of `s`: hidden fields of PageCount stay in the snapshot, so `refine`
+/// walks every concrete PageCount behind one model state, not just the first one it meets.
+pub fn seen(s: CountSnap) -> CountState {
+    let pages = match (s.count.pages()) { .Some(n) => n.to_u8(), .None => 0u8 }
+    CountState { asked: s.tickets.len().to_u8(), big: s.big, running: s.running, pages, from: s.from }
+}
+
+/// Drives the real PageCount the way the reader and its counting work would.
+pub struct CountSut {
+    pub requests: u8,
+    pub now: CountSnap,
+}
+
+pub fn CountSut.new(requests: u8) -> CountSut { CountSut { requests, now: fresh() } }
+
+impl verify.Sut<CountSnap, CountAct> for CountSut {
+    fn reset(mut sut: Self) { sut.now = fresh() }
+    fn apply(mut sut: Self, a: CountAct) fails { verify.Refused } {
+        match (a) {
+            CountAct.Resize { big } => {
+                if sut.now.tickets.len() >= sut.requests.to_u64() { fail verify.Refused {} }
+                sut.now.tickets.push(sut.now.count.request())
+                let t = sut.now.tickets.len().to_u8()
+                if big { sut.now.big = sut.now.big | bit(t) }
+                sut.now.running = sut.now.running | bit(t)
+                sut.now.from = 0u8
+            },
+            CountAct.Finish { t } => {
+                if sut.now.running & bit(t) == 0u8 { fail verify.Refused {} }
+                sut.now.running = without(sut.now.running, t)
+                let pages = pages_for(sut.now.big & bit(t) != 0u8).to_u64()
+                if sut.now.count.finish(sut.now.tickets[t.to_u64() - 1], pages) { sut.now.from = t }
+            },
+            CountAct.Stop { t } => {
+                if sut.now.running & bit(t) == 0u8 { fail verify.Refused {} }
+                // The work polls PageCount and carries on while its ticket is wanted.
+                if sut.now.count.wanted(sut.now.tickets[t.to_u64() - 1]) { fail verify.Refused {} }
+                sut.now.running = without(sut.now.running, t)
+            },
+            CountAct.Idle => {},
+        }
+    }
+    fn observe(sut: Self) -> CountSnap { sut.now.clone() }
+}
+
+impl verify.Snapshot<CountSnap> for CountSut {
+    fn save(sut: Self) -> CountSnap { sut.now.clone() }
+    fn restore(mut sut: Self, move snap: CountSnap) { sut.now = snap }
+}
+
+/// One line per verdict, for the test output.
+priv fn said(p: verify.Proof<CountAct>) -> str {
+    match (p) {
+        verify.Proof.Proved { stats: verify.ProofStats.Graph { states, edges, depth, sccs, fair, .. } } =>
+            "proved: $states states, $edges edges, depth $depth, $sccs sccs, $fair fair",
+        verify.Proof.Proved { .. } => "proved",
+        verify.Proof.Violated { id, detail, witness, .. } => {
+            let steps = match (witness) {
+                verify.Witness.Trace { steps, .. } => steps.len(),
+                verify.Witness.Lasso { stem, cycle, .. } => stem.len() + cycle.len(),
+                verify.Witness.Edge { steps, .. } => steps.len(),
+                _ => 0u64,
+            }
+            "violated ${id.text()}: $detail ($steps steps)"
+        },
+        verify.Proof.Bounded { .. } => "bounded",
+        verify.Proof.Sampled { .. } => "sampled",
+        verify.Proof.Unknown { detail, .. } => "unknown: $detail",
+    }
+}
+
+priv fn spec_of(requests: u8, bug: Bug) -> verify.Spec<CountModel, CountState, CountAct, verify.Exact<CountModel, CountState>> {
+    verify.spec<CountModel, CountState, CountAct>(CountModel { requests, bug })
+}
+
+test "every reachable state keeps the latest request's count, for three resizes" {
+    let sp = spec_of(3u8, Bug.None)
+    let found = sp.try_explore(.{ name: "count", deadlock: true })
+    found.verdict.clone().assert_proved()
+    let _ = dbg(said(found.verdict))
+}
+
+test "under fair finishing every request is counted, stale work ends, and the count settles" {
+    let sp = spec_of(3u8, Bug.None)
+    let found = sp.try_explore(.{ name: "count", deadlock: true })
+    found.verdict.clone().assert_proved()
+    let live = sp.try_liveness(found.space.clone(), .{ name: "count" })
+    live.clone().assert_proved()
+    let _ = dbg(said(live))
+}
+
+test "without fair finishing a request can wait forever" {
+    let sp = spec_of(3u8, Bug.None)
+    let found = sp.try_explore(.{ name: "count", deadlock: true })
+    let props: Vec<verify.Property<CountPred>> = [verify.Property.LeadsTo { trigger: CountPred.Counting, response: CountPred.Known }]
+    let live = sp.try_liveness_of(found.space.clone(),
+        props, [], .{ name: "count" })
+    live.clone().assert_violated()
+    let _ = dbg(said(live))
+}
+
+test "the real PageCount refines the model on every reachable edge, refused action and hidden state" {
+    let sp = spec_of(3u8, Bug.None)
+    let found = sp.try_explore(.{ name: "count", deadlock: true })
+    found.verdict.clone().assert_proved()
+    let sut = CountSut.new(3u8)
+    let proof = sp.try_refine(found.space.clone(), mut sut, .{ name: "count" }, seen)
+    proof.clone().assert_proved()
+    let _ = dbg(said(proof))
+}
+
+test "the real PageCount refuses a duplicate finish" {
+    let c = sanguine.PageCount.new()
+    let ticket = c.request()
+    assert c.finish(ticket, 12)
+    if c.finish(ticket, 99) { std.test.fail_msg("duplicate finish accepted") }
+    assert c.pages() == .Some(12)
+}
+
+test "the checks catch planted bugs" {
+    let stale = spec_of(3u8, Bug.StaleWins).try_explore(.{ name: "count", deadlock: true }).verdict
+    let lost = spec_of(3u8, Bug.StopCurrent).try_explore(.{ name: "count", deadlock: true }).verdict
+
+    // A model without cancellation explores cleanly, so only refinement can tell it from the code.
+    let nocancel = spec_of(3u8, Bug.NoCancel)
+    let found = nocancel.try_explore(.{ name: "count", deadlock: true })
+    found.verdict.clone().assert_proved()
+    let sut = CountSut.new(3u8)
+    let drift = nocancel.try_refine(found.space.clone(), mut sut, .{ name: "count" }, seen)
+
+    let checks: Vec<verify.BreakVerdict> = [
+        verify.breaks("last finish wins", stale, .{ op: .Some("stale"), kind: .Some(.Custom("count-from-older-request")) }),
+        verify.breaks("newest work cancelled", lost, .{ op: .Some("lost"), kind: .Some(.Custom("newest-request-never-counted")) }),
+        verify.breaks("model without cancellation", drift, .{ kind: .Some(.ConformAccepted) }),
+    ]
+    for i in 0..checks.len() { let _ = dbg(checks[i].render()) }
+    verify.assert_all_break(checks)
+}

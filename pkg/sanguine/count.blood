@@ -1,0 +1,40 @@
+namespace sanguine
+
+/// The book's page count for the newest settings the reader asked for. Each resize asks again
+/// with `request` and gets a ticket; counting work runs under that ticket, polls `wanted` and
+/// stops when it turns false, and reports with `finish`. Only the newest ticket may set the count,
+/// once, so a count that finishes after a later resize is dropped.
+@derive(Copy, Eq)
+pub struct PageCount {
+    /// The newest ticket; 0 before the first request.
+    priv latest: u64
+    /// The count for `latest`, valid only when `known`.
+    priv pages: u64
+    priv known: bool
+}
+
+pub fn PageCount.new() -> PageCount { PageCount { latest: 0, pages: 0, known: false } }
+
+/// Asks for a new count and returns its ticket. Every older ticket stops being wanted, and the
+/// count is unknown until this ticket finishes.
+pub fn PageCount.request(mut c: PageCount) -> u64 {
+    c.latest = c.latest + 1
+    c.known = false
+    c.pages = 0
+    c.latest
+}
+
+/// Whether work under `ticket` should go on: only the newest ticket's work is wanted.
+pub fn PageCount.wanted(c: PageCount, ticket: u64) -> bool { ticket != 0 && ticket == c.latest }
+
+/// Records `pages` for `ticket` and returns true, or changes nothing and returns false when
+/// `ticket` is no longer the newest or already set the count.
+pub fn PageCount.finish(mut c: PageCount, ticket: u64, pages: u64) -> bool {
+    if !c.wanted(ticket) || c.known { return false }
+    c.pages = pages
+    c.known = true
+    true
+}
+
+/// The count for the newest request, or `.None` while it is counting or before any request.
+pub fn PageCount.pages(c: PageCount) -> Option<u64> { if c.known { .Some(c.pages) } else { .None } }

@@ -94,16 +94,64 @@ priv fn write_page(path: str, pixels: Vec<u8>, s: sanguine.Settings) needs { std
     std.sys.Fs.write(path, out.into_vec())?
 }
 
-/// render BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_PREFIX first|PAGE...
+priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs } fails { std.sys.IoError, sanguine.BadBook } {
+    let data: Vec<Vec<u8>> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
+    sanguine.Fonts.load(move data)?
+}
+
+/// Exercise the reading path separately from the benchmark. No file access during a resize or turn.
+priv fn session(path: str, move fonts: sanguine.Fonts, other: str, s: sanguine.Settings, prefix: str) needs { std.sys.Host } fails { std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, zip.Options.default())?
+    let book = sanguine.Book.open(archive)?
+    let r = book.read_at(archive, move fonts, s, sanguine.Location { spine: book.spine.len() / 2, offset: 0 })?
+    let pixels: Vec<u8> = []
+    r.draw(mut pixels)
+    if pixels.is_empty() { fail sanguine.BadBook { reason: "empty chapter" } }
+    if prefix != "-" { write_page("${prefix}open.pgm", pixels, s)? }
+    let y = s.height.to_f32() * 0.45
+    let held = r.position(s.width.to_f32() * 0.5, y)
+    let changed = s
+    let job = r.count_job()
+    let _ = r.count_step(mut job)
+    for delta in [8.0f32, 4.0f32] {
+        changed.size = s.size + delta
+        let before = r.shaped
+        let t = std.perf.now_ns()
+        r.resize(changed, held, y)
+        r.draw(mut pixels)
+        let elapsed = ms(t, std.perf.now_ns())
+        if !r.contains(held) { fail sanguine.BadBook { reason: "resize lost the anchor" } }
+        if r.count_step(mut job) { fail sanguine.BadBook { reason: "obsolete count continued" } }
+        std.sys.Stdio.write_out("resize +${delta.to_i32_sat()} $elapsed, ${r.shaped - before} new blocks\n")?
+        if prefix != "-" { write_page("${prefix}plus${delta.to_i32_sat()}.pgm", pixels, changed)? }
+    }
+    r.change_font(family(other)?, held, y)
+    if !r.contains(held) { fail sanguine.BadBook { reason: "font change lost the anchor" } }
+    r.draw(mut pixels)
+    if prefix != "-" { write_page("${prefix}font.pgm", pixels, changed)? }
+    let check: Vec<u8> = []
+    if !r.turn(book, archive, false)? { fail sanguine.BadBook { reason: "no following page" } }
+    r.draw(mut check)
+    if !r.turn(book, archive, true)? { fail sanguine.BadBook { reason: "no previous page" } }
+    r.draw(mut check)
+    if !std.bytes.eq(pixels, check) { fail sanguine.BadBook { reason: "back changed the page" } }
+    let saved = r.bookmark()
+    let fresh = zip.Archive.from_bytes_with(std.sys.Fs.read(path)?, zip.Options.default())?
+    let reopened = sanguine.Book.open(fresh)?.read_at(fresh, family(other)?, changed, saved)?
+    reopened.draw(mut check)
+    if !std.bytes.eq(pixels, check) { fail sanguine.BadBook { reason: "reopening changed the page" } }
+    std.sys.Stdio.write_out("held byte $held; restored chapter ${saved.spine} byte ${saved.offset}; back and reopen matched every pixel\n")?
+}
+
+/// render BOOK FONT_PREFIX WIDTH HEIGHT SIZE MARGIN OUT_PREFIX first|session OTHER_FONT|PAGE...
 ///
 /// `-` as OUT_PREFIX writes no files. `first` only times the first pages; otherwise the whole book is laid out.
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         try {
             let a = std.os.args()
-            let data: Vec<Vec<u8>> = []
-            for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("${a[1]}-$f.ttf")?) }
-            let fonts = sanguine.Fonts.load(move data)?
+            let fonts = family(a[1])?
             let s = sanguine.Settings {
                 width: std.num.parse_u64(a[2])?.to_u32(),
                 height: std.num.parse_u64(a[3])?.to_u32(),
@@ -112,6 +160,11 @@ pub fn main() -> u8 {
             }
             if a.len() > 7 && a[7] == "first" {
                 first_page(a[0], s, move fonts, a[6])?
+                return 0
+            }
+            if a.len() > 7 && a[7] == "session" {
+                if a.len() < 9 { fail sanguine.BadBook { reason: "session needs another font prefix" } }
+                session(a[0], move fonts, a[8], s, a[6])?
                 return 0
             }
             let opts = zip.Options.default()
