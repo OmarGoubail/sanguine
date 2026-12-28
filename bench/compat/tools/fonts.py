@@ -27,7 +27,7 @@ FAMILIES = {
     "dejavu": (
         [("Regular", "TTF/DejaVuSans.ttf", 0), ("Italic", "TTF/DejaVuSans-Oblique.ttf", 0),
          ("Bold", "TTF/DejaVuSans-Bold.ttf", 0), ("BoldItalic", "TTF/DejaVuSans-BoldOblique.ttf", 0)],
-        ",".join([LATIN, BIDI, "U+0300-036F,U+0590-05FF,U+FB1D-FB4F,U+0600-06FF,U+FB50-FDFF,U+FE70-FEFF"]), ""),
+        ",".join([LATIN, BIDI, "U+0300-036F,U+0590-05FF,U+FB1D-FB4F,U+0600-06FF,U+FB50-FDFF,U+FE70-FEFF,U+2200-22FF,U+2600-26FF,U+27F0-27FF"]), ""),
     "deva": (
         [("Regular", "noto/NotoSansDevanagari-Regular.ttf", 0), ("Bold", "noto/NotoSansDevanagari-Bold.ttf", 0)],
         ",".join([LATIN, BIDI, "U+0900-097F,U+A8E0-A8FF,U+1CD0-1CFF,U+25CC"]), ""),
