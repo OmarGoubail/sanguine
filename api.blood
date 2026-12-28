@@ -81,6 +81,7 @@ priv fn authorized(cfg: ServerCfg, req: http.Request, access: Access) -> bool {
 priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject } {
     let id = req.route_id()
+    if id != 11u32 && req.body_bytes().len > 1024u64 * 1024 { fail reject(413, "Request too large") }
     let p = cfg.paths
     let db = open_db(p)?
     defer bsqlite.Database.close(move db)

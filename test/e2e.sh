@@ -55,6 +55,8 @@ BIG=$(body | jq .book.id)
 check "import digest" "$(sha "$E/big-short.epub")" "$(body | jq -r .digest)"
 check "import again" duplicate "$(curl -s "${AUTH[@]}" --data-binary @"$E/big-short.epub" "$B/v1/imports" | jq -r .status)"
 check "not an EPUB" 422 "$(code "${AUTH[@]}" --data-binary @"$E/not-an-epub.epub" "$B/v1/imports")"
+head -c 1100000 /dev/zero | tr '\0' ' ' >"$WORK/big.json"
+check "large JSON refused" 413 "$(code "${AUTH[@]}" -X POST --data-binary @"$WORK/big.json" "$B/v1/collections")"
 check "empty upload" 400 "$(code "${AUTH[@]}" -X POST "$B/v1/imports")"
 for f in liars-poker random-walk selfish-gene strategy-of-conflict arabic two-authors untitled; do
   check "import $f" added "$(curl -s "${AUTH[@]}" --data-binary @"$E/$f.epub" "$B/v1/imports" | jq -r .status)"

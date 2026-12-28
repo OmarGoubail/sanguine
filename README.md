@@ -83,3 +83,16 @@ Devices follow the Reader Hub contract (`openapi.yaml` in the hub pilot). Pull `
 - Annotations and progress need a live edition. Trashing a book refuses new writes to it; restoring it accepts them again.
 
 KOReader uses `/users/auth`, `PUT /syncs/progress` and `GET /syncs/progress/{document}` with `x-auth-user: $READER_USER` and `x-auth-key: $READER_KEY` (the MD5 hex KOReader sends). The server stores original files, so a document downloaded from it is recognised by its partial MD5. Other files wait in `/v1/unmatched` until linked. KOSync gets back only positions that are KOReader XPointers; a CFI chosen in the app is not translated.
+
+## Limits
+
+Measured on Europa with 2,000 synthetic books: CLI import 1.5 s in total, `check` 0.03 s, `backup` 0.15 s. Listing 100 books takes about 2 ms, a two-word search about 5 ms, one book or an EPUB download under 1 ms.
+
+- One thread serves requests one at a time and opens the database per request. A slow client download holds up other requests.
+- Downloads and uploads are read into memory; uploads stop at 64 MiB and other request bodies at 1 MiB.
+- Search uses `LIKE`, which ignores case for ASCII letters only. There is no full-text index.
+- No TLS and no rate limit on failed logins: keep it on a private network behind a TLS proxy, as with the hub pilot.
+- No `/v1/events` stream, dictionary, tutor routes or Kindle clippings from the hub pilot.
+- CFIs and KOReader XPointers are not translated into each other.
+- `import-calibre` adds new books only. It does not apply later Calibre edits or deletions to books already imported.
+- Nothing purges the trash; trashed books keep their files.
