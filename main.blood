@@ -1,6 +1,6 @@
 namespace sanguine_server
 
-priv const USAGE: str = "usage: sanguine-server serve | import FILE.epub... | import-calibre LIBRARY_COPY | check | backup DEST | restore BACKUP NEW_DATA_DIR
+priv const USAGE: str = "usage: sanguine-server serve | import FILE.epub... | import-calibre LIBRARY_COPY | check | backup DEST | verify-backup BACKUP | restore BACKUP NEW_DATA_DIR
 Environment: SANGUINE_DATA (library directory), SANGUINE_TOKEN (app Bearer token, at least 32 characters),
 READER_USER and READER_KEY (KOSync account; the key is KOReader's MD5 of the password), SANGUINE_PORT (default 8080),
 SANGUINE_ADDR (127.0.0.1 by default; 0.0.0.0 listens on every interface).
@@ -113,6 +113,25 @@ pub fn main() -> u8 {
                 let report = exclusively(p) { import_calibre(p, args[1], now_text())? }?
                 out("${std.json.encode(report)}\n")
                 return 0
+            }
+            if verb == "backup" {
+                if args.len() != 2 { fail Usage { message: "backup needs a new destination directory" } }
+                let report = backup(data_paths()?, std.path.normalize(args[1]), now_text())?
+                out("${std.json.encode(report)}\n")
+                return if report.ok { 0 } else { 1 }
+            }
+            if verb == "verify-backup" {
+                if args.len() != 2 { fail Usage { message: "verify-backup needs a backup directory" } }
+                let dir = std.path.normalize(args[1])
+                let report = verify_copy(Paths { data: dir.clone() }, read_manifest(dir)?)?
+                out("${std.json.encode(report)}\n")
+                return if report.ok { 0 } else { 1 }
+            }
+            if verb == "restore" {
+                if args.len() != 3 { fail Usage { message: "restore needs a backup directory and a new data directory" } }
+                let report = restore(std.path.normalize(args[1]), std.path.normalize(args[2]))?
+                out("${std.json.encode(report)}\n")
+                return if report.ok { 0 } else { 1 }
             }
             if verb == "check" {
                 let report = check_library(data_paths()?)?

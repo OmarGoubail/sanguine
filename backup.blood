@@ -1,0 +1,174 @@
+namespace sanguine_server
+
+priv const TABLES: [str; 11] = ["meta", "blobs", "books", "collections", "memberships", "history", "changes", "heads", "aliases", "unmatched", "receipts"]
+
+@derive(std.Json, Eq, Show)
+pub struct TableSum { name: str, rows: i64, sha256: str }
+
+@derive(std.Json, Show)
+pub struct Manifest {
+    format: i64 = 1,
+    created: str,
+    generation: str,
+    tables: Vec<TableSum>,
+    counts: Counts,
+    @std.Json(rename: "blobsDigest") blobs_digest: str,
+}
+
+@derive(std.Json, Show)
+pub struct BackupReport { ok: bool, path: str, manifest: Manifest, problems: Vec<str> }
+
+priv fn columns(mut db: bsqlite.Database, table: str) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query("PRAGMA table_info($table)")?
+    let out: Vec<str> = []
+    for r in 0..rows.len() { out.push(cell_str(rows, r, 1)) }
+    out
+}
+
+priv fn push_cell(mut h: std.crypto.Sha256, v: bsqlite.OwnedVal) {
+    let b = std.bytes.Bytes.new()
+    match v {
+        .Null => b.push_str("N;"),
+        .Int(n) => { b.push_str("I"); b.push_i64(n); b.push_str(";") },
+        .Real(f) => { b.push_str("R"); b.push_str(std.json.encode(f)); b.push_str(";") },
+        .Text(t) => { b.push_str("T"); b.push_u64(t.len()); b.push_str(":"); b.push_bytes(t.view_of()) },
+        .Blob(t) => { b.push_str("B"); b.push_u64(t.len()); b.push_str(":"); b.push_bytes(t.view_of()) },
+    }
+    h.update(b.view_of())
+}
+
+/// Row count and a SHA-256 over every value of `table` in row order, so two copies can be compared exactly.
+pub fn table_sum(mut db: bsqlite.Database, table: str) -> TableSum needs { std.sys.Fs } fails { bsqlite.Error } {
+    let h = std.crypto.Sha256.new()
+    let count: i64 = 0
+    let after: i64 = std.i64.MIN
+    loop {
+        let p: Vec<bsqlite.OwnedVal> = [int(after)]
+        let rows = db.query_params("SELECT rowid, * FROM $table WHERE rowid > ? ORDER BY rowid LIMIT 2000", p.view_of())?
+        if rows.len() == 0 { break }
+        for r in 0..rows.len() {
+            let .Some(row) = rows.get(r) else { continue }
+            for i in 1..row.vals.len() { push_cell(mut h, row.vals[i].clone()) }
+            h.update("\n")
+            after = cell_int(rows, r, 0)
+            count += 1
+        }
+    }
+    let d = h.finish()
+    TableSum { name: table.clone(), rows: count, sha256: hex(d[0..d.len()]) }
+}
+
+/// Copies every row of `table` from `src` to `dst` in row order, a page at a time. Tables keyed by an integer ID
+/// keep their IDs; other tables keep their order, which is what the content hash compares.
+priv fn copy_table(mut src: bsqlite.Database, mut dst: bsqlite.Database, table: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let cols = columns(mut src, table)?
+    let marks: Vec<str> = []
+    for _ in cols { marks.push("?") }
+    let insert = "INSERT INTO $table(${std.text.join(cols, ", ")}) VALUES (${std.text.join(marks, ",")})"
+    let after: i64 = std.i64.MIN
+    loop {
+        let p: Vec<bsqlite.OwnedVal> = [int(after)]
+        let rows = src.query_params("SELECT rowid, * FROM $table WHERE rowid > ? ORDER BY rowid LIMIT 2000", p.view_of())?
+        if rows.len() == 0 { break }
+        for r in 0..rows.len() {
+            let .Some(row) = rows.get(r) else { continue }
+            let _ = dst.exec_params(insert, row.vals.view_of()[1..row.vals.len()])?
+            after = cell_int(rows, r, 0)
+        }
+    }
+}
+
+priv fn read_manifest_parts(mut db: bsqlite.Database, created: str) -> Manifest needs { std.sys.Fs } fails { bsqlite.Error } {
+    let tables: Vec<TableSum> = []
+    for t in TABLES { tables.push(table_sum(mut db, t)?) }
+    let blobs_digest = {
+        let none: Vec<bsqlite.OwnedVal> = []
+        let rows = db.query_params("SELECT sha256 FROM blobs ORDER BY sha256", none.view_of())?
+        let h = std.crypto.Sha256.new()
+        for r in 0..rows.len() { h.update(cell_str(rows, r, 0)) }
+        let d = h.finish()
+        hex(d[0..d.len()])
+    }
+    Manifest { created: created.clone(), generation: meta_value(mut db, "generation")?, tables, counts: count_rows(mut db)?, blobs_digest }
+}
+
+/// Writes a consistent copy of the library to `dest`, which must not exist yet. The database is read in one
+/// snapshot, so a running server can keep serving; stored files never change once written, so copying them
+/// afterwards is safe. Each copied file is hashed on the way. The copy is then checked against the manifest.
+pub fn backup(p: Paths, dest: str, at: str) -> BackupReport needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    if std.sys.Fs.exists(dest)? { fail reject(409, "$dest already exists; back up into a new directory") }
+    let out = Paths { data: dest.clone() }
+    std.sys.Fs.create_dir_mode(dest, 0o700u32)?
+    std.sys.Fs.create_dir_mode(out.blobs(), 0o700u32)?
+    let src = bsqlite.Database.open(p.db())?
+    defer bsqlite.Database.close(move src)
+    let _ = src.exec("BEGIN")?
+    let manifest = read_manifest_parts(mut src, at)?
+    let dst = bsqlite.Database.open_rw(out.db())?
+    defer bsqlite.Database.close(move dst)
+    let _ = dst.exec(SCHEMA)?
+    let _ = dst.exec("BEGIN IMMEDIATE")?
+    for t in TABLES { copy_table(mut src, mut dst, t)? }
+    let _ = dst.exec("COMMIT")?
+    let none: Vec<bsqlite.OwnedVal> = []
+    let blobs = src.query_params("SELECT sha256 FROM blobs ORDER BY sha256", none.view_of())?
+    let _ = src.exec("COMMIT")?
+    for r in 0..blobs.len() {
+        let sha = cell_str(blobs, r, 0)
+        let bytes = read_blob(p, sha)?
+        let dir = out.blob_dir(sha)
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700u32)? }
+        std.sys.Fs.write_durable(out.blob(sha), bytes.view_of(), std.os.SyncMode.Stable)?
+    }
+    std.sys.Fs.write_durable("$dest/manifest.json", std.bytes.of_str(std.json.encode(manifest)).view_of(), std.os.SyncMode.Stable)?
+    verify_copy(out, manifest)?
+}
+
+/// Compares a library directory with a manifest: every table's rows and content hash, every stored file's
+/// SHA-256, references, document IDs and permissions.
+pub fn verify_copy(p: Paths, manifest: Manifest) -> BackupReport needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let problems: Vec<str> = []
+    let report = check_library(p)?
+    for x in report.problems { problems.push(x.clone()) }
+    let db = bsqlite.Database.open(p.db())?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN")?
+    let now = read_manifest_parts(mut db, manifest.created)?
+    let _ = db.exec("COMMIT")?
+    for i in 0..manifest.tables.len() {
+        let want = manifest.tables[i]
+        let got = now.tables.get_cloned(i) ?? TableSum { name: "", rows: -1, sha256: "" }
+        if got != want { problems.push("table ${want.name}: ${got.rows} rows, expected ${want.rows}, or content differs") }
+    }
+    if now.counts != manifest.counts { problems.push("record counts differ") }
+    if now.blobs_digest != manifest.blobs_digest || report.blobs_digest != manifest.blobs_digest { problems.push("stored files differ") }
+    if now.generation != manifest.generation { problems.push("generation differs") }
+    BackupReport { ok: problems.is_empty(), path: p.data.clone(), manifest: now, problems }
+}
+
+pub fn read_manifest(dir: str) -> Manifest needs { std.sys.Fs } fails { std.sys.IoError, Reject } {
+    let text = try { std.sys.Fs.read_text("$dir/manifest.json")? } catch { _ => fail reject(400, "$dir has no readable manifest.json") }
+    try { std.json.decode<Manifest>(text)? } catch { _ => fail reject(400, "$dir/manifest.json is not a backup manifest") }
+}
+
+/// Restores a verified backup into `dest`, a new directory, then checks the result against the manifest.
+/// It never writes over an existing library.
+pub fn restore(backup_dir: str, dest: str) -> BackupReport needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    if std.sys.Fs.exists(dest)? { fail reject(409, "$dest already exists; restore into a new directory") }
+    let manifest = read_manifest(backup_dir)?
+    let source = verify_copy(Paths { data: backup_dir.clone() }, manifest)?
+    if !source.ok { fail reject(422, "backup does not match its manifest: ${std.text.join(source.problems, "; ")}") }
+    let src = Paths { data: backup_dir.clone() }
+    let out = Paths { data: dest.clone() }
+    std.sys.Fs.create_dir_mode(dest, 0o700u32)?
+    std.sys.Fs.create_dir_mode(out.blobs(), 0o700u32)?
+    std.sys.Fs.write_durable(out.db(), std.sys.Fs.read(src.db())?.view_of(), std.os.SyncMode.Stable)?
+    for prefix in std.sys.Fs.list(src.blobs())? {
+        std.sys.Fs.create_dir_mode("${out.blobs()}/${prefix.name}", 0o700u32)?
+        for f in std.sys.Fs.list("${src.blobs()}/${prefix.name}")? {
+            let bytes = read_blob(src, f.name)?
+            std.sys.Fs.write_durable(out.blob(f.name), bytes.view_of(), std.os.SyncMode.Stable)?
+        }
+    }
+    verify_copy(out, manifest)?
+}

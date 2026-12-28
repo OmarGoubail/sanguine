@@ -27,6 +27,9 @@ build/sanguine-server import book.epub ...     # refused while a server runs on 
 build/sanguine-server serve                    # 127.0.0.1:8080; SANGUINE_PORT and SANGUINE_ADDR=0.0.0.0 change it
 build/sanguine-server import-calibre COPY      # imports a copy of a Calibre library; see below
 build/sanguine-server check                    # rereads every file and compares it with the database
+build/sanguine-server backup NEW_DIR           # consistent copy, safe while the server runs
+build/sanguine-server verify-backup DIR        # rehashes the copy against its manifest
+build/sanguine-server restore DIR NEW_DATA_DIR # verified restore into a new directory
 ```
 
 A running server holds a lock on the data directory, so a second server or an import on the same directory stops with exit status 2. `serve` refuses to start when a recorded file is missing or has the wrong size.
@@ -36,6 +39,12 @@ A running server holds a lock on the data directory, so a second server or an im
 `import-calibre` takes the path of a **copy** of a Calibre library. It copies `metadata.db` into the data directory, reads it there and leaves the library unchanged. For each book with an EPUB it keeps Calibre's UUID, book ID, title, authors, series, language, publisher, publication date (as Calibre shows it in local time), comments, identifiers and cover. It stores the EPUB file exactly as Calibre holds it.
 
 Tags become collections. Highlights become annotations with their quote, note, colour and CFI. Bookmarks become annotations with `locator.bookmark` set. Last read positions join each book's progress as per-device alternatives; the furthest one is chosen. A second run skips books whose UUID is already present, so it only adds new books. It does not pull later edits made in Calibre.
+
+## Backup and restore
+
+`backup` reads the database in one snapshot, so a running server keeps serving. It copies every row, then every stored file, hashing each file on the way, and writes `manifest.json` with each table's row count and a SHA-256 over its values, the record counts and a digest of all file names. It then checks the copy against the manifest. Stored files never change once written, so files added after the snapshot are simply not part of it.
+
+`verify-backup` and `restore` recompute all of that. `restore` refuses a backup that does not match its manifest and refuses to write into an existing directory, so it never replaces a live library. The restored directory is owner-only, and `check` reports a data directory that other users can open.
 
 ## Data
 

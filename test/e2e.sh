@@ -220,6 +220,44 @@ check "survives restart" 8 "$(curl -s "${AUTH[@]}" "$B/v1/books" | jq .total)"
 check "second server refused" 2 "$( "$BIN" serve >/dev/null 2>&1; echo $? )"
 check "import while serving refused" 2 "$( "$BIN" import "$E/arabic.epub" >/dev/null 2>&1; echo $? )"
 
+# Backup while serving, then a fresh restore served on another port
+books_then=$(curl -s "${AUTH[@]}" "$B/v1/books?limit=500&order=added")
+changes_then=$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100")
+collections_then=$(curl -s "${AUTH[@]}" "$B/v1/collections")
+check "online backup" '[true,[]]' "$("$BIN" backup "$WORK/backup" | jq -c '[.ok,.problems]')"
+check "backup is owner-only" 700 "$(stat -c %a "$WORK/backup")"
+check "backup refuses an existing directory" 1 "$("$BIN" backup "$WORK/backup" >/dev/null 2>&1; echo $?)"
+curl -s -o /dev/null "${AUTH[@]}" -X PATCH -d '{"revision":1,"title":"After the backup"}' "$B/v1/books/$NOCOVER"
+check "verify backup" true "$("$BIN" verify-backup "$WORK/backup" | jq .ok)"
+check "restore" '[true,[]]' "$("$BIN" restore "$WORK/backup" "$WORK/restored" | jq -c '[.ok,.problems]')"
+check "restored dir owner-only" 700 "$(stat -c %a "$WORK/restored")"
+check "restore refuses an existing directory" 1 "$("$BIN" restore "$WORK/backup" "$WORK/restored" >/dev/null 2>&1; echo $?)"
+for t in books collections memberships changes heads receipts history aliases unmatched meta blobs; do
+  check "restored table $t" "$(sqlite3 "$WORK/restored/library.db" "select * from $t order by rowid" | sha256sum)" "$(sqlite3 "$WORK/backup/library.db" "select * from $t order by rowid" | sha256sum)"
+done
+R_PORT=$((SANGUINE_PORT + 1))
+SANGUINE_DATA="$WORK/restored" SANGUINE_PORT=$R_PORT "$BIN" serve >>"$WORK/restored.log" 2>&1 &
+RPID=$!
+for _ in $(seq 50); do curl -sf "http://127.0.0.1:$R_PORT/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+RB="http://127.0.0.1:$R_PORT"
+check "restored needs the token" 401 "$(code "$RB/v1/books")"
+check "restored books as at backup" "$books_then" "$(curl -s "${AUTH[@]}" "$RB/v1/books?limit=500&order=added")"
+check "restored change log as at backup" "$changes_then" "$(curl -s "${AUTH[@]}" "$RB/v1/changes?limit=100")"
+check "restored collections" "$collections_then" "$(curl -s "${AUTH[@]}" "$RB/v1/collections")"
+curl -s "${AUTH[@]}" "$RB/v1/books/$BIG/epub" -o "$WORK/restored.epub"
+check "restored EPUB is the original" "$(sha "$E/big-short.epub")" "$(sha "$WORK/restored.epub")"
+check "restored KOSync" "$(curl -s "${KO[@]}" "$B/syncs/progress/$OTHER")" "$(curl -s "${KO[@]}" "$RB/syncs/progress/$OTHER")"
+kill $RPID; wait $RPID 2>/dev/null || true
+cp -a "$WORK/backup" "$WORK/tampered"
+f=$(find "$WORK/tampered/blobs" -type f | head -1); printf X | dd of="$f" bs=1 seek=40 conv=notrunc 2>/dev/null
+check "tampered file caught" false "$("$BIN" verify-backup "$WORK/tampered" | jq .ok)"
+check "tampered restore refused" "1 no" "$("$BIN" restore "$WORK/tampered" "$WORK/r2" >/dev/null 2>&1; echo "$? $([[ -e $WORK/r2 ]] && echo yes || echo no)")"
+cp -a "$WORK/backup" "$WORK/tampered2"
+sqlite3 "$WORK/tampered2/library.db" "update changes set data=replace(data,'yellow','green') where kind='annotation'"
+check "tampered row caught" false "$("$BIN" verify-backup "$WORK/tampered2" | jq .ok)"
+chmod 755 "$WORK/restored"
+check "open permissions reported" '"data directory is open to other users"' "$(SANGUINE_DATA="$WORK/restored" "$BIN" check | jq '.problems[0]')"
+
 # Calibre import reads a copy and leaves it unchanged; a second run adds nothing
 if [[ -d "$WORK/fixtures/calibre-library" ]]; then
   cp -a "$WORK/fixtures/calibre-library" "$WORK/calibre-copy"
