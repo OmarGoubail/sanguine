@@ -352,7 +352,7 @@ priv fn prepare_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
         for k in para.break_from.to_u64()..para.break_to.to_u64() {
             let at = p.breaks[k] >> 2
             let how = p.breaks[k] & 3
-            if at < prev || at > para.glyph_end || how == 3 { return .Some("break $k of paragraph $i is out of place\n${spec.source}") }
+            if at < prev || at > para.glyph_end { return .Some("break $k of paragraph $i is out of place\n${spec.source}") }
             if how == 2 {
                 if fi >= forced.len() || forced[fi] != at { return .Some("forced break $k of paragraph $i is at glyph $at, not where the text breaks\n${spec.source}") }
                 fi += 1

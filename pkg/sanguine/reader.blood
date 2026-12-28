@@ -495,6 +495,7 @@ pub fn Reader.page_glyphs(r: Reader) -> Vec<PageGlyph> {
     let levels: Vec<u8> = []
     let order: Vec<u32> = []
     let pens: Vec<Pen> = []
+    let notes: Vec<NoteGlyph> = []
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = r.layout.placed[i]
         let line = r.layout.lines[at.line.to_u64()]
@@ -515,6 +516,14 @@ pub fn Reader.page_glyphs(r: Reader) -> Vec<PageGlyph> {
             let ch: u32 = if src < text.len() { std.text.decode_char(text, src).c } else { 0u32 }
             out.push(PageGlyph { face: gl.font, id: gl.id, x: x_drawn, baseline: at.y, dy: gl.dy * at.size, advance: gl.advance * at.size,
                 size: at.size, row, source: src, ch, hyphen: false })
+        }
+        let para = r.ready.paras[line.para.to_u64()]
+        if para.ruby_from != para.ruby_to && para.bidi == NO_BIDI {
+            r.ready.line_notes(line, at, r.ready.spread(line, r.fonts), mut notes)
+            for n in notes {
+                out.push(PageGlyph { face: n.font, id: n.id, x: n.x, baseline: n.y, dy: 0.0, advance: n.advance,
+                    size: at.size * RUBY_SCALE, row: row + pg.to, source: r.source[n.base.to_u64()], ch: 0, hyphen: false })
+            }
         }
     }
     out

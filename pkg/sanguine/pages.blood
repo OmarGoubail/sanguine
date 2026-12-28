@@ -141,7 +141,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
         let want = (look.indent_em * s.size + look.indent_pct * wide) / size
         indent = std.f32.min(std.f32.max(want, 0.0 - inset / size), std.f32.max(0.0, wide * 0.5 / size))
     }
-    let step = if heading { size * 1.25 } else { size * s.leading }
+    let step = ruby_step(para, if heading { size * 1.25 } else { size * s.leading }, size)
     let gap = if cont { 0.0f32 } else if heading || note { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
     if (look.sets & LOOK_BEFORE) != 0 && !cont {
         let asked = std.f32.min(std.f32.max(look.before_em * s.size, look.before_pct * full), MOST_BEFORE * s.size)

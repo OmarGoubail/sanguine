@@ -42,6 +42,10 @@ priv const LETTER_SHRINK: f32 = 0.004
 priv const LETTER_MOST: f32 = 0.01
 /// A gap this many times the normal space looks worse than an uneven right edge.
 priv const MAX_GAP: f32 = 4.0
+/// A line of CJK text without spaces is justified between its characters, by at most this many ems each. The line
+/// breaker counts this much room per character as a normal stretch.
+priv const WIDE_MOST: f32 = 0.25
+priv const WIDE_GROW: f32 = 0.05
 
 /// How the slack of a line is shared: added to each space and before each letter but the first, in ems.
 @derive(Copy)
@@ -107,6 +111,8 @@ priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, in
         let spaces = e.spaces.to_f32()
         let letters = e.letters.to_f32()
         let last_gap = if hyphen { letters } else { letters - 1.0 }
+        // CJK text without spaces stretches between its characters, and a line `width` ems wide holds about `width` of them.
+        let alone = if e.wide { width * WIDE_GROW } else { grow }
         let best = std.f64.INFINITY
         let from: u64 = j
         let starts: [Start] = b.starts
@@ -125,7 +131,7 @@ priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, in
                 }
                 r = 0.0 - slack / room
             } else if !closes {
-                let room = if gaps > 1.0 { gaps * grow } else { grow }
+                let room = if gaps > 1.0 { gaps * grow } else { alone }
                 // The letters stop moving apart at their limit, and then the spaces take the rest.
                 r = slack / (room + between * LETTER_GROW)
                 if r * LETTER_GROW > LETTER_MOST { r = (slack - between * LETTER_MOST) / room }
@@ -179,7 +185,8 @@ priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, in
         if slack < 0.0 {
             // An unbreakable run can overflow, but it must never collapse its spaces.
             stretch = std.f32.max(slack, 0.0 - (gaps.to_f32() * shrink + letters * letter_shrink))
-        } else if justify && gaps > 0 && !closes && (slack - letters * LETTER_MOST) / gaps.to_f32() <= space * (MAX_GAP - 1.0) { stretch = slack }
+        } else if justify && gaps > 0 && !closes && (slack - letters * LETTER_MOST) / gaps.to_f32() <= space * (MAX_GAP - 1.0) { stretch = slack
+        } else if justify && gaps == 0 && (e.wide || (e.kind == .End && fills)) && letters > 0.0 && slack <= letters * WIDE_MOST { stretch = slack }
         out.push(Line { para: index.to_u32(), glyph: sg, glyph_end: e.glyph, width: w, spaces: gaps, stretch, hyphen: if hy { e.font + 1u8 } else { 0u8 }, indent: ind })
         prev = k
     }

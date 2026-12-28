@@ -1,0 +1,303 @@
+namespace sanguine
+
+priv fn block_text(c: Chapter, i: u64) -> str {
+    let b = c.blocks[i]
+    let v: view str = c.text[c.runs[b.from].start..c.runs[b.to - 1].end]
+    v.to_owned()
+}
+
+priv fn base_text(c: Chapter, k: u64) -> str {
+    let v: view str = c.text[c.rubies[k].start..c.rubies[k].end]
+    v.to_owned()
+}
+
+test "readings leave the text and keep their bases, without fallback parentheses" {
+    let c = Chapter.parse("<html><body><p>Mono: <ruby>\u{6f22}<rt>\u{304b}\u{3093}</rt>\u{5b57}<rt>\u{3058}</rt></ruby>\u{3001}fallback: <ruby><rb>\u{543e}\u{8f29}</rb><rp>\u{ff08}</rp><rt>\u{308f}\u{304c}\u{306f}\u{3044}</rt><rp>\u{ff09}</rp></ruby>.</p><p>Tabular: <ruby><rb>\u{660e}</rb><rb>\u{65e5}</rb><rt>\u{3042}</rt><rt>\u{3059}</rt></ruby>, pretty: <ruby>\n  <rb>\u{5927}</rb>\n  <rp>(</rp><rt> \u{3060} <span>\u{3044}</span> </rt><rp>)</rp>\n</ruby>, the <ruby>Tokyo  Tower<rt>t\u{14d}ky\u{14d}<br/>tawa</rt></ruby> and <b><ruby>\u{4e0a}<rt>ue</rt><rtc><rt>top</rt></rtc></ruby></b> <ruby>\u{7121}</ruby> <rt>stray</rt>.</p></body></html>")?
+    assert c.blocks.len() == 2
+    assert block_text(c, 0) == "Mono: \u{6f22}\u{5b57}\u{3001}fallback: \u{543e}\u{8f29}."
+    assert block_text(c, 1) == "Tabular: \u{660e}\u{65e5}, pretty: \u{5927}, the Tokyo Tower and \u{4e0a} \u{7121} stray."
+    let bases = ["\u{6f22}", "\u{5b57}", "\u{543e}\u{8f29}", "\u{660e}", "\u{65e5}", "\u{5927}", "Tokyo Tower", "\u{4e0a}"]
+    let notes = ["\u{304b}\u{3093}", "\u{3058}", "\u{308f}\u{304c}\u{306f}\u{3044}", "\u{3042}", "\u{3059}", "\u{3060} \u{3044}", "t\u{14d}ky\u{14d}tawa", "ue"]
+    assert c.rubies.len() == bases.len
+    for k in 0..bases.len {
+        assert base_text(c, k) == bases[k]
+        assert c.rubies[k].text == notes[k]
+        if k > 0 { assert c.rubies[k - 1].end <= c.rubies[k].start }
+    }
+    // A footnote preview keeps the readings whose bases it holds, counted from its own start.
+    let from = c.rubies[3].start - 3
+    let kept = clip_rubies(c.rubies, from, c.rubies[6].end)
+    assert kept.len() == 4
+    assert kept[0].start == 3 && kept[0].text == notes[3] && kept[3].end == c.rubies[6].end - from
+}
+
+test "ruby changes no byte of the text, its runs, links or ids, so anchors hold" {
+    let marked = Chapter.parse("<html><body><p><a id=\"top\"/><ruby><rb>\u{543e}\u{8f29}</rb><rp>(</rp><rt>\u{308f}\u{304c}\u{306f}\u{3044}</rt><rp>)</rp></ruby>\u{306f}<a href=\"#n\"><ruby>\u{732b}<rt>\u{306d}\u{3053}</rt></ruby>\u{3067}</a>\u{3042}\u{308b}\u{3002} Then <i id=\"n\">plain <ruby>text<rt>tekisuto</rt></ruby></i> ends.</p></body></html>")?
+    let plain = Chapter.parse("<html><body><p><a id=\"top\"/>\u{543e}\u{8f29}\u{306f}<a href=\"#n\">\u{732b}\u{3067}</a>\u{3042}\u{308b}\u{3002} Then <i id=\"n\">plain text</i> ends.</p></body></html>")?
+    assert marked.text == plain.text
+    assert marked.runs.len() == plain.runs.len()
+    for i in 0..plain.runs.len() {
+        assert marked.runs[i].start == plain.runs[i].start && marked.runs[i].end == plain.runs[i].end && marked.runs[i].style == plain.runs[i].style
+    }
+    assert marked.links.len() == 1 && marked.links[0].start == plain.links[0].start && marked.links[0].end == plain.links[0].end
+    assert marked.ids.lookup("n") == plain.ids.lookup("n") && marked.ids.lookup("top") == plain.ids.lookup("top")
+    assert marked.rubies.len() == 3 && plain.rubies.is_empty()
+}
+
+/// Japanese with readings over every few characters, kana bases side by side, punctuation that may not start or end
+/// a line, and Latin bases with spaces inside a justified paragraph.
+priv fn ruby_page() -> str {
+    let one = "\u{300c}<ruby><rb>\u{543e}\u{8f29}</rb><rp>(</rp><rt>\u{308f}\u{304c}\u{306f}\u{3044}</rt><rp>)</rp></ruby>\u{306f}<ruby>\u{732b}<rt>\u{306d}\u{3053}</rt></ruby>\u{3067}\u{3042}\u{308b}\u{3002}\u{300d}\u{540d}\u{524d}\u{306f}\u{307e}\u{3060}\u{7121}\u{3044}\u{3001}<ruby>\u{96f7}<rt>\u{304b}\u{307f}\u{306a}\u{308a}</rt></ruby>\u{3063}\u{30fc}\u{3001}<ruby>\u{6771}\u{4eac}<rt>\u{3068}\u{3046}\u{304d}\u{3087}\u{3046}</rt></ruby><ruby>\u{30cd}\u{30b3}<rt>neko-chan</rt></ruby><ruby>\u{30a4}\u{30cc}<rt>inu-kun</rt></ruby>"
+    let latin = "The <ruby>Tokyo Tower<rt>t\u{14d}ky\u{14d} taw\u{101}</rt></ruby> stands over a city that <ruby>never sleeps<rt>ns</rt></ruby>, and its <ruby>kanji<rt>characters written with meaning</rt></ruby> are read by everyone who walks under it. "
+    let out = "<html><body><p>"
+    for _ in 0..12 { out.push(one) }
+    out.push("</p><p>")
+    for _ in 0..6 { out.push(latin) }
+    out.push("</p></body></html>")
+    out
+}
+
+/// The left and right edges of glyphs `[from, to)` of a placed line, drawn as `Layout.draw` draws them.
+priv fn drawn_span(p: Prepared, line: Line, at: Placed, fonts: Fonts, from: u64, to: u64) -> (f32, f32) {
+    let spread = p.spread(line, fonts)
+    let x = at.x
+    let left: f32 = 0.0
+    for g in line.glyph.to_u64()..to {
+        let cell = p.cell(g)
+        if cell.is_letter() && g > line.glyph.to_u64() { x += spread.letter * at.size }
+        if g == from { left = x }
+        x += cell.advance * at.size
+        if cell.space != .No { x += spread.gap * at.size }
+    }
+    (left, x)
+}
+
+test "no line ends inside a base, and each reading stays centred over it at any width, size and justification" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let c = Chapter.parse(ruby_page())?
+        let p = c.prepare(fonts, mut Worker.new())
+        assert p.rubies.len() == c.rubies.len()
+        let breaker = Breaker.new()
+        let notes: Vec<NoteGlyph> = []
+        let checked: u64 = 0
+        for width in [160u32, 333u32, 480u32, 741u32, 1236u32] {
+            for size in [14.0f32, 30.0f32, 44.0f32] {
+                for justify in [true, false] {
+                    let s = Settings { width, height: 4000, margin: 20.0, size, justify }
+                    let l = p.lay_out(s, fonts, mut breaker)
+                    for i in 0..l.lines.len() {
+                        let line = l.lines[i]
+                        let at = l.placed[i]
+                        let para = p.paras[line.para.to_u64()]
+                        p.line_notes(line, at, p.spread(line, fonts), mut notes)
+                        let n: u64 = 0
+                        let last_right = std.f32.NEG_INFINITY
+                        for k in para.ruby_from.to_u64()..para.ruby_to.to_u64() {
+                            let m = p.rubies[k]
+                            assert m.glyph_end <= line.glyph || m.glyph >= line.glyph_end || (m.glyph >= line.glyph && m.glyph_end <= line.glyph_end)
+                            if m.glyph < line.glyph || m.glyph >= line.glyph_end { continue }
+                            let (left, right) = drawn_span(p, line, at, fonts, m.glyph.to_u64(), m.glyph_end.to_u64())
+                            let centre = (left + m.lead * at.size + right - m.trail * at.size) * 0.5
+                            let first = notes[n]
+                            let count = (m.note_end - m.note).to_u64()
+                            let reading = m.width * at.size * RUBY_SCALE
+                            // Centred, unless that would run into the reading before it.
+                            assert std.f32.abs(first.x - std.f32.max(last_right, centre - reading * 0.5)) < 0.01
+                            // Only squeezing a line moves one, and by a hair.
+                            assert first.x - (centre - reading * 0.5) < 0.01 * at.size
+                            last_right = first.x + reading
+                            assert first.y < at.y - at.size * 0.8
+                            n += count
+                            checked += 1
+                        }
+                        assert n == notes.len()
+                    }
+                }
+            }
+        }
+        assert checked == 30 * c.rubies.len()
+    }
+}
+
+test "a base narrower than its reading gets room, a wider base keeps its width" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let c = Chapter.parse("<html><body><p>a <ruby>I<rt>wide reading</rt></ruby> b <ruby>extraordinarily<rt>x</rt></ruby> c</p></body></html>")?
+        let bare = Chapter.parse("<html><body><p>a I b extraordinarily c</p></body></html>")?.prepare(fonts, mut Worker.new())
+        let p = c.prepare(fonts, mut Worker.new())
+        let w = Worker.new()
+        let cps: Vec<u32> = []
+        for b in std.bytes.of_str("wide reading") { cps.push(b.to_u32()) }
+        fonts.faces[0].shape(cps.view_of(), mut w.shapers[0])
+        let reading: i64 = 0
+        for i in 0..w.shapers[0].cells.len() { reading += w.shapers[0].cells[i].advance.to_i64() }
+        let want = reading.to_f32() / fonts.faces[0].upem * RUBY_SCALE
+        let narrow = p.rubies[0]
+        let width: f32 = 0.0
+        for g in narrow.glyph.to_u64()..narrow.glyph_end.to_u64() { width += p.cell(g).advance }
+        // A space on both sides, so no overhang.
+        assert std.f32.abs(width - want) < 0.003 && narrow.lead > 0.0 && std.f32.abs(narrow.lead - narrow.trail) < 0.003
+        let wide = p.rubies[1]
+        assert wide.lead == 0.0 && wide.trail == 0.0
+        for g in wide.glyph.to_u64()..wide.glyph_end.to_u64() { assert p.cell(g).advance == bare.cell(g).advance }
+        assert p.glyphs.len() == bare.glyphs.len()
+    }
+}
+
+test "a giant paragraph of ruby is cut into pieces between bases and keeps every reading" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let src = "<html><body><p>"
+        for i in 0..6000 {
+            src.push("<ruby>\u{6f22}\u{5b57}<rt>\u{304b}\u{3093}\u{3058}</rt></ruby>")
+            if i % 3 == 0 { src.push("\u{306f}") }
+        }
+        src.push("</p></body></html>")
+        let c = Chapter.parse(src)?
+        assert c.rubies.len() == 6000 && c.blocks.len() > 4
+        for b in c.blocks {
+            let start = c.runs[b.from].start
+            let end = c.runs[b.to - 1].end
+            for r in c.rubies { assert r.end <= start || r.start >= end || (r.start >= start && r.end <= end) }
+        }
+        let p = c.prepare(fonts, mut Worker.new())
+        assert p.rubies.len() == 6000
+        let r = Reader.new(move c, move fonts, Settings { width: 400, height: 600, margin: 20.0, size: 18.0 })
+        let pages: u64 = 1
+        while r.forward() { pages += 1 }
+        assert pages > 20
+    }
+}
+
+test "a line of Japanese never starts with closing punctuation or small kana, nor ends with an opening bracket" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let c = Chapter.parse(ruby_page())?
+        let p = Prepared { cells: [], glyphs: [], breaks: [], paras: [] }
+        let source: Vec<u64> = []
+        shape_blocks(c, c.blocks.view_of()[0..1], fonts, mut Worker.new(), mut p, true, mut source)
+        let lines: u64 = 0
+        for width in [90u32, 123u32, 160u32, 200u32, 260u32] {
+            let l = p.lay_out(Settings { width, height: 4000, margin: 10.0, size: 16.0 }, fonts, mut Breaker.new())
+            assert l.lines.len() > 4
+            for i in 1..l.lines.len() {
+                let first: u32 = std.text.decode_char(c.text, source[l.lines[i].glyph.to_u64()]).c
+                assert !no_start(first)
+                let end = source[l.lines[i - 1].glyph_end.to_u64() - 1]
+                let last: u32 = std.text.decode_char(c.text, end).c
+                assert !no_end(last)
+                lines += 1
+            }
+        }
+        assert lines > 50
+    }
+}
+
+/// Dark pixels from the top of the page down to just under where a first line's reading sits: only readings reach it.
+priv fn ink_above(move c: Chapter, move fonts: Fonts, s: Settings) -> u64 {
+    let r = Reader.new(move c, move fonts, s)
+    let px: Vec<u8> = []
+    r.draw(mut px)
+    let dark: u64 = 0
+    for y in 0..(s.margin + s.size * 0.3).to_u64() {
+        for x in 0..s.width.to_u64() { if px[y * s.width.to_u64() + x] < 128 { dark += 1 } }
+    }
+    dark
+}
+
+test "a drawn page shows each reading above its base" {
+    provide { std.sys.Host } {
+        let s = Settings { width: 600, height: 300, margin: 40.0, size: 30.0 }
+        assert ink_above(Chapter.parse("<html><body><p><ruby>Tokyo<rt>toh-kyoh</rt></ruby> is big.</p></body></html>")?, literata()?, s) > 20
+        assert ink_above(Chapter.parse("<html><body><p>Tokyo is big.</p></body></html>")?, literata()?, s) == 0
+    }
+}
+
+/// A book whose first chapter has ruby and a note reference, and whose second holds the note, with ruby in it.
+priv fn ruby_book() -> zip.Archive fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", "application/epub+zip", .Stored)?
+    a.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>", .Deflated)?
+    a.put("OEBPS/content.opf", "<package><manifest><item id=\"c1\" href=\"one.xhtml\"/><item id=\"n\" href=\"notes.xhtml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"n\"/></spine></package>", .Deflated)?
+    a.put("OEBPS/one.xhtml", "<html><body><p><ruby><rb>\u{543e}\u{8f29}</rb><rp>(</rp><rt>\u{308f}\u{304c}\u{306f}\u{3044}</rt><rp>)</rp></ruby>\u{306f}<ruby>\u{732b}<rt>\u{306d}\u{3053}</rt></ruby>\u{3067}\u{3042}\u{308b}\u{3002}<a href=\"notes.xhtml#n1\">1</a></p><p>The <ruby>Tokyo<rp>(</rp><rt>toh-kyoh</rt><rp>)</rp></ruby> line.</p></body></html>", .Deflated)?
+    a.put("OEBPS/notes.xhtml", "<html><body><aside id=\"n1\"><p>1. <ruby>Kanji<rp>(</rp><rt>kan-ji</rt><rp>)</rp></ruby> are read <ruby>so<rt>soh</rt></ruby>.</p></aside></body></html>", .Deflated)?
+    a
+}
+
+test "page text and a note preview give the bases, without readings or parentheses" {
+    provide { std.sys.Host } {
+        let s = Settings { width: 600, height: 400, margin: 20.0, size: 24.0 }
+        provide { InMemory(ruby_book()?) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            assert r.page_text() == "\u{543e}\u{8f29}\u{306f}\u{732b}\u{3067}\u{3042}\u{308b}\u{3002}1\nThe Tokyo line."
+            let .Some(n) = r.note(book, r.chapter.links[0])? else { assert false; return }
+            assert n.chapter.text == "1. Kanji are read so."
+            assert n.chapter.rubies.len() == 2 && n.chapter.rubies[0].text == "kan-ji" && n.chapter.rubies[1].text == "soh"
+            assert base_text(n.chapter, 0) == "Kanji" && base_text(n.chapter, 1) == "so"
+            let modal = Reader.new(move n.chapter, literata()?, Settings { width: 300, height: 160, margin: 10.0, size: 16.0 })
+            assert modal.page_text() == "1. Kanji are read so."
+            assert modal.ready.rubies.len() == 2 && modal.ready.notes.len() == 9
+        }
+    }
+}
+
+test "resizes and a font change keep each reading over its base and the held place in view" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse(ruby_page())?
+        let held = c.rubies[40].start
+        let s = Settings { width: 500, height: 700, margin: 24.0, size: 22.0 }
+        let r = Reader.open_at(move c, literata()?, s, held)
+        let notes: Vec<NoteGlyph> = []
+        for step in 0..6 {
+            let t = s
+            t.size = s.size + (step * 7 % 5).to_f32() * 6.0
+            t.width = s.width + (step * 3 % 4).to_u32() * 170
+            if step == 3 { r.change_font(literata()?, held, 300.0) } else { r.resize(t, held, 300.0) }
+            assert r.contains(held)
+            let shown: u64 = 0
+            for at in r.layout.placed {
+                let line = r.layout.lines[at.line.to_u64()]
+                let para = r.ready.paras[line.para.to_u64()]
+                r.ready.line_notes(line, at, r.ready.spread(line, r.fonts), mut notes)
+                let want: u64 = 0
+                for k in para.ruby_from.to_u64()..para.ruby_to.to_u64() {
+                    let m = r.ready.rubies[k]
+                    assert m.glyph_end <= line.glyph || m.glyph >= line.glyph_end || (m.glyph >= line.glyph && m.glyph_end <= line.glyph_end)
+                    if m.glyph >= line.glyph && m.glyph < line.glyph_end {
+                        want += (m.note_end - m.note).to_u64()
+                        // The reading's base is the text its first glyph came from.
+                        assert r.source[m.glyph.to_u64()] == r.chapter.rubies[shown_ruby(r.chapter, r.source[m.glyph.to_u64()])].start
+                    }
+                }
+                assert notes.len() == want
+                shown += want
+            }
+            assert shown > 0
+        }
+    }
+}
+
+/// The ruby whose base starts at byte `at`.
+priv fn shown_ruby(c: Chapter, at: u64) -> u64 {
+    let k = ruby_after(c.rubies, at)
+    if k < c.rubies.len() && c.rubies[k].start == at { k } else { c.rubies.len() }
+}
+
+test "a reading takes its base's publisher face, or the reader's face when that face lacks a character" {
+    provide { std.sys.Host } {
+        let text = "<p class=\"f\">The <ruby>Tokyo<rt>toh-kyoh</rt></ruby> and <ruby>Kyoto<rt>ky\u{14d}to</rt></ruby> and <i><ruby>Nara<rt>nara</rt></ruby></i>.</p>"
+        provide { InMemory(font_book(fira_css(), [text], fira_faces())?) } {
+            let r = spine(1).read_at(literata()?, font_settings(), Location { spine: 0, offset: 0 })?
+            assert r.ready.rubies.len() == 3
+            let ascii = r.ready.rubies[0]
+            let accented = r.ready.rubies[1]
+            let italic = r.ready.rubies[2]
+            assert ascii.font.to_u64() >= READER_FACES && ascii.font == r.ready.cell(ascii.glyph.to_u64()).font
+            assert accented.font == 0u8
+            assert italic.font.to_u64() >= READER_FACES && italic.font != ascii.font
+            for q in 0..r.ready.notes.len() { assert r.ready.cells[r.ready.notes[q].to_u64()].id != 0 }
+        }
+    }
+}

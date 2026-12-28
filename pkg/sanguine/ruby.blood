@@ -1,0 +1,332 @@
+namespace sanguine
+
+// Ruby is a reading set small above its base, as in `<ruby>漢<rt>かん</rt></ruby>`. The reading never enters
+// `Chapter.text`, so every byte offset (bookmarks, touches, links and ids) names base text, as without ruby.
+// `<rp>` holds parentheses for readers that show the reading inline, so it is dropped. A base is one unit that a
+// line never breaks, so the reading stays over it at any width. A base narrower than its reading gets room on both
+// sides. The reading is drawn from the base glyphs as they are placed, so justification cannot move it off them.
+
+/// A reading `text` over the base `Chapter.text[start..end)`. A chapter's rubies are in order and do not overlap.
+pub struct Ruby { pub start: u64, pub end: u64, pub text: str }
+
+/// A reading as shaped: over glyphs `[glyph, glyph_end)`, drawn from `Prepared.notes[note..note_end)` in face `font`.
+/// `width` is in ems of the reading's own size. `lead` and `trail` are the room added before and after the base, in
+/// ems of the base.
+@derive(Copy)
+pub struct RubyMark { pub glyph: u32, pub glyph_end: u32, pub note: u32, pub note_end: u32, pub width: f32, pub font: u8, pub lead: f32 = 0.0, pub trail: f32 = 0.0 }
+
+/// The size of a reading against its base.
+pub const RUBY_SCALE: f32 = 0.5
+/// How far the reading's baseline sits above the base's, in ems of the base.
+priv const RUBY_RAISE: f32 = 0.97
+/// The least line distance, in ems, of a paragraph with ruby, so that a reading clears the line above.
+priv const RUBY_LEADING: f32 = 1.75
+/// How far a reading may reach over kana or punctuation next to its base, in ems of the base: half a kana of the reading.
+priv const RUBY_OVERHANG: f32 = 0.25
+
+priv const RUBY_ROOT: u8 = 1
+priv const RUBY_BASE: u8 = 2
+priv const RUBY_TEXT: u8 = 3
+
+/// What the parser knows of the ruby it is in.
+priv struct RubyState {
+    depth: u64
+    /// Where the base of the next reading starts when the ruby has no `<rb>`.
+    pair: u64
+    /// Where the ruby opened: space before it is text, space inside it is not.
+    opened: u64
+    /// The `<rb>` bases not yet given a reading, from `next_base` on.
+    bases: Vec<Span>
+    next_base: u64
+    base_at: u64
+    note: std.bytes.Bytes
+    note_space: bool
+    found: Vec<Ruby>
+}
+
+priv fn ruby_state() -> RubyState {
+    RubyState { depth: 0, pair: 0, opened: 0, bases: [], next_base: 0, base_at: 0, note: std.bytes.Bytes.new(), note_space: false, found: [] }
+}
+
+/// The part an element plays in ruby, or 0. `<rp>` and `<rtc>` are skipped as they open.
+priv fn ruby_role(n: [u8]) -> u8 {
+    if std.bytes.eq(n, "ruby") { RUBY_ROOT } else if std.bytes.eq(n, "rb") { RUBY_BASE } else if std.bytes.eq(n, "rt") { RUBY_TEXT } else { 0 }
+}
+
+priv fn skips_in_ruby(n: [u8]) -> bool { std.bytes.eq(n, "rp") || std.bytes.eq(n, "rtc") }
+
+/// Starts element `o`. An `<rb>` or `<rt>` outside ruby is plain text.
+priv fn ruby_start(mut b: Builder, mut o: Open) {
+    if o.role == RUBY_ROOT {
+        b.ruby.depth += 1
+        if b.ruby.depth == 1 {
+            b.ruby.pair = b.text.len()
+            b.ruby.opened = b.text.len()
+            b.ruby.bases.clear()
+            b.ruby.next_base = 0
+        }
+    } else if b.ruby.depth == 0 {
+        o.role = 0
+    } else if o.role == RUBY_BASE {
+        if b.text.len() != b.ruby.opened { b.space = false }
+        b.ruby.base_at = b.text.len()
+    } else if o.role == RUBY_TEXT {
+        // Space between the base and its reading belongs to neither.
+        b.space = false
+        o.note = true
+        b.ruby.note.clear()
+        b.ruby.note_space = false
+    }
+}
+
+/// Space at the start of a base is the space before the ruby.
+priv fn base_from(b: Builder, start: u64, end: u64) -> Span {
+    if start < end && b.text.view_of()[start] == ' ' { return Span { start: start + 1, end } }
+    Span { start, end }
+}
+
+priv fn ruby_end(mut b: Builder, o: Open) {
+    let at = b.text.len()
+    if o.role == RUBY_ROOT {
+        b.ruby.depth -= 1
+        if b.ruby.depth == 0 { b.ruby.bases.clear() }
+    } else if o.role == RUBY_BASE {
+        b.ruby.bases.push(base_from(b, b.ruby.base_at, at))
+        b.ruby.pair = at
+    } else if o.role == RUBY_TEXT {
+        let base = base_from(b, b.ruby.pair, at)
+        if b.ruby.next_base < b.ruby.bases.len() {
+            base = b.ruby.bases[b.ruby.next_base]
+            b.ruby.next_base += 1
+        }
+        b.ruby.pair = at
+        let n = b.ruby.found.len()
+        let fresh = n == 0 || b.ruby.found[n - 1].end <= base.start
+        // A base must lie in the paragraph that is open now.
+        let open = b.runs.len() > b.block_run && b.runs[b.block_run].start <= base.start
+        if base.end > base.start && !b.ruby.note.is_empty() && fresh && open {
+            b.ruby.found.push(Ruby { start: base.start, end: base.end, text: std.text.from_utf8_lossy(b.ruby.note.view_of()) })
+        }
+    }
+}
+
+/// Space inside ruby between its parts, which is not text.
+priv fn ruby_gap(b: Builder, t: [u8]) -> bool {
+    if b.ruby.depth == 0 || b.text.len() != b.ruby.pair { return false }
+    for c in t { if !is_ws(c) { return false } }
+    true
+}
+
+/// Adds reading text with its spaces collapsed and trimmed.
+priv fn note_text(mut b: Builder, t: [u8]) {
+    let i: u64 = 0
+    while i < t.len {
+        if is_ws(t[i]) {
+            b.ruby.note_space = true
+            i += 1
+            continue
+        }
+        if b.ruby.note_space && !b.ruby.note.is_empty() { b.ruby.note.push_byte(' ') }
+        b.ruby.note_space = false
+        let j = i + 1
+        while j < t.len && !is_ws(t[j]) { j += 1 }
+        b.ruby.note.push_bytes(t[i..j])
+        i = j
+    }
+}
+
+/// The first ruby that ends after `at`.
+priv fn ruby_after(rubies: [Ruby], at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = rubies.len
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if rubies[mid].end <= at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// Moves a piece cut out of a base, to just before it or else just after it. `.None` when the base fills the rest.
+priv fn outside_ruby(text: str, rubies: [Ruby], cut: Cut, start: u64, to: u64) -> Option<Cut> {
+    let k = ruby_after(rubies, cut.at)
+    if k == rubies.len || rubies[k].start >= cut.at { return .Some(cut) }
+    let r = rubies[k]
+    let b: [u8] = text
+    if r.start > start + 1 && b[r.start - 1] == ' ' { return .Some(Cut { at: r.start - 1, skip: 1, seam: .Space }) }
+    if r.start > start { return .Some(Cut { at: r.start, skip: 0, seam: .Cut }) }
+    if r.end < to { return .Some(Cut { at: r.end, skip: 0, seam: .Cut }) }
+    .None
+}
+
+/// The rubies whose base lies in `[from, to)`, moved to start from `from`.
+priv fn clip_rubies(rubies: [Ruby], from: u64, to: u64) -> Vec<Ruby> {
+    let out: Vec<Ruby> = []
+    for k in ruby_after(rubies, from)..rubies.len {
+        let r = rubies[k]
+        if r.start >= to { break }
+        if r.start >= from && r.end <= to { out.push(Ruby { start: r.start - from, end: r.end - from, text: r.text.clone() }) }
+    }
+    out
+}
+
+/// The rubies `[lo, hi)` of a paragraph of `text[from..to)`.
+priv fn rubies_in(c: Chapter, from: u64, to: u64) -> (u64, u64) {
+    let lo = ruby_after(c.rubies, from)
+    let hi = lo
+    while hi < c.rubies.len() && c.rubies[hi].start < to { hi += 1 }
+    (lo, hi)
+}
+
+/// Block `b` just shaped, in `w.glyphs[first..]` with source bytes `w.src`, gets its readings `c.rubies[lo..hi)`.
+/// No line breaks inside a base, and a base narrower than its reading gets room on both sides. A reading takes the
+/// face of its base, or the reader's face of the base's style when a publisher face lacks one of its characters.
+priv fn shape_rubies(c: Chapter, b: Block, lo: u64, hi: u64, fonts: Fonts, mut w: Worker, mut p: Prepared, base: u32, first: u64, first_break: u64) {
+    let marks = p.rubies.len()
+    let g = first
+    let n = w.glyphs.len()
+    let run = b.from
+    for k in lo..hi {
+        let r = c.rubies[k]
+        while g < n && w.src[g - first] < r.start { g += 1 }
+        let g0 = g
+        while g < n && w.src[g - first] < r.end { g += 1 }
+        if g == g0 { continue }
+        let g1 = g
+        w.note_cps.clear()
+        let pos: u64 = 0
+        while pos < r.text.len() {
+            let d = std.text.decode_char(r.text, pos)
+            let ch: u32 = d.c
+            w.note_cps.push(ch)
+            pos += d.len
+        }
+        while run + 1 < b.to && c.runs[run].end <= r.start { run += 1 }
+        let f = w.keys[w.glyphs[g0].to_u64()].font.to_u64()
+        if f >= READER_FACES || fonts.fallbacks > 0 { f = cover(fonts, f, c.runs[run].style.to_u64(), w.note_cps.view_of()) }
+        while w.shapers.len() <= f { w.shapers.push(shape.Shaper.new()) }
+        let font = f.to_u8()
+        fonts.faces[f].shape(w.note_cps.view_of(), mut w.shapers[f])
+        let note = p.notes.len()
+        let wide: i64 = 0
+        for i in 0..w.shapers[f].cells.len() {
+            let cell = w.shapers[f].cells[i]
+            p.notes.push(place_key(mut w, Key { id: cell.id, font, space: .No, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: 0.0 }))
+            wide += cell.advance.to_i64()
+        }
+        let width = wide.to_f32() / fonts.faces[f].upem
+        let under: f32 = 0.0
+        for q in g0..g1 {
+            let key = w.keys[w.glyphs[q].to_u64()]
+            under += key.advance.to_f32() / fonts.faces[key.font.to_u64()].upem
+            // A space inside a base keeps its words together.
+            if key.space == .Breaks {
+                key.space = .Fixed
+                w.glyphs[q] = place_key(mut w, key)
+            }
+        }
+        let half = (width * RUBY_SCALE - under) * 0.5
+        let lead: f32 = 0.0
+        let trail: f32 = 0.0
+        if half > 0.0 {
+            let before = k > 0 && c.rubies[k - 1].end == r.start
+            let after = k + 1 < c.rubies.len() && c.rubies[k + 1].start == r.end
+            lead = std.f32.max(0.0, half - (if !before && r.start > 0 && lets_overhang(char_before(c.text, r.start)) { RUBY_OVERHANG } else { 0.0f32 }))
+            trail = std.f32.max(0.0, half - (if !after && r.end < c.text.len() && lets_overhang(std.text.decode_char(c.text, r.end).c) { RUBY_OVERHANG } else { 0.0f32 }))
+            let head = w.keys[w.glyphs[g0].to_u64()]
+            let room = std.f32.ceil(lead * fonts.faces[head.font.to_u64()].upem).to_i32_sat()
+            head.dx += room
+            head.advance += room
+            w.glyphs[g0] = place_key(mut w, head)
+            let tail = w.keys[w.glyphs[g1 - 1].to_u64()]
+            tail.advance += std.f32.ceil(trail * fonts.faces[tail.font.to_u64()].upem).to_i32_sat()
+            w.glyphs[g1 - 1] = place_key(mut w, tail)
+        }
+        p.rubies.push(RubyMark { glyph: base + g0.to_u32(), glyph_end: base + g1.to_u32(), note: note.to_u32(), note_end: p.notes.len().to_u32(), width, font, lead, trail })
+    }
+    // Drop soft breaks inside a base. Breaks are in glyph order, and so are the bases.
+    let keep = first_break
+    let m = marks
+    for i in first_break..w.breaks.len() {
+        let mark = w.breaks[i]
+        let at = (mark >> 2) + base
+        while m < p.rubies.len() && p.rubies[m].glyph_end <= at { m += 1 }
+        let inside = m < p.rubies.len() && p.rubies[m].glyph < at && (mark & 3) != FORCED
+        if !inside {
+            w.breaks[keep] = mark
+            keep += 1
+        }
+    }
+    w.breaks.truncate(keep)
+}
+
+/// Kana and CJK punctuation, which a reading may reach over.
+priv fn lets_overhang(c: u32) -> bool { (c >= 0x3000 && c <= 0x30FF && c != 0x3005) || (c >= 0xFF01 && c <= 0xFF0F) }
+
+/// The codepoint that ends at byte `at`.
+priv fn char_before(text: str, at: u64) -> u32 {
+    let b: [u8] = text
+    let i = at - 1
+    while i > 0 && (b[i] & 0xC0u8) == 0x80u8 { i -= 1 }
+    std.text.decode_char(text, i).c
+}
+
+/// Line distance for a paragraph: room for the readings over its lines.
+priv fn ruby_step(para: Para, step: f32, size: f32) -> f32 {
+    if para.ruby_to == para.ruby_from { return step }
+    std.f32.max(step, size * RUBY_LEADING)
+}
+
+/// A glyph of a reading, placed on the page at `RUBY_SCALE` of its line's size.
+@derive(Copy)
+pub struct NoteGlyph { pub id: u16, pub font: u8, pub x: f32, pub y: f32, pub advance: f32, pub base: u32 }
+
+/// The glyphs of the readings over the bases of one placed line, with the spacing of `Layout.draw`. A base that a
+/// forced break cuts shows its reading over the part on the line where it starts. A line squeezed to fit pulls
+/// padded bases together, so a reading then starts where the one before it ends.
+pub fn Prepared.line_notes(p: Prepared, line: Line, at: Placed, spread: Spread, mut out: Vec<NoteGlyph>) {
+    out.clear()
+    let para = p.paras[line.para.to_u64()]
+    if para.ruby_to == para.ruby_from { return }
+    let lo = para.ruby_from.to_u64()
+    let hi = para.ruby_to.to_u64()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if p.rubies[mid].glyph < line.glyph { lo = mid + 1 } else { hi = mid }
+    }
+    let k = lo
+    let end = para.ruby_to.to_u64()
+    let size = at.size * RUBY_SCALE
+    let baseline = std.f32.floor(at.y - at.size * RUBY_RAISE + 0.5)
+    let extra: f32 = 0.0
+    let pen: f32 = 0.0
+    let left: f32 = 0.0
+    let last = std.f32.NEG_INFINITY
+    for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
+        if k == end || p.rubies[k].glyph >= line.glyph_end { break }
+        let m = p.rubies[k]
+        let gl = p.cell(g)
+        let from = pen
+        pen += gl.advance
+        // A space widens after its start, a letter moves before it.
+        let before = extra
+        if gl.space != .No { extra += spread.gap * at.size }
+        else if gl.is_letter() && g > line.glyph.to_u64() {
+            extra += spread.letter * at.size
+            before = extra
+        }
+        if g == m.glyph.to_u64() { left = at.x + from * at.size + before }
+        if g + 1 == m.glyph_end.to_u64() || g + 1 == line.glyph_end.to_u64() {
+            let right = at.x + pen * at.size + extra
+            let x = std.f32.max(last, (left + m.lead * at.size + right - m.trail * at.size) * 0.5 - m.width * size * 0.5)
+            last = x + m.width * size
+            let note_pen: f32 = 0.0
+            for q in m.note.to_u64()..m.note_end.to_u64() {
+                let nc = p.cells[p.notes[q].to_u64()]
+                let y = if nc.dy == 0.0 { baseline } else { std.f32.floor(baseline - nc.dy * size + 0.5) }
+                out.push(NoteGlyph { id: nc.id, font: m.font, x: x + (note_pen + nc.dx) * size, y, advance: nc.advance * size, base: m.glyph })
+                note_pen += nc.advance
+            }
+            k += 1
+        }
+    }
+}

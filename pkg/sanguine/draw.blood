@@ -167,6 +167,7 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         c.coverage.clear()
     }
     let sheet: u64 = 0
+    let notes: Vec<NoteGlyph> = []
     let pg = l.pages[page]
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = l.placed[i]
@@ -203,6 +204,15 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
             let x = at.x + (line.width - fonts.hyphen[(line.hyphen - 1u8).to_u64()]) * at.size + extra + spread.letter * at.size
             sheet = c.sheet(fonts, f, at.size)
             place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
+        }
+        p.line_notes(line, at, spread, mut notes)
+        let note_font: u8 = 255
+        for n in notes {
+            if n.font != note_font {
+                note_font = n.font
+                sheet = c.sheet(fonts, note_font, at.size * RUBY_SCALE)
+            }
+            place(mut out, w, h, mut c, fonts, sheet, n.id, n.x, n.y)
         }
     }
     if !p.pictures.is_empty() { l.draw_pictures(p, page, s, p.pictures, c, mut out) }

@@ -99,7 +99,8 @@ priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
         let dir = if b.dir == .Auto && to - start > long { fixed_dir(c.text, start, to) } else { b.dir }
         while to - start > long {
             let target = start + piece
-            let .Some(cut) = choose_cut(c.text, start, target, start + piece / 2, target + piece / 2, to) else { break }
+            let .Some(chosen) = choose_cut(c.text, start, target, start + piece / 2, target + piece / 2, to) else { break }
+            let .Some(cut) = outside_ruby(c.text, c.rubies, chosen, start, to) else { break }
             let first = runs.len()
             r = clip_runs(c.runs, r, b.to, start, cut.at, mut runs)
             blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look, dir })

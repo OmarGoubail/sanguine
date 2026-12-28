@@ -211,5 +211,5 @@ priv fn note_in(c: Chapter, move t: Target) -> Option<Note> {
         if l.start >= from && l.end <= to { links.push(Link { start: l.start - from, end: l.end - from, href: l.href.clone() }) }
     }
     let text = std.text.from_utf8_lossy(b[from..to])
-    .Some(Note { target: move t, chapter: Chapter { text, runs: move runs, blocks: move blocks, links: move links, pictures: move pictures, looks: move looks, faces: c.faces.clone() }, more })
+    .Some(Note { target: move t, chapter: Chapter { text, runs: move runs, blocks: move blocks, links: move links, pictures: move pictures, looks: move looks, faces: c.faces.clone(), rubies: clip_rubies(c.rubies, from, to) }, more })
 }

@@ -39,6 +39,8 @@ pub struct Stop {
     pub hang: f32
     pub kind: StopKind
     pub font: u8
+    /// A soft break between CJK characters, where a line without spaces may still be justified.
+    pub wide: bool = false
 }
 
 /// A `.Picture` paragraph with a size `pw × ph` draws `pictures[picture - 1]`. One without a size shows its note as text.
@@ -48,6 +50,7 @@ pub struct Para {
     pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam,
     pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0, pub look: Look, pub side: u8 = 0,
     pub bidi: u32 = NO_BIDI, pub rtl: bool = false,
+    pub ruby_from: u32 = 0, pub ruby_to: u32 = 0,
 }
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
@@ -58,6 +61,9 @@ pub struct Prepared {
     /// Where a line may end besides at a space: `glyph << 2 | kind`, before that glyph.
     pub breaks: Vec<u32>
     pub paras: Vec<Para>
+    /// Readings over bases, by paragraph, and the glyphs they are drawn with, as places in `cells`.
+    pub rubies: Vec<RubyMark> = []
+    pub notes: Vec<u16> = []
     /// The chapter's pictures, for Layout.draw. The reader keeps them with its chapter instead.
     pub pictures: Vec<Picture> = []
     /// The embedding level of each glyph of a paragraph with right-to-left text, from `Para.bidi`.
@@ -67,6 +73,7 @@ pub struct Prepared {
 priv const SOFT: u32 = 0
 priv const HYPHEN: u32 = 1
 priv const FORCED: u32 = 2
+priv const WIDE: u32 = 3
 
 pub fn Prepared.cell(p: Prepared, glyph: u64) -> Cell { p.cells[p.glyphs[glyph].to_u64()] }
 
@@ -91,7 +98,7 @@ pub fn Prepared.stops(p: Prepared, para: Para, fonts: Fonts, mut out: Vec<Stop>)
             let how = breaks[next] & 3
             let kind: StopKind = if how == HYPHEN { .Hyphen } else if how == FORCED { .Forced } else { .Soft }
             let far = if how == HYPHEN { fonts.hyphen[font.to_u64()] * HYPHEN_HANG } else { hang }
-            out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, letters, hang: far, kind, font })
+            out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, letters, hang: far, kind, font, wide: how == WIDE })
             next += 1
             coming = if next < breaks.len { breaks[next] >> 2 } else { std.u32.MAX }
         }
@@ -151,6 +158,9 @@ pub struct Worker {
     /// The embedding level of each code point in `cps`, and of each glyph in `glyphs`, for a block with right-to-left text.
     bidi: Vec<u8>
     glyph_levels: Vec<u8>
+    src: Vec<u64> = []
+    src_on: bool = false
+    note_cps: Vec<u32> = []
 }
 
 /// What makes two cells the same, in font units.
@@ -190,6 +200,9 @@ priv fn Worker.place(mut w: Worker, key: Key) -> u16 {
     }
     (w.keys.len() - 1).to_u16()
 }
+
+/// `Worker.place` for the other files of the package.
+priv fn place_key(mut w: Worker, key: Key) -> u16 { w.place(key) }
 
 /// Remembered hyphenation of one word: `word_points[at..at + count)`, as codepoint offsets.
 @derive(Copy)
@@ -231,6 +244,7 @@ priv const HYPHEN_HANG: f32 = 0.7
 
 priv const DASH: u8 = 1
 priv const HYPHENATE: u8 = 2
+priv const IDEOGRAPHIC: u8 = 3
 
 priv fn is_letter(c: u32) -> bool {
     (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7)
@@ -251,6 +265,7 @@ priv fn mark_breaks(text: str, mut w: Worker) {
     let i: u64 = 0
     while i < n {
         let c = w.cps[i]
+        if i > 0 && (c >= 0x2E80 || w.cps[i - 1] >= 0x2E80) && cjk_break(w.cps[i - 1], c) { w.marks[i] = IDEOGRAPHIC }
         if is_letter(c) {
             let j = i + 1
             while j < n && is_letter(w.cps[j]) { j += 1 }
@@ -319,6 +334,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
     for b in blocks {
         let first_glyph = w.glyphs.len().to_u32()
         let first_break = w.breaks.len().to_u32()
+        let ruby_from = p.rubies.len().to_u32()
         let pw: u32 = 0
         let ph: u32 = 0
         let first_level = w.glyph_levels.len()
@@ -338,10 +354,16 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 bidi = shape_runs(note, runs, b.dir, c.face_map, fonts, mut w, track, .Some(mark), mut source)
             }
         } else {
+            let (ruby_lo, ruby_hi) = rubies_in(c, c.runs[b.from].start, c.runs[b.to - 1].end)
+            w.src.clear()
+            w.src_on = ruby_hi > ruby_lo
             bidi = shape_runs(c.text, c.runs.view_of()[b.from..b.to], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            w.src_on = false
+            if ruby_hi > ruby_lo { shape_rubies(c, b, ruby_lo, ruby_hi, fonts, mut w, mut p, base, first_glyph.to_u64(), first_break.to_u64()) }
         }
         p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side,
             look: if b.look == 0 { Look.plain() } else { c.looks[(b.look - 1).to_u64()] },
+            ruby_from, ruby_to: p.rubies.len().to_u32(),
             bidi: if bidi is .Some(_) { (p.levels.len() + first_level).to_u32() } else { NO_BIDI }, rtl: bidi ?? false })
     }
     for i in p.cells.len()..w.keys.len() {
@@ -427,7 +449,7 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
                         if at != last && marked_space {
                             w.breaks.push((w.glyphs.len().to_u32() << 2) | SOFT)
                         } else if at != last && ch != 0x20 && w.marks[at] != 0 {
-                            w.breaks.push((w.glyphs.len().to_u32() << 2) | (if w.marks[at] == HYPHENATE { HYPHEN } else { SOFT }))
+                            w.breaks.push((w.glyphs.len().to_u32() << 2) | (if w.marks[at] == HYPHENATE { HYPHEN } else if w.marks[at] == IDEOGRAPHIC { WIDE } else { SOFT }))
                         }
                         // Only a standalone space may disappear at a line break.
                         if at != last {
@@ -439,6 +461,7 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
                         w.glyphs.push(key)
                         if bidi { w.glyph_levels.push(level) }
                         if track { source.push(fixed ?? w.at[at]) }
+                        if w.src_on { w.src.push(w.at[at]) }
                     }
                     a = stop
                 }
