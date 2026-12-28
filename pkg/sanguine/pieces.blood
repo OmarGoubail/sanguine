@@ -91,7 +91,10 @@ priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
     if !any { return }
     let runs: Vec<Run> = Vec.with_capacity(c.runs.len() + c.text.len() / piece * 2)
     let blocks: Vec<Block> = Vec.with_capacity(c.blocks.len() + c.text.len() / piece)
+    // Where each old block starts among the new ones, for the block ranges of tables.
+    let starts: Vec<u64> = Vec.with_capacity(c.blocks.len() + 1)
     for b in c.blocks {
+        starts.push(blocks.len())
         let to = c.runs[b.to - 1].end
         let start = c.runs[b.from].start
         let r = b.from
@@ -103,13 +106,15 @@ priv fn split_long(mut c: Chapter, long: u64, piece: u64) {
             let .Some(cut) = outside_ruby(c.text, c.rubies, chosen, start, to) else { break }
             let first = runs.len()
             r = clip_runs(c.runs, r, b.to, start, cut.at, mut runs)
-            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look, dir })
+            blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: cut.seam, look: b.look, dir, cell: b.cell })
             start = cut.at + cut.skip
         }
         let first = runs.len()
         let _ = clip_runs(c.runs, r, b.to, start, to, mut runs)
-        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, look: b.look, side: b.side, dir })
+        blocks.push(Block { kind: b.kind, level: b.level, from: first, to: runs.len(), seam: b.seam, picture: b.picture, look: b.look, side: b.side, dir, cell: b.cell })
     }
+    starts.push(blocks.len())
     c.runs = move runs
     c.blocks = move blocks
+    renumber_tables(mut c, starts)
 }

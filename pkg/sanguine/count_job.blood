@@ -13,42 +13,69 @@ pub struct CountJob {
     priv worker: Worker
     priv ready: Prepared
     priv breaker: Breaker
+    /// The rows of the blocks of the table being counted.
+    priv table: Map<u64, Rows>
 }
 
 pub fn Reader.count_job(mut r: Reader) -> CountJob {
     CountJob {
         ticket: r.count.request(), block: 0, closed: 0, y: r.settings.margin, wrap: NO_WRAP, group: Headings { pending: [], height: 0.0 },
         layout: Layout { lines: [], placed: [], pages: [] }, worker: Worker.new(),
-        ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, breaker: Breaker.new(),
+        ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, breaker: Breaker.new(), table: Map.new(),
     }
 }
 
 /// The canonical chapter count, independent of where the current reading session started.
 pub fn Reader.page_count(r: Reader) -> Option<u64> { r.count.pages() }
 
-/// Run at most one paragraph between input events. False means finished or superseded.
+priv fn CountJob.clear_block(mut job: CountJob) {
+    job.ready.glyphs.clear()
+    job.ready.breaks.clear()
+    job.ready.levels.clear()
+    job.ready.rubies.clear()
+    job.ready.notes.clear()
+    job.ready.paras.clear()
+}
+
+/// Run one paragraph or table between input events. False means finished or superseded.
 pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
     if !r.count.wanted(job.ticket) || r.count.pages() is .Some(_) { return false }
     let i = job.block
     if i < r.chapter.blocks.len() {
-        if job.group.pending.is_empty() { job.layout.lines.clear() }
-        let block = if r.rows.lookup(i) is .Some(cached) {
+        let cell = r.chapter.blocks[i].cell
+        if cell == 0 && !job.table.is_empty() { job.table = Map.new() }
+        // A table's rows share its lines, so they stay until the table is placed.
+        if job.group.pending.is_empty() && job.table.is_empty() {
+            job.layout.lines.clear()
+            job.layout.slices.clear()
+        }
+        job.layout.strokes.clear()
+        let block = if cell != 0 {
+            if job.table.lookup(i) is .None {
+                let t = r.chapter.tables[r.chapter.table_cells[(cell - 1).to_u64()].table.to_u64()]
+                job.clear_block()
+                let source: Vec<u64> = []
+                shape_blocks(r.chapter, r.chapter.blocks.view_of()[t.from..t.to], r.fonts, mut job.worker, mut job.ready, false, mut source)
+                let paras: Vec<u64> = []
+                for k in 0..t.to - t.from { paras.push(k) }
+                let out: Vec<RowOf> = []
+                lay_out_table(job.ready, t, r.chapter.table_cells, paras, job.wrap, r.settings, r.fonts, mut job.breaker, mut job.layout, mut out)
+                for o in out { job.table.insert(o.block, o.rows) }
+            }
+            job.table.lookup(i) ?? no_rows(job.layout.lines.len(), r.settings)
+        } else if r.rows.lookup(i) is .Some(cached) {
             let rows = cached
             let first = job.layout.lines.len()
             for k in 0..rows.count { job.layout.lines.push(r.layout.lines[rows.first + k]) }
             rows.first = first
             rows
         } else {
-            job.ready.glyphs.clear()
-            job.ready.breaks.clear()
-            job.ready.levels.clear()
-            job.ready.rubies.clear()
-            job.ready.notes.clear()
-            job.ready.paras.clear()
+            job.clear_block()
             let source: Vec<u64> = []
             shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut job.worker, mut job.ready, false, mut source)
             let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
-            break_block(job.ready, 0, after, r.chapter.continues(i), job.wrap, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
+            let after_table = i > 0 && r.chapter.blocks[i - 1].cell != 0
+            break_block(job.ready, 0, after, after_table, r.chapter.continues(i), job.wrap, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
         }
         job.wrap = block.after
         let more = block.heading && i + 1 < r.chapter.blocks.len() && holds(r.chapter.blocks[i + 1].kind)

@@ -3,8 +3,9 @@ namespace sanguine
 pub const ITALIC: u8 = 1
 pub const BOLD: u8 = 2
 
+/// A `Caption` is a table caption: centred, at the body size, and kept with the table.
 @derive(Copy, Eq)
-pub enum Kind { Body, Heading, Quote, Item, Picture }
+pub enum Kind { Body, Heading, Quote, Item, Picture, Caption }
 
 /// Text of one style: `text[start..end)`. `family` is a place in Chapter.faces families from 1, or 0 for the
 /// reader's family.
@@ -12,9 +13,10 @@ pub enum Kind { Body, Heading, Quote, Item, Picture }
 pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0 }
 
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
-/// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0.
+/// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0. `cell` is one more than the
+/// index in `Chapter.table_cells` of the table cell that holds the block, or 0.
 @derive(Copy)
-pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0, pub dir: Dir = .Auto }
+pub struct Block { pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0, pub dir: Dir = .Auto, pub cell: u32 = 0 }
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
 pub struct Link { pub start: u64, pub end: u64, pub href: str }
@@ -27,7 +29,11 @@ pub struct Span { pub start: u64, pub end: u64 }
 /// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
 /// `rubies` hold the readings of `<ruby>` bases, which are not in `text`.
-pub struct Chapter { pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(), pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [], pub rubies: Vec<Ruby> = [] }
+pub struct Chapter {
+    pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(),
+    pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [], pub rubies: Vec<Ruby> = [],
+    pub tables: Vec<Table> = [], pub table_cells: Vec<TableCell> = [],
+}
 
 /// The look of block `i`: a block's `look` is 0 for the reader's own layout, or else a place in `looks` + 1.
 pub fn Chapter.look(c: Chapter, i: u64) -> Look {
@@ -46,6 +52,7 @@ priv struct Open {
     kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0,
     look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto,
     role: u8 = 0, note: bool = false,
+    table: u32 = 0, cell: u32 = 0, nested: bool = false, align: Align = .Auto,
 }
 
 priv const NO_SPACE: u8 = 0
@@ -65,6 +72,7 @@ priv struct Builder {
     /// Links and ids that wait for the next text byte, which is where they start.
     waiting_links: Vec<u64>
     waiting_spans: Vec<u64>
+    grid: TableGrid
     /// Whether the chapter's styles can shape paragraphs, so its blocks get looks.
     layout: bool
     looks: Vec<Look>
@@ -127,7 +135,7 @@ priv fn note_id(mut b: Builder, token: xml.Token, buf: [u8]) -> u64 {
 priv fn is_ws(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
 
 priv fn is_block(n: [u8]) -> bool {
-    for t in ["p", "div", "body", "section", "article", "header", "footer", "blockquote", "li", "ul", "ol", "dl", "dt", "dd", "table", "tr", "td", "th", "figure", "figcaption", "pre", "hr", "nav", "aside", "main", "address"] {
+    for t in ["p", "div", "body", "section", "article", "header", "footer", "blockquote", "li", "ul", "ol", "dl", "dt", "dd", "table", "caption", "tr", "td", "th", "figure", "figcaption", "pre", "hr", "nav", "aside", "main", "address"] {
         if std.bytes.eq(n, t) { return true }
     }
     n.len == 2 && n[0] == 'h' && n[1] >= '1' && n[1] <= '6'
@@ -141,9 +149,10 @@ priv fn enter(parent: Open, n: [u8]) -> Open {
         o.kind = .Heading
         o.level = n[1] - '0'
     } else if std.bytes.eq(n, "blockquote") { o.kind = .Quote
+    } else if std.bytes.eq(n, "caption") { o.kind = .Caption
     } else if std.bytes.eq(n, "li") || std.bytes.eq(n, "dd") { o.kind = .Item
     } else if std.bytes.eq(n, "i") || std.bytes.eq(n, "em") || std.bytes.eq(n, "cite") { o.style = o.style | ITALIC
-    } else if std.bytes.eq(n, "b") || std.bytes.eq(n, "strong") { o.style = o.style | BOLD
+    } else if std.bytes.eq(n, "b") || std.bytes.eq(n, "strong") || std.bytes.eq(n, "th") { o.style = o.style | BOLD
     } else if std.bytes.eq(n, "head") || std.bytes.eq(n, "script") || std.bytes.eq(n, "style") || skips_in_ruby(n) { o.skip = true
     } else if std.bytes.eq(n, "svg") {
         o.skip = true
@@ -182,7 +191,7 @@ priv fn add_picture(mut b: Builder, top: Open, src: str, alt: str, side: u8) {
     b.gap = Measure { em: 0.0, pct: 0.0 }
     b.gap_sets = 0
     b.pictures.push(Picture.unloaded(src, alt))
-    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32(), side })
+    b.blocks.push(Block { kind: .Picture, level: 0, from: b.block_run, to: b.runs.len(), picture: b.pictures.len().to_u32(), side, cell: top.cell })
     b.block_run = b.runs.len()
     b.space = false
 }
@@ -222,7 +231,7 @@ priv fn close_block(mut b: Builder, o: Open) {
             }
             if lk != Look.plain() { look = intern(mut b.looks, lk) }
         }
-        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look, dir: o.dir })
+        b.blocks.push(Block { kind: o.kind, level: o.level, from: b.block_run, to: b.runs.len(), look, dir: o.dir, cell: o.cell })
     }
     b.block_run = b.runs.len()
 }
@@ -311,7 +320,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     s.finish()
     let b = Builder {
         text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
-        links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [],
+        links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [], grid: new_grid(),
         layout: styles.layout || has_inline_style(raw), looks: [], gap: Measure { em: 0.0, pct: 0.0 }, gap_sets: 0, ruby: ruby_state(),
     }
     // Only a book that declares a face spends anything on families.
@@ -370,6 +379,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             }
                         }
                         if o.block { close_block(mut b, top) }
+                        if !o.skip { enter_table(mut b.grid, mut o, top, token, buf, name, b.blocks.len()) }
                         // The page belongs to the reader, so `html` and `body` pass on their font size and nothing else.
                         let root = std.bytes.eq(name, "html") || std.bytes.eq(name, "body")
                         if root && b.layout {
@@ -413,6 +423,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         if top.block && b.layout { add_space(mut b, top.after, top.asks) }
                         if top.role != 0 && !top.skip { ruby_end(mut b, top) }
                         if stack.len() > 1 {
+                            leave_table(mut b.grid, top, stack[stack.len() - 2], b.blocks.len())
                             end_marks(mut b, top, stack[stack.len() - 2])
                             stack.truncate(stack.len() - 1)
                         }
@@ -455,22 +466,28 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
             .NeedMore | .Eof => break,
         }
     }
-    close_block(mut b, stack[0])
+    // Text left in an open cell of a truncated chapter still belongs to that cell.
+    let rest = stack[0]
+    rest.cell = stack[stack.len() - 1].cell
+    close_block(mut b, rest)
     fit_sizes(mut b.looks, b.blocks, b.runs)
     // Elements left open by a truncated chapter end with it.
     let k = stack.len() - 1
     while k > 0 {
+        leave_table(mut b.grid, stack[k], stack[k - 1], b.blocks.len())
         end_marks(mut b, stack[k], stack[k - 1])
         k -= 1
     }
     settle(mut b)
+    drop_frame_tables(mut b.grid, mut b.blocks)
     let links: Vec<Link> = []
     for l in move b.links { if l.end > l.start { links.push(move l) } }
     let ids: Map<str, Span> = Map.new()
     for i in 0..b.spans.len() {
         if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
     }
-    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures, looks: move b.looks, rubies: move b.ruby.found }
+    let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures, looks: move b.looks, rubies: move b.ruby.found,
+        tables: move b.grid.tables, table_cells: move b.grid.cells }
     if fonted {
         for r in c.runs {
             if r.family != 0u8 {

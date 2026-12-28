@@ -91,7 +91,7 @@ pub fn Reader.font_use(r: Reader) -> FontUse { r.fonts.usage() }
 /// The first byte in reading order of the top line, which is its left end only in left-to-right text.
 pub fn Reader.bookmark(r: Reader) -> Location {
     let offset: u64 = 0
-    if nearest(r, 0.0) is .Some(at) {
+    if nearest(r, 0.0, 0.0) is .Some(at) {
         let line = r.layout.lines[at.line.to_u64()]
         let g = line.glyph.to_u64()
         while g + 1 < line.glyph_end.to_u64() && r.ready.cell(g).space == .Breaks { g += 1 }
@@ -152,12 +152,54 @@ priv fn Reader.slot(mut r: Reader, i: u64) -> u64 {
 
 priv fn Reader.lines_for(mut r: Reader, i: u64) -> Rows {
     if r.rows.lookup(i) is .Some(rows) { return rows }
+    let cell = r.chapter.blocks[i].cell
+    if cell != 0 {
+        r.lay_out_table(cell)
+        return r.rows.lookup(i) ?? no_rows(r.layout.lines.len(), r.settings)
+    }
     let at = r.slot(i)
     let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
+    let after_table = i > 0 && r.chapter.blocks[i - 1].cell != 0
     let wrap = r.wrap_into(i)
-    let rows = break_block(r.ready, at, after, r.chapter.continues(i), wrap, r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
+    let rows = break_block(r.ready, at, after, after_table, r.chapter.continues(i), wrap, r.settings, r.fonts, mut r.breaker, mut r.layout.lines)
     r.rows.insert(i, rows)
     rows
+}
+
+/// Shapes and lays out the whole table that holds cell `cell` (one more than its index), and keeps the rows of its blocks.
+priv fn Reader.lay_out_table(mut r: Reader, cell: u32) {
+    let t = r.chapter.tables[r.chapter.table_cells[(cell - 1).to_u64()].table.to_u64()]
+    let wrap = r.wrap_into(t.from)
+    let paras: Vec<u64> = Vec.with_capacity(t.to - t.from)
+    for k in t.from..t.to { paras.push(if r.chapter.blocks[k].cell != 0 { r.slot(k) } else { 0u64 }) }
+    let out: Vec<RowOf> = []
+    lay_out_table(r.ready, t, r.chapter.table_cells, paras, wrap, r.settings, r.fonts, mut r.breaker, mut r.layout, mut out)
+    for o in out { r.rows.insert(o.block, o.rows) }
+}
+
+/// The table row line that holds byte `offset` of block `block`, which is in cell `cell`.
+priv fn Reader.locate_cell(mut r: Reader, block: u64, cell: u32, offset: u64) -> Cursor {
+    let _ = r.lines_for(block)
+    let t = r.chapter.tables[r.chapter.table_cells[(cell - 1).to_u64()].table.to_u64()]
+    let best = Cursor { block, line: 0 }
+    let found = false
+    for k in t.from..t.to {
+        let .Some(rows) = r.rows.lookup(k) else { continue }
+        for q in rows.slice_from..rows.slice_to {
+            let sl = r.layout.slices[q]
+            if sl.cell != cell { continue }
+            for j in 0..sl.count.to_u64() {
+                let g = r.layout.lines[sl.first.to_u64() + j].glyph.to_u64()
+                if g >= r.source.len() || r.source[g] > offset {
+                    if found { return best }
+                    continue
+                }
+                best = Cursor { block: k, line: sl.at.to_u64() + j }
+                found = true
+            }
+        }
+    }
+    best
 }
 
 /// The float that block `i` starts beside, as a layout from the chapter start would find it. It comes from the
@@ -183,6 +225,7 @@ priv fn Reader.fill(mut r: Reader, start: Cursor) {
     r.start = start
     r.layout.placed.clear()
     r.layout.pages.clear()
+    r.layout.strokes.clear()
     let y = r.settings.margin
     r.group.pending.clear()
     r.group.height = 0.0
@@ -230,6 +273,7 @@ priv fn Reader.clear_window(mut r: Reader) {
     r.slots = Map.new()
     r.rows = Map.new()
     r.layout.lines = []
+    r.layout.slices = []
 }
 
 priv fn Reader.block_at(r: Reader, offset: u64) -> u64 {
@@ -245,6 +289,8 @@ priv fn Reader.block_at(r: Reader, offset: u64) -> u64 {
 /// Find the line containing the source byte without laying out earlier paragraphs.
 priv fn Reader.locate(mut r: Reader, offset: u64) -> Cursor {
     let lo = r.block_at(offset)
+    let cell = r.chapter.blocks[lo].cell
+    if cell != 0 { return r.locate_cell(lo, cell, offset) }
     let rows = r.lines_for(lo)
     let line: u64 = 0
     while line + 1 < rows.count {
@@ -278,6 +324,7 @@ pub fn Reader.resize(mut r: Reader, s: Settings, offset: u64, y: f32) {
     let _ = r.count.request()
     r.settings = s
     r.layout.lines.clear()
+    r.layout.slices.clear()
     r.rows.clear()
     if r.source.len() > 200000 { r.clear_window() }
     hold(mut r, offset, y)
@@ -321,16 +368,22 @@ pub fn Reader.publisher_fonts(mut r: Reader, on: bool, offset: u64, y: f32) need
     r.resize(s, offset, y)
 }
 
-/// The placed line with glyphs whose middle is nearest to height `y`.
-priv fn nearest(r: Reader, y: f32) -> Option<Placed> {
+/// The placed line with glyphs whose middle is nearest to height `y`. Of the cells of a table row at that height,
+/// the one nearest to `x`.
+priv fn nearest(r: Reader, x: f32, y: f32) -> Option<Placed> {
     let best = std.f32.INFINITY
+    let best_across = std.f32.INFINITY
     let nearest: Option<Placed> = .None
     for at in r.layout.placed {
         let distance = std.f32.abs(at.y - at.size * 0.33 - y)
-        if distance >= best { continue }
+        if distance > best + 0.01 { continue }
         let line = r.layout.lines[at.line.to_u64()]
         if line.glyph == line.glyph_end { continue }
+        let right = at.x + line.width * at.size
+        let across = if x < at.x { at.x - x } else if x > right { x - right } else { 0.0f32 }
+        if distance >= best - 0.01 && across >= best_across { continue }
         best = distance
+        best_across = across
         nearest = .Some(at)
     }
     nearest
@@ -338,7 +391,7 @@ priv fn nearest(r: Reader, y: f32) -> Option<Placed> {
 
 /// Resolve a touch to the source cluster drawn under it, from left to right as Layout.draw places them.
 pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
-    let .Some(at) = nearest(r, y) else { return 0 }
+    let .Some(at) = nearest(r, x, y) else { return 0 }
     let line = r.layout.lines[at.line.to_u64()]
     let pens: Vec<Pen> = []
     r.ready.pens(line, at, r.fonts, mut [], mut [], mut pens)
@@ -354,15 +407,25 @@ pub fn Reader.position(r: Reader, x: f32, y: f32) -> u64 {
 }
 
 /// Text on the current page in reading order. Preserve paragraph boundaries and include picture fallback labels.
+/// A table reads cell by cell in document order: a tab ends a cell before another of its row, a new line ends a row,
+/// and a space parts two paragraphs of one cell.
 pub fn Reader.page_text(r: Reader) -> str {
     let out = std.bytes.Bytes.new()
     let text: [u8] = r.chapter.text
     let last = std.u32.MAX
-    for at in r.layout.placed {
+    for i in table_order(r) {
+        let at = r.layout.placed[i]
         let line = r.layout.lines[at.line.to_u64()]
         if line.glyph == line.glyph_end { continue }
         let para = r.ready.paras[line.para.to_u64()]
-        if line.para != last && out.len() > 0 && r.ready.paras[last.to_u64()].seam == .None { out.push_byte('\n') }
+        if line.para != last && out.len() > 0 && r.ready.paras[last.to_u64()].seam == .None {
+            let before = r.ready.paras[last.to_u64()].cell
+            if before != 0 && para.cell != 0 {
+                let a = r.chapter.table_cells[(before - 1).to_u64()]
+                let b = r.chapter.table_cells[(para.cell - 1).to_u64()]
+                out.push_byte(if before == para.cell { ' ' } else if a.table == b.table && a.row == b.row { '\t' } else { '\n' })
+            } else { out.push_byte('\n') }
+        }
         if para.kind == .Picture {
             if line.para != last && para.pw == 0 { out.push_str(r.chapter.pictures[(para.picture - 1).to_u64()].note()) }
             last = line.para
@@ -378,6 +441,27 @@ pub fn Reader.page_text(r: Reader) -> str {
         last = line.para
     }
     std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The placed lines of the page in reading order: as placed, but the lines of each run of table rows by cell, in the
+/// order the table laid its cells out, which is the order of the text.
+priv fn table_order(r: Reader) -> Vec<u64> {
+    let order: Vec<u64> = Vec.with_capacity(r.layout.placed.len())
+    let run: Vec<u64> = []
+    for i in 0..=r.layout.placed.len() {
+        let cell = i < r.layout.placed.len() && r.ready.paras[r.layout.lines[r.layout.placed[i].line.to_u64()].para.to_u64()].cell != 0
+        if cell {
+            run.push((r.layout.placed[i].line.to_u64() << 32) | i)
+            continue
+        }
+        if !run.is_empty() {
+            run.sort()
+            for key in run { order.push(key & 0xFFFF_FFFF) }
+            run.clear()
+        }
+        if i < r.layout.placed.len() { order.push(i) }
+    }
+    order
 }
 
 pub fn Reader.contains(r: Reader, offset: u64) -> bool {
@@ -420,6 +504,7 @@ priv fn Reader.before(mut r: Reader, end: Cursor) {
     r.end = end
     r.layout.placed.clear()
     r.layout.pages.clear()
+    r.layout.strokes.clear()
     let y = r.settings.margin
     let bottom = r.settings.height.to_f32() - r.settings.margin
     for i in start.block..=last.block {
@@ -430,6 +515,7 @@ priv fn Reader.before(mut r: Reader, end: Cursor) {
         // The text above a float that would run off the bottom stays on the page before, and the page starts at it.
         if rows.float && from < to && i != start.block && y + rows.tall > bottom + 0.01 {
             r.layout.placed.clear()
+            r.layout.strokes.clear()
             start = Cursor { block: i, line: 0 }
             y = r.settings.margin
         }

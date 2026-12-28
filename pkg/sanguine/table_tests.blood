@@ -1,0 +1,559 @@
+namespace sanguine
+
+priv fn fruit() -> str {
+    """
+    <html><body><h2>Prices</h2><p>Before the table.</p>
+    <table id="t"><caption>Fruit prices</caption>
+    <thead><tr><th>Fruit</th><th>Colour</th><th align="right">Price</th></tr></thead>
+    <tbody><tr><td id="apple">Apple</td><td>Red or green, sometimes yellow and streaked with pink in the autumn</td><td align="right">1.20</td></tr>
+    <tr><td rowspan="2">Citrus fruit of every kind and size</td><td colspan="2">Lemons and limes, both sour, kept apart from the sweet <a href="#apple">apples</a></td></tr>
+    <tr><td>Orange</td><td align="right">0.80</td></tr></tbody></table><p>After the table.</p></body></html>
+    """
+}
+
+/// The text of table cell `k`, its blocks joined by `|`.
+priv fn cell_text(c: Chapter, k: u64) -> str {
+    let s = ""
+    let cell = c.table_cells[k]
+    for i in cell.from..cell.to {
+        if i > cell.from { s.push("|") }
+        s.push(block_text(c, i))
+    }
+    s
+}
+
+/// The slice that places line `line`, or `.None` for a line outside tables.
+priv fn slice_of(l: Layout, line: u64) -> Option<Slice> {
+    for sl in l.slices {
+        if line >= sl.first.to_u64() && line < (sl.first + sl.count).to_u64() { return .Some(sl) }
+    }
+    .None
+}
+
+/// Checks that every glyph of `p` stands in exactly one placed line, besides spaces dropped at a break.
+priv fn every_glyph_once(p: Prepared, l: Layout) -> bool {
+    let seen: Vec<u8> = Vec.filled(p.glyphs.len(), 0u8)
+    for at in l.placed {
+        let line = l.lines[at.line.to_u64()]
+        for g in line.glyph.to_u64()..line.glyph_end.to_u64() { seen[g] += 1 }
+    }
+    for g in 0..p.glyphs.len() {
+        if seen[g] > 1 { return false }
+        if seen[g] == 0 && p.cell(g).space == .No { return false }
+    }
+    true
+}
+
+test "a table reads into a grid of cells over spans, with its text, ids and links kept" {
+    let c = Chapter.parse(fruit())?
+    assert c.tables.len() == 1
+    let t = c.tables[0]
+    assert t.rows == 4 && t.cols == 3
+    assert t.cell_to - t.cell_from == 10
+    assert c.text.contains("Lemons and limes, both sour, kept apart from the sweet apples")
+    // The caption is an ordinary paragraph inside the table's blocks.
+    assert block_text(c, t.from) == "Fruit prices" && c.blocks[t.from].cell == 0
+    let header = c.table_cells[0]
+    assert header.header && header.align == .Auto && cell_text(c, 0) == "Fruit"
+    assert c.table_cells[2].align == .Right && c.table_cells[2].col == 2
+    assert c.runs[c.blocks[c.table_cells[0].from].from].style == BOLD
+    let citrus = c.table_cells[6]
+    assert citrus.row == 2 && citrus.col == 0 && citrus.rows == 2 && citrus.cols == 1
+    let lemons = c.table_cells[7]
+    assert lemons.col == 1 && lemons.cols == 2
+    // The citrus cell above holds the first column, so the orange starts in the second.
+    assert cell_text(c, 8) == "Orange" && c.table_cells[8].row == 3 && c.table_cells[8].col == 1
+    assert c.table_cells[9].col == 2 && c.table_cells[9].align == .Right
+    for k in 0..c.table_cells.len() {
+        for i in c.table_cells[k].from..c.table_cells[k].to { assert c.blocks[i].cell.to_u64() == k + 1 }
+    }
+    let .Some(apple) = c.ids.lookup("apple") else { assert false; return }
+    assert c.text[apple.start..apple.end] == "Apple"
+    assert c.links.len() == 1 && c.text[c.links[0].start..c.links[0].end] == "apples"
+    assert block_text(c, t.to) == "After the table."
+}
+
+test "a table inside a cell, stray tags and a cut-off table stay text of the outer cell" {
+    let c = Chapter.parse("<body><table><tr><td>Outer <table><tr><td>inner one</td><td>inner two</td></tr></table> tail</td><td>Next</td></tr></table></body>")?
+    assert c.tables.len() == 1 && c.tables[0].cols == 2 && c.tables[0].rows == 1
+    assert cell_text(c, 0) == "Outer|inner one|inner two|tail"
+    assert cell_text(c, 1) == "Next"
+    let cut = Chapter.parse("<body><p>x</p><table><tr><td>abc</td><td>def ghi")?
+    assert cut.tables.len() == 1 && cut.table_cells.len() == 2
+    assert cell_text(cut, 1) == "def ghi"
+    assert cut.tables[0].to == cut.blocks.len()
+    // Cells without rows, empty cells and silly spans.
+    let odd = Chapter.parse("<body><table><td colspan=\"0\">a</td><td rowspan=\"x\"></td><td colspan=\"99999\" rowspan=\"7\">b</td></table></body>")?
+    assert odd.tables[0].rows == 1 && odd.tables[0].cols == 1002
+    assert odd.table_cells[0].cols == 1 && odd.table_cells[1].from == odd.table_cells[1].to
+    assert odd.table_cells[2].cols == 1000 && odd.table_cells[2].rows == 1
+}
+
+test "cells sit in aligned columns and rows, with spans, and each glyph once" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let c = Chapter.parse(fruit())?
+        let p = c.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        let s = Settings { width: 900, height: 1200, margin: 30.0, size: 22.0 }
+        let l = p.lay_out(s, fonts, mut breaker)
+        assert l.pages.len() == 1
+        assert every_glyph_once(p, l)
+        // Left edge, right edge and baseline of the first line of each cell.
+        let lefts: Vec<f32> = Vec.filled(c.table_cells.len(), -1.0f32)
+        let rights: Vec<f32> = Vec.filled(c.table_cells.len(), -1.0f32)
+        let tops: Vec<f32> = Vec.filled(c.table_cells.len(), -1.0f32)
+        let bottoms: Vec<f32> = Vec.filled(c.table_cells.len(), -1.0f32)
+        for at in l.placed {
+            let li = at.line.to_u64()
+            let .Some(sl) = slice_of(l, li) else { continue }
+            let k = (sl.cell - 1).to_u64()
+            let line = l.lines[li]
+            let right = at.x + line.width * at.size
+            // Each line stays inside its column.
+            assert at.x >= s.margin + sl.x - 0.01 && right <= s.margin + sl.x + sl.width + 0.5
+            if lefts[k] < 0.0 {
+                lefts[k] = at.x
+                rights[k] = right
+                tops[k] = at.y
+            }
+            bottoms[k] = at.y
+        }
+        // Start-aligned cells of one column share their left edge; right-aligned ones their right edge.
+        assert std.f32.abs(lefts[4] - lefts[8]) < 0.01
+        assert std.f32.abs(lefts[3] - lefts[6]) < 0.01
+        assert std.f32.abs(rights[2] - rights[5]) < 0.5 && std.f32.abs(rights[5] - rights[9]) < 0.5
+        // The header centres its text over the column.
+        assert lefts[1] > lefts[4] + 1.0
+        // The spanning lemon cell starts in the second column and reaches past the third column's left edge.
+        assert std.f32.abs(lefts[7] - lefts[4]) < 0.01
+        // Rows follow one another without overlap; the rowspan cell starts with its first row.
+        assert tops[3] > bottoms[0] && tops[6] > bottoms[3] && tops[6] > bottoms[4] && tops[8] > bottoms[7]
+        assert std.f32.abs(tops[6] - tops[7]) < 0.01
+        // A table with a header row has rules above, under the header and below; `border` adds one between rows.
+        assert l.strokes.len() == 3
+        assert l.strokes[0].thick >= l.strokes[1].thick
+        let ruled = Chapter.parse(fruit().replace("<table id=\"t\">", "<table id=\"t\" border=\"1\">"))?
+        assert ruled.tables[0].border
+        assert ruled.prepare(fonts, mut worker).lay_out(s, fonts, mut breaker).strokes.len() == 5
+        // A layout table without headers or borders has no rules.
+        let plain = Chapter.parse("<body><table><tr><td>One</td><td>Two</td></tr><tr><td>Three</td><td>Four</td></tr></table></body>")?
+        assert plain.prepare(fonts, mut worker).lay_out(s, fonts, mut breaker).strokes.is_empty()
+    }
+}
+
+test "a page too narrow for the columns stacks each row and keeps every line on the page" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let c = Chapter.parse(fruit())?
+        let p = c.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        for width in [180u32, 240u32] {
+            let s = Settings { width, height: 400, margin: 12.0, size: 19.0 }
+            let l = p.lay_out(s, fonts, mut breaker)
+            assert every_glyph_once(p, l)
+            // The first placed line of each cell, in reading order.
+            let order: Vec<u64> = Vec.filled(c.table_cells.len(), std.u64.MAX)
+            for i in 0..l.placed.len() {
+                let at = l.placed[i]
+                let line = l.lines[at.line.to_u64()]
+                let .Some(sl) = slice_of(l, at.line.to_u64()) else { continue }
+                // Every cell takes the full width, less the inset of the later cells of a row.
+                assert sl.align == .Left && at.x >= s.margin + sl.x - 0.01
+                assert sl.width >= width.to_f32() - 2.0 * s.margin - STACK_INSET * s.size - 0.01
+                // Only a word wider than its column may run into the margin.
+                if line.spaces > 0 { assert at.x + (line.width + line.stretch) * at.size <= width.to_f32() - s.margin + 0.5 }
+                let k = (sl.cell - 1).to_u64()
+                if order[k] == std.u64.MAX { order[k] = i }
+            }
+            // Stacked: the cells of a row come one under another, in reading order.
+            for k in 1..order.len() { assert order[k - 1] < order[k] }
+        }
+    }
+}
+
+/// A long table with short rows, wrapping rows and one row taller than a page.
+priv fn long_table() -> str {
+    let s = "<body><h1>Ledger</h1><p>Some opening words before the ledger begins.</p><table><tr><th>No.</th><th>Item</th><th>Note</th></tr>"
+    for i in 0..48 {
+        s.push("<tr><td>$i</td><td>Item number $i</td><td>")
+        if i % 5 == 2 { s.push("A note that runs on for a while so that it wraps over several lines in a narrow column of the ledger, number $i.") }
+        else if i == 30 {
+            for k in 0..120 { s.push("tall$k ") }
+        } else { s.push("short $i") }
+        s.push("</td></tr>")
+    }
+    s.push("</table><p>And the words after the ledger, which close the chapter.</p></body>")
+    s
+}
+
+test "a long table turns over pages like the whole layout, forwards and back, and counts the same" {
+    provide { std.sys.Host } {
+        let chapter = Chapter.parse(long_table())?
+        let fonts = literata()?
+        let s = Settings { width: 360, height: 300, margin: 14.0, size: 17.0 }
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = chapter.prepare(fonts, mut w)
+        let all = p.lay_out(s, fonts, mut b)
+        assert every_glyph_once(p, all)
+        assert all.pages.len() > 8
+        // A row that fits on a page is never split over two pages.
+        let row_page: Map<u64, u64> = Map.new()
+        for pg in 0..all.pages.len() {
+            for i in all.pages[pg].from.to_u64()..all.pages[pg].to.to_u64() {
+                let li = all.placed[i].line.to_u64()
+                let .Some(sl) = slice_of(all, li) else { continue }
+                let cell = p.table_cells[(sl.cell - 1).to_u64()]
+                if cell.row == 31 { continue }
+                if row_page.lookup(cell.row.to_u64()) is .Some(seen) { assert seen == pg } else { row_page.insert(cell.row.to_u64(), pg) }
+            }
+        }
+        let cache = GlyphCache.new()
+        let expected: Vec<u8> = []
+        let actual: Vec<u8> = []
+        let reader = Reader.new(move chapter, literata()?, s)
+        for i in 0..all.pages.len() {
+            if i > 0 { assert reader.forward() }
+            reader.draw(mut actual)
+            all.draw(p, i, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(actual, expected)
+        }
+        assert !reader.forward()
+        for n in 1..all.pages.len() {
+            assert reader.back()
+            reader.draw(mut actual)
+            all.draw(p, all.pages.len() - n - 1, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(actual, expected)
+        }
+        let job = reader.count_job()
+        while reader.count_step(mut job) {}
+        assert reader.page_count() == .Some(all.pages.len())
+        let larger = s
+        larger.size = 23.0
+        reader.resize(larger, 0, 0.0)
+        let again = reader.count_job()
+        while reader.count_step(mut again) {}
+        assert reader.page_count() == .Some(p.lay_out(larger, fonts, mut b).pages.len())
+    }
+}
+
+test "a touch in a cell holds that cell's text through a resize, a font change and a jump back" {
+    provide { std.sys.Host } {
+        let chapter = Chapter.parse(long_table())?
+        let s = Settings { width: 420, height: 320, margin: 14.0, size: 17.0 }
+        let reader = Reader.new(move chapter, literata()?, s)
+        for _ in 0..3 { assert reader.forward() }
+        // The second column of some row on this page.
+        let found = false
+        for at in reader.layout.placed {
+            let li = at.line.to_u64()
+            let .Some(sl) = slice_of(reader.layout, li) else { continue }
+            let cell = reader.chapter.table_cells[(sl.cell - 1).to_u64()]
+            if cell.col != 1 { continue }
+            let line = reader.layout.lines[li]
+            let x = at.x + line.width * at.size * 0.5
+            let y = at.y - at.size * 0.33
+            let held = reader.position(x, y)
+            let from = reader.chapter.runs[reader.chapter.blocks[cell.from].from].start
+            let to = reader.chapter.runs[reader.chapter.blocks[cell.to - 1].to - 1].end
+            assert held >= from && held < to
+            for size in [24.0f32, 13.0f32, 17.0f32] {
+                let changed = s
+                changed.size = size
+                reader.resize(changed, held, y)
+                assert reader.contains(held)
+            }
+            reader.change_font(literata()?, held, y)
+            assert reader.contains(held)
+            let mark = reader.bookmark()
+            let top: Vec<u8> = []
+            reader.draw(mut top)
+            let again = Reader.open_at(Chapter.parse(long_table())?, literata()?, s, mark.offset)
+            let check: Vec<u8> = []
+            again.draw(mut check)
+            assert std.bytes.eq(top, check)
+            found = true
+            break
+        }
+        assert found
+    }
+}
+
+test "a link inside a cell can be touched" {
+    provide { std.sys.Host } {
+        let s = Settings { width: 900, height: 1200, margin: 30.0, size: 22.0 }
+        let reader = Reader.new(Chapter.parse(fruit())?, literata()?, s)
+        let link = reader.chapter.links[0]
+        let hit = false
+        for at in reader.layout.placed {
+            let line = reader.layout.lines[at.line.to_u64()]
+            if reader.source[line.glyph.to_u64()] > link.start || reader.source[line.glyph_end.to_u64() - 1] < link.start { continue }
+            let x = at.x
+            while x < at.x + line.width * at.size {
+                if reader.link_at(x, at.y - at.size * 0.33) is .Some(l) { if l.href == "#apple" { hit = true } }
+                x += 3.0
+            }
+        }
+        assert hit
+    }
+}
+
+test "a cell longer than a piece is cut into pieces that stay in the cell" {
+    provide { std.sys.Host } {
+        let src = "<body><table><tr><td>left</td><td>"
+        for k in 0..3000 { src.push("word$k ") }
+        src.push("</td></tr><tr><td>under</td><td>end</td></tr></table><p>after</p></body>")
+        let c = Chapter.parse(src)?
+        let cell = c.table_cells[1]
+        assert cell.to - cell.from > 1
+        for i in cell.from..cell.to { assert c.blocks[i].cell == 2 }
+        assert cell_text(c, 2) == "under" && c.blocks[c.tables[0].to].cell == 0
+        let fonts = literata()?
+        let worker = Worker.new()
+        let p = c.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        let s = Settings { width: 500, height: 700, margin: 20.0, size: 18.0 }
+        let l = p.lay_out(s, fonts, mut breaker)
+        assert every_glyph_once(p, l)
+        let reader = Reader.new(move c, literata()?, s)
+        let turns: u64 = 0
+        while reader.forward() { turns += 1 }
+        assert turns + 1 == l.pages.len()
+    }
+}
+
+test "page text reads a table cell by cell in document order, with its cell and row boundaries" {
+    provide { std.sys.Host } {
+        let s = Settings { width: 900, height: 1200, margin: 30.0, size: 22.0 }
+        let r = Reader.new(Chapter.parse(fruit())?, literata()?, s)
+        let want = "Prices\nBefore the table.\nFruit prices\nFruit\tColour\tPrice\nApple\tRed or green, sometimes yellow and streaked with pink in the autumn\t1.20\nCitrus fruit of every kind and size\tLemons and limes, both sour, kept apart from the sweet apples\nOrange\t0.80\nAfter the table."
+        assert r.page_text() == want
+        // On pages too narrow for a grid the stacked cells read the same way.
+        r.resize(Settings { width: 200, height: 2000, margin: 12.0, size: 19.0 }, 0, 0.0)
+        assert r.page_text() == want
+    }
+}
+
+test "page text over a long table keeps every row once and in order, with a tall cell split between pages" {
+    provide { std.sys.Host } {
+        let s = Settings { width: 360, height: 300, margin: 14.0, size: 17.0 }
+        let r = Reader.new(Chapter.parse(long_table())?, literata()?, s)
+        let all = r.page_text()
+        while r.forward() {
+            all.push("\n")
+            all.push(r.page_text())
+        }
+        let next: u64 = 0
+        let tall: u64 = 0
+        for line in all.lines() {
+            let fields = line.split("\t")
+            if fields.len() == 3 && fields[1].starts_with("Item number ") {
+                assert fields[0] == "$next" && fields[1] == "Item number $next"
+                next += 1
+            }
+            for word in line.replace("\t", " ").split(" ") {
+                let w = word.trim()
+                if w.starts_with("tall") {
+                    assert w == "tall$tall"
+                    tall += 1
+                }
+            }
+        }
+        assert next == 48 && tall == 120
+        assert all.ends_with("And the words after the ledger, which close the chapter.")
+    }
+}
+
+/// A book whose first chapter holds a long table with links in its cells, to an id in its own table and to a
+/// cell of a table in the second chapter.
+priv fn table_archive() -> zip.Archive fails { zip.Error } {
+    let a = zip.Archive.new()
+    a.put("mimetype", "application/epub+zip", .Stored)?
+    a.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>", .Deflated)?
+    a.put("content.opf", "<package><manifest><item id=\"a\" href=\"one.xhtml\"/><item id=\"b\" href=\"two.xhtml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>", .Deflated)?
+    let one = "<html><body><h1>One</h1><table><tr><th>No.</th><th>Entry</th></tr>"
+    for i in 0..60 {
+        one.push("<tr><td id=\"row$i\">$i</td><td>")
+        if i == 20 { one.push("Row twenty points to <a href=\"#row50\">row fifty</a> and to <a href=\"two.xhtml#far\">the far cell</a>.") }
+        else { one.push("An entry for row $i that wraps in a narrow column of the table.") }
+        one.push("</td></tr>")
+    }
+    one.push("</table></body></html>")
+    a.put("one.xhtml", one, .Deflated)?
+    let two = "<html><body><h1>Two</h1>"
+    for i in 0..30 { two.push("<p>Paragraph $i of the second chapter, before its table.</p>") }
+    two.push("<table><tr><td>Left</td><td id=\"far\">The far cell, which the link leads to.</td></tr></table></body></html>")
+    a.put("two.xhtml", two, .Deflated)?
+    a
+}
+
+test "links in cells lead into other cells and back to the same page, also after a font change" {
+    provide { std.sys.Host } {
+        let archive = table_archive()?
+        let s = Settings { width: 360, height: 420, margin: 16.0, size: 18.0 }
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            r.resize(s, link_named(r, "#row50").start, 200.0)
+            let before: Vec<u8> = []
+            let page: Vec<u8> = []
+            r.draw(mut before)
+            let mark = r.bookmark()
+            let .Some(near) = touch(r, "#row50") else { assert false; return }
+            assert r.follow(book, near)?
+            assert r.contains(id_start(r, "row50")) && r.page_text().contains("50\tAn entry for row 50")
+            assert r.return_from_link(book)?
+            r.draw(mut page)
+            assert std.bytes.eq(page, before) && r.bookmark() == mark
+            let .Some(far) = touch(r, "two.xhtml#far") else { assert false; return }
+            assert r.follow(book, far)?
+            assert r.bookmark().spine == 1 && r.contains(id_start(r, "far"))
+            assert r.page_text().contains("Left\tThe far cell, which the link leads to.")
+            assert r.return_from_link(book)?
+            r.draw(mut page)
+            assert std.bytes.eq(page, before)
+            // After a font change the way back holds the link at its height instead of the exact page.
+            assert r.follow(book, far)?
+            r.change_font(literata()?, id_start(r, "far"), 100.0)
+            assert r.contains(id_start(r, "far"))
+            assert r.return_from_link(book)?
+            assert r.bookmark().spine == 0 && r.contains(far.start)
+        }
+    }
+}
+
+test "a table that holds a picture reads as paragraphs with the picture drawn, and a text table after it keeps its grid" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<body><table><tr><td>Before <img src=\"cat.png\" alt=\"A cat\"/> after</td><td>Cat</td></tr></table><table><tr><td>One</td><td>Two</td></tr><tr><td>Three</td><td>Four</td></tr></table><p>Below.</p></body>")?
+        assert c.tables.len() == 1 && c.table_cells.len() == 4
+        for i in 0..4 { assert c.blocks[i].cell == 0 }
+        assert c.blocks[1].kind == .Picture
+        let t = c.tables[0]
+        assert t.from == 4 && t.to == 8 && t.cell_from == 0 && t.cell_to == 4
+        for k in 0..4 {
+            assert c.table_cells[k].table == 0
+            assert c.blocks[c.table_cells[k].from].cell.to_u64() == k + 1
+        }
+        assert cell_text(c, 3) == "Four"
+        c.pictures[0].shown = .Ready
+        c.pictures[0].width = 400
+        c.pictures[0].height = 300
+        let s = Settings { width: 600, height: 800, margin: 20.0, size: 18.0 }
+        let r = Reader.new(move c, literata()?, s)
+        // A drawn picture holds an empty line of page text, as outside tables.
+        assert r.page_text() == "Before\n\nafter\nCat\nOne\tTwo\nThree\tFour\nBelow."
+        let drawn = false
+        for para in r.ready.paras { if para.kind == .Picture && para.pw == 400 { drawn = true } }
+        assert drawn
+    }
+}
+
+/// A float just before a table, and publisher CSS that sets the table's type size and a column's alignment.
+priv fn styled_table() -> Chapter fails { xml.Error } {
+    let styles = Styles.new()
+    styles.add(".fl { float: left } table { font-size: 0.8em } td.num { text-align: right }")
+    let words = "The members gathered around the table and listened to the speaker, while outside the window the street was quiet. "
+    let text = "<html><body><p>$words$words</p><img class=\"fl\" src=\"a.png\"/><table><tr><th>Name</th><th>Votes</th></tr>"
+    for i in 0..12 { text.push("<tr><td>Member $i of the house</td><td class=\"num\">${i * 37}</td></tr>") }
+    text.push("</table><p>$words$words$words</p></body></html>")
+    let c = Chapter.parse_styled(text, styles)?
+    c.pictures[0].shown = .Ready
+    c.pictures[0].width = 150
+    c.pictures[0].height = 220
+    c
+}
+
+test "a table after a float starts below it, takes the book's type size and alignment, and pages alike in the reader" {
+    provide { std.sys.Host } {
+        let c = styled_table()?
+        assert c.blocks[c.tables[0].from - 1].side == FLOAT_LEFT
+        let fonts = literata()?
+        let worker = Worker.new()
+        let p = c.prepare(fonts, mut worker)
+        // The whole-chapter layout draws the pictures it is given, as the reader draws its chapter's.
+        p.pictures = c.pictures.clone()
+        let breaker = Breaker.new()
+        for width in [700u32, 1000u32] {
+            let s = Settings { width, height: 900, margin: 20.0, size: 20.0 }
+            let l = p.lay_out(s, fonts, mut breaker)
+            assert every_glyph_once(p, l)
+            let float_bottom: f32 = -1.0
+            let first_cell: f32 = -1.0
+            let right_edges: Vec<f32> = []
+            for at in l.placed {
+                let line = l.lines[at.line.to_u64()]
+                let para = p.paras[line.para.to_u64()]
+                if para.kind == .Picture && para.pw > 0 {
+                    let .Some((_, bh)) = float_box(para, s) else { assert false; return }
+                    float_bottom = at.y - at.size * 0.33 + bh.to_f32()
+                    continue
+                }
+                let .Some(sl) = slice_of(l, at.line.to_u64()) else { continue }
+                assert std.f32.abs(at.size - 16.0) < 0.01
+                if first_cell < 0.0 { first_cell = at.y - at.size * 0.8 }
+                let cell = p.table_cells[(sl.cell - 1).to_u64()]
+                if cell.col == 1 && !cell.header { right_edges.push(at.x + line.width * at.size) }
+            }
+            assert float_bottom > 0.0 && first_cell >= float_bottom
+            for st in l.strokes { assert st.y >= float_bottom }
+            assert right_edges.len() == 12
+            for e in right_edges { assert std.f32.abs(e - right_edges[0]) < 0.5 }
+            let cache = GlyphCache.new()
+            let expected: Vec<u8> = []
+            let actual: Vec<u8> = []
+            let reader = Reader.new(styled_table()?, literata()?, s)
+            for i in 0..l.pages.len() {
+                if i > 0 { assert reader.forward() }
+                reader.draw(mut actual)
+                l.draw(p, i, s, fonts, mut cache, mut expected)
+                assert std.bytes.eq(actual, expected)
+            }
+            assert !reader.forward()
+        }
+    }
+}
+
+test "a note preview of a table cell reads as plain paragraphs and lays out" {
+    provide { std.sys.Host } {
+        let archive = table_archive()?
+        provide { InMemory(archive) } {
+            let book = Book.open()?
+            let s = Settings { width: 360, height: 420, margin: 16.0, size: 18.0 }
+            let r = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+            let .Some(note) = r.note(book, link_named(r, "two.xhtml#far"))? else { assert false; return }
+            assert note.chapter.tables.is_empty()
+            for b in note.chapter.blocks { assert b.cell == 0 }
+            let preview = Reader.new(note.chapter.clone(), literata()?, Settings { width: 300, height: 200, margin: 10.0, size: 16.0 })
+            assert preview.page_text() == "The far cell, which the link leads to."
+        }
+    }
+}
+
+test "a header row never stays alone at the foot of a page" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let breaker = Breaker.new()
+        let s = Settings { width: 360, height: 300, margin: 14.0, size: 17.0 }
+        for n in 0..14 {
+            let src = "<body>"
+            for k in 0..n { src.push("<p>Line $k.</p>") }
+            src.push("<table><tr><th>Long first cell</th><th>Later</th></tr><tr><td>One row of the table under its header</td><td>B</td></tr></table></body>")
+            let c = Chapter.parse(src)?
+            let p = c.prepare(fonts, mut worker)
+            let l = p.lay_out(s, fonts, mut breaker)
+            let pages: Vec<u64> = Vec.filled(2, std.u64.MAX)
+            for pg in 0..l.pages.len() {
+                for i in l.pages[pg].from.to_u64()..l.pages[pg].to.to_u64() {
+                    let .Some(sl) = slice_of(l, l.placed[i].line.to_u64()) else { continue }
+                    let row = p.table_cells[(sl.cell - 1).to_u64()].row.to_u64()
+                    if pages[row] == std.u64.MAX { pages[row] = pg }
+                }
+            }
+            assert pages[0] == pages[1]
+        }
+    }
+}

@@ -19,7 +19,8 @@ pub struct Placed { pub line: u32, pub x: f32, pub y: f32, pub size: f32 }
 pub struct Page { pub from: u32, pub to: u32 }
 
 /// A chapter laid out for one group of settings.
-pub struct Layout { pub lines: Vec<Line>, pub placed: Vec<Placed>, pub pages: Vec<Page> }
+/// `slices` place the lines of table cells, and `strokes` are the rules of tables.
+pub struct Layout { pub lines: Vec<Line>, pub placed: Vec<Placed>, pub pages: Vec<Page>, pub slices: Vec<Slice> = [], pub strokes: Vec<Stroke> = [] }
 
 priv fn holds(k: Kind) -> bool { k == .Heading || k == .Picture }
 /// The reader's size for a kind of paragraph, as a multiple of the body size.
@@ -42,9 +43,26 @@ pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) 
     let y = s.margin
     let group = Headings { pending: [], height: 0.0 }
     let wrap = NO_WRAP
+    // The rows of the blocks of the table being placed.
+    let table: Map<u64, Rows> = Map.new()
     for i in 0..p.paras.len() {
         let after_heading = i == 0 || p.paras[i - 1].kind == .Heading
-        let rows = break_block(p, i, after_heading, i > 0 && p.paras[i - 1].seam != .None, wrap, s, fonts, mut b, mut l.lines)
+        let cell = p.paras[i].cell
+        let rows = if cell != 0 {
+            if table.lookup(i) is .None {
+                table = Map.new()
+                let t = p.tables[p.table_cells[(cell - 1).to_u64()].table.to_u64()]
+                let paras: Vec<u64> = []
+                for k in t.from..t.to { paras.push(k) }
+                let out: Vec<RowOf> = []
+                lay_out_table(p, t, p.table_cells, paras, wrap, s, fonts, mut b, mut l, mut out)
+                for o in out { table.insert(o.block, o.rows) }
+            }
+            table.lookup(i) ?? no_rows(l.lines.len(), s)
+        } else {
+            let after_table = i > 0 && p.paras[i - 1].cell != 0
+            break_block(p, i, after_heading, after_table, i > 0 && p.paras[i - 1].seam != .None, wrap, s, fonts, mut b, mut l.lines)
+        }
         wrap = rows.after
         let more = rows.heading && i + 1 < p.paras.len() && holds(p.paras[i + 1].kind)
         let _ = place_group(mut group, rows, more, s, mut l, mut y, Cursor { block: i, line: 0 }, false)
@@ -91,11 +109,23 @@ priv struct Rows {
     tall: f32 = 0.0,
     /// The float that the next block starts beside.
     after: Wrap = NO_WRAP,
+    /// A table caption or header row, kept with what follows like a heading.
+    keep: bool = false,
+    /// A table row: `Layout.slices[slice_from..slice_to)` place its cells, under a rule of kind `rule` from `rule_x`
+    /// pixels right of the margin, `rule_wide` pixels long, and over one of kind `below` across all `table_wide` pixels.
+    slice_from: u64 = 0,
+    slice_to: u64 = 0,
+    rule: u8 = 0,
+    rule_x: f32 = 0.0,
+    rule_wide: f32 = 0.0,
+    below: u8 = 0,
+    table_wide: f32 = 0.0,
 }
 
-/// `cont` says that this block carries on the paragraph of the block before it, and `wrap` is the float it starts
-/// beside. Neither depends on where the block falls on a page, so every path that lays out pages breaks it alike.
-priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: Wrap, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
+/// `cont` says that this block carries on the paragraph of the block before it, `after_table` that a table ends just
+/// above it, and `wrap` is the float it starts beside. None depends on where the block falls on a page, so every path
+/// that lays out pages breaks it alike.
+priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool, cont: bool, wrap: Wrap, s: Settings, fonts: Fonts, mut b: Breaker, mut lines: Vec<Line>) -> Rows {
     let para = p.paras[i]
     if para.kind == .Picture && para.pw > 0 {
         // A picture is one row as tall as its box, which never splits: an empty page always has room for it.
@@ -131,11 +161,12 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
     }
     let wide = full - inset - right
     // Ragged or justified body text is the reader's choice; a book may still centre or right-align a paragraph.
-    let align = if note { CENTRE } else if heading {
+    let caption = para.kind == .Caption
+    let align = if note { CENTRE } else if heading || caption {
         if look.align == .Left || look.align == .Justify { FLUSH } else if look.align == .Right { RIGHT } else { CENTRE }
     } else if look.align == .Center { CENTRE } else if look.align == .Right { RIGHT } else { FLUSH }
     // The reader's own indent is for running text, not for centred or right-aligned lines.
-    let indent = if para.kind == .Body && !after_heading && !cont && align == FLUSH { 1.5f32 } else { 0.0f32 }
+    let indent = if para.kind == .Body && !after_heading && !after_table && !cont && align == FLUSH { 1.5f32 } else { 0.0f32 }
     if (look.sets & LOOK_INDENT) != 0 && !cont {
         // A hanging indent may reach back over the paragraph's inset, but not into the page margin.
         let want = (look.indent_em * s.size + look.indent_pct * wide) / size
@@ -147,6 +178,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
         let asked = std.f32.min(std.f32.max(look.before_em * s.size, look.before_pct * full), MOST_BEFORE * s.size)
         gap = if (look.sets & LOOK_DEFAULT_GAP) != 0 { std.f32.max(asked, gap) } else { asked }
     }
+    if after_table && !cont { gap = std.f32.max(gap, TABLE_GAP * s.size * s.leading) }
     let first = lines.len()
     let justify = s.justify && !heading && align == FLUSH
     if wide - wrap.room < size * 3.0 { gap = std.f32.max(gap, wrap.reach) }
@@ -168,11 +200,15 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, cont: bool, wrap: 
     let after = if reach > 0.01 { Wrap { reach, room: wrap.room, side: wrap.side } } else { NO_WRAP }
     Rows {
         first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, wide, align, rtl: para.rtl && look.align != .Left,
-        beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after,
+        beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after, keep: caption,
     }
 }
 
 priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
+    if rows.slice_to > rows.slice_from {
+        place_row(rows, s, mut layout, mut y, from, to)
+        return
+    }
     for i in from..to {
         let l = layout.lines[rows.first + i]
         let left = s.margin + rows.inset
@@ -242,7 +278,7 @@ priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, ski
     if layout.placed.len() != page_from {
         y += rows.gap
         // A three-line paragraph cannot split into two lines and a widow.
-        if first && rows.heading && y + rows.step * rows.count.to_f32() + following + body_step * 3.5 > bottom {
+        if first && (rows.heading || rows.keep) && y + rows.step * rows.count.to_f32() + following + body_step * 3.5 > bottom {
             if single { return .Some(0) }
             finish_page(mut layout)
             page_from = layout.placed.len()
@@ -256,6 +292,9 @@ priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, ski
         let left = rows.count - done
         let take = std.num.min(fit, left)
         if take < left {
+            // A table row that fits on a page moves to the next page whole.
+            let row = rows.slice_to > rows.slice_from
+            if row && done == 0 && layout.placed.len() != page_from && rows.step * rows.count.to_f32() <= bottom - s.margin { take = 0 }
             // Never leave one line of a paragraph alone on a page. A seam inside a paragraph is no paragraph end.
             if left - take == 1 && take > 0 && !rows.joins { take -= 1 }
             if take == 1 && done == 0 && left > 1 && !rows.cont { take = 0 }

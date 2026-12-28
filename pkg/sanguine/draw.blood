@@ -216,6 +216,7 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         }
     }
     if !p.pictures.is_empty() { l.draw_pictures(p, page, s, p.pictures, c, mut out) }
+    if !l.strokes.is_empty() { draw_strokes(l, page, w, h, mut out) }
 }
 
 /// Draws a line with right-to-left text in its drawing order.

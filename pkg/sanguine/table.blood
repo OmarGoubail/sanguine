@@ -1,0 +1,574 @@
+namespace sanguine
+
+// Tables. The text of each cell stays an ordinary block of the chapter, so shaping, the source map, links, ids and
+// bookmarks treat it like any paragraph. This file reads the grid of each outermost `<table>` and lays a whole table
+// out at once: it measures every cell, gives each column a width, breaks each cell into lines in its column and turns
+// each table row into one unit of row lines that pages place like the lines of a paragraph. The first block of a row
+// carries the row; the other blocks of its cells carry nothing. A table whose columns cannot fit the page is stacked:
+// each row shows its cells one under another at the full width.
+
+/// One cell of table `table`: `blocks[from..to)`, which may be none. It starts at grid row `row` and column `col`
+/// and spans `rows` rows and `cols` columns. `align` is its HTML `align`, or its row's, or `.Auto`.
+@derive(Copy)
+pub struct TableCell { pub table: u32, pub row: u32, pub col: u32, pub rows: u32, pub cols: u32, pub header: bool, pub align: Align, pub from: u64, pub to: u64 }
+
+/// One outermost table: `blocks[from..to)` and `table_cells[cell_from..cell_to)`, in a grid of `rows` by `cols`.
+/// Blocks in that range that belong to no cell, such as a caption, are laid out as paragraphs. `border` says that
+/// the table asks for borders with the HTML `border` attribute.
+@derive(Copy)
+pub struct Table { pub rows: u32, pub cols: u32, pub from: u64, pub to: u64, pub cell_from: u64, pub cell_to: u64, pub border: bool = false }
+
+/// The most columns and rows one cell may span. Larger values in a book are cut to these.
+priv const MOST_COLS: u32 = 1000
+priv const MOST_ROWS: u32 = 65534
+
+/// The grid that the parser is filling. `taken[c]` counts the rows, this one included, that a cell above still
+/// holds in column `c`.
+priv struct TableGrid { tables: Vec<Table>, cells: Vec<TableCell>, taken: Vec<u32>, rows: u32, col: u64 }
+
+priv fn new_grid() -> TableGrid { TableGrid { tables: [], cells: [], taken: [], rows: 0, col: 0 } }
+
+priv fn start_row(mut g: TableGrid) {
+    g.rows += 1
+    g.col = 0
+    for c in 0..g.taken.len() { if g.taken[c] > 0 { g.taken[c] -= 1 } }
+}
+
+/// A `colspan` or `rowspan` value: 1 when missing, zero or not a number, and at most `most`.
+priv fn span_attr(token: xml.Token, buf: [u8], name: str, most: u32) -> u32 {
+    let .Some(a) = token.attr(buf, name) else { return 1 }
+    let n = std.num.parse_u64(a.value(buf).trim()) catch { _ => 1u64 }
+    if n == 0 { 1 } else { std.num.min(n, most.to_u64()).to_u32() }
+}
+
+/// The HTML `align` of a row or cell, or `.Auto`.
+priv fn align_attr(token: xml.Token, buf: [u8]) -> Align {
+    let .Some(a) = token.attr(buf, "align") else { return .Auto }
+    let v = a.raw_value(buf)
+    if eq_lower(v, "center") { return .Center }
+    if eq_lower(v, "right") { return .Right }
+    if eq_lower(v, "left") || eq_lower(v, "justify") { return .Left }
+    .Auto
+}
+
+/// Notes a table, row or cell that opens as element `o`, whose blocks start at block `at`.
+priv fn enter_table(mut g: TableGrid, mut o: Open, parent: Open, token: xml.Token, buf: [u8], name: [u8], at: u64) {
+    if std.bytes.eq(name, "table") {
+        if parent.table != 0 {
+            o.nested = true
+            return
+        }
+        let border = if token.attr(buf, "border") is .Some(a) { (std.num.parse_u64(a.value(buf).trim()) catch { _ => 1u64 }) > 0 } else { false }
+        g.tables.push(Table { rows: 0, cols: 0, from: at, to: at, cell_from: g.cells.len(), cell_to: g.cells.len(), border })
+        o.table = g.tables.len().to_u32()
+        o.align = .Auto
+        g.taken.clear()
+        g.rows = 0
+        g.col = 0
+        return
+    }
+    if o.table == 0 || o.nested || parent.cell != 0 { return }
+    let tr = std.bytes.eq(name, "tr")
+    let th = std.bytes.eq(name, "th")
+    if !tr && !th && !std.bytes.eq(name, "td") { return }
+    let asked = align_attr(token, buf)
+    if asked != .Auto { o.align = asked }
+    if tr {
+        start_row(mut g)
+        return
+    }
+    if g.rows == 0 { start_row(mut g) }
+    let col = g.col
+    while col < g.taken.len() && g.taken[col] > 0 { col += 1 }
+    let cols = span_attr(token, buf, "colspan", MOST_COLS)
+    let rows = span_attr(token, buf, "rowspan", MOST_ROWS)
+    let end = col + cols.to_u64()
+    while g.taken.len() < end { g.taken.push(0) }
+    for c in col..end { g.taken[c] = rows }
+    g.col = end
+    let t = (o.table - 1).to_u64()
+    g.tables[t].cols = std.num.max(g.tables[t].cols, g.col.to_u32())
+    g.cells.push(TableCell { table: o.table - 1, row: g.rows - 1, col: col.to_u32(), rows, cols, header: th, align: o.align, from: at, to: at })
+    o.cell = g.cells.len().to_u32()
+}
+
+/// Ends the table or cell that element `o` opened, at block `at`.
+priv fn leave_table(mut g: TableGrid, o: Open, parent: Open, at: u64) {
+    if o.cell != 0 && o.cell != parent.cell { g.cells[(o.cell - 1).to_u64()].to = at }
+    if o.table == 0 || parent.table != 0 { return }
+    let t = (o.table - 1).to_u64()
+    g.tables[t].to = at
+    g.tables[t].rows = g.rows
+    g.tables[t].cell_to = g.cells.len()
+    // A row span past the last row ends with the table.
+    for k in g.tables[t].cell_from..g.cells.len() {
+        g.cells[k].rows = std.num.min(g.cells[k].rows, g.rows - g.cells[k].row)
+    }
+}
+
+/// Whether a table only lays out its content: it has one column, or holds a picture. Books use such tables to frame
+/// styled passages and illustrations, which read best as plain paragraphs with their own looks and pictures.
+priv fn frames(t: Table, blocks: [Block]) -> bool {
+    if t.cols <= 1 { return true }
+    for i in t.from..t.to { if blocks[i].kind == .Picture && blocks[i].cell != 0 { return true } }
+    false
+}
+
+/// Turns every table that only lays out its content back into plain paragraphs, in reading order.
+priv fn drop_frame_tables(mut g: TableGrid, mut blocks: Vec<Block>) {
+    let any = false
+    for t in g.tables { if frames(t, blocks) { any = true } }
+    if !any { return }
+    let tables: Vec<Table> = []
+    let cells: Vec<TableCell> = []
+    for t in g.tables {
+        if frames(t, blocks) {
+            for i in t.from..t.to { blocks[i].cell = 0 }
+            continue
+        }
+        // A kept table's cells move down by what the dropped tables before it held.
+        let first = cells.len()
+        for k in t.cell_from..t.cell_to {
+            let c = g.cells[k]
+            c.table = tables.len().to_u32()
+            cells.push(c)
+        }
+        for i in t.from..t.to {
+            if blocks[i].cell != 0 { blocks[i].cell = (blocks[i].cell.to_u64() - t.cell_from + first).to_u32() }
+        }
+        let kept = t
+        kept.cell_from = first
+        kept.cell_to = cells.len()
+        tables.push(kept)
+    }
+    g.tables = move tables
+    g.cells = move cells
+}
+
+/// Renumbers the block ranges of tables and cells after blocks were cut into pieces: old block `b` is now `starts[b]`.
+priv fn renumber_tables(mut c: Chapter, starts: [u64]) {
+    for i in 0..c.tables.len() {
+        c.tables[i].from = starts[c.tables[i].from]
+        c.tables[i].to = starts[c.tables[i].to]
+    }
+    for i in 0..c.table_cells.len() {
+        c.table_cells[i].from = starts[c.table_cells[i].from]
+        c.table_cells[i].to = starts[c.table_cells[i].to]
+    }
+}
+
+/// The lines of one cell in one row: `Layout.lines[first..first + count)` stand at row lines `at..at + count`, `x`
+/// pixels right of the margin, in a column `width` pixels wide. `cell` is one more than the cell's index.
+@derive(Copy)
+pub struct Slice { pub first: u32, pub count: u32, pub at: u32, pub cell: u32, pub x: f32, pub width: f32, pub align: Align }
+
+/// A ruled line on page `page` of a layout, `thick` pixels from `y` down, drawn in gray level `shade`.
+@derive(Copy)
+pub struct Stroke { pub page: u32, pub x: f32, pub y: f32, pub width: f32, pub thick: f32, pub shade: u8 }
+
+/// What a block of a table gives to pages.
+@derive(Copy)
+priv struct RowOf { block: u64, rows: Rows }
+
+/// Space between two columns, in ems, and the least it may shrink to before a table is stacked.
+priv const CELL_GAP: f32 = 1.0
+priv const TIGHT_GAP: f32 = 0.5
+/// A column that wraps keeps at least this many ems. A table that cannot give every column that is stacked.
+priv const MIN_COLUMN: f32 = 4.0
+/// Space between two rows with a rule between them, without one, and around a table, as shares of a body line.
+priv const ROW_GAP: f32 = 0.35
+priv const PLAIN_GAP: f32 = 0.15
+priv const TABLE_GAP: f32 = 0.6
+/// How far a stacked table sets in the cells after the first of a row, in ems.
+priv const STACK_INSET: f32 = 1.5
+
+/// Kinds of rule above a row, and below the last. As in a browser, a table without borders or headers has none; one
+/// with a header row has a rule above and below it and under the header, and one with `border` a rule between rows.
+priv const RULE_ROW: u8 = 1
+priv const RULE_HEAD: u8 = 2
+priv const RULE_EDGE: u8 = 3
+
+/// The rows of a block that carries nothing: a cell block that is not the first of its row.
+priv fn no_rows(first: u64, s: Settings) -> Rows {
+    Rows { first, count: 0, size: s.size, step: s.size * s.leading, gap: 0.0, inset: 0.0, wide: s.width.to_f32() - 2.0 * s.margin, align: FLUSH, heading: false, cont: false, after_heading: false, joins: false }
+}
+
+/// How a cell's lines stand in its column: its HTML `align`, else its CSS `text-align`, else centred for a header.
+priv fn cell_align(c: TableCell, look: Look) -> Align {
+    if c.align != .Auto { return c.align }
+    if look.align == .Center || look.align == .Right { return look.align }
+    if c.header && look.align == .Auto { .Center } else { .Left }
+}
+
+/// The table's type size: the CSS font size of its first cell, if it sets one, within reason.
+priv fn table_size(p: Prepared, t: Table, cells: [TableCell], paras: [u64], s: Settings) -> f32 {
+    for k in t.cell_from..t.cell_to {
+        let c = cells[k]
+        if c.to == c.from { continue }
+        let look = p.paras[paras[c.from - t.from]].look
+        let scale = if (look.sets & LOOK_SIZE) != 0 { std.f32.min(std.f32.max(look.size, 0.6), 1.5) } else { 1.0f32 }
+        return s.size * scale
+    }
+    s.size
+}
+
+/// The narrowest a paragraph can be set without breaking inside a word, and its widest line when nothing wraps, in ems.
+priv fn measure_cell(p: Prepared, para: Para, fonts: Fonts, mut stops: Vec<Stop>) -> (f32, f32) {
+    p.stops(para, fonts, mut stops)
+    let least: f32 = 0.0
+    let most: f32 = 0.0
+    let word: f32 = 0.0
+    let line: f32 = 0.0
+    for e in stops {
+        if e.kind == .Hyphen { continue }
+        least = std.f32.max(least, e.x - word)
+        if e.kind == .Forced || e.kind == .End {
+            most = std.f32.max(most, e.x - line)
+            line = e.next_x
+        }
+        word = e.next_x
+    }
+    (least, std.f32.max(least, most))
+}
+
+/// Breaks a paragraph of a cell into ragged lines `width` ems wide, each as full as it can be. A word wider than the
+/// column breaks at a hyphenation point, or else runs over. A narrow column makes every line of the paragraph breaker
+/// look equally bad, so it would leave a word alone on a line.
+priv fn break_cell(p: Prepared, index: u64, width: f32, fonts: Fonts, mut b: Breaker, mut out: Vec<Line>) {
+    let para = p.paras[index]
+    p.stops(para, fonts, mut b.stops)
+    let n = b.stops.len()
+    let sx: f32 = 0.0
+    let sg = para.glyph
+    let ss: u32 = 0
+    let i: u64 = 0
+    while i < n {
+        let pick = n
+        let hyphen = n
+        let j = i
+        while j < n {
+            let e = b.stops[j]
+            let w = e.x - sx + (if e.kind == .Hyphen { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+            if w > width + 0.001 { break }
+            if e.kind == .Hyphen { hyphen = j } else { pick = j }
+            if e.kind == .Forced || e.kind == .End { break }
+            j += 1
+        }
+        // Nothing fits: break the word at its last fitting hyphenation point, or let it run to its end.
+        if pick == n { pick = if hyphen != n { hyphen } else { j } }
+        if pick == n { pick = n - 1 }
+        let e = b.stops[pick]
+        let hy = e.kind == .Hyphen
+        let w = e.x - sx + (if hy { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+        out.push(Line { para: index.to_u32(), glyph: sg, glyph_end: e.glyph, width: w, spaces: e.spaces - ss, stretch: 0.0, hyphen: if hy { e.font + 1u8 } else { 0u8 }, indent: 0.0 })
+        sx = e.next_x
+        sg = e.next_glyph
+        ss = e.next_spaces
+        i = pick + 1
+    }
+}
+
+/// Lays out table `t` for settings `s`. `paras[k]` is the paragraph in `p` of block `t.from + k`, for every cell block.
+/// Adds the lines and slices of every cell to `layout`, and to `out` the rows of every cell block. The table starts
+/// below the float `wrap` that the block before it leaves, and leaves none.
+priv fn lay_out_table(p: Prepared, t: Table, cells: [TableCell], paras: [u64], wrap: Wrap, s: Settings, fonts: Fonts, mut b: Breaker, mut layout: Layout, mut out: Vec<RowOf>) {
+    let size = table_size(p, t, cells, paras, s)
+    let step = size * s.leading
+    let full = (s.width.to_f32() - s.margin * 2.0) / size
+    let ncols = t.cols.to_u64()
+    let nrows = t.rows.to_u64()
+    let n = t.cell_to - t.cell_from
+    let mins: Vec<f32> = Vec.filled(ncols, 0.0f32)
+    let maxs: Vec<f32> = Vec.filled(ncols, 0.0f32)
+    let lows: Vec<f32> = Vec.with_capacity(n)
+    let highs: Vec<f32> = Vec.with_capacity(n)
+    for k in t.cell_from..t.cell_to {
+        let c = cells[k]
+        let lo: f32 = 0.0
+        let hi: f32 = 0.0
+        for blk in c.from..c.to {
+            let (a, z) = measure_cell(p, p.paras[paras[blk - t.from]], fonts, mut b.stops)
+            lo = std.f32.max(lo, a)
+            hi = std.f32.max(hi, z)
+        }
+        lows.push(lo)
+        highs.push(hi)
+        if c.cols == 1 {
+            let col = c.col.to_u64()
+            mins[col] = std.f32.max(mins[col], lo)
+            maxs[col] = std.f32.max(maxs[col], hi)
+        }
+    }
+    // A cell over several columns widens them evenly when they are too narrow for it together.
+    for k in t.cell_from..t.cell_to {
+        let c = cells[k]
+        if c.cols == 1 { continue }
+        let between = CELL_GAP * (c.cols - 1).to_f32()
+        let have_lo = between
+        let have_hi = between
+        for col in c.col.to_u64()..(c.col + c.cols).to_u64() {
+            have_lo += mins[col]
+            have_hi += maxs[col]
+        }
+        let each_lo = std.f32.max(0.0, lows[k - t.cell_from] - have_lo) / c.cols.to_f32()
+        let each_hi = std.f32.max(0.0, highs[k - t.cell_from] - have_hi) / c.cols.to_f32()
+        for col in c.col.to_u64()..(c.col + c.cols).to_u64() {
+            mins[col] += each_lo
+            maxs[col] += each_hi
+        }
+    }
+    let floors: Vec<f32> = Vec.filled(ncols, 0.0f32)
+    let sum_floor: f32 = 0.0
+    let sum_max: f32 = 0.0
+    // Widths of whole columns; a cell over several columns has already widened them.
+    for col in 0..ncols {
+        maxs[col] = std.f32.max(maxs[col], mins[col])
+        floors[col] = std.f32.max(mins[col], std.f32.min(maxs[col], MIN_COLUMN))
+        sum_floor += floors[col]
+        sum_max += maxs[col]
+    }
+    // Columns close up to a narrower gap before the table gives up its grid.
+    let gaps = (std.num.max(ncols, 1) - 1).to_f32()
+    let gap = CELL_GAP
+    if sum_floor + gaps * gap > full { gap = TIGHT_GAP }
+    let avail = full - gaps * gap
+    let stacked = sum_floor > avail
+    let widths: Vec<f32> = Vec.filled(ncols, 0.0f32)
+    let xs: Vec<f32> = Vec.filled(ncols, 0.0f32)
+    let span: f32 = full
+    if !stacked {
+        for col in 0..ncols { widths[col] = maxs[col] }
+        if sum_max > avail {
+            // A column whose widest line fits its fair share keeps it, and the rest share what is left, so a short
+            // column next to a long one does not wrap.
+            let fixed: Vec<bool> = Vec.filled(ncols, false)
+            let left = avail
+            let open = ncols
+            let open_floor = sum_floor
+            let changed = true
+            while changed && open > 0 {
+                changed = false
+                let fair = left / open.to_f32()
+                for col in 0..ncols {
+                    if fixed[col] || maxs[col] > fair { continue }
+                    // Fixing it must leave the others their floors.
+                    if left - maxs[col] < open_floor - floors[col] { continue }
+                    fixed[col] = true
+                    left -= maxs[col]
+                    open -= 1
+                    open_floor -= floors[col]
+                    changed = true
+                }
+            }
+            let open_max: f32 = 0.0
+            for col in 0..ncols { if !fixed[col] { open_max += maxs[col] } }
+            let share = if open_max > open_floor { std.f32.min(1.0, (left - open_floor) / (open_max - open_floor)) } else { 1.0f32 }
+            for col in 0..ncols {
+                if !fixed[col] { widths[col] = floors[col] + (maxs[col] - floors[col]) * share }
+            }
+        }
+        let x: f32 = 0.0
+        for col in 0..ncols {
+            xs[col] = x
+            x += widths[col] + gap
+        }
+        span = std.f32.max(0.0, x - gap)
+    }
+    // Break every cell in its column. A cell starts a stacked row flush and later cells sit in.
+    let firsts: Vec<u64> = Vec.with_capacity(n)
+    let counts: Vec<u64> = Vec.with_capacity(n)
+    let lefts: Vec<f32> = Vec.with_capacity(n)
+    let spans: Vec<f32> = Vec.with_capacity(n)
+    for k in t.cell_from..t.cell_to {
+        let c = cells[k]
+        let first_in_row = k == t.cell_from || cells[k - 1].row != c.row
+        let left: f32 = 0.0
+        let column = full
+        if stacked {
+            if !first_in_row {
+                left = STACK_INSET
+                column = full - STACK_INSET
+            }
+        } else {
+            let col = c.col.to_u64()
+            let last = (c.col + c.cols).to_u64() - 1
+            left = xs[col]
+            column = xs[last] + widths[last] - xs[col]
+        }
+        firsts.push(layout.lines.len())
+        for blk in c.from..c.to {
+            break_cell(p, paras[blk - t.from], column, fonts, mut b, mut layout.lines)
+        }
+        counts.push(layout.lines.len() - firsts[firsts.len() - 1])
+        lefts.push(left)
+        spans.push(column)
+    }
+    // Row heights in row lines. A row lives when a cell with text starts in it, and its first block carries it.
+    let heights: Vec<u64> = Vec.filled(nrows, 0u64)
+    let leaders: Vec<u64> = Vec.filled(nrows, std.u64.MAX)
+    let headers: Vec<bool> = Vec.filled(nrows, true)
+    for k in t.cell_from..t.cell_to {
+        let c = cells[k]
+        let r = c.row.to_u64()
+        if !c.header { headers[r] = false }
+        if c.to == c.from { continue }
+        leaders[r] = std.num.min(leaders[r], c.from)
+        if stacked { heights[r] += counts[k - t.cell_from] }
+        else if c.rows == 1 { heights[r] = std.num.max(heights[r], counts[k - t.cell_from]) }
+    }
+    if !stacked {
+        // A cell over several rows that needs more lines than they have makes the last of them taller.
+        for k in t.cell_from..t.cell_to {
+            let c = cells[k]
+            if c.rows == 1 || c.to == c.from { continue }
+            let have: u64 = 0
+            let last = c.row.to_u64()
+            for r in c.row.to_u64()..(c.row + c.rows).to_u64() {
+                if leaders[r] == std.u64.MAX { continue }
+                have += heights[r]
+                last = r
+            }
+            let need = counts[k - t.cell_from]
+            if need > have { heights[last] += need - have }
+        }
+    }
+    let first_row = nrows
+    let last_row: u64 = 0
+    let has_head = false
+    for r in 0..nrows {
+        if leaders[r] == std.u64.MAX { continue }
+        if first_row == nrows { first_row = r }
+        last_row = r
+        if headers[r] { has_head = true }
+    }
+    let edged = t.border || has_head
+    // Lines of each cell given to rows so far, for cells over several rows.
+    let used: Vec<u64> = Vec.filled(n, 0u64)
+    let k0 = t.cell_from
+    let previous_header = false
+    for r in 0..nrows {
+        if leaders[r] == std.u64.MAX { continue }
+        let slice_from = layout.slices.len()
+        let at: u64 = 0
+        let first_line = std.u64.MAX
+        // Cells come in row order, so those that ended above every later cell need no second look.
+        while k0 < t.cell_to && cells[k0].row.to_u64() + cells[k0].rows.to_u64() <= r { k0 += 1 }
+        // The rule above the row stops at cells that come down from a row above.
+        let lo_col = ncols
+        let hi_col: u64 = 0
+        let covered: Vec<bool> = Vec.filled(ncols, false)
+        let k = k0
+        while !stacked && k < t.cell_to && cells[k].row.to_u64() < r {
+            let c = cells[k]
+            if c.row.to_u64() + c.rows.to_u64() > r { for col in c.col.to_u64()..(c.col + c.cols).to_u64() { covered[col] = true } }
+            k += 1
+        }
+        for col in 0..ncols {
+            if covered[col] { continue }
+            lo_col = std.num.min(lo_col, col)
+            hi_col = col
+        }
+        k = k0
+        while k < t.cell_to && cells[k].row.to_u64() <= r {
+            let c = cells[k]
+            let j = k - t.cell_from
+            let id = k + 1
+            k += 1
+            if counts[j] == 0 { continue }
+            let starts_here = c.row.to_u64() == r
+            if stacked && !starts_here { continue }
+            if !stacked && c.row.to_u64() + c.rows.to_u64() <= r { continue }
+            let take = if stacked { counts[j] } else { std.num.min(heights[r], counts[j] - used[j]) }
+            if take == 0 { continue }
+            let line = firsts[j] + used[j]
+            first_line = std.num.min(first_line, line)
+            layout.slices.push(Slice {
+                first: line.to_u32(), count: take.to_u32(), at: at.to_u32(), cell: id.to_u32(),
+                x: lefts[j] * size, width: spans[j] * size,
+                align: if stacked { Align.Left } else { cell_align(c, p.paras[paras[c.from - t.from]].look) },
+            })
+            used[j] += take
+            if stacked { at += take }
+        }
+        let rule: u8 = if r == first_row { if edged { RULE_EDGE } else { 0u8 } }
+            else if previous_header && !headers[r] { RULE_HEAD }
+            else if t.border { RULE_ROW } else { 0u8 }
+        previous_header = headers[r]
+        let rows = no_rows(if first_line == std.u64.MAX { layout.lines.len() } else { first_line }, s)
+        rows.count = heights[r]
+        rows.size = size
+        rows.step = step
+        rows.gap = (if r == first_row { TABLE_GAP } else if rule != 0u8 { ROW_GAP } else { PLAIN_GAP }) * step
+        if r == first_row { rows.gap = std.f32.max(rows.gap, wrap.reach) }
+        rows.slice_from = slice_from
+        rows.slice_to = layout.slices.len()
+        rows.rule = rule
+        if stacked || lo_col == ncols {
+            rows.rule_wide = span * size
+        } else {
+            rows.rule_x = xs[lo_col] * size
+            rows.rule_wide = (xs[hi_col] + widths[hi_col] - xs[lo_col]) * size
+        }
+        rows.below = if r == last_row && edged { RULE_EDGE } else { 0u8 }
+        // A header row does not stay behind at the foot of a page without a row under it.
+        rows.keep = headers[r] && r != last_row
+        rows.table_wide = span * size
+        out.push(RowOf { block: leaders[r], rows })
+    }
+    for k in t.cell_from..t.cell_to {
+        let c = cells[k]
+        for blk in c.from..c.to {
+            if blk != leaders[c.row.to_u64()] { out.push(RowOf { block: blk, rows: no_rows(layout.lines.len(), s) }) }
+        }
+    }
+}
+
+/// Adds a rule of kind `kind` at `y`, from `x` pixels right of the margin and `wide` long, to the page that `layout` is filling.
+priv fn stroke(mut layout: Layout, s: Settings, rows: Rows, kind: u8, x: f32, wide: f32, y: f32) {
+    let edge = kind == RULE_EDGE
+    let thick = std.f32.max(1.0, std.f32.floor(rows.size / (if edge { 16.0f32 } else { 30.0f32 })))
+    let shade: u8 = if kind == RULE_ROW { 190 } else { 60 }
+    layout.strokes.push(Stroke { page: layout.pages.len().to_u32(), x: s.margin + x, y: std.f32.floor(y - thick * 0.5 + 0.5), width: wide, thick, shade })
+}
+
+/// Places row lines `from..to` of a table row from height `y`, with the rule above the row and below the table.
+priv fn place_row(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, from: u64, to: u64) {
+    if to <= from { return }
+    let page_from = if layout.pages.is_empty() { 0u64 } else { layout.pages[layout.pages.len() - 1].to.to_u64() }
+    if from == 0 && rows.rule != 0u8 {
+        // Half the table's own gap: a table that starts below a float keeps its rule off the picture.
+        let above = if layout.placed.len() == page_from { 0.0f32 } else { std.f32.min(rows.gap, TABLE_GAP * rows.step) * 0.5 }
+        stroke(mut layout, s, rows, rows.rule, rows.rule_x, rows.rule_wide, y - above)
+    }
+    for k in from..to {
+        for q in rows.slice_from..rows.slice_to {
+            let sl = layout.slices[q]
+            let at = sl.at.to_u64()
+            if k < at || k >= at + sl.count.to_u64() { continue }
+            let li = sl.first.to_u64() + k - at
+            let room = std.f32.max(0.0, sl.width - layout.lines[li].width * rows.size)
+            let shift: f32 = if sl.align == .Center { room * 0.5 } else if sl.align == .Right { room } else { 0.0 }
+            layout.placed.push(Placed { line: li.to_u32(), x: s.margin + sl.x + shift, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
+        }
+        y += rows.step
+    }
+    if to == rows.count && rows.below != 0u8 { stroke(mut layout, s, rows, rows.below, 0.0, rows.table_wide, y + ROW_GAP * rows.step * 0.5) }
+}
+
+/// Draws the rules of page `page`.
+priv fn draw_strokes(l: Layout, page: u64, w: u64, h: u64, mut out: Vec<u8>) {
+    for st in l.strokes {
+        if st.page.to_u64() != page { continue }
+        let x0 = std.f32.max(0.0, std.f32.floor(st.x + 0.5))
+        let x1 = std.f32.min(w.to_f32(), std.f32.floor(st.x + st.width + 0.5))
+        let y0 = std.f32.max(0.0, st.y)
+        let y1 = std.f32.min(h.to_f32(), st.y + st.thick)
+        if x1 <= x0 || y1 <= y0 { continue }
+        for y in y0.to_u64()..y1.to_u64() {
+            for x in x0.to_u64()..x1.to_u64() {
+                let at = y * w + x
+                if out[at] > st.shade { out[at] = st.shade }
+            }
+        }
+    }
+}

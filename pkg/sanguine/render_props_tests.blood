@@ -175,6 +175,7 @@ priv fn kind_name(k: Kind) -> str {
         .Quote => "quote",
         .Item => "item",
         .Picture => "picture",
+        .Caption => "caption",
     }
 }
 

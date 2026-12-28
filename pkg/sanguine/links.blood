@@ -23,7 +23,7 @@ pub fn Chapter.link_index(c: Chapter, offset: u64) -> Option<u64> {
 /// quarter of the type size, so a one-letter note reference is easy to hit.
 pub fn Reader.link_at(r: Reader, x: f32, y: f32) -> Option<Link> {
     if r.chapter.links.is_empty() { return .None }
-    let .Some(at) = nearest(r, y) else { return .None }
+    let .Some(at) = nearest(r, x, y) else { return .None }
     if std.f32.abs(at.y - at.size * 0.33 - y) > at.size { return .None }
     let line = r.layout.lines[at.line.to_u64()]
     let pens: Vec<Pen> = []
@@ -197,6 +197,8 @@ priv fn note_in(c: Chapter, move t: Target) -> Option<Note> {
         block.from = first
         block.to = runs.len()
         block.seam = seam
+        // A note holds no tables, so the text of a cell reads as a paragraph.
+        block.cell = 0
         if blk.look > 0 { block.look = intern(mut looks, c.looks[(blk.look - 1).to_u64()]) }
         if blk.picture > 0 {
             pictures.push(c.pictures[(blk.picture - 1).to_u64()].clone())
