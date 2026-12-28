@@ -14,6 +14,8 @@ blood build sanguine_server.main -o build/sanguine-server
 test/e2e.sh build/sanguine-server
 ```
 
+`model_tests.blood` simulates two devices that edit the same annotations offline and talk to the real server code over an unreliable link: reordered sends, lost responses, server crashes before commit, duplicate requests, deletes and devices that forget their state and replay the log. After every run it checks that both devices and a fresh one converge on the server's state, that each committed operation appears exactly once, that a stale edit never overwrites a field changed since its base, and that a conflict keeps the exact request. `blood test` runs 8 seeds; `blood test -k "two devices" --seeds 0:200` runs more. `test/mutants.sh` plants five sync bugs one at a time and checks that the model catches each.
+
 `test/e2e.sh` makes synthetic EPUBs and, with Calibre installed, a throwaway Calibre library. It starts the server in a temporary directory with generated credentials, checks the HTTP contract and deletes everything.
 
 ## Run

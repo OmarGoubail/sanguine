@@ -1,0 +1,289 @@
+namespace sanguine_server
+
+// A seeded simulation of two devices that edit the same annotations offline and talk to the real server code
+// over an unreliable link. Each step picks one of: an offline edit or delete, sending any queued operation
+// (so messages arrive reordered), losing the response, a server crash before commit, a duplicate of an
+// acknowledged operation, a pull, or a device that forgets its state and replays the log. The invariants
+// are checked against the database and against the log itself, not against the merge code.
+
+struct Rng { s: u64 }
+
+@overflow(wrap)
+fn Rng.next(mut r: Rng) -> u64 {
+    r.s ^= r.s << 13
+    r.s ^= r.s >> 7
+    r.s ^= r.s << 17
+    r.s
+}
+
+fn Rng.below(mut r: Rng, n: u64) -> u64 { r.next() % n }
+
+@derive(Eq, Show)
+struct Head { revision: i64, data: str, deleted: bool }
+
+struct Pending { id: str, body: str, entity: str, base: i64, patch: str, delete: bool }
+
+struct Dev {
+    name: str,
+    cursor: str = "",
+    last: i64 = 0,
+    heads: Map<str, Head> = Map.new(),
+    outbox: Vec<Pending> = [],
+    acked: Vec<(Pending, str)> = [],
+}
+
+struct Logged { revision: i64, entity: str, operation: str, conflict: bool, deleted: bool, data: str }
+
+struct Sim {
+    p: Paths,
+    edition: str,
+    rng: Rng,
+    devs: Vec<Dev>,
+    /// Operations the server committed, by ID, with the request each carried.
+    committed: Map<str, Pending>,
+    crashes: u64 = 0,
+    lost: u64 = 0,
+    duplicates: u64 = 0,
+    conflicts: u64 = 0,
+    resets: u64 = 0,
+}
+
+const ENTITIES: [str; 3] = ["6f0b1a52-0000-4000-8000-000000000001", "6f0b1a52-0000-4000-8000-000000000002", "6f0b1a52-0000-4000-8000-000000000003"]
+const NOTES: [str; 3] = ["one", "two", "three"]
+const COLORS: [str; 3] = ["yellow", "green", "red"]
+
+fn op_id(mut rng: Rng) -> str {
+    let n1 = rng.next()
+    let n2 = rng.next()
+    let h = ""
+    std.text.push_hex_u64(mut h, n1, 16)
+    std.text.push_hex_u64(mut h, n2, 16)
+    "${h[0..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}"
+}
+
+/// Runs one server request as the HTTP route does: an immediate transaction that commits unless `crash`.
+fn send(p: Paths, body: str, crash: bool) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject } {
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    let receipt = receive_operation(mut db, std.bytes.of_str(body).view_of())?
+    if crash { return .None }
+    let _ = db.exec("COMMIT")?
+    .Some(receipt)
+}
+
+fn page_of(p: Paths, cursor: str) -> str needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    changes_page(mut db, cursor, 4)?
+}
+
+fn pull(p: Paths, mut d: Dev) needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.json.Bad } {
+    loop {
+        let v = std.json.Value.parse(page_of(p, d.cursor)?)?
+        let items = v.get_view("items") ?? std.json.Value.Null
+        for i in 0..items.len() {
+            let it = items.at_view(i) ?? std.json.Value.Null
+            let rev = (it.get_view("revision") ?? std.json.Value.Null).as_i64() ?? 0
+            // Each change arrives once, in commit order, with no gap a device could miss.
+            assert rev == d.last + 1
+            d.last = rev
+            let kind = (it.get_view("kind") ?? std.json.Value.Null).as_str() ?? ""
+            let conflict = (it.get_view("conflictOnly") ?? std.json.Value.Null).as_bool() ?? false
+            if kind == "annotation" && !conflict {
+                let entity = (it.get_view("entityID") ?? std.json.Value.Null).as_str() ?? ""
+                d.heads.insert(entity, Head { revision: rev, data: (it.get_view("data") ?? std.json.Value.Null).encode(),
+                    deleted: (it.get_view("deleted") ?? std.json.Value.Null).as_bool() ?? false })
+            }
+        }
+        d.cursor = (v.get_view("cursor") ?? std.json.Value.Null).as_str() ?? ""
+        if !((v.get_view("more") ?? std.json.Value.Null).as_bool() ?? false) { break }
+    }
+}
+
+fn server_heads(p: Paths) -> Map<str, Head> needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error } {
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    let none: Vec<bsqlite.OwnedVal> = []
+    let rows = db.query_params("SELECT c.entity_id, c.revision, c.data, c.deleted FROM heads h JOIN changes c ON c.revision = h.revision WHERE h.kind = 'annotation'", none.view_of())?
+    let out: Map<str, Head> = Map.new()
+    for r in 0..rows.len() {
+        out.insert(cell_str(rows, r, 0), Head { revision: cell_int(rows, r, 1),
+            data: (std.json.Value.parse(cell_str(rows, r, 2)) ?? std.json.Value.Null).encode(), deleted: cell_int(rows, r, 3) == 1 })
+    }
+    out
+}
+
+fn full_log(p: Paths) -> Vec<Logged> needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error } {
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    let none: Vec<bsqlite.OwnedVal> = []
+    let rows = db.query_params("SELECT revision, entity_id, coalesce(operation_id, ''), conflict_only, deleted, data FROM changes WHERE kind = 'annotation' ORDER BY revision", none.view_of())?
+    let out: Vec<Logged> = []
+    for r in 0..rows.len() {
+        out.push(Logged { revision: cell_int(rows, r, 0), entity: cell_str(rows, r, 1), operation: cell_str(rows, r, 2),
+            conflict: cell_int(rows, r, 3) == 1, deleted: cell_int(rows, r, 4) == 1, data: cell_str(rows, r, 5) })
+    }
+    out
+}
+
+fn member_of(data: str, key: str) -> str {
+    let v = std.json.Value.parse(data) ?? std.json.Value.Null
+    if v.get_view(key) is .Some(x) { x.encode() } else { "absent" }
+}
+
+/// One offline edit or delete, written against what the device last pulled.
+fn edit(mut s: Sim, d: u64) {
+    let entity = ENTITIES[s.rng.below(3)]
+    let local = s.devs[d].heads.lookup(entity)
+    let base = if local is .Some(h) { h.revision } else { 0 }
+    let id = op_id(mut s.rng)
+    let dev = s.devs[d].name.clone()
+    let exists = if local is .Some(h) { !h.deleted } else { false }
+    if exists && s.rng.below(5) == 0 {
+        let body = "{\"operationID\":\"$id\",\"deviceID\":\"$dev\",\"entityID\":\"$entity\",\"baseRevision\":$base,\"kind\":\"annotation\",\"action\":\"delete\",\"edition\":${json_str(s.edition)}}"
+        s.devs[d].outbox.push(Pending { id, body, entity: entity.clone(), base, patch: "", delete: true })
+        return
+    }
+    let patch = if s.rng.below(2) == 0 { "{\"note\":\"${NOTES[s.rng.below(3)]}\"}" } else { "{\"color\":\"${COLORS[s.rng.below(3)]}\"}" }
+    if !exists { patch = merge_object(patch, std.json.Value.parse("{\"quote\":\"q\",\"spine\":1}") ?? std.json.Value.Null) }
+    let body = "{\"operationID\":\"$id\",\"deviceID\":\"$dev\",\"entityID\":\"$entity\",\"baseRevision\":$base,\"kind\":\"annotation\",\"action\":\"upsert\",\"edition\":${json_str(s.edition)},\"patch\":$patch}"
+    s.devs[d].outbox.push(Pending { id, body, entity: entity.clone(), base, patch, delete: false })
+}
+
+/// Sends a queued operation, chosen at random so messages arrive out of order. The server may crash before
+/// committing, or the response may be lost; either way the operation stays queued.
+fn deliver(mut s: Sim, d: u64, reliable: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject } {
+    if s.devs[d].outbox.is_empty() { return }
+    let i = s.rng.below(s.devs[d].outbox.len())
+    let pending = s.devs[d].outbox[i]
+    let crash = !reliable && s.rng.below(8) == 0
+    let lose = !reliable && s.rng.below(4) == 0
+    let result = send(s.p, pending.body, crash)?
+    let .Some(receipt) = result else {
+        s.crashes += 1
+        // The crashed transaction left nothing behind: a receipt exists only if an earlier send committed.
+        let db = open_db(s.p)?
+        let q: Vec<bsqlite.OwnedVal> = [txt(pending.id)]
+        let left = scalar_int(mut db, "SELECT count(*) FROM receipts WHERE operation_id = ?", q.view_of()) ?? -1
+        bsqlite.Database.close(move db)
+        assert left == (if s.committed.contains(pending.id) { 1 } else { 0 })
+        return
+    }
+    let p2 = Pending { id: pending.id.clone(), body: pending.body.clone(), entity: pending.entity.clone(), base: pending.base, patch: pending.patch.clone(), delete: pending.delete }
+    s.committed.insert(pending.id.clone(), p2)
+    if lose { s.lost += 1; return }
+    let r = std.json.Value.parse(receipt) ?? std.json.Value.Null
+    if (r.get_view("conflictOnly") ?? std.json.Value.Null).as_bool() ?? false { s.conflicts += 1 }
+    let .Some(done) = try { std.Vec.remove(mut s.devs[d].outbox, i)? }.ok() else { return }
+    s.devs[d].acked.push((done, receipt))
+}
+
+/// Resends an operation the device already saw acknowledged. The server must answer with the same receipt.
+fn duplicate(mut s: Sim, d: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject } {
+    if s.devs[d].acked.is_empty() { return }
+    let i = s.rng.below(s.devs[d].acked.len())
+    let again = send(s.p, s.devs[d].acked[i].0.body, false)? ?? ""
+    assert again == s.devs[d].acked[i].1
+    s.duplicates += 1
+}
+
+fn model_book(p: Paths, opf: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.sys.IoError } {
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    let receipt = import_epub(mut db, p, tiny_epub(opf, false).view_of(), Origin {}, "2026-01-01T00:00:00Z")?
+    let _ = db.exec("COMMIT")?
+    receipt.book.edition
+}
+
+fn run_sim(seed: u64, steps: u64) -> Sim needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.sys.IoError, std.json.Bad } {
+    let t = std.r#test.TempDir.with_prefix("sanguine-model")?
+    defer { std.r#test.TempDir.close(move t) ?? () }
+    let p = Paths { data: "${t.path()}/lib" }
+    init_library(p)?
+    let opf = r#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Model</dc:title></metadata><manifest><item id="c" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#
+    let edition = model_book(p, opf)?
+    let s = Sim { p: p.clone(), edition, rng: Rng { s: seed * 2654435761 + 88172645463325252 }, devs: [Dev { name: "phone" }, Dev { name: "kobo" }], committed: Map.new() }
+    for _ in 0..steps {
+        let d = s.rng.below(2)
+        match s.rng.below(10) {
+            0 | 1 | 2 => edit(mut s, d),
+            3 | 4 | 5 => deliver(mut s, d, false)?,
+            6 => duplicate(mut s, d)?,
+            7 | 8 => pull(p, mut s.devs[d])?,
+            _ => {
+                // The device loses its cursor and copy, then replays the whole log.
+                if s.rng.below(3) == 0 {
+                    s.devs[d] = Dev { name: s.devs[d].name.clone(), outbox: std.mem.take(mut s.devs[d].outbox), acked: std.mem.take(mut s.devs[d].acked) }
+                    s.resets += 1
+                }
+                pull(p, mut s.devs[d])?
+            },
+        }
+    }
+    // Reconnect: every queued operation goes through, then both devices pull.
+    for d in 0..2u64 { while !s.devs[d].outbox.is_empty() { deliver(mut s, d, true)? } }
+    for d in 0..2u64 { pull(p, mut s.devs[d])? }
+    check_invariants(s)?
+    s
+}
+
+fn check_invariants(s: Sim) needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.json.Bad } {
+    let heads = server_heads(s.p)?
+    // Convergence: both devices hold exactly the server's current annotations, and so does a fresh device.
+    let fresh = Dev { name: "fresh" }
+    pull(s.p, mut fresh)?
+    for d in [s.devs[0].heads.clone(), s.devs[1].heads.clone(), fresh.heads.clone()] {
+        assert d.len() == heads.len()
+        for k in heads.keys_view() { assert d.lookup(k) == heads.lookup(k) }
+    }
+    let log = full_log(s.p)?
+    // Exactly-once: every committed operation appears once in the log, under its own ID.
+    let seen: Map<str, u64> = Map.new()
+    for c in log { if !c.operation.is_empty() { seen.insert(c.operation.clone(), (seen.lookup(c.operation) ?? 0u64) + 1) } }
+    assert seen.len() == s.committed.len()
+    for k in s.committed.keys_view() { assert seen.lookup(k) == .Some(1u64) }
+    // No lost update: an operation applied over a newer head than its base touched only fields that did not
+    // change in between. A conflict keeps the exact request.
+    for i in 0..log.len() {
+        let c = log[i]
+        let .Some(op) = s.committed.lookup(c.operation) else { continue }
+        if c.conflict {
+            let v = std.json.Value.parse(c.data) ?? std.json.Value.Null
+            assert (v.get_view("candidate") ?? std.json.Value.Null).encode() == (std.json.Value.parse(op.body) ?? std.json.Value.Null).encode()
+            continue
+        }
+        let prev: Option<Logged> = .None
+        let base: Option<Logged> = .None
+        for j in 0..i {
+            let e = log[j]
+            if e.entity == c.entity && !e.conflict {
+                prev = .Some(Logged { revision: e.revision, entity: e.entity.clone(), operation: e.operation.clone(), conflict: false, deleted: e.deleted, data: e.data.clone() })
+                if e.revision == op.base { base = .Some(Logged { revision: e.revision, entity: e.entity.clone(), operation: e.operation.clone(), conflict: false, deleted: e.deleted, data: e.data.clone() }) }
+            }
+        }
+        let prev_rev = if prev is .Some(x) { x.revision } else { 0 }
+        if prev_rev == op.base { continue }
+        // Applied over a newer head: the base must be a live earlier version of the same entity.
+        let .Some(b) = base else { assert false; continue }
+        let .Some(cur) = prev else { assert false; continue }
+        assert !b.deleted && !cur.deleted
+        if op.delete {
+            assert b.data == cur.data
+        } else {
+            for kv in members(std.json.Value.parse(op.patch) ?? std.json.Value.Null) {
+                assert member_of(b.data, kv.0) == member_of(cur.data, kv.0)
+            }
+        }
+    }
+}
+
+test "two devices converge without lost or doubled edits" (seed: u64) {
+    provide { std.sys.Host } {
+    let s = run_sim(seed, 400)?
+    // Each seed exercises the unreliable paths, not only the happy one.
+    assert s.crashes > 0 && s.lost > 0 && s.duplicates > 0
+    let _ = dbg("seed $seed: ${s.committed.len()} operations, ${s.conflicts} conflicts, ${s.crashes} crashes, ${s.lost} lost responses, ${s.duplicates} duplicates, ${s.resets} resets")
+    }
+}
