@@ -214,7 +214,7 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = l.placed[i]
         let line = l.lines[at.line.to_u64()]
-        let gap = if line.spaces > 0 { line.stretch / line.spaces.to_f32() * at.size } else { 0.0f32 }
+        let spread = p.spread(line, fonts)
         let baseline = std.f32.floor(at.y + 0.5)
         let extra: f32 = 0.0
         let pen: f32 = 0.0
@@ -224,9 +224,10 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
             let from = pen
             pen += gl.advance
             if gl.space != .No {
-                extra += gap
+                extra += spread.gap * at.size
                 continue
             }
+            if gl.is_letter() && g > line.glyph.to_u64() { extra += spread.letter * at.size }
             if gl.font != font {
                 font = gl.font
                 sheet = c.sheet(fonts, font, at.size)
@@ -236,7 +237,7 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         }
         if line.hyphen > 0u8 {
             let f = line.hyphen - 1u8
-            let x = at.x + (line.width - fonts.hyphen[f.to_u64()]) * at.size + extra
+            let x = at.x + (line.width - fonts.hyphen[f.to_u64()]) * at.size + extra + spread.letter * at.size
             sheet = c.sheet(fonts, f, at.size)
             place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
         }

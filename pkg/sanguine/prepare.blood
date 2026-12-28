@@ -16,6 +16,9 @@ pub struct Cell {
     pub space: Space
 }
 
+/// Whether the glyph takes room of its own, unlike a space or an accent on another letter.
+pub fn Cell.is_letter(c: Cell) -> bool { c.space == .No && c.advance > 0.0 }
+
 @derive(Copy, Eq)
 pub enum Space { No, Fixed, Breaks }
 

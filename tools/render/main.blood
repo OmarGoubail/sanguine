@@ -21,7 +21,7 @@ priv fn line_rows(ready: Vec<sanguine.Prepared>, laid: Vec<sanguine.Layout>, fon
                 // 2 marks a forced break.
                 if ready[c].breaks[q] == (l.glyph_end << 2 | 2) { closes = true }
             }
-            let gap = if l.stretch != 0.0 { 1000.0f32 + l.stretch * 1000.0 / (l.spaces.to_f32() * fonts.space[0]) } else { 0.0f32 }
+            let gap = if l.stretch != 0.0 { 1000.0f32 + ready[c].spread(l, fonts).gap * 1000.0 / fonts.space[0] } else { 0.0f32 }
             out.push_str("${laid[c].placed[i].size.to_i32_sat()}\t${flag(plain)}\t${flag(l.hyphen > 0u8)}\t${flag(closes)}\t${gap.to_i32_sat()}\n")
             if last { out.push_byte('\n') }
         }

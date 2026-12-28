@@ -66,13 +66,31 @@ test "a narrow paragraph keeps a straight edge and does not stack hyphens" {
         let breaker = Breaker.new()
         let l = ready.lay_out(Settings { width: 1236, height: 1648, margin: 96.0, size: 44.0 }, fonts, mut breaker)
         let column: f32 = 1044.0 / 44.0
+        let space = fonts.space[0]
         let stack: u64 = 0
         for i in 1..l.lines.len() - 1 {
             let line = l.lines[i]
             assert line.indent + line.width + line.stretch >= column - 0.001
+            assert ready.spread(line, fonts).gap >= 0.0 - 0.31 * space
             stack = if line.hyphen > 0u8 { stack + 1 } else { 0 }
             assert stack <= 2
         }
+    }
+}
+
+test "a heading breaks between words, and inside one only when it is wider than the page" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let ready = Chapter.parse("<html><body><h2>Of the Less Erroneous Pictures of Whales, and the True Pictures of Whaling Scenes</h2></body></html>")?.prepare(fonts, mut worker)
+        let breaker = Breaker.new()
+        for width in 400u32..1300u32 {
+            for line in ready.lay_out(Settings { width, height: 900, margin: 20.0, size: 44.0 }, fonts, mut breaker).lines { assert line.hyphen == 0u8 }
+        }
+        let narrow = ready.lay_out(Settings { width: 200, height: 900, margin: 20.0, size: 44.0 }, fonts, mut breaker)
+        let cut: u64 = 0
+        for line in narrow.lines { if line.hyphen > 0u8 { cut += 1 } }
+        assert cut > 0
     }
 }
 

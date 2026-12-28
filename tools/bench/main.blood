@@ -162,6 +162,8 @@ priv fn lines(root: str, blaze: str, book: str, size: str) needs { std.sys.Host 
     table("lines", a.lines.to_f64(), b.lines.to_f64())?
     table("mean distance from a normal gap", a.uneven(), b.uneven())?
     table("gap change from line to line", a.change(), b.change())?
+    table("gaps under 0.7 of a space, per 1000 lines", 1000.0 - a.over(0.7), 1000.0 - b.over(0.7))?
+    table("gaps over 1.5 spaces, per 1000 lines", a.over(1.5), b.over(1.5))?
     table("gaps over 2 spaces, per 1000 lines", a.over(2.0), b.over(2.0))?
     table("gaps over 3 spaces, per 1000 lines", a.over(3.0), b.over(3.0))?
     table("lines that stop short, per 1000", a.per(a.short, a.full), b.per(b.short, b.full))?

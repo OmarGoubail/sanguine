@@ -8,7 +8,7 @@ pub struct Line {
     pub glyph_end: u32
     pub width: f32
     pub spaces: u32
-    /// Slack to share between the spaces; zero for a line that is not justified.
+    /// Slack to share between the spaces and letters; zero for a line that is not justified.
     pub stretch: f32
     /// `font + 1` when the line ends in a hyphen that is not in the text.
     pub hyphen: u8
@@ -20,17 +20,40 @@ pub struct Breaker { cost: Vec<f64>, pred: Vec<u32>, chain: Vec<u32>, ladder: Ve
 
 pub fn Breaker.new() -> Breaker { Breaker { cost: [], pred: [], chain: [], ladder: [], stops: [] } }
 
-priv const HYPHEN_COST: f64 = 800.0
+priv const HYPHEN_COST: f64 = 400.0
 /// Added for each hyphen directly above, so a second one is rare and a third rarer.
 priv const LADDER_COST: f64 = 1000.0
 priv const RUNT_COST: f64 = 100.0
 /// A line with no good break costs this much, so it is used only when there is no other way.
 priv const NO_FIT: f64 = 1.0e12
-/// Spaces grow by half or shrink by a third before a line counts as bad.
-priv const GROW: f32 = 0.5
-priv const SHRINK: f32 = 0.3333333
+/// A hyphen in a heading: worse than any uneven line, better than a word that leaves the page.
+priv const HEADING_HYPHEN_COST: f64 = 5.0e5
+/// Spaces grow by this share before a line counts as bad, and never shrink by more: below 0.7 words run together.
+priv const GROW: f32 = 0.4
+priv const SHRINK: f32 = 0.3
+/// Letters move apart or together by this many ems while the spaces do that, which nobody sees but keeps the spaces even.
+priv const LETTER_GROW: f32 = 0.008
+priv const LETTER_SHRINK: f32 = 0.004
+priv const LETTER_MOST: f32 = 0.01
 /// A gap this many times the normal space looks worse than an uneven right edge.
 priv const MAX_GAP: f32 = 4.0
+
+/// How the slack of a line is shared: added to each space and before each letter but the first, in ems.
+@derive(Copy)
+pub struct Spread { pub gap: f32, pub letter: f32 }
+
+pub fn Prepared.spread(p: Prepared, line: Line, fonts: Fonts) -> Spread {
+    if line.stretch == 0.0 || line.spaces == 0 { return Spread { gap: 0.0, letter: 0.0 } }
+    let letters: u32 = if line.hyphen > 0u8 { 1 } else { 0 }
+    for g in line.glyph.to_u64()..line.glyph_end.to_u64() { if p.cell(g).is_letter() { letters += 1 } }
+    let n = (std.num.max(letters, 1) - 1).to_f32()
+    let gaps = line.spaces.to_f32()
+    let grows = line.stretch > 0.0
+    let each = if grows { LETTER_GROW } else { LETTER_SHRINK }
+    let room = gaps * fonts.space[0] * (if grows { GROW } else { SHRINK }) + n * each
+    let letter = std.f32.min(line.stretch / room * each, LETTER_MOST)
+    Spread { gap: (line.stretch - n * letter) / gaps, letter }
+}
 
 /// Chooses the breaks for a whole paragraph so that the sum of its line costs is lowest.
 ///
@@ -41,6 +64,7 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
     p.stops(para, fonts, mut b.stops)
     let n = b.stops.len()
     let space = fonts.space[0]
+    let hyphen_cost = if para.kind == .Heading { HEADING_HYPHEN_COST } else { HYPHEN_COST }
     b.cost.clear()
     b.pred.clear()
     b.ladder.clear()
@@ -66,11 +90,13 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
         while k <= j {
             let sx: f32 = if k == 0 { 0.0 - indent } else { b.stops[k - 1].next_x }
             let ss: u32 = if k == 0 { 0 } else { b.stops[k - 1].next_spaces }
+            let sg = if k == 0 { para.glyph } else { b.stops[k - 1].next_glyph }
             let slack = width - (e.x + hyphen - e.hang - sx)
             let gaps = (e.spaces - ss).to_f32()
+            let letters = (e.glyph - sg).to_f32() - gaps
             let r: f32 = 0.0
             if slack < 0.0 {
-                let room = if justify { gaps * space * SHRINK } else { 0.0f32 }
+                let room = if justify { gaps * space * SHRINK + letters * LETTER_SHRINK } else { 0.0f32 }
                 if 0.0 - slack > room + 0.0001 {
                     // Later stops are further right, so this start can never fit again.
                     if k == low { low += 1 }
@@ -79,13 +105,15 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
                 }
                 r = 0.0 - slack / room
             } else if !closes {
-                r = if gaps > 0.0 { slack / (gaps * space * GROW) } else { 10.0f32 }
+                let room = gaps * space * GROW
+                // The letters stop moving apart at their limit, and then the spaces take the rest.
+                r = if gaps > 0.0 { std.f32.max(slack / (room + letters * LETTER_GROW), (slack - letters * LETTER_MOST) / room) } else { 10.0f32 }
             }
             let rr = (if r > 10.0 { 10.0f32 } else { r }).to_f64()
             let cost = 1.0 + 100.0 * rr * rr * rr
             // Later starts make a shorter and looser line, so none of them can do better either.
             if slack >= 0.0 && !closes && least + cost * cost >= best { break }
-            if e.kind == .Hyphen { cost += HYPHEN_COST + LADDER_COST * b.ladder[k] }
+            if e.kind == .Hyphen { cost += hyphen_cost + LADDER_COST * b.ladder[k] }
             if e.kind == .End && k > 0 && gaps == 0.0 { cost += RUNT_COST }
             let total = b.cost[k] + cost * cost
             if total < best {
@@ -125,8 +153,9 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
         let slack = width - ind - w + e.hang
         let gaps = e.spaces - ss
         let closes = e.kind == .Forced || e.kind == .End
+        let letters = (e.glyph - sg - gaps).to_f32()
         let stretch: f32 = 0.0
-        if justify && gaps > 0 && (slack < 0.0 || (!closes && slack / gaps.to_f32() <= space * (MAX_GAP - 1.0))) { stretch = slack }
+        if justify && gaps > 0 && (slack < 0.0 || (!closes && (slack - letters * LETTER_MOST) / gaps.to_f32() <= space * (MAX_GAP - 1.0))) { stretch = slack }
         out.push(Line { para: index.to_u32(), glyph: sg, glyph_end: e.glyph, width: w, spaces: gaps, stretch, hyphen: if hy { e.font + 1u8 } else { 0u8 }, indent: ind })
         prev = k
     }
