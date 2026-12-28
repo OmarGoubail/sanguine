@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies bloodbuzz's shaping library from a fixed upstream commit into this package.
+# Copies bloodbuzz's shaping library from a fixed upstream commit into this package and applies patches/.
 # Run it again to show that the copy is unchanged: `git diff --exit-code pkg/bloodbuzz` stays clean.
 # BLOODBUZZ_REPO may name a local clone that has the commit.
 set -euo pipefail
@@ -23,4 +23,6 @@ for f in "$TMP"/bb/src/*.blood; do
     cp "$f" "$HERE/src/"
 done
 cp "$TMP/bb/LICENSE" "$HERE/LICENSE"
+# Our changes, each a patch that opens with what it fixes.
+for p in "$HERE"/patches/*.patch; do patch -s -p1 -d "$HERE" < "$p"; done
 (cd "$HERE" && sha256sum LICENSE src/*.blood) > "$HERE/SHA256SUMS"

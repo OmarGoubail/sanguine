@@ -38,11 +38,13 @@ pub struct Shaper {
     out: std.bytes.Bytes
     /// The glyphs of the script runs shaped so far.
     held: Vec<Cell>
+    /// The last text ran out of shaping work or grew too long, so its glyphs may be only partly shaped.
+    pub limited: bool
 }
 
 priv const PAIR_SLOTS: u64 = 8192
 
-pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: Vec.filled(PAIR_SLOTS, std.u64.MAX), next_lig: 0, fuel: 0, plan: bloodbuzz.shape.ShapePlanCache {}, out: std.bytes.Bytes.new(), held: [] } }
+pub fn Shaper.new() -> Shaper { Shaper { cells: [], spots: [], pairs: Vec.filled(PAIR_SLOTS, std.u64.MAX), next_lig: 0, fuel: 0, plan: bloodbuzz.shape.ShapePlanCache {}, out: std.bytes.Bytes.new(), held: [], limited: false } }
 
 /// The OpenType tag of a letter's script; 0 for characters that belong to no script.
 priv fn script_of(c: u32) -> u32 {
@@ -234,6 +236,7 @@ priv const RTL_OPTIONS: str = "--direction=rtl --remove-default-ignorables --no-
 /// right-to-left text. Left-to-right text without Arabic or Indic characters takes the plain path.
 /// Splitting text into levels, mirroring the order of runs and ordering lines are the caller's work.
 pub fn Font.shape_run(f: Font, text: [u32], rtl: bool, mut s: Shaper) {
+    s.limited = false
     let complex = rtl
     if !complex {
         for c in text {
@@ -289,6 +292,7 @@ priv fn Font.shape_one(f: Font, text: [u32], script: u32, rtl: bool, mut s: Shap
     let data: [u8] = f.data
     bloodbuzz.shape.shape_bytes_cached_into(f.key, data, text, if rtl { RTL_OPTIONS } else { LTR_OPTIONS }, mut s.plan, mut s.out)
     s.cells.clear()
+    s.limited = s.limited || s.plan.scratch_buf.limited
     let n = std.num.min(s.plan.scratch_buf.infos.len(), s.plan.scratch_buf.pos.len())
     for i in 0..n {
         let info = s.plan.scratch_buf.infos[i]
@@ -324,6 +328,7 @@ priv fn Font.shape_plain(f: Font, text: [u32], mut s: Shaper) {
     }
     f.apply(f.gpos, script, false, mut s)
     if f.kern != 0 { f.kern_pairs(mut s) }
+    if s.fuel == 0 { s.limited = true }
     // A mark takes no room of its own. Its offset so far is from its base, so take off the way back to it.
     for i in 0..s.cells.len() {
         if s.cells[i].class == 3u8 { s.cells[i].advance = 0 }

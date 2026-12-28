@@ -1362,7 +1362,7 @@ pub fn should_skip_info_gpos(
 /// Find next non-skipped glyph index strictly after `from` respecting `MatchOpts` (incl. `per_syllable`).
 @overflow(wrap)
 pub fn next_glyph_opts(
-    infos: [bloodbuzz.buffer.GlyphInfo],
+    mut buf: bloodbuzz.buffer.Buffer,
     from: u64,
     gdef: [u8],
     gdef_info: GdefInfo,
@@ -1371,17 +1371,18 @@ pub fn next_glyph_opts(
     opts: MatchOpts,
 ) -> Option<u64> {
     let i = from + 1
-    let n = infos.len()
+    let n = buf.infos.len()
     let lflag_m = lookup_flag & 0xFF1Eu16
     while i < n {
-        if opts.per_syllable && opts.syllable != 0 && infos[i].syllable != opts.syllable {
+        if !bloodbuzz.buffer.charge(mut buf, 1) { return .None }
+        if opts.per_syllable && opts.syllable != 0 && buf.infos[i].syllable != opts.syllable {
             return .None
         }
-        if lflag_m != 0 && should_skip_gid_gdef(gdef, gdef_info, lookup_flag, mark_filtering_set, infos[i].glyph_id, infos[i].gdef_class) {
+        if lflag_m != 0 && should_skip_gid_gdef(gdef, gdef_info, lookup_flag, mark_filtering_set, buf.infos[i].glyph_id, buf.infos[i].gdef_class) {
             i += 1
             continue
         }
-        if !infos[i].is_default_ignorable || !is_skippable_di(infos[i], opts) {
+        if !buf.infos[i].is_default_ignorable || !is_skippable_di(buf.infos[i], opts) {
             return .Some(i)
         }
         i += 1
@@ -1392,7 +1393,7 @@ pub fn next_glyph_opts(
 /// Find previous non-skipped glyph index strictly before `from` respecting `MatchOpts` (incl. `per_syllable`).
 @overflow(wrap)
 pub fn prev_glyph_opts(
-    infos: [bloodbuzz.buffer.GlyphInfo],
+    mut buf: bloodbuzz.buffer.Buffer,
     from: u64,
     gdef: [u8],
     gdef_info: GdefInfo,
@@ -1403,14 +1404,15 @@ pub fn prev_glyph_opts(
     let i = from
     let lflag_m = lookup_flag & 0xFF1Eu16
     while i > 0 {
+        if !bloodbuzz.buffer.charge(mut buf, 1) { return .None }
         i -= 1
-        if opts.per_syllable && opts.syllable != 0 && infos[i].syllable != opts.syllable {
+        if opts.per_syllable && opts.syllable != 0 && buf.infos[i].syllable != opts.syllable {
             return .None
         }
-        if lflag_m != 0 && should_skip_gid_gdef(gdef, gdef_info, lookup_flag, mark_filtering_set, infos[i].glyph_id, infos[i].gdef_class) {
+        if lflag_m != 0 && should_skip_gid_gdef(gdef, gdef_info, lookup_flag, mark_filtering_set, buf.infos[i].glyph_id, buf.infos[i].gdef_class) {
             continue
         }
-        if !infos[i].is_default_ignorable || !is_skippable_di(infos[i], opts) {
+        if !buf.infos[i].is_default_ignorable || !is_skippable_di(buf.infos[i], opts) {
             return .Some(i)
         }
     }
@@ -1419,7 +1421,7 @@ pub fn prev_glyph_opts(
 
 /// Find next non-skipped glyph index strictly after `from`.
 pub fn next_glyph_ex(
-    infos: [bloodbuzz.buffer.GlyphInfo],
+    mut buf: bloodbuzz.buffer.Buffer,
     from: u64,
     gdef: [u8],
     gdef_info: GdefInfo,
@@ -1427,12 +1429,12 @@ pub fn next_glyph_ex(
     mark_filtering_set: u16,
     manual_zwj: bool,
 ) -> Option<u64> {
-    next_glyph_opts(infos, from, gdef, gdef_info, lookup_flag, mark_filtering_set, MatchOpts { manual_zwj: manual_zwj })
+    next_glyph_opts(mut buf, from, gdef, gdef_info, lookup_flag, mark_filtering_set, MatchOpts { manual_zwj: manual_zwj })
 }
 
 /// Find previous non-skipped glyph index strictly before `from`.
 pub fn prev_glyph_ex(
-    infos: [bloodbuzz.buffer.GlyphInfo],
+    mut buf: bloodbuzz.buffer.Buffer,
     from: u64,
     gdef: [u8],
     gdef_info: GdefInfo,
@@ -1440,12 +1442,12 @@ pub fn prev_glyph_ex(
     mark_filtering_set: u16,
     manual_zwj: bool,
 ) -> Option<u64> {
-    prev_glyph_opts(infos, from, gdef, gdef_info, lookup_flag, mark_filtering_set, MatchOpts { manual_zwj: manual_zwj })
+    prev_glyph_opts(mut buf, from, gdef, gdef_info, lookup_flag, mark_filtering_set, MatchOpts { manual_zwj: manual_zwj })
 }
 
 /// Find next non-skipped glyph index strictly after `from` for GPOS (skips all default ignorables).
 pub fn next_glyph(
-    infos: [bloodbuzz.buffer.GlyphInfo],
+    mut buf: bloodbuzz.buffer.Buffer,
     from: u64,
     gdef: [u8],
     gdef_info: GdefInfo,
@@ -1453,8 +1455,9 @@ pub fn next_glyph(
     mark_filtering_set: u16,
 ) -> Option<u64> {
     let i = from + 1
-    while i < infos.len() {
-        if !should_skip_info_gpos(gdef, gdef_info, lookup_flag, mark_filtering_set, infos[i]) {
+    while i < buf.infos.len() {
+        if !bloodbuzz.buffer.charge(mut buf, 1) { return .None }
+        if !should_skip_info_gpos(gdef, gdef_info, lookup_flag, mark_filtering_set, buf.infos[i]) {
             return .Some(i)
         }
         i += 1
@@ -1464,7 +1467,7 @@ pub fn next_glyph(
 
 /// Find previous non-skipped glyph index strictly before `from` for GPOS (skips all default ignorables).
 pub fn prev_glyph(
-    infos: [bloodbuzz.buffer.GlyphInfo],
+    mut buf: bloodbuzz.buffer.Buffer,
     from: u64,
     gdef: [u8],
     gdef_info: GdefInfo,
@@ -1473,8 +1476,9 @@ pub fn prev_glyph(
 ) -> Option<u64> {
     let i = from
     while i > 0 {
+        if !bloodbuzz.buffer.charge(mut buf, 1) { return .None }
         i -= 1
-        if !should_skip_info_gpos(gdef, gdef_info, lookup_flag, mark_filtering_set, infos[i]) {
+        if !should_skip_info_gpos(gdef, gdef_info, lookup_flag, mark_filtering_set, buf.infos[i]) {
             return .Some(i)
         }
     }
@@ -2342,7 +2346,10 @@ priv fn apply_gsub_stage(
 
         if is_reverse {
             let pos = buf.infos.len()
+            // Each pass over the text costs its length, and each glyph it stops at one more.
+            let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
             while pos > 0 {
+                if buf.ops_left < 0 { break }
                 pos -= 1
                 let gid = buf.infos[pos].glyph_id
                 let gbit = 1u64 << ((gid & 63u32).to_u64())
@@ -2387,7 +2394,10 @@ priv fn apply_gsub_stage(
         }
 
         let pos: u64 = 0
+        // Each pass over the text costs its length, and each glyph it stops at one more.
+        let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
         while pos < buf.infos.len() {
+            if buf.ops_left < 0 { break }
             let gid = buf.infos[pos].glyph_id
             let gbit = 1u64 << ((gid & 63u32).to_u64())
             if gid < lk_min || gid > lk_max || (lk_mask & gbit) == 0 {
@@ -2734,7 +2744,10 @@ priv fn apply_gsub_lookup_full(
 
     if is_reverse {
         let pos = buf.infos.len()
+        // Each pass over the text costs its length, and each glyph it stops at one more.
+        let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
         while pos > 0 {
+            if buf.ops_left < 0 { break }
             pos -= 1
             let gid = buf.infos[pos].glyph_id
             let gbit = 1u64 << ((gid & 63u32).to_u64())
@@ -2776,7 +2789,10 @@ priv fn apply_gsub_lookup_full(
     }
 
     let pos: u64 = 0
+    // Each pass over the text costs its length, and each glyph it stops at one more.
+    let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
     while pos < buf.infos.len() {
+        if buf.ops_left < 0 { break }
         let gid = buf.infos[pos].glyph_id
         let gbit = 1u64 << ((gid & 63u32).to_u64())
         if gid < lk_min || gid > lk_max || (lk_mask & gbit) == 0 {
@@ -2996,7 +3012,10 @@ pub fn apply_gsub_stage_masked(
 
         if is_reverse {
             let pos = buf.infos.len()
+            // Each pass over the text costs its length, and each glyph it stops at one more.
+            let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
             while pos > 0 {
+                if buf.ops_left < 0 { break }
                 pos -= 1
                 if sl.req_mask != 0 && (buf.infos[pos].mask & sl.req_mask) == 0 { continue }
                 if should_skip_glyph(gdef, gdef_info, lflag, mfs, buf.infos[pos].glyph_id) { continue }
@@ -3016,7 +3035,10 @@ pub fn apply_gsub_stage_masked(
 
         let empty_gm: Vec<u8> = []
         let pos: u64 = 0
+        // Each pass over the text costs its length, and each glyph it stops at one more.
+        let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
         while pos < buf.infos.len() {
+            if buf.ops_left < 0 { break }
             if sl.req_mask != 0 && (buf.infos[pos].mask & sl.req_mask) == 0 {
                 pos += 1
                 continue
@@ -3341,6 +3363,7 @@ priv fn apply_gsub_single_subtable(
     mopts: MatchOpts,
     mut buf: bloodbuzz.buffer.Buffer,
 ) -> u64 {
+    if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
     match actual_type {
         1 => apply_single_subst(gsub, actual_off, gdef, gdef_info, gdef_map, pos, mut buf),
         2 => apply_multiple_subst(gsub, actual_off, gdef, gdef_info, gdef_map, pos, mut buf),
@@ -3436,7 +3459,7 @@ priv fn apply_gsub_lookup_at_opts(
     mopts: MatchOpts,
     mut buf: bloodbuzz.buffer.Buffer,
 ) -> u64 {
-    if depth > 64 || pos >= buf.infos.len() { return 0 }
+    if depth > 64 || pos >= buf.infos.len() || !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
     let glen = gsub.len()
     if lookup_list_off + 2 > glen { return 0 }
     let lcount = ((gsub[lookup_list_off].to_u16() << 8) | gsub[lookup_list_off + 1].to_u16())
@@ -3563,6 +3586,7 @@ priv fn apply_multiple_subst(gsub: [u8], soff: u64, gdef: [u8], gdef_info: GdefI
     }
 
     if n == 0 {
+        if !bloodbuzz.buffer.charge(mut buf, old_len - pos) { return 0 }
         for i in (pos + 1)..old_len {
             buf.infos[i - 1] = buf.infos[i]
         }
@@ -3572,6 +3596,8 @@ priv fn apply_multiple_subst(gsub: [u8], soff: u64, gdef: [u8], gdef_info: GdefI
 
     // Expand in place by `delta = n - 1`
     let delta = n - 1
+    // A font may not grow the text past its limit, and moving the rest of the text costs work.
+    if !bloodbuzz.buffer.may_grow(mut buf, delta) || !bloodbuzz.buffer.charge(mut buf, old_len - pos + n) { return 0 }
     for _ in 0..delta {
         buf.infos.push(orig)
     }
@@ -3691,6 +3717,7 @@ priv fn apply_ligature_subst(
     let matched_arr: [u64; 16] = [0u64; 16]
     let matched_extra: Vec<u64> = []
     for li in 0..lig_count {
+        if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
         let lr_off = set_off + 2 + li * 2
         if lr_off + 2 > glen { continue }
         let lig_off = set_off + ((gsub[lr_off].to_u64() << 8) | gsub[lr_off + 1].to_u64())
@@ -3730,6 +3757,7 @@ priv fn apply_ligature_subst(
             let scan = cur + 1
             let found_nxt: Option<u64> = .None
             while scan < n_infos {
+                if !bloodbuzz.buffer.charge(mut buf, 1) { break }
                 let info = buf.infos[scan]
                 if mopts.per_syllable && mopts.syllable != 0 && info.syllable != mopts.syllable {
                     fail_end = scan + 1
@@ -3834,6 +3862,7 @@ priv fn apply_ligature_subst(
             buf.infos[pos].is_multiplied = false
 
             let old_len = buf.infos.len()
+            let _ = bloodbuzz.buffer.charge(mut buf, old_len - pos)
             let write_i = pos + 1
             let match_cursor: u64 = 1
             for i in (pos + 1)..old_len {
@@ -3918,7 +3947,7 @@ priv fn apply_seq_lookups(
         let target_pos = start_pos
         let ok = true
         for step_k in 0..seq_idx.to_u64() {
-            let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), target_pos, gdef, gdef_info, lflag, mfs, mopts) else {
+            let .Some(nxt) = next_glyph_opts(mut buf, target_pos, gdef, gdef_info, lflag, mfs, mopts) else {
                 ok = false
                 break
             }
@@ -3967,6 +3996,7 @@ priv fn apply_context_subst(
         let set_off = soff + set_rel.to_u64()
         let .Some(rule_count) = bloodbuzz.reader.read_u16(gsub, set_off) else { return 0 }
         for ri in 0..rule_count.to_u64() {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
             let .Some(rule_rel) = bloodbuzz.reader.read_u16(gsub, set_off + 2 + ri * 2) else { continue }
             let rule_off = set_off + rule_rel.to_u64()
             let .Some(gcount) = bloodbuzz.reader.read_u16(gsub, rule_off) else { continue }
@@ -3977,7 +4007,7 @@ priv fn apply_context_subst(
             let fail_end = pos + 1
             for gi in 1..gcount.to_u64() {
                 let .Some(want) = bloodbuzz.reader.read_u16(gsub, rule_off + 4 + (gi - 1) * 2) else { ok = false; break }
-                let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), cur, gdef, gdef_info, lflag, mfs, mopts) else {
+                let .Some(nxt) = next_glyph_opts(mut buf, cur, gdef, gdef_info, lflag, mfs, mopts) else {
                     fail_end = buf.infos.len()
                     ok = false
                     break
@@ -4027,6 +4057,7 @@ priv fn apply_context_subst(
         let need_uc = buf.produce_unsafe_to_concat
 
         for ri in 0..rule_count {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
             let rr_off = set_off + 2 + ri * 2
             if rr_off + 2 > glen { continue }
             let rule_off = set_off + ((gsub[rr_off].to_u64() << 8) | gsub[rr_off + 1].to_u64())
@@ -4035,7 +4066,7 @@ priv fn apply_context_subst(
             if gcount == 0 { continue }
             if !need_uc && gcount >= 2 {
                 if in_st[0] == 0u8 {
-                    if next_glyph_opts(buf.infos.view_of(), pos, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
+                    if next_glyph_opts(mut buf, pos, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
                         if mopts.req_mask != 0 && (buf.infos[nxt].mask & mopts.req_mask) == 0 {
                             in_st[0] = 2u8
                             in_pos[0] = nxt + 1
@@ -4066,7 +4097,7 @@ priv fn apply_context_subst(
                     let slot = gi - 1
                     let st = in_st[slot]
                     if st == 0u8 {
-                        if next_glyph_opts(buf.infos.view_of(), cur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
+                        if next_glyph_opts(mut buf, cur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
                             if mopts.req_mask != 0 && (buf.infos[nxt].mask & mopts.req_mask) == 0 {
                                 in_st[slot] = 2u8
                                 in_pos[slot] = nxt + 1
@@ -4094,7 +4125,7 @@ priv fn apply_context_subst(
                     }
                     cur = nxt
                 } else {
-                    let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), cur, gdef, gdef_info, lflag, mfs, mopts) else {
+                    let .Some(nxt) = next_glyph_opts(mut buf, cur, gdef, gdef_info, lflag, mfs, mopts) else {
                         fail_end = n_infos
                         ok = false
                         break
@@ -4126,7 +4157,7 @@ priv fn apply_context_subst(
         for gi in 0..gcount.to_u64() {
             let .Some(cov_rel) = bloodbuzz.reader.read_u16(gsub, soff + 6 + gi * 2) else { return 0 }
             if gi > 0 {
-                let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), cur, gdef, gdef_info, lflag, mfs, mopts) else {
+                let .Some(nxt) = next_glyph_opts(mut buf, cur, gdef, gdef_info, lflag, mfs, mopts) else {
                     bloodbuzz.buffer.unsafe_to_concat(mut buf, pos, buf.infos.len())
                     return 0
                 }
@@ -4184,6 +4215,7 @@ priv fn apply_chain_context_subst(
         let set_off = soff + set_rel.to_u64()
         let .Some(rule_count) = bloodbuzz.reader.read_u16(gsub, set_off) else { return 0 }
         for ri in 0..rule_count.to_u64() {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
             let .Some(rule_rel) = bloodbuzz.reader.read_u16(gsub, set_off + 2 + ri * 2) else { continue }
             let p = set_off + rule_rel.to_u64()
             let .Some(back_count) = bloodbuzz.reader.read_u16(gsub, p) else { continue }
@@ -4204,7 +4236,7 @@ priv fn apply_chain_context_subst(
             let fail_end = pos + 1
             for ii in 1..in_count.to_u64() {
                 let .Some(want) = bloodbuzz.reader.read_u16(gsub, in_arr + (ii - 1) * 2) else { ok = false; break }
-                let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), icur, gdef, gdef_info, lflag, mfs, mopts) else {
+                let .Some(nxt) = next_glyph_opts(mut buf, icur, gdef, gdef_info, lflag, mfs, mopts) else {
                     fail_end = buf.infos.len()
                     ok = false
                     break
@@ -4220,7 +4252,7 @@ priv fn apply_chain_context_subst(
             if ok {
                 for li in 0..look_count.to_u64() {
                     let .Some(want) = bloodbuzz.reader.read_u16(gsub, look_arr + li * 2) else { ok = false; break }
-                    let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                    let .Some(nxt) = next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                         fail_end = buf.infos.len()
                         ok = false
                         break
@@ -4242,7 +4274,7 @@ priv fn apply_chain_context_subst(
             let fail_start = pos
             for bi in 0..back_count.to_u64() {
                 let .Some(want) = bloodbuzz.reader.read_u16(gsub, back_arr + bi * 2) else { ok = false; break }
-                let .Some(prv) = prev_glyph_opts(buf.infos.view_of(), bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                let .Some(prv) = prev_glyph_opts(mut buf, bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                     fail_start = 0
                     ok = false
                     break
@@ -4303,6 +4335,7 @@ priv fn apply_chain_context_subst(
         let need_uc = buf.produce_unsafe_to_concat
 
         for ri in 0..rule_count {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
             let rr_off = set_off + 2 + ri * 2
             if rr_off + 2 > glen { continue }
             let p = set_off + ((gsub[rr_off].to_u64() << 8) | gsub[rr_off + 1].to_u64())
@@ -4311,7 +4344,7 @@ priv fn apply_chain_context_subst(
             let back_arr = p + 2
             if !need_uc && back_count > 0 {
                 if bk_st[0] == 0u8 {
-                    if prev_glyph_opts(buf.infos.view_of(), pos, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
+                    if prev_glyph_opts(mut buf, pos, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
                         bk_st[0] = 1u8
                         bk_pos[0] = prv
                         bk_cls[0] = class_def(gsub, back_cd, buf.infos[prv].glyph_id)
@@ -4348,7 +4381,7 @@ priv fn apply_chain_context_subst(
                     let slot = ii - 1
                     let st = in_st[slot]
                     if st == 0u8 {
-                        if next_glyph_opts(buf.infos.view_of(), icur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
+                        if next_glyph_opts(mut buf, icur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
                             if mopts.req_mask != 0 && (buf.infos[nxt].mask & mopts.req_mask) == 0 {
                                 in_st[slot] = 2u8
                                 in_pos[slot] = nxt + 1
@@ -4376,7 +4409,7 @@ priv fn apply_chain_context_subst(
                     }
                     icur = nxt
                 } else {
-                    let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), icur, gdef, gdef_info, lflag, mfs, mopts) else {
+                    let .Some(nxt) = next_glyph_opts(mut buf, icur, gdef, gdef_info, lflag, mfs, mopts) else {
                         fail_end = n_infos
                         ok = false
                         break
@@ -4399,7 +4432,7 @@ priv fn apply_chain_context_subst(
                         if li < 8 {
                             let st = lk1_st[li]
                             if st == 0u8 {
-                                if next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(nxt) {
+                                if next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(nxt) {
                                     lk1_st[li] = 1u8
                                     lk1_pos[li] = nxt
                                     lk1_cls[li] = class_def(gsub, look_cd, buf.infos[nxt].glyph_id)
@@ -4421,7 +4454,7 @@ priv fn apply_chain_context_subst(
                             }
                             lcur = nxt
                         } else {
-                            let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                            let .Some(nxt) = next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                                 fail_end = n_infos
                                 ok = false
                                 break
@@ -4439,7 +4472,7 @@ priv fn apply_chain_context_subst(
                         let wo = look_arr + li * 2
                         if wo + 2 > glen { ok = false; break }
                         let want = ((gsub[wo].to_u16() << 8) | gsub[wo + 1].to_u16())
-                        let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                        let .Some(nxt) = next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                             fail_end = n_infos
                             ok = false
                             break
@@ -4467,7 +4500,7 @@ priv fn apply_chain_context_subst(
                 if bi < 8 {
                     let st = bk_st[bi]
                     if st == 0u8 {
-                        if prev_glyph_opts(buf.infos.view_of(), bcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
+                        if prev_glyph_opts(mut buf, bcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
                             bk_st[bi] = 1u8
                             bk_pos[bi] = prv
                             bk_cls[bi] = class_def(gsub, back_cd, buf.infos[prv].glyph_id)
@@ -4489,7 +4522,7 @@ priv fn apply_chain_context_subst(
                     }
                     bcur = prv
                 } else {
-                    let .Some(prv) = prev_glyph_opts(buf.infos.view_of(), bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                    let .Some(prv) = prev_glyph_opts(mut buf, bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                         fail_start = 0
                         ok = false
                         break
@@ -4683,7 +4716,7 @@ priv fn apply_reverse_chain_subst(
     let bcur = pos
     for bi in 0..back_count.to_u64() {
         let .Some(crel) = bloodbuzz.reader.read_u16(gsub, back_arr + bi * 2) else { return 0 }
-        let .Some(prv) = prev_glyph_opts(buf.infos.view_of(), bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+        let .Some(prv) = prev_glyph_opts(mut buf, bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
             bloodbuzz.buffer.unsafe_to_concat(mut buf, 0, pos + 1)
             return 0
         }
@@ -4697,7 +4730,7 @@ priv fn apply_reverse_chain_subst(
     let lcur = pos
     for li in 0..look_count.to_u64() {
         let .Some(crel) = bloodbuzz.reader.read_u16(gsub, look_arr + li * 2) else { return 0 }
-        let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+        let .Some(nxt) = next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
             bloodbuzz.buffer.unsafe_to_concat(mut buf, bcur, buf.infos.len())
             return 0
         }
@@ -4760,6 +4793,7 @@ priv fn apply_ctx2_cached(
         let in_cls: [u16; 8] = [0u16; 8]
 
         for ri in 0..rule_count {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
             let rr_off = set_off + 2 + ri * 2
             if rr_off + 2 > glen { continue }
             let rule_off = set_off + ((gsub[rr_off].to_u64() << 8) | gsub[rr_off + 1].to_u64())
@@ -4768,7 +4802,7 @@ priv fn apply_ctx2_cached(
             if gcount == 0 { continue }
             if !need_uc && gcount >= 2 {
                 if in_st[0] == 0u8 {
-                    if next_glyph_opts(buf.infos.view_of(), pos, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
+                    if next_glyph_opts(mut buf, pos, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
                         if mopts.req_mask != 0 && (buf.infos[nxt].mask & mopts.req_mask) == 0 {
                             in_st[0] = 2u8
                             in_pos[0] = nxt + 1
@@ -4800,7 +4834,7 @@ priv fn apply_ctx2_cached(
                     let slot = gi - 1
                     let st = in_st[slot]
                     if st == 0u8 {
-                        if next_glyph_opts(buf.infos.view_of(), cur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
+                        if next_glyph_opts(mut buf, cur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
                             if mopts.req_mask != 0 && (buf.infos[nxt].mask & mopts.req_mask) == 0 {
                                 in_st[slot] = 2u8
                                 in_pos[slot] = nxt + 1
@@ -4821,7 +4855,7 @@ priv fn apply_ctx2_cached(
                     if in_cls[slot] != want_cls { fail_end = nxt + 1; ok = false; break }
                     cur = nxt
                 } else {
-                    let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), cur, gdef, gdef_info, lflag, mfs, mopts) else {
+                    let .Some(nxt) = next_glyph_opts(mut buf, cur, gdef, gdef_info, lflag, mfs, mopts) else {
                         fail_end = n_infos; ok = false; break
                     }
                     let ng = buf.infos[nxt].glyph_id.to_u64()
@@ -4875,6 +4909,7 @@ priv fn apply_ctx2_cached(
     let bk_cls: [u16; 8] = [0u16; 8]
 
     for ri in 0..rule_count {
+        if !bloodbuzz.buffer.charge(mut buf, 1) { return 0 }
         let rr_off = set_off + 2 + ri * 2
         if rr_off + 2 > glen { continue }
         let p = set_off + ((gsub[rr_off].to_u64() << 8) | gsub[rr_off + 1].to_u64())
@@ -4883,7 +4918,7 @@ priv fn apply_ctx2_cached(
         let back_arr = p + 2
         if !need_uc && back_count > 0 {
             if bk_st[0] == 0u8 {
-                if prev_glyph_opts(buf.infos.view_of(), pos, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
+                if prev_glyph_opts(mut buf, pos, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
                     let pg = buf.infos[prv].glyph_id.to_u64()
                     bk_st[0] = 1u8
                     bk_pos[0] = prv
@@ -4921,7 +4956,7 @@ priv fn apply_ctx2_cached(
                 let slot = ii - 1
                 let st = in_st[slot]
                 if st == 0u8 {
-                    if next_glyph_opts(buf.infos.view_of(), icur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
+                    if next_glyph_opts(mut buf, icur, gdef, gdef_info, lflag, mfs, mopts) is .Some(nxt) {
                         if mopts.req_mask != 0 && (buf.infos[nxt].mask & mopts.req_mask) == 0 {
                             in_st[slot] = 2u8
                             in_pos[slot] = nxt + 1
@@ -4942,7 +4977,7 @@ priv fn apply_ctx2_cached(
                 if in_cls[slot] != want { fail_end = nxt + 1; ok = false; break }
                 icur = nxt
             } else {
-                let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), icur, gdef, gdef_info, lflag, mfs, mopts) else {
+                let .Some(nxt) = next_glyph_opts(mut buf, icur, gdef, gdef_info, lflag, mfs, mopts) else {
                     fail_end = n_infos; ok = false; break
                 }
                 let ng = buf.infos[nxt].glyph_id.to_u64()
@@ -4963,7 +4998,7 @@ priv fn apply_ctx2_cached(
                     if li < 8 {
                         let st = lk1_st[li]
                         if st == 0u8 {
-                            if next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(nxt) {
+                            if next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(nxt) {
                                 let ng = buf.infos[nxt].glyph_id.to_u64()
                                 lk1_st[li] = 1u8
                                 lk1_pos[li] = nxt
@@ -4978,7 +5013,7 @@ priv fn apply_ctx2_cached(
                         if lk1_cls[li] != want { fail_end = nxt + 1; ok = false; break }
                         lcur = nxt
                     } else {
-                        let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                        let .Some(nxt) = next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                             fail_end = n_infos; ok = false; break
                         }
                         let ng = buf.infos[nxt].glyph_id.to_u64()
@@ -4992,7 +5027,7 @@ priv fn apply_ctx2_cached(
                     let wo = look_arr + li * 2
                     if wo + 2 > glen { ok = false; break }
                     let want = ((gsub[wo].to_u16() << 8) | gsub[wo + 1].to_u16())
-                    let .Some(nxt) = next_glyph_opts(buf.infos.view_of(), lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                    let .Some(nxt) = next_glyph_opts(mut buf, lcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                         fail_end = n_infos; ok = false; break
                     }
                     let ng = buf.infos[nxt].glyph_id.to_u64()
@@ -5016,7 +5051,7 @@ priv fn apply_ctx2_cached(
             if bi < 8 {
                 let st = bk_st[bi]
                 if st == 0u8 {
-                    if prev_glyph_opts(buf.infos.view_of(), bcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
+                    if prev_glyph_opts(mut buf, bcur, gdef, gdef_info, lflag, mfs, ctx_opts) is .Some(prv) {
                         let pg = buf.infos[prv].glyph_id.to_u64()
                         bk_st[bi] = 1u8
                         bk_pos[bi] = prv
@@ -5031,7 +5066,7 @@ priv fn apply_ctx2_cached(
                 if bk_cls[bi] != want { fail_start = prv; ok = false; break }
                 bcur = prv
             } else {
-                let .Some(prv) = prev_glyph_opts(buf.infos.view_of(), bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
+                let .Some(prv) = prev_glyph_opts(mut buf, bcur, gdef, gdef_info, lflag, mfs, ctx_opts) else {
                     fail_start = 0; ok = false; break
                 }
                 let pg = buf.infos[prv].glyph_id.to_u64()
@@ -5570,12 +5605,14 @@ pub fn apply_gsub_with_plan(
         }
 
         for li in stage.lookup_start..stage.lookup_end {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { break }
             // Zero-copy digest pre-check before copying CachedLookup
             if lookups[li].primary.max_gid < digest.min_gid || digest.max_gid < lookups[li].primary.min_gid { continue }
             if (lookups[li].primary.m1 & digest.m1) == 0 || (lookups[li].primary.m0 & digest.m0) == 0 || (lookups[li].primary.m2 & digest.m2) == 0 { continue }
             let lk = lookups[li]
 
             let n_sub = lk.sub_end - lk.sub_start
+            let _ = bloodbuzz.buffer.charge(mut buf, n_sub)
             let active_bits: u64 = 0
             let active_cnt: u64 = 0
             let active_digest = BufDigest {}
@@ -5612,7 +5649,10 @@ pub fn apply_gsub_with_plan(
 
             if lk.is_reverse {
                 let pos = buf.infos.len()
+                // Each pass over the text costs its length, and each glyph it stops at one more.
+                let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
                 while pos > 0 {
+                    if buf.ops_left < 0 { break }
                     pos -= 1
                     let gid = buf.infos[pos].glyph_id
                     if gid < f_min || gid > f_max { continue }
@@ -5672,7 +5712,10 @@ pub fn apply_gsub_with_plan(
             }
 
             let pos: u64 = 0
+            // Each pass over the text costs its length, and each glyph it stops at one more.
+            let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
             while pos < buf.infos.len() {
+                if buf.ops_left < 0 { break }
                 pos = if req_act == bloodbuzz.arabic.ACT_NONE {
                     scan_candidate_plain(buf.infos.view_of(), pos, f_m1, f_m0, f_m2)
                 } else {
@@ -6235,11 +6278,13 @@ pub fn apply_masked_stage_plan(
         let l_end = l_start + 16
         if l_end > n_lk { l_end = n_lk }
         for li in l_start..l_end {
+            if !bloodbuzz.buffer.charge(mut buf, 1) { break }
             if lookups[li].primary.max_gid < digest.min_gid || digest.max_gid < lookups[li].primary.min_gid { continue }
             if (lookups[li].primary.m0 & digest.m0) == 0 || (lookups[li].primary.m1 & digest.m1) == 0 || (lookups[li].primary.m2 & digest.m2) == 0 { continue }
             let lk = lookups[li]
 
         let n_sub = lk.sub_end - lk.sub_start
+        let _ = bloodbuzz.buffer.charge(mut buf, n_sub)
         let active_bits: u64 = 0
         let active_cnt: u64 = 0
         let active_digest = BufDigest {}
@@ -6271,7 +6316,10 @@ pub fn apply_masked_stage_plan(
 
         if lk.is_reverse {
             let pos = buf.infos.len()
+            // Each pass over the text costs its length, and each glyph it stops at one more.
+            let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
             while pos > 0 {
+                if buf.ops_left < 0 { break }
                 pos -= 1
                 let gid = buf.infos[pos].glyph_id
                 if !digest_may_have(lk_filter, gid) { continue }
@@ -6331,7 +6379,10 @@ pub fn apply_masked_stage_plan(
         }
 
         let pos: u64 = 0
+        // Each pass over the text costs its length, and each glyph it stops at one more.
+        let _ = bloodbuzz.buffer.charge(mut buf, buf.infos.len())
         while pos < buf.infos.len() {
+            if buf.ops_left < 0 { break }
             pos = scan_candidate_plain(buf.infos.view_of(), pos, lk_filter.m1, lk_filter.m0, lk_filter.m2)
             if pos >= buf.infos.len() { break }
             let gid = buf.infos[pos].glyph_id

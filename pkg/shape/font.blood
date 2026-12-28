@@ -20,7 +20,7 @@ priv struct Rules {
 /// A font file with everything that shaping needs in tables of our own.
 pub struct Font {
     pub data: Vec<u8>
-    /// Tells this font's complex shaping plans apart from another font's.
+    /// The SHA-256 of the file, which tells this font's complex shaping plans apart from another font's.
     key: str
     pub upem: f32
     /// `letters[letter_page[c >> 8] * 256 + (c & 255)]` is the glyph of character `c`.
@@ -146,8 +146,8 @@ pub fn Font.load(move data: Vec<u8>) -> Font fails { BadFont } {
     let gsub = read_rules(d, table(d, "GSUB"), 7, count, SUBSTITUTIONS, mut subs)
     let gpos = read_rules(d, table(d, "GPOS"), 9, count, POSITIONS, mut subs)
     let kern = if gpos.lookups.is_empty() { old_kern(d, table(d, "kern")) } else { 0 }
-    // The length and the checksum adjustment stand in for the whole file.
-    let key = "${d.len}:${be32(d, head + 8)}:${be32(d, head + 28)}${be32(d, head + 32)}"
+    // The complex shaper reuses its plan while the key stays the same, so two different files must never share one.
+    let key = hex(std.crypto.sha256(d))
     Font { data: move data, key, upem: upem.to_f32(), letter_page: move letter_page, letters: move letters, advances: move advances, classes: move classes, mark_kinds: move mark_kinds, mark_sets, subs: move subs, gsub: move gsub, gpos: move gpos, kern, glyf, loca, long_loca }
 }
 
@@ -350,4 +350,14 @@ priv fn mark_starts(d: [u8], sub: u64, kind: u32, substitute: bool, bit: u64, mu
         next = last + 1
         for g in first..=last { starts[g.to_u64()] |= bit }
     }
+}
+
+priv fn hex(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        out.push_byte(digits.byte((b >> 4).to_u64()))
+        out.push_byte(digits.byte((b & 15).to_u64()))
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }

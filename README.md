@@ -29,7 +29,7 @@ The file reader rejects ZIP64. It checks local headers and checksums only when i
 
 The reader still parses the selected chapter in full. It splits paragraphs above 16 KiB near 8 KiB intervals before shaping. These fixed breaks can change page counts or leave short lines on narrow screens. Cuts in long unspaced text can interrupt ligatures. A single oversized grapheme can split between code points.
 
-`pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` shapes left-to-right Latin, Greek, Cyrillic, Armenian and Georgian itself. It sends Arabic, the nine Indic scripts from Devanagari to Malayalam, and every right-to-left run to `pkg/bloodbuzz`, a port of HarfRust. `Font.shape_run` takes one run of one direction and gives glyphs in drawing order. The reader does not yet split paragraphs by direction, so Arabic shows joined but from left to right. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
+`pkg/sanguine`, `pkg/bookfile` and `pkg/shape` are our own. `pkg/shape` shapes left-to-right Latin, Greek, Cyrillic, Armenian and Georgian itself. It sends Arabic, the nine Indic scripts from Devanagari to Malayalam, and every right-to-left run to `pkg/bloodbuzz`, a port of HarfRust. `Font.shape_run` takes one run of one direction and gives glyphs in drawing order. The reader does not yet split paragraphs by direction, so Arabic shows joined but from left to right. Our patch to bloodbuzz bounds its work and the growth of the text by the length of the input, so a hostile font gives partly shaped glyphs, not a hang; `Shaper.limited` reports it. The other packages are imported, and `licenses/` lists their origins. `package.lock` pins Blood's `zip`, `xml` and test-only `verify` packages.
 
 ```sh
 blood check && blood test pkg/shape pkg/sanguine pkg/bookfile
@@ -73,6 +73,6 @@ blood build shapecheck.main -o build/shapecheck
 ./build/shapecheck BOOK.epub FONT.ttf...
 # Arabic and Indic lines, with fonts that have those scripts.
 ./build/shapecheck tools/shapecheck/texts/arabic.txt /usr/share/fonts/noto/NotoNaskhArabic-Regular.ttf
-# Copies bloodbuzz from its commit again; git diff stays empty.
+# Copies bloodbuzz from its commit again and applies its patches; git diff stays empty.
 pkg/bloodbuzz/vendor.sh
 ```

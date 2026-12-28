@@ -340,6 +340,7 @@ priv fn shape_bytes_cached_into_inner(
     buf.has_aat_deleted = false
     buf.has_gpos_attachment = false
     buf.random_state = 1
+    bloodbuzz.buffer.set_limits(mut buf, codepoints.len())
     buf.cluster_level = cfg.cluster_level
     buf.produce_flags = cfg.show_flags
     buf.produce_unsafe_to_concat = cfg.unsafe_to_concat

@@ -56,6 +56,48 @@ pub struct Buffer {
     pub produce_flags: bool = true
     pub produce_unsafe_to_concat: bool = false
     pub produce_safe_to_insert_tatweel: bool = false
+    /// Work left for this text; shaping stops applying lookups when it runs out.
+    pub ops_left: i64 = MAX_OPS_CAP
+    /// The most glyphs the text may grow to.
+    pub max_len: u64 = MAX_LEN_CAP
+    /// The work or the length limit stopped shaping early; the glyphs may be partly shaped.
+    pub limited: bool = false
+}
+
+/// Limits after HarfBuzz's `max_ops` and `max_len`, scaled to the length of the input.
+pub const MAX_OPS_FACTOR: i64 = 4096
+pub const MAX_OPS_MIN: i64 = 1 << 20
+pub const MAX_OPS_CAP: i64 = 1 << 28
+pub const MAX_LEN_FACTOR: u64 = 64
+pub const MAX_LEN_MIN: u64 = 16384
+pub const MAX_LEN_CAP: u64 = 1 << 24
+
+/// Sets the work and length limits for an input of `len` characters.
+pub fn set_limits(mut buf: Buffer, len: u64) {
+    let ops = if len > (MAX_OPS_CAP / MAX_OPS_FACTOR).to_u64() { MAX_OPS_CAP } else { len.to_i64() * MAX_OPS_FACTOR }
+    buf.ops_left = if ops < MAX_OPS_MIN { MAX_OPS_MIN } else { ops }
+    let most = if len > MAX_LEN_CAP / MAX_LEN_FACTOR { MAX_LEN_CAP } else { len * MAX_LEN_FACTOR }
+    buf.max_len = if most < MAX_LEN_MIN { MAX_LEN_MIN } else { most }
+    buf.limited = false
+}
+
+/// Spends `n` units of work. Returns false, and marks the buffer limited, once the work is used up.
+@inline
+pub fn charge(mut buf: Buffer, n: u64) -> bool {
+    if buf.ops_left < 0 { return false }
+    buf.ops_left -= if n > MAX_OPS_CAP.to_u64() { MAX_OPS_CAP } else { n.to_i64() }
+    if buf.ops_left < 0 {
+        buf.limited = true
+        return false
+    }
+    true
+}
+
+/// Whether the buffer may grow by `more` glyphs. Marks it limited when it may not.
+pub fn may_grow(mut buf: Buffer, more: u64) -> bool {
+    if buf.infos.len() + more <= buf.max_len { return true }
+    buf.limited = true
+    false
 }
 
 pub const MAX_SYLLABLE_LENGTH: u64 = 64

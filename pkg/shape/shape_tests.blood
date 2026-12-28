@@ -21,6 +21,7 @@ test "kerning, ligatures and accents match HarfBuzz" {
 }
 
 priv fn expect_cells(s: Shaper, glyphs: [u32], starts: [u32], advances: [i32], offsets: [i32]) {
+    assert !s.limited
     assert s.cells.len() == glyphs.len
     for i in 0..glyphs.len {
         let c = s.cells[i]
@@ -104,6 +105,67 @@ test "right-to-left text draws its last script first" {
         let advances: Vec<i32> = [489, 300, 310, 658, 221, 646, 646, 646, 646]
         let offsets: Vec<i32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         expect_cells(s, glyphs, starts, advances, offsets)
+    }
+}
+
+priv fn behs(n: u64) -> Vec<u32> {
+    let text: Vec<u32> = []
+    for _ in 0..n { text.push(0x628) }
+    text
+}
+
+test "a font cannot grow the text without end" {
+    provide { std.sys.Host } {
+        // 24 lookups each turn a beh into two, so ten behs would become 167 million glyphs.
+        let f = Font.load(std.sys.Fs.read("assets/fonts/hostile/grow.ttf")?)?
+        let s = Shaper.new()
+        f.shape_run(behs(10), true, mut s)
+        assert s.limited
+        assert s.cells.len() > 10 && s.cells.len() <= bloodbuzz.buffer.MAX_LEN_MIN
+    }
+}
+
+test "a font cannot make shaping work without end" {
+    provide { std.sys.Host } {
+        // A lookup that applies itself to both glyphs it matches, so the work doubles at each of 64 levels.
+        let f = Font.load(std.sys.Fs.read("assets/fonts/hostile/recurse.ttf")?)?
+        let s = Shaper.new()
+        f.shape_run(behs(200), true, mut s)
+        assert s.limited
+        assert s.cells.len() == 200
+        // The limits belong to one text: the next text gets its own.
+        f.shape_run(behs(1), true, mut s)
+        assert !s.limited
+    }
+}
+
+test "two fonts with the same length and header never share a plan" {
+    provide { std.sys.Host } {
+        let a = std.sys.Fs.read("assets/fonts/NotoNaskhArabic-Regular.ttf")?
+        let first = Font.load(a.clone())?
+        let text = [0x628u32, 0x20, 0x628]
+        let s = Shaper.new()
+        first.shape_run(text, true, mut s)
+        // The first glyph drawn is the dot of the last beh, which takes no room; the next is the beh itself.
+        let k: u64 = 0
+        while s.cells[k].advance == 0 { k += 1 }
+        let before = s.cells[k].advance
+        // The same file with that beh wider: the length and every header field stay the same.
+        let at = table(a, "hmtx") + s.cells[k].id.to_u64() * 4
+        let wide = a.clone()
+        let width = (wide[at].to_u32() << 8) | wide[at + 1].to_u32()
+        wide[at] = ((width + 300) >> 8).to_u8()
+        wide[at + 1] = ((width + 300) & 255).to_u8()
+        let second = Font.load(move wide)?
+        second.shape_run(text, true, mut s)
+        let fresh = Shaper.new()
+        second.shape_run(text, true, mut fresh)
+        assert fresh.cells[k].advance == before + 300
+        assert s.cells.len() == fresh.cells.len()
+        for i in 0..s.cells.len() {
+            assert s.cells[i].id == fresh.cells[i].id
+            assert s.cells[i].advance == fresh.cells[i].advance
+        }
     }
 }
 
