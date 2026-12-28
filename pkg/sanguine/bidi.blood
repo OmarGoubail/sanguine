@@ -55,7 +55,7 @@ pub fn resolve_levels(text: str, from: u64, to: u64, dir: Dir, at: [u64], mut le
 
 /// Whether block text holds anything that can run right to left.
 priv fn any_rtl(cps: [u32]) -> bool {
-    for c in cps { if opens_rtl(c) { return true } }
+    for c in cps { if c >= 0x0590 && opens_rtl(c) { return true } }
     false
 }
 

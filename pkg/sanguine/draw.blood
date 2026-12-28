@@ -173,35 +173,55 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         let at = l.placed[i]
         let line = l.lines[at.line.to_u64()]
         // A picture's one glyph draws nothing. Layout.draw_pictures draws the picture.
-        if p.paras[line.para.to_u64()].pw > 0 { continue }
-        let baseline = std.f32.floor(at.y + 0.5)
-        if p.paras[line.para.to_u64()].bidi != NO_BIDI {
-            draw_mixed(p, line, at, baseline, fonts, mut c, mut out, w, h)
-            continue
-        }
+        let para = p.paras[line.para.to_u64()]
+        if para.pw > 0 { continue }
+        // A line with right-to-left text takes its glyphs, and their places, in drawing order from its pens. Plain
+        // lines keep the same glyph loop, so that plain pages draw as fast as before.
+        let mixed = para.bidi != NO_BIDI
+        if mixed { p.pens(line, at, fonts, mut c.levels, mut c.order, mut c.pens) }
         let spread = p.spread(line, fonts)
+        let baseline = std.f32.floor(at.y + 0.5)
         let extra: f32 = 0.0
         let pen: f32 = 0.0
         let font: u8 = 255
-        for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
-            let gl = p.cell(g)
-            let from = pen
-            pen += gl.advance
-            if gl.space != .No {
-                extra += spread.gap * at.size
-                continue
+        let hyphen_x: f32 = 0.0
+        let count = if mixed { c.pens.len() } else { (line.glyph_end - line.glyph).to_u64() }
+        for k in 0..count {
+            let g = line.glyph.to_u64() + k
+            let x: f32 = 0.0
+            if mixed {
+                let q = c.pens[k]
+                if q.glyph == HYPHEN_SLOT {
+                    hyphen_x = q.x
+                    continue
+                }
+                g = q.glyph.to_u64()
+                x = q.x
             }
-            if gl.is_letter() && g > line.glyph.to_u64() { extra += spread.letter * at.size }
+            let gl = p.cell(g)
+            if mixed {
+                if gl.space != .No { continue }
+                x += gl.dx * at.size
+            } else {
+                let from = pen
+                pen += gl.advance
+                if gl.space != .No {
+                    extra += spread.gap * at.size
+                    continue
+                }
+                if gl.is_letter() && k > 0 { extra += spread.letter * at.size }
+                x = at.x + (from + gl.dx) * at.size + extra
+            }
             if gl.font != font {
                 font = gl.font
                 sheet = c.sheet(fonts, font, at.size)
             }
             let y = if gl.dy == 0.0 { baseline } else { std.f32.floor(at.y - gl.dy * at.size + 0.5) }
-            place(mut out, w, h, mut c, fonts, sheet, gl.id, at.x + (from + gl.dx) * at.size + extra, y)
+            place(mut out, w, h, mut c, fonts, sheet, gl.id, x, y)
         }
         if line.hyphen > 0u8 {
             let f = fonts.hyphen_face(line.hyphen - 1u8)
-            let x = at.x + (line.width - fonts.hyphen[(line.hyphen - 1u8).to_u64()]) * at.size + extra + spread.letter * at.size
+            let x = if mixed { hyphen_x } else { at.x + (line.width - fonts.hyphen[(line.hyphen - 1u8).to_u64()]) * at.size + extra + spread.letter * at.size }
             sheet = c.sheet(fonts, f, at.size)
             place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
         }
@@ -217,31 +237,6 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
     }
     if !p.pictures.is_empty() { l.draw_pictures(p, page, s, p.pictures, c, mut out) }
     if !l.strokes.is_empty() { draw_strokes(l, page, w, h, mut out) }
-}
-
-/// Draws a line with right-to-left text in its drawing order.
-priv fn draw_mixed(p: Prepared, line: Line, at: Placed, baseline: f32, fonts: Fonts, mut c: GlyphCache, mut out: Vec<u8>, w: u64, h: u64) {
-    p.pens(line, at, fonts, mut c.levels, mut c.order, mut c.pens)
-    let font: u8 = 255
-    let sheet: u64 = 0
-    for i in 0..c.pens.len() {
-        let pen = c.pens[i]
-        if pen.glyph == HYPHEN_SLOT {
-            let f = line.hyphen - 1u8
-            sheet = c.sheet(fonts, f, at.size)
-            font = f
-            place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], pen.x, baseline)
-            continue
-        }
-        let gl = p.cell(pen.glyph.to_u64())
-        if gl.space != .No { continue }
-        if gl.font != font {
-            font = gl.font
-            sheet = c.sheet(fonts, font, at.size)
-        }
-        let y = if gl.dy == 0.0 { baseline } else { std.f32.floor(at.y - gl.dy * at.size + 0.5) }
-        place(mut out, w, h, mut c, fonts, sheet, gl.id, pen.x + gl.dx * at.size, y)
-    }
 }
 
 priv fn place(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, x: f32, y: f32) {
