@@ -215,10 +215,73 @@ pub fn Book.open() -> Book needs { Entries } fails { zip.Error, std.sys.IoError,
     Book { spine, images, nav, ncx: if ncx.is_some() { ncx } else { typed_ncx } }
 }
 
-/// One book's most recent ordered stylesheet list. Adjacent chapters normally share it.
-pub struct Sheets { priv ids: Vec<u64>, priv styles: Styles }
+/// The archive entry of a stylesheet, imported sheet or font file `href`, written in the file at archive path
+/// `from`. A scheme such as `https:` or `data:`, or a path from the root, names nothing inside the book.
+priv fn local_entry(from: str, href: str) -> Option<u64> needs { Entries } {
+    let b: [u8] = href
+    if b.len == 0 || external(b) || b[0] == '/' { return .None }
+    Entries.find(stylesheet_path(from, href))
+}
 
-pub fn Sheets.new() -> Sheets { Sheets { ids: [], styles: Styles.new() } }
+/// The most sheets that one chapter applies, `<style>` elements and imports included.
+pub const MAX_SHEETS: u64 = 64
+/// How deep `@import` may nest below a chapter's own sheets.
+pub const MAX_IMPORT_DEPTH: u64 = 8
+/// The most bytes one imported sheet may have. Entries.size checks it before any read.
+pub const MAX_IMPORT_BYTES: u64 = 1048576
+
+/// One sheet of a chapter's list: a linked entry, or the text of a `<style>` element with the chapter's folder,
+/// against which its imports and fonts resolve.
+@derive(Eq)
+priv struct SheetKey { entry: u64, folder: str, css: str }
+
+/// The text of a sheet file, kept while the list that uses it is current.
+priv struct SheetText { entry: u64, css: Vec<u8> }
+
+/// One book's most recent ordered stylesheet list. Adjacent chapters normally share it. `texts` are the files
+/// that list read, linked and imported, so a list that keeps some of them does not read them again.
+pub struct Sheets { priv keys: Vec<SheetKey>, priv styles: Styles, priv texts: Vec<SheetText> }
+
+pub fn Sheets.new() -> Sheets { Sheets { keys: [], styles: Styles.new(), texts: [] } }
+
+/// The styles being built for a new list, the files read for it and how many sheets it applies.
+priv struct Build { styles: Styles, texts: Vec<SheetText>, count: u64 }
+
+/// The text of the sheet file `entry`, read once for each list.
+priv fn Sheets.text(cache: Sheets, mut b: Build, entry: u64) -> Vec<u8> needs { Entries } fails { zip.Error, std.sys.IoError } {
+    for t in b.texts { if t.entry == entry { return t.css.clone() } }
+    let css: Vec<u8> = []
+    let kept = false
+    for t in cache.texts {
+        if t.entry == entry {
+            css = t.css.clone()
+            kept = true
+        }
+    }
+    if !kept { css = Entries.read(entry)? }
+    b.texts.push(SheetText { entry, css: css.clone() })
+    css
+}
+
+/// Adds the sheet `css` at archive path `at` after the sheets it imports, as a browser does. `chain` holds the
+/// files that import it, so a sheet that imports itself or one of them stops there.
+priv fn Sheets.apply(cache: Sheets, mut b: Build, css: [u8], at: str, mut chain: Vec<u64>) needs { Entries } fails { zip.Error, std.sys.IoError } {
+    if b.count >= MAX_SHEETS { return }
+    b.count += 1
+    if chain.len() <= MAX_IMPORT_DEPTH {
+        for href in css_imports(css) {
+            let .Some(id) = local_entry(at, href) else { continue }
+            if chain.contains(id) || (Entries.size(id) ?? std.u64.MAX) > MAX_IMPORT_BYTES { continue }
+            let text = cache.text(mut b, id)?
+            chain.push(id)
+            cache.apply(mut b, text, Entries.path(id) ?? "", mut chain)?
+            chain.truncate(chain.len() - 1)
+        }
+    }
+    let from = b.styles.faces.len()
+    b.styles.add(css)
+    if b.styles.faces.len() > from { place_faces(mut b.styles, from, at) }
+}
 
 pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
     let raw = Entries.read(entry)?
@@ -232,19 +295,25 @@ pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries 
         return c
     }
     let .Some(path) = Entries.path(entry) else { fail zip.Error.Missing }
-    let ids: Vec<u64> = []
-    for href in links {
-        if Entries.find(stylesheet_path(path, href)) is .Some(id) { ids.push(id) }
+    let folder = std.path.parent(path) ?? ""
+    let keys: Vec<SheetKey> = []
+    for link in links {
+        if link.inline { keys.push(SheetKey { entry: NO_ENTRY, folder: folder.clone(), css: link.text })
+        } else if local_entry(path, link.text) is .Some(id) { keys.push(SheetKey { entry: id, folder: "", css: "" }) }
     }
-    if ids != cache.ids {
-        let styles = Styles.new()
-        for id in ids {
-            let from = styles.faces.len()
-            styles.add(Entries.read(id)?)
-            if styles.faces.len() > from { place_faces(mut styles, from, Entries.path(id) ?? "") }
+    if keys != cache.keys {
+        let b = Build { styles: Styles.new(), texts: [], count: 0 }
+        for k in keys {
+            if k.entry == NO_ENTRY {
+                cache.apply(mut b, k.css, path, mut [])?
+            } else {
+                let text = cache.text(mut b, k.entry)?
+                cache.apply(mut b, text, Entries.path(k.entry) ?? "", mut [k.entry])?
+            }
         }
-        cache.ids = move ids
-        cache.styles = move styles
+        cache.keys = move keys
+        cache.styles = move b.styles
+        cache.texts = move b.texts
     }
     let c = Chapter.parse_styled(raw, cache.styles)?
     if !c.pictures.is_empty() { c.find_pictures(path) }

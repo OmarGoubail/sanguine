@@ -179,6 +179,66 @@ test "extreme publisher lengths leave a readable column inside the reader's marg
     }
 }
 
+/// The scale of the run that holds the first byte of `word`.
+priv fn scale_of(c: Chapter, word: str) -> f32 fails { std.NotFound } {
+    let at = c.text.find(word)?
+    for r in c.runs { if r.start <= at && at < r.end { return r.scale } }
+    0.0
+}
+
+/// How many rows of dark ink a drawn glyph spans, within its own advance and type size around its baseline.
+priv fn ink_rows(page: [u8], width: u64, g: PageGlyph) -> u64 {
+    let top = std.u64.MAX
+    let bottom: u64 = 0
+    for y in (g.baseline - g.size).to_u64()..(g.baseline + g.size * 0.3).to_u64() {
+        for x in g.x.to_u64()..(g.x + g.advance).to_u64() {
+            if page[y * width + x] < 128u8 {
+                top = std.num.min(top, y)
+                bottom = std.num.max(bottom, y)
+            }
+        }
+    }
+    if top > bottom { 0 } else { bottom - top + 1 }
+}
+
+test "an inline font size is measured, drawn, touched and reported against its paragraph's size" {
+    let css = ".big { font-size: 2em } .half { font-size: 50% } .tiny { font-size: 1px }"
+    let c = styled(css, "<div class=\"big\"><p>Twice <span class=\"half\">once <b>bold</b></span> <span style=\"font-size: 12pt\">rem</span> again</p></div><p>Plain <span class=\"tiny\">tiny</span> end</p>")?
+    // A percent and an em are of the parent's size, a nested element keeps it, and a rem is of the reader's.
+    assert close_to(scale_of(c, "Twice")?, 1.0) && close_to(scale_of(c, "once")?, 0.5) && close_to(scale_of(c, "bold")?, 0.5)
+    assert close_to(scale_of(c, "rem")?, 0.5) && close_to(scale_of(c, "again")?, 1.0)
+    // One pixel stops at half the reader's size, as a paragraph's size does.
+    assert close_to(scale_of(c, "tiny")?, 0.5)
+    provide { std.sys.Host } {
+        let s = Settings { width: 900, height: 600, margin: 30.0, size: 20.0 }
+        let r = Reader.open_at(move c, literata()?, s, 0)
+        let glyphs = r.page_glyphs()
+        let text: str = r.chapter.text
+        let once = text.find("once")?
+        let twice = text.find("Twice")?
+        // The same letter takes half the room and is drawn at half the size of the paragraph's 40 pixels.
+        let small: Option<PageGlyph> = .None
+        let large: Option<PageGlyph> = .None
+        for g in glyphs {
+            if g.source == once + 3 { small = .Some(g) }
+            if g.source == twice + 4 { large = .Some(g) }
+        }
+        let .Some(e) = small else { std.test.fail_msg("the small e is not drawn"); return }
+        let .Some(big) = large else { std.test.fail_msg("the large e is not drawn"); return }
+        assert e.id == big.id && e.size == 20.0 && big.size == 40.0 && close_to(e.advance * 2.0, big.advance)
+        // The letter after it starts where the small one ends.
+        for g in glyphs { if g.source == once + 2 { assert close_to(g.x + g.advance, e.x) } }
+        // A touch on the small letter finds it.
+        assert r.position(e.x + e.advance * 0.5, e.baseline - 5.0) == once + 3
+        // Its ink stands half as tall as the large letter's.
+        let page: Vec<u8> = []
+        r.draw(mut page)
+        let h_small = ink_rows(page, s.width.to_u64(), e).to_f32()
+        let h_large = ink_rows(page, s.width.to_u64(), big).to_f32()
+        assert h_small > 0.0 && h_small > 0.4 * h_large && h_small < 0.6 * h_large
+    }
+}
+
 test "styles that shape no paragraph keep the reader's layout to the pixel" {
     let t = long_text()
     let body = "<h1>Title</h1><p>$t</p><blockquote>$t</blockquote><ul><li>$t</li></ul><p class=\"x\">$t <i>end</i></p><h2>Next</h2><p>$t</p>"

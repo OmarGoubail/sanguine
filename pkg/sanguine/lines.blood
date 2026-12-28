@@ -107,7 +107,7 @@ priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, in
         let e = b.stops[j]
         let hyphen = e.kind == .Hyphen
         let closes = e.kind == .Forced || (e.kind == .End && !fills)
-        let right = width - e.x + e.hang - (if hyphen { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+        let right = width - e.x + e.hang - e.hyphen
         let spaces = e.spaces.to_f32()
         let letters = e.letters.to_f32()
         let last_gap = if hyphen { letters } else { letters - 1.0 }
@@ -175,7 +175,7 @@ priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, in
         let sg = if first { para.glyph } else { b.stops[prev - 1].next_glyph }
         let ss: u32 = if first { 0 } else { b.stops[prev - 1].next_spaces }
         let hy = e.kind == .Hyphen
-        let w = e.x - sx + (if hy { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
+        let w = e.x - sx + e.hyphen
         let ind = if first { indent } else { 0.0f32 }
         let slack = width - ind - w + e.hang
         let gaps = e.spaces - ss

@@ -188,6 +188,7 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
         let pen: f32 = 0.0
         let font: u8 = 255
         let hyphen_x: f32 = 0.0
+        let scale: f32 = 1.0
         let count = if mixed { c.pens.len() } else { (line.glyph_end - line.glyph).to_u64() }
         for k in 0..count {
             let g = line.glyph.to_u64() + k
@@ -215,22 +216,24 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
                 if gl.is_letter() && k > 0 { extra += spread.letter * at.size }
                 x = at.x + (from + gl.dx) * at.size + extra
             }
-            if gl.font != font {
+            if gl.font != font || gl.scale != scale {
                 // A formula's cell differs from every text font, so prose never takes this test.
                 if gl.font == MATH_FONT {
                     draw_math(mut out, w, h, mut c, fonts, p.maths[gl.id.to_u64()], x, at.y, at.size)
                     continue
                 }
                 font = gl.font
-                sheet = c.sheet(fonts, font, at.size)
+                scale = gl.scale
+                sheet = c.sheet(fonts, font, at.size * scale)
             }
             let y = if gl.dy == 0.0 { baseline } else { std.f32.floor(at.y - gl.dy * at.size + 0.5) }
             place(mut out, w, h, mut c, fonts, sheet, gl.id, x, y)
         }
         if line.hyphen > 0u8 {
             let f = fonts.hyphen_face(line.hyphen - 1u8)
-            let x = if mixed { hyphen_x } else { at.x + (line.width - fonts.hyphen[(line.hyphen - 1u8).to_u64()]) * at.size + extra + spread.letter * at.size }
-            sheet = c.sheet(fonts, f, at.size)
+            let k = p.hyphen_scale(line)
+            let x = if mixed { hyphen_x } else { at.x + (line.width - fonts.hyphen[(line.hyphen - 1u8).to_u64()] * k) * at.size + extra + spread.letter * at.size }
+            sheet = c.sheet(fonts, f, at.size * k)
             place(mut out, w, h, mut c, fonts, sheet, fonts.hyphen_id[f.to_u64()], x, baseline)
         }
         p.line_notes(line, at, spread, mut notes)

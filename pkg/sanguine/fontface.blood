@@ -159,7 +159,7 @@ priv fn add_font_face(mut s: Styles, body: [u8]) {
 /// Gives the faces of the stylesheet at archive path `sheet` that were added from `from` on their archive entries.
 priv fn place_faces(mut s: Styles, from: u64, sheet: str) needs { Entries } {
     for k in from..s.faces.len() {
-        s.faces[k].entry = Entries.find(stylesheet_path(sheet, s.faces[k].href)) ?? NO_ENTRY
+        s.faces[k].entry = local_entry(sheet, s.faces[k].href) ?? NO_ENTRY
     }
 }
 

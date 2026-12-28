@@ -17,7 +17,7 @@ priv fn add_math(mut b: Builder, move e: mathml.Expr, top: Open) {
     // Only a text alternative: it reads, and wraps, as prose.
     if e.alt {
         let t: [u8] = e.text
-        add_text(mut b, t, top.style, top.family)
+        add_text(mut b, t, top.style, top.family, top.scale)
         return
     }
     let display = e.display
@@ -40,7 +40,7 @@ priv fn add_math(mut b: Builder, move e: mathml.Expr, top: Open) {
             if !fresh && !after_break {
                 let at = b.text.len()
                 b.text.push_byte(' ')
-                b.runs.push(Run { start: at, end: at + 1, style: top.style, family: top.family })
+                b.runs.push(Run { start: at, end: at + 1, style: top.style, family: top.family, scale: top.scale })
             }
         }
         first = false

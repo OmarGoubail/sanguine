@@ -146,10 +146,10 @@ test "weights, important and inline styles" {
 test "a chapter names its stylesheets, and each resolves inside the archive" {
     let raw = "<html><head><link rel=\"icon\" href=\"cover.jpg\"/><link href=\"../css/main%20sheet.css#x\" rel=\"Stylesheet\" type=\"text/css\"/><link rel=\"alternate stylesheet\" href=\"night.css\"/><link rel=\"stylesheet\" href=\"pgepub.css\"/></head><body><link rel=\"stylesheet\" href=\"late.css\"/><p>x</p></body></html>"
     let hrefs = Chapter.stylesheets(raw)?
-    assert hrefs.len() == 2
-    assert hrefs[0] == "../css/main%20sheet.css#x" && hrefs[1] == "pgepub.css"
-    assert stylesheet_path("OEBPS/text/ch1.xhtml", hrefs[0]) == "OEBPS/css/main sheet.css"
-    assert stylesheet_path("OEBPS/ch1.xhtml", hrefs[1]) == "OEBPS/pgepub.css"
+    assert hrefs.len() == 2 && !hrefs[0].inline && !hrefs[1].inline
+    assert hrefs[0].text == "../css/main%20sheet.css#x" && hrefs[1].text == "pgepub.css"
+    assert stylesheet_path("OEBPS/text/ch1.xhtml", hrefs[0].text) == "OEBPS/css/main sheet.css"
+    assert stylesheet_path("OEBPS/ch1.xhtml", hrefs[1].text) == "OEBPS/pgepub.css"
     assert stylesheet_path("ch1.xhtml", "0.css") == "0.css"
 }
 
@@ -175,4 +175,130 @@ test "chapter turns apply linked sheets in order and never leak emphasis" {
             }
         }
     }
+}
+
+test "imports stand at the start of a sheet, for the screen and before its first rule" {
+    let css = "@charset \"utf-8\";\n/* @import \"commented.css\"; */\n@import url(\"a.css\");\n@IMPORT 'b c.css' screen, print;\n@import \"print.css\" print;\n@import url(layered.css) layer(x);\n@import url(  d.css  ) ;\n@importx \"no.css\";\np { font-weight: bold }\n@import \"late.css\";"
+    assert css_imports(css) == ["a.css", "b c.css", "d.css"]
+    assert css_imports("@import url(\"x;y.css\");@import 'z.css'") == ["x;y.css", "z.css"]
+    assert css_imports("@import url(d.css);") == ["d.css"]
+}
+
+test "a chapter's <style> elements stand between its links in document order" {
+    let raw = "<html><head><style>p { a: 1 }</style><link rel=\"stylesheet\" href=\"one.css\"/><style type=\"text/css\" media=\"print\">p { b: 2 }</style><style type=\"text/plain\">p { c: 3 }</style><style media=\"all\"><![CDATA[p > i { d: 4 }]]> em &gt; b { e: 5 }</style><style/><link rel=\"stylesheet\" href=\"two.css\"/></head><body><style>p { late: 1 }</style></body></html>"
+    let refs = Chapter.stylesheets(raw)?
+    assert refs == [
+        SheetRef { inline: true, text: "p { a: 1 }" },
+        SheetRef { inline: false, text: "one.css" },
+        SheetRef { inline: true, text: "p > i { d: 4 } em > b { e: 5 }" },
+        SheetRef { inline: false, text: "two.css" },
+    ]
+}
+
+/// Sheet files read through `SheetWatch`.
+priv shareable service SheetSeen {
+    fn add(path: str)
+    fn sheet_reads() -> u64
+}
+
+priv layer SheetCount(): SheetSeen {
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn add(path: str) { if path.ends_with(".css") { let _ = reads.fetch_add(1u64, .Relaxed) } }
+    fn sheet_reads() -> u64 { reads.load(.Relaxed) }
+}
+
+priv layer SheetWatch: Entries needs { Entries, SheetSeen } {
+    fn find(path: str) -> Option<u64> { Entries.find(path) }
+    fn path(entry: u64) -> Option<str> { Entries.path(entry) }
+    fn read(entry: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } {
+        SheetSeen.add(Entries.path(entry) ?? "")
+        Entries.read(entry)?
+    }
+    fn size(entry: u64) -> Option<u64> { Entries.size(entry) }
+    fn head(entry: u64, len: u64) -> Vec<u8> fails { zip.Error, std.sys.IoError } { Entries.head(entry, len)? }
+}
+
+test "links, <style> elements and their imports apply in document order, and each list reads its files once" {
+    provide { std.sys.Host } {
+        let archive = zip.Archive.new()
+        let link = "<link rel=\"stylesheet\" href=\"../a.css\"/>"
+        let normal = "<style>p { font-weight: normal }</style>"
+        let upright = "<style>p { font-style: normal }</style>"
+        for head in ["$link$normal", "$normal$link", "$normal$link", "$link$upright", "<style>@import \"../a.css\"; p { font-weight: normal }</style>"] {
+            let n = zip.Archive.entries(archive).len
+            archive.put("OEBPS/text/$n.xhtml", "<html><head>$head</head><body><p>Stage</p></body></html>", .Stored)?
+        }
+        // a.css imports base.css, whose import of a.css closes a loop. The print sheet, the remote sheet and the
+        // sheet from the root are never read, though the archive holds files at the paths they would resolve to.
+        archive.put("OEBPS/a.css", "@import url('base.css') screen; @import \"print.css\" print; @import \"https://example.com/x.css\"; @import \"/OEBPS/root.css\"; p { font-style: italic }", .Deflated)?
+        archive.put("OEBPS/base.css", "@import \"a.css\"; p { font-style: normal; font-weight: bold }", .Stored)?
+        archive.put("OEBPS/print.css", "p { font-weight: normal }", .Stored)?
+        archive.put("OEBPS/https:/example.com/x.css", "p { font-weight: normal }", .Stored)?
+        archive.put("OEBPS/root.css", "p { font-weight: normal }", .Stored)?
+        let book = Book { spine: [0, 1, 2, 3, 4] }
+        let s = Settings { width: 340, height: 500, margin: 20.0, size: 22.0 }
+        provide { InMemory(archive) } {
+            provide { SheetCount(), SheetWatch } {
+                let reader = book.read_at(literata()?, s, Location { spine: 0, offset: 0 })?
+                // base.css, then the rest of a.css, then the <style>.
+                assert faces(reader.chapter, 0) == "<i>Stage</i>"
+                assert SheetSeen.sheet_reads() == 2
+                // The <style> first, then base.css sets bold and a.css italic; the third chapter keeps that list.
+                // The fourth keeps a.css but changes its <style>, which must not keep the old one's rules.
+                for expected in ["<bi>Stage</bi>", "<bi>Stage</bi>", "<b>Stage</b>"] {
+                    assert reader.turn(book, false)?
+                    assert faces(reader.chapter, 0) == expected
+                }
+                // A <style> imports relative to its chapter, and its own rules come after.
+                assert reader.turn(book, false)?
+                assert faces(reader.chapter, 0) == "<i>Stage</i>"
+                assert SheetSeen.sheet_reads() == 2
+            }
+        }
+    }
+}
+
+test "faces resolve relative to the sheet that declares them, and nothing outside the book" {
+    provide { std.sys.Host } {
+        let archive = zip.Archive.new()
+        let face = "@font-face { font-family: Book; src: url(../fonts/book.ttf) }"
+        archive.put("OEBPS/text/one.xhtml", "<html><head><link rel=\"stylesheet\" href=\"../css/top.css\"/><style>$face @font-face { font-family: Far; src: url(https://example.com/far.ttf) } @font-face { font-family: Root; src: url(/OEBPS/fonts/book.ttf) }</style></head><body><p>x</p></body></html>", .Stored)?
+        archive.put("OEBPS/css/top.css", "@import \"deep/inner.css\";", .Stored)?
+        archive.put("OEBPS/css/deep/inner.css", face, .Stored)?
+        archive.put("OEBPS/fonts/book.ttf", "a", .Stored)?
+        archive.put("OEBPS/css/fonts/book.ttf", "b", .Stored)?
+        archive.put("OEBPS/https:/example.com/far.ttf", "c", .Stored)?
+        provide { InMemory(archive) } {
+            let sheets = Sheets.new()
+            let _ = sheets.chapter(0)?
+            assert sheets.styles.faces.len() == 4
+            // From css/deep/ and from text/, ../fonts/ are two different folders.
+            assert sheets.styles.faces[0].entry == (Entries.find("OEBPS/css/fonts/book.ttf") ?? 99)
+            assert sheets.styles.faces[1].entry == (Entries.find("OEBPS/fonts/book.ttf") ?? 99)
+            assert sheets.styles.faces[2].entry == NO_ENTRY && sheets.styles.faces[3].entry == NO_ENTRY
+        }
+    }
+}
+
+test "display: none and the hidden attribute drop their text and pictures, and the words around them keep one space" {
+    let css = ".hidden { display: none } p.shown { display: block } .gone { display: none } .gone.back { display: inline }"
+    let c = styled(css, "<p>Before <span class=\"hidden\">SECRET<br/>WORD</span> after.</p><div class=\"hidden\"><p>BLOCK</p><img src=\"a.png\"/></div><p hidden=\"hidden\">ATTR</p><p hidden=\"\" class=\"shown\">Shown</p><p>A<span class=\"gone back\">b</span><img class=\"gone\" src=\"b.png\"/><span id=\"n\" style=\"display:none\"><a href=\"#x\">link</a></span>c</p>")?
+    assert c.text == "Before after.ShownAbc"
+    assert c.blocks.len() == 3
+    assert faces(c, 0) == "Before after."
+    assert c.pictures.is_empty()
+    assert c.links.is_empty()
+    // A link to a hidden element lands where the text goes on.
+    let .Some(n) = c.ids.lookup("n") else { assert false; return }
+    assert c.text[n.start..].starts_with("c")
+    // Without a stylesheet the hidden attribute still hides.
+    let plain = Chapter.parse("<html><body><p>One</p><p hidden=\"\">Two <img src=\"c.png\"/></p><p>Three</p></body></html>")?
+    assert plain.text == "OneThree" && plain.pictures.is_empty()
+}
+
+test "pre keeps its spaces and line breaks, and the text after it collapses again" {
+    let c = Chapter.parse("<html><body><pre>\nfirst   line\nsecond  <b>line</b>\n\tx\ty\n</pre><p>  Normal   text  </p></body></html>")?
+    assert c.blocks.len() == 2
+    assert faces(c, 0) == "first   line\nsecond  <b>line</b>\n        x       y"
+    assert faces(c, 1) == "Normal text"
 }

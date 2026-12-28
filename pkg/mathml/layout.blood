@@ -432,11 +432,13 @@ priv fn Context.fence(mut c: Context, e: Expr, faces: [shape.Font], extra: [shap
 priv fn Context.row(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, from: u64, to: u64, st: St) -> Dim {
     let all = c.empty()
     let dims: Vec<Dim> = []
+    let fences = false
     let asc = std.f32.NEG_INFINITY
     let desc = std.f32.NEG_INFINITY
     for i in from..to {
         let k = e.kid(n, i)
         if e.stretches(k) {
+            fences = true
             dims.push(c.empty())
             continue
         }
@@ -461,6 +463,13 @@ priv fn Context.row(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.
         all.asc = std.f32.max(all.asc, d.asc)
         all.desc = std.f32.max(all.desc, d.desc)
         all.italic = if after == 0.0 { d.italic } else { 0.0f32 }
+    }
+    // Fences are measured last. Restore the child order for selection and glyph inspection.
+    if fences {
+        let ordered: Vec<Item> = Vec.with_capacity(c.items.len() - all.from)
+        for d in dims { for i in d.from..d.to { ordered.push(c.items[i]) } }
+        c.items.truncate(all.from)
+        c.items.append_copy(ordered)
     }
     all.w = x
     all.single = to - from == 1 && dims[0].single

@@ -146,10 +146,10 @@ pub fn Prepared.pens(p: Prepared, line: Line, at: Placed, fonts: Fonts, mut leve
         let g = order[k]
         let left = pen
         if g == HYPHEN_SLOT {
-            let f = (line.hyphen - 1u8).to_u64()
+            let wide = fonts.hyphen[(line.hyphen - 1u8).to_u64()] * p.hyphen_scale(line) * at.size
             if k > 0 { pen += spread.letter * at.size }
-            out.push(Pen { glyph: g, left, x: pen, right: pen + fonts.hyphen[f] * at.size })
-            pen += fonts.hyphen[f] * at.size
+            out.push(Pen { glyph: g, left, x: pen, right: pen + wide })
+            pen += wide
             continue
         }
         let gl = p.cell(g.to_u64())

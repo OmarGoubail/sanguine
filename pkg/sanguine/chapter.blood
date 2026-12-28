@@ -10,9 +10,9 @@ pub const MATH: u8 = 4
 pub enum Kind { Body, Heading, Quote, Item, Picture, Caption, Math }
 
 /// Text of one style: `text[start..end)`. `family` is a place in Chapter.faces families from 1, or 0 for the
-/// reader's family.
+/// reader's family. `scale` is its font size as a multiple of its paragraph's, as an inline `font-size` sets it.
 @derive(Copy)
-pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0 }
+pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0, pub scale: f32 = 1.0 }
 
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
 /// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0. `cell` is one more than the
@@ -28,7 +28,7 @@ pub struct Link { pub start: u64, pub end: u64, pub href: str }
 @derive(Copy, Eq)
 pub struct Span { pub start: u64, pub end: u64 }
 
-/// A chapter reduced to paragraphs. Whitespace is collapsed and `\n` is a forced line break.
+/// A chapter reduced to paragraphs. Whitespace is collapsed outside `<pre>`, and `\n` is a forced line break.
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
 /// `rubies` hold the readings of `<ruby>` bases, which are not in `text`.
 pub struct Chapter {
@@ -49,11 +49,12 @@ pub const PICTURE_MARK: str = "\u{fffc}"
 /// `link` and `id` are one more than the index in `Builder.links` and `Builder.spans` of what this element opened, or 0.
 /// `after` is the space an element asks below it, and `asks` whether it asks any: `NO_SPACE`, `SPACE`, or
 /// `DEFAULT_SPACE` for a heading that leaves it to the browser. `el` is its place among the parsed elements and
-/// `last` its latest child there. `role` is the element's part in ruby, and `note` holds inside a reading.
+/// `last` its latest child there. `skip` drops text, as in `<head>` or a hidden element, and `pre` keeps its
+/// white space.
 @derive(Copy)
 priv struct Open {
-    kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0,
-    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto,
+    kind: Kind, level: u8, style: u8, block: bool, skip: bool, link: u64 = 0, id: u64 = 0, svg: bool = false, family: u8 = 0, pre: bool = false,
+    look: Look, after: Measure, asks: u8, el: u32, last: u32, side: u8 = 0, dir: Dir = .Auto, scale: f32 = 1.0,
     role: u8 = 0, note: bool = false,
     table: u32 = 0, cell: u32 = 0, nested: bool = false, align: Align = .Auto,
 }
@@ -162,8 +163,14 @@ priv fn enter(parent: Open, n: [u8]) -> Open {
     } else if std.bytes.eq(n, "svg") {
         o.skip = true
         o.svg = true
+    } else if std.bytes.eq(n, "pre") { o.pre = true
     }
     o
+}
+
+/// Whether an element is hidden: by `display: none`, or by the `hidden` attribute when no `display` overrides it.
+priv fn hides(d: Decl, token: xml.Token, buf: [u8]) -> bool {
+    if (d.sets & P_DISPLAY) != 0 { d.hide } else { token.attr(buf, "hidden") is .Some(_) }
 }
 
 /// The address of the picture that `<img src>` or SVG `<image href>` shows, or `.None` for any other tag.
@@ -279,7 +286,7 @@ priv fn has_inline_style(raw: [u8]) -> bool {
     false
 }
 
-priv fn add_text(mut b: Builder, t: [u8], style: u8, family: u8) {
+priv fn add_text(mut b: Builder, t: [u8], style: u8, family: u8, scale: f32) {
     let i: u64 = 0
     let start = b.text.len()
     let fresh = b.runs.len() == b.block_run
@@ -301,13 +308,56 @@ priv fn add_text(mut b: Builder, t: [u8], style: u8, family: u8) {
         b.text.push_bytes(t[i..j])
         i = j
     }
+    add_run(mut b, start, style, family, scale)
+}
+
+/// Adds preformatted text: spaces stay, a line feed is a forced break, and a tab fills to the next multiple of eight
+/// columns. Line feeds before the paragraph's first text are dropped, as other leading white space is.
+priv fn add_pre_text(mut b: Builder, t: [u8], style: u8, family: u8, scale: f32) {
+    let start = b.text.len()
+    let first = if b.runs.len() > b.block_run { b.runs[b.block_run].start } else { start }
+    let column: u64 = 0
+    let back = start
+    while back > first && b.text.view_of()[back - 1] != '\n' {
+        back -= 1
+        if (b.text.view_of()[back] & 0xC0u8) != 0x80u8 { column += 1 }
+    }
+    b.space = false
+    for c in t {
+        if c == '\r' { continue }
+        if c == '\n' {
+            if b.text.len() > first {
+                b.text.push_byte('\n')
+                column = 0
+            }
+            continue
+        }
+        if !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() { settle(mut b) }
+        if c == '\t' {
+            b.text.push_byte(' ')
+            column += 1
+            while column % 8 != 0 {
+                b.text.push_byte(' ')
+                column += 1
+            }
+        } else {
+            b.text.push_byte(c)
+            // Continuation bytes of a UTF-8 character do not take a column.
+            if (c & 0xC0u8) != 0x80u8 { column += 1 }
+        }
+    }
+    add_run(mut b, start, style, family, scale)
+}
+
+/// Ends text added since `start` as a run, joined to the run before when it has the same face.
+priv fn add_run(mut b: Builder, start: u64, style: u8, family: u8, scale: f32) {
     let end = b.text.len()
     if end == start { return }
     let n = b.runs.len()
-    if n > b.block_run && b.runs[n - 1].style == style && b.runs[n - 1].family == family && b.runs[n - 1].end == start {
+    if n > b.block_run && b.runs[n - 1].style == style && b.runs[n - 1].family == family && b.runs[n - 1].scale == scale && b.runs[n - 1].end == start {
         b.runs[n - 1].end = end
     } else {
-        b.runs.push(Run { start, end, style, family })
+        b.runs.push(Run { start, end, style, family, scale })
     }
 }
 
@@ -348,7 +398,8 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             scratch.clear()
                             xml.decode_into(token.content(s.buffer()), mut scratch)
                             if top.note { note_text(mut b, scratch.view_of()) }
-                            else if !ruby_gap(b, scratch.view_of()) { add_text(mut b, scratch.view_of(), top.style, top.family) }
+                            else if top.pre { add_pre_text(mut b, scratch.view_of(), top.style, top.family, top.scale) }
+                            else if !ruby_gap(b, scratch.view_of()) { add_text(mut b, scratch.view_of(), top.style, top.family, top.scale) }
                         }
                     }
                     .StartTag => {
@@ -382,6 +433,12 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                                 if fonted { o.family = family_after(styles, d, i, o.family) }
                             }
                         }
+                        // A hidden element is read like `<head>`: its ids still count, but nothing inside it shows.
+                        let hidden = !top.skip && hides(d, token, buf)
+                        if hidden {
+                            o.skip = true
+                            o.svg = false
+                        }
                         o.side = picture_side(d, top.side)
                         if o.block || std.bytes.eq(name, "html") {
                             if token.attr(buf, "dir") is .Some(attr) {
@@ -398,16 +455,19 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             o.look = block_look(top.look, d, 1.0, 0).look
                         }
                         if o.block && b.layout && !o.skip && !root {
-                            let boxed = block_look(top.look, d, kind_scale(o.kind, o.level), ua_sides(name))
+                            let boxed = block_look(inline_look(top), d, kind_scale(o.kind, o.level), ua_sides(name))
                             o.look = boxed.look
                             let heading = is_heading(name)
                             o.after = boxed.bottom
                             o.asks = asking(boxed.asks, ASKS_BOTTOM, heading)
                             add_space(mut b, boxed.top, asking(boxed.asks, ASKS_TOP, heading))
+                            o.scale = 1.0
+                        } else if !o.block && b.layout && !o.skip && (d.sets & P_SIZE) != 0 && !root {
+                            o.scale = inline_scale(top, d.size)
                         }
                         o.id = note_id(mut b, token, s.buffer())
                         if o.role != 0 && !o.skip { ruby_start(mut b, mut o) }
-                        if picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer()), o.side) }
+                        if !hidden && picture_source(top, token, s.buffer()) is .Some(src) { add_picture(mut b, top, src, alt_text(token, s.buffer()), o.side) }
                         if !o.skip && std.bytes.eq(name, "a") {
                             if token.attr(s.buffer(), "href") is .Some(href) {
                                 b.waiting_links.push(b.links.len())
@@ -446,34 +506,37 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                             continue
                         }
                         let buf = s.buffer()
+                        let name = token.local(buf)
+                        let inline: [u8] = ""
+                        if token.attr(buf, "style") is .Some(a) { inline = a.raw_value(buf) }
+                        let at = NO_EL
                         if tree && !top.skip {
-                            let name = token.local(buf)
-                            let at = els.len().to_u32()
+                            at = els.len().to_u32()
                             els.push(element_of(styles, token, buf, name, top.el, top.last))
                             stack[stack.len() - 1].last = at
-                            // An empty block such as `<div class="space"/>` still holds its margins apart.
-                            if b.layout && is_block(name) {
-                                let inline: [u8] = ""
-                                if token.attr(buf, "style") is .Some(a) { inline = a.raw_value(buf) }
-                                let boxed = block_look(top.look, resolve(styles, els, at, inline), 1.0, 0)
-                                close_block(mut b, top)
-                                add_space(mut b, boxed.top, asking(boxed.asks, ASKS_TOP, false))
-                                add_space(mut b, boxed.bottom, asking(boxed.asks, ASKS_BOTTOM, false))
-                            }
+                        }
+                        let source = picture_source(top, token, buf)
+                        // Only an element that can show something needs its own declarations.
+                        let shows = source is .Some(_) || (!top.skip && (std.bytes.eq(name, "br") || std.bytes.eq(name, "hr") || (b.layout && at != NO_EL && is_block(name))))
+                        let d = if shows && (at != NO_EL || !inline.is_empty()) { resolve(styles, els, at, inline) } else { empty_decl() }
+                        let hidden = top.note || !shows || hides(d, token, buf)
+                        // An empty block such as `<div class="space"/>` still holds its margins apart.
+                        if !hidden && b.layout && at != NO_EL && is_block(name) {
+                            let boxed = block_look(top.look, d, 1.0, 0)
+                            close_block(mut b, top)
+                            add_space(mut b, boxed.top, asking(boxed.asks, ASKS_TOP, false))
+                            add_space(mut b, boxed.bottom, asking(boxed.asks, ASKS_BOTTOM, false))
                         }
                         let _ = note_id(mut b, token, s.buffer())
-                        if picture_source(top, token, s.buffer()) is .Some(src) {
-                            let inline: [u8] = ""
-                            if token.attr(buf, "style") is .Some(a) { inline = a.raw_value(buf) }
-                            let at = if tree && !top.skip { stack[stack.len() - 1].last } else { NO_EL }
-                            add_picture(mut b, top, src, alt_text(token, buf), picture_side(resolve(styles, els, at, inline), top.side))
-                        } else if top.note {
-                            // A break inside a reading is no break in the text.
+                        if hidden {
+                            // A hidden picture, line break or rule leaves no mark.
+                        } else if source is .Some(src) {
+                            add_picture(mut b, top, src, alt_text(token, buf), picture_side(d, top.side))
                         } else if token.named(s.buffer(), "br") && b.runs.len() > b.block_run {
                             let at = b.text.len()
                             b.text.push_byte('\n')
                             b.space = false
-                            b.runs.push(Run { start: at, end: at + 1, style: top.style, family: top.family })
+                            b.runs.push(Run { start: at, end: at + 1, style: top.style, family: top.family, scale: top.scale })
                         } else if token.named(s.buffer(), "hr") { close_block(mut b, top) }
                     }
                     _ => {}
@@ -487,6 +550,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
     rest.cell = stack[stack.len() - 1].cell
     close_block(mut b, rest)
     fit_sizes(mut b.looks, b.blocks, b.runs)
+    if b.layout { fit_inline(b.looks, b.blocks, mut b.runs) }
     // Elements left open by a truncated chapter end with it.
     let k = stack.len() - 1
     while k > 0 {

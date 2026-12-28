@@ -2,10 +2,11 @@ namespace sanguine
 
 // Publisher styles: what a book's CSS asks of its text, drawn with the faces and the size the reader chose.
 //
-// Faces (`font-style`, `font-weight`) apply to runs of text. Alignment, indent, font size, vertical margins and side
-// margins or padding apply to whole paragraphs: Chapter.parse_styled resolves them into one `Look` per block, and
-// the layout scales them by the reader's size. The reader keeps the base size, the family, the page margins, the
-// leading and the choice between justified and ragged text. `font-family` takes the same selectors and cascade,
+// Faces (`font-style`, `font-weight`) and font size apply to runs of text, where a run's size is a multiple of its
+// paragraph's. Alignment, indent, font size, vertical margins and side margins or padding apply to whole paragraphs:
+// Chapter.parse_styled resolves them into one `Look` per block, and the layout scales them by the reader's size.
+// The reader keeps the base size, the family, the page margins, the leading and the choice between justified and
+// ragged text. `font-family` takes the same selectors and cascade,
 // and fontface.blood turns the family it picks into a face. So `html` and `body` pass on only their font size,
 // a chapter's running text is drawn at the reader's size whatever size the book gives it, and lengths that would
 // leave no room for text are limited at layout.
@@ -59,7 +60,8 @@ priv const P_PAD_RIGHT: u32 = 1024
 priv const P_FAMILY: u32 = 2048
 priv const P_FLOAT: u32 = 4096
 priv const P_WIDTH: u32 = 8192
-priv const PROPS: u64 = 14
+priv const P_DISPLAY: u32 = 16384
+priv const PROPS: u64 = 15
 pub const FLOAT_LEFT: u8 = 1
 pub const FLOAT_RIGHT: u8 = 2
 /// Every property that shapes a paragraph rather than its faces.
@@ -86,6 +88,8 @@ priv const PCT: u8 = 2
 priv struct Decl {
     side: u8 = 0
     full: bool = false
+    /// `display: none`.
+    hide: bool = false
     sets: u32
     important: u32
     on: u8
@@ -124,6 +128,7 @@ priv fn copy_prop(mut to: Decl, from: Decl, bit: u32) {
         to.on = (to.on - (to.on & f)) | (from.on & f)
     } else if bit == P_FLOAT { to.side = from.side
     } else if bit == P_WIDTH { to.full = from.full
+    } else if bit == P_DISPLAY { to.hide = from.hide
     } else if bit == P_ALIGN { to.align = from.align
     } else if bit == P_INDENT { to.indent = from.indent
     } else if bit == P_SIZE { to.size = from.size
@@ -294,6 +299,8 @@ priv fn declarations(t: [u8]) -> Decl {
                 if (left || right || eq_lower(v, "none")) && claim(mut d, P_FLOAT, important) {
                     d.side = if left { FLOAT_LEFT } else if right { FLOAT_RIGHT } else { 0u8 }
                 }
+            } else if eq_lower(name, "display") {
+                if !v.is_empty() && claim(mut d, P_DISPLAY, important) { d.hide = eq_lower(v, "none") }
             } else if eq_lower(name, "width") {
                 if claim(mut d, P_WIDTH, important) { d.full = eq_lower(v, "100%") }
             } else if eq_lower(name, "text-align") {
@@ -515,9 +522,8 @@ priv fn Styles.selector(mut s: Styles, t: [u8], decl: Decl, order: u64) -> Optio
     .Some(Rule { parts: move parts, links: move links, decl, rank: specificity << 32 | order })
 }
 
-/// Adds one stylesheet after those already added, so that its rules win ties against theirs.
-pub fn Styles.add(mut s: Styles, css: [u8]) {
-    // Comments may stand anywhere, so drop them first.
+/// A stylesheet without its comments, which may stand anywhere.
+priv fn uncommented(css: [u8]) -> std.bytes.Bytes {
     let t = std.bytes.Bytes.with_capacity(css.len)
     let i: u64 = 0
     while i < css.len {
@@ -530,8 +536,75 @@ pub fn Styles.add(mut s: Styles, css: [u8]) {
         t.push_byte(css[i])
         i += 1
     }
+    t
+}
+
+/// Whether a media list, as `<style media>` or `@import` write it, includes the screen: empty, `all` or `screen`.
+priv fn for_screen(list: [u8]) -> bool {
+    let a: u64 = 0
+    loop {
+        let z = a
+        while z < list.len && list[z] != ',' { z += 1 }
+        let item = trimmed(list, a, z)
+        if (a == 0 && z == list.len && item.is_empty()) || eq_lower(item, "all") || eq_lower(item, "screen") { return true }
+        if z >= list.len { return false }
+        a = z + 1
+    }
+}
+
+/// The `href` of each `@import` at the start of a stylesheet, in order and as written. As in a browser, an
+/// `@import` after the first rule counts for nothing. One for other media, or with `layer()` or `supports()`, is
+/// left out, as rules inside `@media` are.
+pub fn css_imports(css: [u8]) -> Vec<str> {
+    let t = uncommented(css)
     let c = t.view_of()
-    i = 0
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < c.len {
+        let end = i
+        let quote: u8 = 0
+        while end < c.len && (quote != 0u8 || (c[end] != ';' && c[end] != '{')) {
+            if quote == 0u8 && (c[end] == '"' || c[end] == '\'') { quote = c[end] } else if c[end] == quote { quote = 0 }
+            end += 1
+        }
+        if end < c.len && c[end] == '{' { break }
+        let head = trimmed(c, i, end)
+        i = end + 1
+        if head.is_empty() || (head.len >= 8 && eq_lower(head[0..8], "@charset")) { continue }
+        if head.len < 7 || !eq_lower(head[0..7], "@import") || (head.len > 7 && is_name(head[7])) { break }
+        let r = trimmed(head, 7, head.len)
+        let url: [u8] = ""
+        let rest: u64 = 0
+        if r.len >= 4 && eq_lower(r[0..4], "url(") {
+            let close = 4u64
+            let q: u8 = 0
+            while close < r.len && (q != 0u8 || r[close] != ')') {
+                if q == 0u8 && (r[close] == '"' || r[close] == '\'') { q = r[close] } else if r[close] == q { q = 0 }
+                close += 1
+            }
+            if close == r.len { continue }
+            url = trimmed(r, 4, close)
+            if url.len >= 2 && (url[0] == '"' || url[0] == '\'') && url[url.len - 1] == url[0] { url = url[1..url.len - 1] }
+            rest = close + 1
+        } else if r.len >= 2 && (r[0] == '"' || r[0] == '\'') {
+            let close = 1u64
+            while close < r.len && r[close] != r[0] { close += 1 }
+            if close == r.len { continue }
+            url = r[1..close]
+            rest = close + 1
+        } else { continue }
+        let media = trimmed(r, rest, r.len)
+        if url.is_empty() || !for_screen(media) { continue }
+        out.push(std.text.from_utf8_lossy(url))
+    }
+    out
+}
+
+/// Adds one stylesheet after those already added, so that its rules win ties against theirs.
+pub fn Styles.add(mut s: Styles, css: [u8]) {
+    let t = uncommented(css)
+    let c = t.view_of()
+    let i: u64 = 0
     while i < c.len {
         let open = i
         while open < c.len && c[open] != '{' && c[open] != ';' { open += 1 }
@@ -664,7 +737,7 @@ priv fn rule_matches(r: Rule, k: u64, at: u32, els: [El]) -> bool {
 /// What the cascade gives one element: its own declared properties, after rules and its inline `style`.
 priv fn resolve(s: Styles, els: [El], at: u32, inline: [u8]) -> Decl {
     let out = empty_decl()
-    let best: [u64; 14] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let best: [u64; 15] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     if at != NO_EL {
         let e = els[at.to_u64()]
         for r in s.rules {
@@ -791,6 +864,36 @@ priv fn block_look(parent: Look, d: Decl, default_size: f32, ua: u8) -> Boxed {
     Boxed { look: lk, top, bottom, asks }
 }
 
+/// The look that a block inside inline element `o` inherits, with the inline element's size folded in.
+priv fn inline_look(o: Open) -> Look {
+    if o.scale == 1.0 { return o.look }
+    let lk = o.look
+    lk.size = (if (lk.sets & LOOK_SIZE) != 0 { lk.size } else { 1.0f32 }) * o.scale
+    lk.sets = lk.sets | LOOK_SIZE
+    lk
+}
+
+/// The size an inline element inside `parent` asks with `font-size` `size`, as a multiple of its paragraph's.
+priv fn inline_scale(parent: Open, size: Len) -> f32 {
+    let lk = parent.look
+    let para = if (lk.sets & LOOK_SIZE) != 0 { lk.size } else { kind_scale(parent.kind, parent.level) }
+    let v = if size.unit == REM { size.v } else { size.v * para * parent.scale }
+    std.f32.min(std.f32.max(v / para, 0.01), 100.0)
+}
+
+/// Limits each run's size to the range of paragraph sizes, once `fit_sizes` has set the paragraphs'.
+priv fn fit_inline(looks: [Look], blocks: [Block], mut runs: Vec<Run>) {
+    for b in blocks {
+        if b.kind == .Picture { continue }
+        let lk = if b.look == 0 { Look.plain() } else { looks[(b.look - 1).to_u64()] }
+        let para = if (lk.sets & LOOK_SIZE) != 0 { lk.size } else { kind_scale(b.kind, b.level) }
+        for i in b.from..b.to {
+            let k = runs[i].scale
+            if k != 1.0 { runs[i].scale = std.f32.min(std.f32.max(para * k, LEAST_SIZE), MOST_SIZE) / para }
+        }
+    }
+}
+
 /// Running text is drawn at the reader's size only when the book's own size for it is within this share of it, so
 /// that a title page of large type keeps its large type.
 priv const MOST_ZOOM: f32 = 1.25
@@ -837,19 +940,41 @@ priv fn fit_sizes(mut looks: Vec<Look>, blocks: [Block], runs: [Run]) {
     }
 }
 
-/// The `href` of each stylesheet that a chapter links, in document order and as written, without alternate
-/// sheets. `stylesheet_path` turns each into an archive path.
-pub fn Chapter.stylesheets(raw: [u8]) -> Vec<str> fails { xml.Error } {
+/// One stylesheet of a chapter: the `href` of a `<link>` as written, or with `inline` the text of a `<style>`.
+@derive(Eq)
+pub struct SheetRef { pub inline: bool, pub text: str }
+
+/// The stylesheets in a chapter's head, in document order: linked sheets without alternate ones, and `<style>`
+/// elements for CSS and the screen. `stylesheet_path` turns an `href` into an archive path.
+pub fn Chapter.stylesheets(raw: [u8]) -> Vec<SheetRef> fails { xml.Error } {
     let s = xml.Scanner.new()
     s.push(raw)
     s.finish()
-    let out: Vec<str> = []
+    let out: Vec<SheetRef> = []
+    let css = std.bytes.Bytes.new()
+    let in_style = false
     loop {
         match s.next()? {
             .Token { token } => {
-                if token.kind is .StartTag || token.kind is .EmptyTag {
+                if in_style {
+                    if token.kind is .Text { xml.decode_into(token.content(s.buffer()), mut css)
+                    } else if token.kind is .Cdata { css.push_bytes(token.content(s.buffer()))
+                    } else if token.kind is .EndTag && token.named(s.buffer(), "style") {
+                        out.push(SheetRef { inline: true, text: std.text.from_utf8_lossy(css.view_of()) })
+                        in_style = false
+                    }
+                } else if token.kind is .StartTag || token.kind is .EmptyTag {
                     let buf = s.buffer()
                     if token.named(buf, "body") { break }
+                    if token.kind is .StartTag && token.named(buf, "style") {
+                        let kind: [u8] = if token.attr(buf, "type") is .Some(a) { a.raw_value(buf) } else { "" }
+                        let css_type = trimmed(kind, 0, kind.len).is_empty() || eq_lower(trimmed(kind, 0, kind.len), "text/css")
+                        let screen = if token.attr(buf, "media") is .Some(a) { for_screen(a.value(buf)) } else { true }
+                        if css_type && screen {
+                            css.clear()
+                            in_style = true
+                        }
+                    }
                     if token.named(buf, "link") {
                         if token.attr(buf, "rel") is .Some(rel) {
                             if token.attr(buf, "href") is .Some(href) {
@@ -864,7 +989,7 @@ pub fn Chapter.stylesheets(raw: [u8]) -> Vec<str> fails { xml.Error } {
                                     if eq_lower(words[i..j], "alternate") { alternate = true }
                                     i = j + 1
                                 }
-                                if sheet && !alternate { out.push(href.value(buf)) }
+                                if sheet && !alternate { out.push(SheetRef { inline: false, text: href.value(buf) }) }
                             }
                         }
                     }

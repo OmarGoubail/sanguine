@@ -1,7 +1,8 @@
 namespace sanguine
 
 /// A glyph as it stands in the text: which one, how far it moves the pen and where it is drawn from the pen.
-/// Every length in this file is in ems, so nothing here depends on the font size, the page or the margins.
+/// Every length in this file is in ems of the paragraph, so nothing here depends on the font size, the page or the
+/// margins. A glyph of a run with its own size is drawn at `scale` times the paragraph's, and its lengths include it.
 ///
 /// A chapter repeats a few hundred of these, so it keeps each one once and its text as numbers into that list.
 @derive(Copy)
@@ -14,6 +15,7 @@ pub struct Cell {
     pub id: u16
     pub font: u8
     pub space: Space
+    pub scale: f32 = 1.0
 }
 
 /// Whether the glyph takes room of its own, unlike a space or an accent on another letter.
@@ -41,6 +43,7 @@ pub struct Stop {
     pub font: u8
     /// A soft break between CJK characters, where a line without spaces may still be justified.
     pub wide: bool = false
+    pub hyphen: f32 = 0.0
 }
 
 /// A `.Picture` paragraph with a size `pw × ph` draws `pictures[picture - 1]`. One without a size shows its note as text.
@@ -83,6 +86,11 @@ priv const WIDE: u32 = 3
 
 pub fn Prepared.cell(p: Prepared, glyph: u64) -> Cell { p.cells[p.glyphs[glyph].to_u64()] }
 
+/// The size of the hyphen a line adds, as a multiple of its paragraph's: that of the glyph before it.
+pub fn Prepared.hyphen_scale(p: Prepared, line: Line) -> f32 {
+    if line.glyph_end > line.glyph { p.cell(line.glyph_end.to_u64() - 1).scale } else { 1.0f32 }
+}
+
 /// Lists every place where a line of the paragraph may end.
 @overflow(wrap)
 pub fn Prepared.stops(p: Prepared, para: Para, fonts: Fonts, mut out: Vec<Stop>) {
@@ -103,19 +111,21 @@ pub fn Prepared.stops(p: Prepared, para: Para, fonts: Fonts, mut out: Vec<Stop>)
             if i < glyphs.len { font = cells[glyphs[i].to_u64()].font }
             let how = breaks[next] & 3
             let kind: StopKind = if how == HYPHEN { .Hyphen } else if how == FORCED { .Forced } else { .Soft }
-            let far = if how == HYPHEN { fonts.hyphen[font.to_u64()] * HYPHEN_HANG } else { hang }
-            out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, letters, hang: far, kind, font, wide: how == WIDE })
+            let hyphen: f32 = 0.0
+            if how == HYPHEN { hyphen = fonts.hyphen[font.to_u64()] * (if i > 0 { cells[glyphs[i - 1].to_u64()].scale } else { 1.0f32 }) }
+            let far = if how == HYPHEN { hyphen * HYPHEN_HANG } else { hang }
+            out.push(Stop { x, next_x: x, glyph: g, next_glyph: g, spaces, next_spaces: spaces, letters, hang: far, kind, font, hyphen, wide: how == WIDE })
             next += 1
             coming = if next < breaks.len { breaks[next] >> 2 } else { std.u32.MAX }
         }
         if i == glyphs.len { break }
-        let c = glyphs[i].to_u64()
-        let end = x + cells[c].advance
-        if cells[c].space != .No {
-            if cells[c].space == .Breaks { out.push(Stop { x, next_x: end, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, letters, hang, kind: .Soft, font }) }
+        let c = cells[glyphs[i].to_u64()]
+        let end = x + c.advance
+        if c.space != .No {
+            if c.space == .Breaks { out.push(Stop { x, next_x: end, glyph: g, next_glyph: g + 1, spaces, next_spaces: spaces + 1, letters, hang, kind: .Soft, font }) }
             spaces += 1
-        } else if cells[c].advance > 0.0 { letters += 1 }
-        hang = cells[c].hang
+        } else if c.advance > 0.0 { letters += 1 }
+        hang = c.hang
         x = end
         g += 1
     }
@@ -173,7 +183,7 @@ pub struct Worker {
 
 /// What makes two cells the same, in font units.
 @derive(Copy, Eq)
-priv struct Key { id: u16, font: u8, space: Space, advance: i32, dx: i32, dy: i32, hang: f32 }
+priv struct Key { id: u16, font: u8, space: Space, advance: i32, dx: i32, dy: i32, hang: f32, scale: f32 = 1.0 }
 
 /// The most cells a chapter can have. No real text comes near it; what is left over shows as a missing glyph.
 priv const MAX_CELLS: u64 = 65534
@@ -388,9 +398,9 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
             p.cells.push(Cell { advance: p.maths[k.id.to_u64()].width, dx: 0.0, dy: 0.0, hang: 0.0, id: k.id, font: MATH_FONT, space: .No })
             continue
         }
-        let em = 1.0f32 / fonts.faces[k.font.to_u64()].upem
+        let em = k.scale / fonts.faces[k.font.to_u64()].upem
         let advance = k.advance.to_f32() * em
-        p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })
+        p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space, scale: k.scale })
     }
     p.glyphs.append_copy(w.glyphs)
     p.levels.append_copy(w.glyph_levels)
@@ -477,7 +487,7 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, face_map: [u8], fonts: Font
                         }
                         let space: Space = if at == last { .No } else if marked_space || ch == 0xA0 { .Fixed } else if ch == 0x20 { .Breaks } else { .No }
                         last = at
-                        let key = w.place(Key { id: cell.id, font: f.to_u8(), space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch) })
+                        let key = w.place(Key { id: cell.id, font: f.to_u8(), space, advance: cell.advance, dx: cell.dx, dy: cell.dy, hang: hang_share(ch), scale: run.scale })
                         w.glyphs.push(key)
                         if bidi { w.glyph_levels.push(level) }
                         if track { source.push(fixed ?? w.at[at]) }

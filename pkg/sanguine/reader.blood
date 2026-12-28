@@ -591,7 +591,7 @@ pub fn Reader.page_glyphs(r: Reader) -> Vec<PageGlyph> {
         for pen in pens {
             if pen.glyph == HYPHEN_SLOT {
                 let f = r.fonts.hyphen_face(line.hyphen - 1u8)
-                out.push(PageGlyph { face: f, id: r.fonts.hyphen_id[f.to_u64()], x: pen.x, baseline: at.y, dy: 0.0, advance: 0.0, size: at.size, row,
+                out.push(PageGlyph { face: f, id: r.fonts.hyphen_id[f.to_u64()], x: pen.x, baseline: at.y, dy: 0.0, advance: 0.0, size: at.size * r.ready.hyphen_scale(line), row,
                     source: 0, ch: 0x2D, hyphen: true })
                 continue
             }
@@ -609,7 +609,7 @@ pub fn Reader.page_glyphs(r: Reader) -> Vec<PageGlyph> {
                 continue
             }
             out.push(PageGlyph { face: gl.font, id: gl.id, x: x_drawn, baseline: at.y, dy: gl.dy * at.size, advance: gl.advance * at.size,
-                size: at.size, row, source: src, ch, hyphen: false })
+                size: at.size * gl.scale, row, source: src, ch, hyphen: false })
         }
         let para = r.ready.paras[line.para.to_u64()]
         if para.ruby_from != para.ruby_to && para.bidi == NO_BIDI {
