@@ -1,0 +1,172 @@
+namespace sanguine
+
+// Budgets for what a reader does again and again once a chapter is open: lay it out again with the breaker it kept,
+// and turn a page with the glyph cache and page buffer it kept. bench/limits/README.md says how each number was found.
+//
+// The counters are per thread: `heap_allocs` counts allocations, `heap_bytes` the bytes they asked for (it never
+// goes down when memory is freed), and `buffer_copies` clones of an owned buffer (not bytes copied into one that
+// has room). Steps have no counter in a native test: `std.perf.steps()` is 0 there, yet `max_steps` traps. So the step
+// budgets come from the lowest budget that passes, found with bench/limits/steps.sh, plus about a tenth.
+
+/// A chapter of four parts, which gives 14 full pages at the settings below.
+priv fn budget_text(parts: u64) -> str {
+    let s = "<html><body><h1>Chapter</h1>"
+    for i in 0..parts * 10 {
+        s.push("<p>Anna P\u{e1}vlovna\u{2019}s drawing room was <i>gradually</i> filling; the highest Petersburg society was assembled there, people differing widely in age and character but alike in the social circle to which they belonged. Prince Vas\u{ed}li\u{2019}s daughter, the beautiful H\u{e9}l\u{e8}ne, came to take her father to the ambassador\u{2019}s entertainment.</p>")
+        if i % 10 == 9 { s.push("<h2>Part</h2>") }
+    }
+    s.push("</body></html>")
+    s
+}
+
+priv fn budget_settings() -> Settings { Settings { width: 1236, height: 1648, margin: 96.0, size: 44.0 } }
+
+/// The page that a page turn draws: a full page of body text.
+priv const TURN: u64 = 5
+
+/// A layout again with a breaker that has seen this chapter: only the three result vectors and two regrowths of
+/// `pages` allocate. It passes at 4828358 steps.
+@budget(max_heap_allocs: 5, max_buffer_copies: 0, max_steps: 5300000)
+priv fn warm_lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) -> Layout { p.lay_out(s, fonts, mut b) }
+
+/// A page turn with a cache that holds every glyph of the page and a buffer of the page's size: nothing allocates.
+/// It passes at 38712550 steps.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0, max_steps: 42600000)
+priv fn warm_turn(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts, mut c: GlyphCache, mut out: Vec<u8>) {
+    l.draw(p, page, s, fonts, mut c, mut out)
+}
+
+/// Only a copy budget, so that the copy control below trips it and not the allocation that comes with a clone.
+@budget(max_buffer_copies: 0)
+priv fn turn_and_keep(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts, mut c: GlyphCache, mut out: Vec<u8>) -> u64 {
+    l.draw(p, page, s, fonts, mut c, mut out)
+    let kept = out.clone()
+    kept.len()
+}
+
+/// Which control to run, from `build/budget-control`; bench/limits/check.sh writes it. A normal run has none.
+priv fn budget_control() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = "build/budget-control"
+    if !std.sys.Fs.exists(path)? { return "" }
+    std.sys.Fs.read_text(path)?.trim().clone()
+}
+
+priv fn ink(page: [u8]) -> u64 {
+    let dark: u64 = 0
+    for b in page { if b < 128u8 { dark += 1 } }
+    dark
+}
+
+test "a warm layout and a warm page turn stay inside their budgets" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let ready = Chapter.parse(budget_text(4))?.prepare(fonts, mut worker)
+        let s = budget_settings()
+        let breaker = Breaker.new()
+        let cold = ready.lay_out(s, fonts, mut breaker)
+        let cache = GlyphCache.new()
+        let page: Vec<u8> = []
+        for i in 0..cold.pages.len() { cold.draw(ready, i, s, fonts, mut cache, mut page) }
+        let control = budget_control()?
+        // Each control breaks one budget the way a regression would, and must die with that budget's trap.
+        if control == "layout-heap" {
+            let fresh = Breaker.new()
+            let _ = warm_lay_out(ready, s, fonts, mut fresh)
+        } else if control == "turn-heap" {
+            let fresh = GlyphCache.new()
+            warm_turn(cold, ready, TURN, s, fonts, mut fresh, mut page)
+        } else if control == "turn-copy" {
+            let _ = turn_and_keep(cold, ready, TURN, s, fonts, mut cache, mut page)
+        } else if control == "layout-steps" {
+            // A quarter more text at a smaller size still fits 16 pages, so `pages` grows no more often: only the
+            // work grows. Its paragraphs are the same, so the breaker needs no more room either.
+            let longer = Chapter.parse(budget_text(5))?.prepare(fonts, mut worker)
+            let small = Settings { width: 1236, height: 1648, margin: 96.0, size: 40.0 }
+            let _ = warm_lay_out(longer, small, fonts, mut breaker)
+        } else if control == "turn-steps" {
+            // Most of a turn is clearing the page, so a taller screen costs more and 2.5 times the glyphs would not.
+            // Drawing every page first grows the buffer and fills the glyph sheet, so nothing allocates.
+            let dense = Settings { width: 1236, height: 2000, margin: 96.0, size: 44.0 }
+            let full = ready.lay_out(dense, fonts, mut breaker)
+            for i in 0..full.pages.len() { full.draw(ready, i, dense, fonts, mut cache, mut page) }
+            warm_turn(full, ready, TURN, dense, fonts, mut cache, mut page)
+        }
+        assert control == ""
+        let warm = warm_lay_out(ready, s, fonts, mut breaker)
+        assert warm.lines.len() == cold.lines.len() && warm.pages.len() == cold.pages.len()
+        cold.draw(ready, TURN, s, fonts, mut cache, mut page)
+        let want = ink(page)
+        warm_turn(warm, ready, TURN, s, fonts, mut cache, mut page)
+        assert page.len() == 1236 * 1648 && ink(page) == want && want > 10000
+    }
+}
+
+test "the counters see each cost that the budgets charge" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let ready = Chapter.parse(budget_text(4))?.prepare(fonts, mut worker)
+        let s = budget_settings()
+        let breaker = Breaker.new()
+        let a = std.perf.heap_allocs()
+        let cold = ready.lay_out(s, fonts, mut breaker)
+        let cold_allocs = std.perf.heap_allocs() - a
+        assert cold.pages.len() == 14
+        let a0 = std.perf.heap_allocs()
+        let b0 = std.perf.heap_bytes()
+        let c0 = std.perf.buffer_copies()
+        let warm = ready.lay_out(s, fonts, mut breaker)
+        let allocs = std.perf.heap_allocs() - a0
+        let bytes = std.perf.heap_bytes() - b0
+        let copies = std.perf.buffer_copies() - c0
+        assert allocs <= 5 && copies == 0 && bytes <= 17232
+        // The breaker's own memory is what a warm layout saves: a fresh one is the negative control.
+        assert cold_allocs > allocs && cold_allocs <= 25
+        let cache = GlyphCache.new()
+        let page: Vec<u8> = []
+        let a1 = std.perf.heap_allocs()
+        warm.draw(ready, TURN, s, fonts, mut cache, mut page)
+        let first_allocs = std.perf.heap_allocs() - a1
+        assert first_allocs > 4
+        for i in 0..warm.pages.len() { warm.draw(ready, i, s, fonts, mut cache, mut page) }
+        let a2 = std.perf.heap_allocs()
+        let b2 = std.perf.heap_bytes()
+        let c2 = std.perf.buffer_copies()
+        warm.draw(ready, TURN, s, fonts, mut cache, mut page)
+        assert std.perf.heap_allocs() == a2 && std.perf.heap_bytes() == b2 && std.perf.buffer_copies() == c2
+        // A clone is one allocation and one copy of the page; filling a buffer that has room is neither.
+        let kept: Vec<u8> = Vec.with_capacity(page.len())
+        let a3 = std.perf.heap_allocs()
+        let c3 = std.perf.buffer_copies()
+        kept.push_bytes(page)
+        assert std.perf.heap_allocs() == a3 && std.perf.buffer_copies() == c3
+        let again = page.clone()
+        assert std.perf.heap_allocs() == a3 + 1 && std.perf.buffer_copies() == c3 + 1 && again.len() == kept.len()
+        // `heap_bytes` counts what was asked for, so freeing a page does not bring it down.
+        let b4 = std.perf.heap_bytes()
+        {
+            let big: Vec<u8> = Vec.filled(page.len(), 0u8)
+            assert big.len() == page.len()
+        }
+        assert std.perf.heap_bytes() - b4 >= page.len()
+    }
+}
+
+test "laying out a book costs each chapter a fresh breaker" {
+    // `Tasks.Deterministic` runs every chapter on this thread, so this thread's counter sees what a worker spends.
+    // With `PoolTasks` the workers count on their own threads: bench/limits/thread_counters.blood shows that.
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let fonts = literata()?
+        let worker = Worker.new()
+        let chapters: Vec<Prepared> = []
+        for _ in 0..3 { chapters.push(Chapter.parse(budget_text(4))?.prepare(fonts, mut worker)) }
+        let a0 = std.perf.heap_allocs()
+        let c0 = std.perf.buffer_copies()
+        let laid = lay_out_all(chapters, budget_settings(), fonts)
+        let allocs = std.perf.heap_allocs() - a0
+        assert laid.len() == 3 && laid[2].pages.len() == 14
+        // 25 for each chapter, as a cold layout above, and one for the result.
+        assert allocs <= 3 * 25 + 1 && std.perf.buffer_copies() == c0
+    }
+}

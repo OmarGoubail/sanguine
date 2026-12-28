@@ -1,0 +1,36 @@
+/// Shows that allocation counters belong to one thread: work done on pool workers does not reach the caller's count.
+///
+/// blood run bench/limits/thread_counters.blood
+/// Prints `caller N workers M on K threads` and exits 1 if the caller saw the workers' allocations.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let items: Vec<u64> = []
+        for i in 0..64u64 { items.push(i) }
+        let me = std.perf.thread_id()
+        let before = std.perf.heap_allocs()
+        // Each item makes 10 allocations on whichever thread runs it.
+        let seen = std.tasks.par_map_dynamic(items, 1, |x: u64| -> (u64, u64) {
+            let a0 = std.perf.heap_allocs()
+            let keep: u64 = 0
+            for k in 0..10u64 {
+                let v: Vec<u64> = Vec.filled(x + k + 1, 0u64)
+                keep += v.len()
+            }
+            (std.perf.heap_allocs() - a0 + 0 * keep, std.perf.thread_id())
+        })
+        let caller = std.perf.heap_allocs() - before
+        let workers: u64 = 0
+        let away: u64 = 0
+        let threads: Vec<u64> = []
+        for s in seen {
+            workers += s.0
+            if s.1 != me { away += s.0 }
+            let known = false
+            for t in threads { if t == s.1 { known = true } }
+            if !known { threads.push(s.1) }
+        }
+        std.sys.Stdio.write_out("caller $caller workers $workers (on other threads $away) on ${threads.len()} threads, width ${std.tasks.Tasks.width()}\n") catch { _ => return 2 }
+        // The caller's count may hold the work it ran itself and the result vector, never the other threads' work.
+        if caller <= workers - away + 8 { 0 } else { 1 }
+    }
+}

@@ -19,10 +19,14 @@ blood build render.main -o build/render
 # Uses every core; BLOOD_THREADS=1 keeps it to one.
 ./build/render BOOK.epub assets/fonts/Literata 1236 1648 44 96 build/page- 30
 
-# Against Kobalt's engine; bench/blaze.cpp says how to build it.
+# Against Kobalt's engine. BLAZE_SRC is a Blaze tree with a CMake build in out/.
+bench/blaze.sh BLAZE_SRC build/blaze
 blood build bench.main -o build/bench
-./build/bench speed $PWD/BLAZE_DIR $PWD/BOOK.epub 11
-./build/bench lines $PWD/BLAZE_DIR $PWD/BOOK.epub 44
+# Cold first page of the middle chapter, pixels checked; exits 1 when a run fails.
+# BENCH_SANGUINE=other/reader swaps build/render; tools/bench/main.blood gives its contract.
+./build/bench first $PWD/build/blaze $PWD/BOOK.epub 11
+./build/bench full $PWD/build/blaze $PWD/BOOK.epub 5
+./build/bench lines $PWD/build/blaze $PWD/BOOK.epub 44
 
 # Every glyph against HarfBuzz, which only this test tool links.
 blood build shapecheck.main -o build/shapecheck

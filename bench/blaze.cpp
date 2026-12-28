@@ -1,4 +1,7 @@
 // Times Kobalt's CREngine fork (Blaze, GPL) on the same job as tools/render. Benchmark only; Sanguine never links it.
+// Build: bench/blaze.sh BLAZE_SRC OUT_DIR, where BLAZE_SRC has crengine/, hyph/ and a CMake build in out/.
+// SLICE_PAGES=N in the environment lays out only about N pages of the spine item, sized as Kobalt sizes its
+// first slice (Kobalt uses 25). Unset or 0 lays out the whole spine item.
 #include "crsetup.h"
 #include "lvdocview.h"
 #include "lvfntman.h"
@@ -49,19 +52,24 @@ int main(int c,char**v){
   setStorageMaxUncompressedSizeFactor(4.0f);
   d.Resize(w,h);
   if(spine>=0) koblazeSetSpineWindow(spine,spine);
+  const char*sp=getenv("SLICE_PAGES"); int slice=sp?atoi(sp):0;
   auto t0=C::now(); if(!d.LoadDocument(v[1])) return 3;
+  // Kobalt's EngineDocument::sliceSize: characters per page from the font size, at least 2000.
+  if(slice>0&&spine>=0){ double page=((w-2*m)/(size/2.0))*((h-2*m)/(size*1.2)); int chars=(int)(slice*page); d.getDocument()->setKoblazeLayoutSlice(0,chars<2000?2000:chars); }
   auto t1=C::now(); d.checkRender(); auto t2=C::now();
   int want=atoi(v[9]); if(spine>=0) want=0;
   LVGrayDrawBuf b(w,h,8);
+  // Finding the first page with text is not timed; a reader knows its page already.
   if(spine>=0) for(int i=0;i<d.getPageCount();i++) { want=i; d.goToPage(i); lString32 s=d.getPageText(false,i); if(s.length()>40) break; }
-  d.goToPage(want); auto t3=C::now(); d.Draw(b,false); auto t4=C::now();
+  auto t3=C::now(); d.goToPage(want); d.Draw(b,false); auto t4=C::now();
+  { std::string s=UnicodeToUtf8(d.getPageText(false,want)).c_str(); for(char&q:s) if((unsigned char)q<32) q=' '; printf("page %d text %.60s\n",want,s.c_str()); }
   // Without a next page this would time a second drawing of the same one.
   if(want+1>=d.getPageCount()){ fprintf(stderr,"spine %d has %d pages and no next page to time\n",spine,d.getPageCount()); return 4; }
   d.goToPage(want+1);
   auto t5=C::now(); d.Draw(b,false); auto t6=C::now();
   auto peak=[]{ rusage r; getrusage(RUSAGE_SELF,&r); return r.ru_maxrss; };
   printf("pages %d | load %.0f us style+layout %.0f us draw %.0f us next draw %.0f us total %.0f us\n",d.getPageCount(),us(t0,t1),us(t1,t2),us(t3,t4),us(t5,t6),us(t0,t2)+us(t3,t4));
-  if(v[8][0]!='-'){ d.goToPage(want); d.Draw(b,false); FILE*f=fopen(v[8],"wb"); fprintf(f,"P5 %d %d 255\n",w,h); for(int y=0;y<h;y++) fwrite(b.GetScanLine(y),1,w,f); fclose(f);}
+  if(v[8][0]!='-'){ d.goToPage(want); d.Draw(b,false); FILE*f=fopen(v[8],"wb"); if(!f) return 5; fprintf(f,"P5 %d %d 255\n",w,h); for(int y=0;y<h;y++) fwrite(b.GetScanLine(y),1,w,f); fclose(f);}
   if(c>10){ FILE*f=fopen(v[10],"w"); lines(d.getDocument()->getRootNode(),f); fclose(f); }
   if(spine<0){ int from=d.getPageCount()/2; auto a=C::now(); for(int i=0;i<200;i++){ d.goToPage(from+i); d.Draw(b,false); } printf("200 turns %.0f us\n",us(a,C::now())); }
   if(spine<0){ d.setFontSize(size+4); auto a=C::now(); d.checkRender(); printf("font size change %.0f us pages %d\n",us(a,C::now()),d.getPageCount()); d.setFontSize(size); }
