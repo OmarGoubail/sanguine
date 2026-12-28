@@ -41,6 +41,7 @@ pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
         } else {
             job.ready.glyphs.clear()
             job.ready.breaks.clear()
+            job.ready.levels.clear()
             job.ready.paras.clear()
             let source: Vec<u64> = []
             shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut job.worker, mut job.ready, false, mut source)
