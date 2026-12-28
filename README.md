@@ -23,10 +23,17 @@ export SANGUINE_DATA=/path/to/library-dir      # created owner-only
 export SANGUINE_TOKEN=...                      # app Bearer token, 32 characters or more
 build/sanguine-server import book.epub ...     # refused while a server runs on the same directory
 build/sanguine-server serve                    # 127.0.0.1:8080; SANGUINE_PORT and SANGUINE_ADDR=0.0.0.0 change it
+build/sanguine-server import-calibre COPY      # imports a copy of a Calibre library; see below
 build/sanguine-server check                    # rereads every file and compares it with the database
 ```
 
 A running server holds a lock on the data directory, so a second server or an import on the same directory stops with exit status 2. `serve` refuses to start when a recorded file is missing or has the wrong size.
+
+## Import from Calibre
+
+`import-calibre` takes the path of a **copy** of a Calibre library. It copies `metadata.db` into the data directory, reads it there and leaves the library unchanged. For each book with an EPUB it keeps Calibre's UUID, book ID, title, authors, series, language, publisher, publication date (as Calibre shows it in local time), comments, identifiers and cover. It stores the EPUB file exactly as Calibre holds it.
+
+Tags become collections. Highlights become annotations with their quote, note, colour and CFI. Bookmarks become annotations with `locator.bookmark` set. Last read positions join each book's progress as per-device alternatives; the furthest one is chosen. A second run skips books whose UUID is already present, so it only adds new books. It does not pull later edits made in Calibre.
 
 ## Data
 

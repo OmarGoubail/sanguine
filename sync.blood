@@ -93,3 +93,123 @@ pub fn changes_page(mut db: bsqlite.Database, cursor: str, limit: i64) -> str ne
     }
     "{\"items\":[${std.text.join(items, ",")}],\"cursor\":${json_str("$generation:$last")},\"more\":${if rows.len() > count { "true" } else { "false" }}}"
 }
+
+/// `(key, JSON text)` for each member of an object, in order; empty for anything else.
+pub fn members(v: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if v is .Object { keys, values } {
+        for i in 0..std.num.min(keys.len(), values.len()) {
+            out.push((keys.get(i).clone(), values.get(i).encode()))
+        }
+    }
+    out
+}
+
+priv fn member(m: Vec<(str, str)>, key: str) -> Option<str> {
+    for kv in m { if kv.0 == key { return .Some(kv.1.clone()) } }
+    .None
+}
+
+/// `current` with each member of `patch` set, as the hub does: patch members win, others stay.
+pub fn merge_object(current: str, patch: std.json.Value) -> str {
+    let base = members(std.json.Value.parse(current) ?? std.json.Value.Null)
+    let add = members(patch)
+    let parts: Vec<str> = []
+    for kv in base {
+        let v = member(add, kv.0) ?? kv.1.clone()
+        parts.push("${json_str(kv.0)}:$v")
+    }
+    for kv in add {
+        if member(base, kv.0).is_none() { parts.push("${json_str(kv.0)}:${kv.1}") }
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+priv fn str_field(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) { x.as_str() } else { .None }
+}
+
+priv fn num_field(v: std.json.Value, key: str) -> Option<f64> {
+    if v.get_view(key) is .Some(x) { if x.is_number() { x.as_f64() } else { .None } } else { .None }
+}
+
+priv fn need_text(v: std.json.Value, key: str, max: u64, required: bool) fails { Reject } {
+    if v.get_view(key) is .Some(x) {
+        let .Some(s) = x.as_str() else { fail reject(422, "$key must be text") }
+        if (required && s.is_empty()) || s.len() > max { fail reject(422, "$key must be 1 to $max bytes") }
+    } else if required { fail reject(422, "$key is required") }
+}
+
+priv fn need_object(v: std.json.Value, key: str, required: bool) fails { Reject } {
+    if v.get_view(key) is .Some(x) {
+        if !x.is_object() { fail reject(422, "$key must be an object") }
+    } else if required { fail reject(422, "$key is required") }
+}
+
+priv fn only_keys(v: std.json.Value, allowed: [str], what: str) fails { Reject } {
+    for kv in members(v) {
+        let ok = false
+        for a in allowed { if a == kv.0 { ok = true } }
+        if !ok { fail reject(422, "Unknown $what field ${kv.0}") }
+    }
+}
+
+/// Checks a merged entity against the contract for its kind.
+pub fn validate_entity(kind: str, data: str) fails { Reject } {
+    let v = std.json.Value.parse(data) ?? fail reject(422, "Invalid $kind")
+    if kind == "annotation" {
+        only_keys(v, ["quote", "spine", "color", "note", "before", "after", "locator"], kind)?
+        need_text(v, "quote", 4096, true)?
+        let spine = num_field(v, "spine") ?? fail reject(422, "spine is required")
+        if spine < 0.0 || spine != spine.floor() { fail reject(422, "spine must be a whole number") }
+        if str_field(v, "color") is .Some(c) {
+            if !(c == "yellow" || c == "green" || c == "blue" || c == "red" || c == "purple") { fail reject(422, "Unknown color") }
+        } else if v.get_view("color").is_some() { fail reject(422, "color must be text") }
+        need_text(v, "note", 4096, false)?
+        need_text(v, "before", 1024, false)?
+        need_text(v, "after", 1024, false)?
+        need_object(v, "locator", false)?
+    } else if kind == "vocabulary" {
+        only_keys(v, ["word", "original", "sourceLanguage", "sentence", "locator", "translation", "definition", "source", "lemma"], kind)?
+        need_text(v, "word", 4096, true)?
+        need_text(v, "sourceLanguage", 64, true)?
+        need_text(v, "sentence", 4096, true)?
+        need_object(v, "locator", true)?
+        need_text(v, "original", 4096, false)?
+        need_text(v, "translation", 4096, false)?
+        need_text(v, "definition", 4096, false)?
+        need_text(v, "source", 4096, false)?
+        need_text(v, "lemma", 4096, false)?
+        if v.get_view("definition").is_none() && v.get_view("translation").is_none() { fail reject(422, "A saved word needs a definition or translation") }
+    } else if kind == "review" {
+        only_keys(v, ["entryID", "time", "grade"], kind)?
+        let entry = str_field(v, "entryID") ?? ""
+        if !is_uuid(entry) { fail reject(422, "entryID must be a UUID") }
+        need_text(v, "time", 64, true)?
+        let grade = num_field(v, "grade") ?? fail reject(422, "grade is required")
+        if grade < 0.0 || grade > 5.0 || grade != grade.floor() { fail reject(422, "grade must be 0 to 5") }
+    } else if kind == "progress" {
+        only_keys(v, ["percentage", "progress", "locator"], kind)?
+        let pct = num_field(v, "percentage") ?? fail reject(422, "percentage is required")
+        if !(pct >= 0.0 && pct <= 1.0) { fail reject(422, "percentage must be 0 to 1") }
+        need_text(v, "progress", 4096, true)?
+        need_object(v, "locator", false)?
+    } else {
+        fail reject(422, "Unknown kind")
+    }
+}
+
+/// The progress head after one device reports `candidate`. An app choice always wins and may move backwards; a
+/// KOSync push that is behind the chosen position stays as that device's alternative until someone chooses it.
+pub fn progress_data(prev: str, device_key: str, candidate: str, explicit: bool) -> str {
+    let p = std.json.Value.parse(prev) ?? std.json.Value.Null
+    let c = std.json.Value.parse(candidate) ?? std.json.Value.Null
+    let pct = num_field(c, "percentage") ?? 0.0
+    let chosen = if p.get_view("chosen") is .Some(x) { x.encode() } else { "" }
+    let chosen_pct = if p.get_view("chosen") is .Some(x) { num_field(x, "percentage") ?? 0.0 } else { -1.0 }
+    let furthest = std.num.max(num_field(p, "furthest") ?? 0.0, pct)
+    let keep = !chosen.is_empty() && !explicit && pct < chosen_pct
+    let devices = merge_object(if p.get_view("devices") is .Some(d) { d.encode() } else { "{}" },
+        std.json.Value.parse("{${json_str(device_key)}:$candidate}") ?? std.json.Value.Null)
+    "{\"chosen\":${if keep { chosen } else { candidate.clone() }},\"devices\":$devices,\"furthest\":${std.json.encode(furthest)}}"
+}

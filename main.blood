@@ -106,6 +106,14 @@ pub fn main() -> u8 {
                 if args.len() < 2 { fail Usage { message: "import needs at least one EPUB" } }
                 return import_files(data_paths()?, args.slice(1, args.len()))?
             }
+            if verb == "import-calibre" {
+                if args.len() != 2 { fail Usage { message: "import-calibre needs the path of a Calibre library copy" } }
+                let p = data_paths()?
+                init_library(p)?
+                let report = exclusively(p) { import_calibre(p, args[1], now_text())? }?
+                out("${std.json.encode(report)}\n")
+                return 0
+            }
             if verb == "check" {
                 let report = check_library(data_paths()?)?
                 out("${std.json.encode(report)}\n")
@@ -115,6 +123,7 @@ pub fn main() -> u8 {
             2
         } catch {
             Usage { message } => { std.sys.Stdio.eprintln("sanguine: $message"); 2 },
+            Reject { message, .. } => { std.sys.Stdio.eprintln("sanguine: $message"); 1 },
             std.sys.IoError { .. } => { std.sys.Stdio.eprintln("sanguine: file error"); 1 },
             e => { std.sys.Stdio.eprintln("sanguine: database error: $e"); 1 },
         }

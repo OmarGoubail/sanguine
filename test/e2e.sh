@@ -141,5 +141,29 @@ check "survives restart" 8 "$(curl -s "${AUTH[@]}" "$B/v1/books" | jq .total)"
 check "second server refused" 2 "$( "$BIN" serve >/dev/null 2>&1; echo $? )"
 check "import while serving refused" 2 "$( "$BIN" import "$E/arabic.epub" >/dev/null 2>&1; echo $? )"
 
+# Calibre import reads a copy and leaves it unchanged; a second run adds nothing
+if [[ -d "$WORK/fixtures/calibre-library" ]]; then
+  cp -a "$WORK/fixtures/calibre-library" "$WORK/calibre-copy"
+  before=$(cd "$WORK/calibre-copy" && find . -type f -exec sha256sum {} + | sort | sha256sum)
+  report=$(SANGUINE_DATA="$WORK/from-calibre" "$BIN" import-calibre "$WORK/calibre-copy")
+  check "calibre books" '[5,5,0,[]]' "$(jq -c '[.calibreBooks,.added,.existing,.skipped]' <<<"$report")"
+  check "calibre tags and reading data" '[5,8,3,1,2]' "$(jq -c '[.collections,.memberships,.highlights,.bookmarks,.positions]' <<<"$report")"
+  again=$(SANGUINE_DATA="$WORK/from-calibre" "$BIN" import-calibre "$WORK/calibre-copy")
+  check "calibre rerun" '[0,5,0,0,0]' "$(jq -c '[.added,.existing,.highlights,.positions,.memberships]' <<<"$again")"
+  check "calibre copy untouched" "$before" "$(cd "$WORK/calibre-copy" && find . -type f -exec sha256sum {} + | sort | sha256sum)"
+  q() { sqlite3 "$WORK/from-calibre/library.db" "$1"; }
+  check "calibre uuid kept" "$(sqlite3 "$WORK/calibre-copy/metadata.db" 'select uuid from books where id=1')" "$(q 'select uuid from books where calibre_id=1')"
+  check "calibre description and identifiers" '<p>Edited in Calibre.</p>|["goodreads:123","isbn:9780393072235"]' "$(q 'select description, identifiers from books where calibre_id=1')"
+  check "calibre series" 'Investing Classics|2.0' "$(q 'select series, series_index from books where calibre_id=3')"
+  for id in 1 2 3 4 5; do
+    path=$(sqlite3 "$WORK/calibre-copy/metadata.db" "select b.path || '/' || d.name || '.epub' from books b join data d on d.book=b.id where b.id=$id")
+    check "calibre file $id kept exactly" "$(sha "$WORK/calibre-copy/$path")" "$(q "select epub from books where calibre_id=$id")"
+  done
+  check "calibre cover kept" "$(sha "$WORK/calibre-copy/Michael Lewis/The Big Short (1)/cover.jpg")" "$(q 'select cover from books where calibre_id=1')"
+  check "calibre highlight" 'Housing bubble starts here|yellow' "$(q "select json_extract(data,'$.note'), json_extract(data,'$.color') from changes where kind='annotation' and json_extract(data,'$.locator.calibre.annotID')='hl-big-1'")"
+  check "calibre progress" '0.42' "$(q "select json_extract(c.data,'$.chosen.percentage') from changes c join heads h on h.revision=c.revision join books b on b.progress_id=h.entity_id where b.calibre_id=1")"
+  check "calibre check" true "$(SANGUINE_DATA="$WORK/from-calibre" "$BIN" check | jq .ok)"
+fi
+
 if [[ -n "${E2E_EXTRA:-}" ]]; then source "$E2E_EXTRA"; fi
 echo "e2e: $PASS checks passed"

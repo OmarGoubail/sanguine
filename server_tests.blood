@@ -77,3 +77,32 @@ test "query parameters decode" {
     assert query_param("q=%E2%9C%93&x", "x") == .Some("")
     assert query_param("q=1", "limit") == .None
 }
+
+test "a merge keeps unpatched members and replaces patched ones" {
+    let patch = std.json.Value.parse(r#"{"note":"new","color":"red"}"#)?
+    assert merge_object(r#"{"quote":"q","note":"old"}"#, patch) == r#"{"quote":"q","note":"new","color":"red"}"#
+}
+
+test "a KOSync push behind the chosen position stays an alternative" {
+    let ahead = progress_data("{}", "kosync:a", r#"{"percentage":0.5,"progress":"/body/a"}"#, false)
+    let behind = progress_data(ahead, "kosync:b", r#"{"percentage":0.2,"progress":"/body/b"}"#, false)
+    let v = std.json.Value.parse(behind)?
+    let chosen = v.get_view("chosen") ?? std.json.Value.Null
+    assert chosen.encode() == r#"{"percentage":0.5,"progress":"/body/a"}"#
+    assert (v.get_view("devices") ?? std.json.Value.Null).len() == 2
+    // An explicit choice from the app may move backwards.
+    let back = std.json.Value.parse(progress_data(behind, "app:x", r#"{"percentage":0.1,"progress":"/body/c"}"#, true))?
+    assert (back.get_view("chosen") ?? std.json.Value.Null).encode() == r#"{"percentage":0.1,"progress":"/body/c"}"#
+    assert (back.get_view("furthest") ?? std.json.Value.Null).encode() == "0.5"
+}
+
+test "entity validation follows the contract" {
+    assert (try validate_entity("annotation", r#"{"quote":"q","spine":1,"color":"yellow"}"#)) is .Ok(_)
+    assert (try validate_entity("annotation", r#"{"quote":"","spine":1}"#)) is .Err(_)
+    assert (try validate_entity("annotation", r#"{"quote":"q","spine":1.5}"#)) is .Err(_)
+    assert (try validate_entity("annotation", r#"{"quote":"q","spine":1,"color":"pink"}"#)) is .Err(_)
+    assert (try validate_entity("annotation", r#"{"quote":"q","spine":1,"extra":1}"#)) is .Err(_)
+    assert (try validate_entity("vocabulary", r#"{"word":"w","sourceLanguage":"en","sentence":"s","locator":{"a":1}}"#)) is .Err(_)
+    assert (try validate_entity("vocabulary", r#"{"word":"w","sourceLanguage":"en","sentence":"s","locator":{"a":1},"definition":"d"}"#)) is .Ok(_)
+    assert (try validate_entity("progress", r#"{"percentage":1.5,"progress":"p"}"#)) is .Err(_)
+}

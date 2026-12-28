@@ -1,0 +1,199 @@
+namespace sanguine_server
+
+@derive(std.Json)
+pub struct Skipped { @std.Json(rename: "calibreID") calibre_id: i64, title: str, reason: str }
+
+@derive(std.Json)
+pub struct CalibreReport {
+    @std.Json(rename: "calibreBooks") calibre_books: i64 = 0,
+    added: i64 = 0,
+    existing: i64 = 0,
+    skipped: Vec<Skipped> = [],
+    collections: i64 = 0,
+    memberships: i64 = 0,
+    highlights: i64 = 0,
+    bookmarks: i64 = 0,
+    positions: i64 = 0,
+}
+
+priv fn calibre_time(s: str) -> str {
+    if s.len() < 19 || s.starts_with("0101") { return "" }
+    "${s[0..10]}T${s[11..19]}Z"
+}
+
+/// The calendar date Calibre shows for a stored UTC time: the date in the local time zone.
+priv fn calibre_date(s: str) -> str needs { std.sys.Clock } {
+    let t = calibre_time(s)
+    if t.is_empty() { return "" }
+    let ts = std.time.parse_rfc3339(t) ?? std.time.Timestamp { ns: 0 }
+    let local = std.time.local(ts) ?? std.time.at_offset(ts, 0)
+    std.time.format_date(local.date)
+}
+
+priv fn strings(mut db: bsqlite.Database, sql: str, book: i64) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p: Vec<bsqlite.OwnedVal> = [int(book)]
+    let rows = db.query_params(sql, p.view_of())?
+    let out: Vec<str> = []
+    for r in 0..rows.len() {
+        let v = cell_str(rows, r, 0)
+        if !v.is_empty() { out.push(v) }
+    }
+    out
+}
+
+/// Imports books, covers, descriptions, identifiers, tags as collections, highlights, bookmarks and last read positions
+/// from a copy of a Calibre library. Calibre's database is copied into the data directory and read there, so the
+/// library given is only read. Books already imported, by Calibre UUID, are left as they are.
+pub fn import_calibre(p: Paths, library: str, at: str) -> CalibreReport
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    let source_db = "$library/metadata.db"
+    if !std.sys.Fs.exists(source_db)? { fail reject(400, "$library has no metadata.db") }
+    let scratch = "${p.data}/tmp-calibre-${new_uuid()}"
+    std.sys.Fs.create_dir_mode(scratch, 0o700u32)?
+    defer { std.sys.Fs.remove_tree(scratch) ?? () }
+    let _ = std.sys.Fs.copy_file(source_db, "$scratch/metadata.db")?
+    if std.sys.Fs.exists("$source_db-wal")? { let _ = std.sys.Fs.copy_file("$source_db-wal", "$scratch/metadata.db-wal")? }
+    let cal = bsqlite.Database.open("$scratch/metadata.db")?
+    defer bsqlite.Database.close(move cal)
+    let _ = cal.exec("BEGIN")?
+    let none: Vec<bsqlite.OwnedVal> = []
+    let lib_rows = cal.query_params("SELECT uuid FROM library_id", none.view_of())?
+    let library_id = cell_str(lib_rows, 0, 0)
+    let report = CalibreReport {}
+    let books = cal.query_params("SELECT id, title, timestamp, pubdate, series_index, path, uuid, has_cover FROM books ORDER BY id", none.view_of())?
+    report.calibre_books = books.len().to_i64()
+    // Calibre book ID to our book, for the reading data below.
+    let ours: Map<i64, BookOut> = Map.new()
+    for r in 0..books.len() {
+        let cid = cell_int(books, r, 0)
+        let title = cell_str(books, r, 1)
+        let uuid = cell_str(books, r, 6)
+        let dir = "$library/${cell_str(books, r, 5)}"
+        let names = strings(mut cal, "SELECT name FROM data WHERE book=? AND format='EPUB'", cid)?
+        if names.is_empty() {
+            report.skipped.push(Skipped { calibre_id: cid, title, reason: "no EPUB format" })
+            continue
+        }
+        let file = "$dir/${names[0]}.epub"
+        if !std.sys.Fs.exists(file)? {
+            report.skipped.push(Skipped { calibre_id: cid, title, reason: "EPUB file missing from the library" })
+            continue
+        }
+        let ids: Vec<str> = []
+        let p_id: Vec<bsqlite.OwnedVal> = [int(cid)]
+        let idrows = cal.query_params("SELECT type, val FROM identifiers WHERE book=? ORDER BY type, val", p_id.view_of())?
+        for i in 0..idrows.len() { ids.push("${cell_str(idrows, i, 0).lower()}:${cell_str(idrows, i, 1)}") }
+        let m = Meta {
+            title: title.clone(),
+            authors: strings(mut cal, "SELECT a.name FROM books_authors_link l JOIN authors a ON a.id = l.author WHERE l.book=? ORDER BY l.id", cid)?,
+            series: (strings(mut cal, "SELECT s.name FROM books_series_link l JOIN series s ON s.id = l.series WHERE l.book=?", cid)?).get_cloned(0) ?? "",
+            series_index: cell_real(books, r, 4),
+            language: (strings(mut cal, "SELECT g.lang_code FROM books_languages_link l JOIN languages g ON g.id = l.lang_code WHERE l.book=? ORDER BY l.item_order", cid)?).get_cloned(0) ?? "",
+            publisher: (strings(mut cal, "SELECT p.name FROM books_publishers_link l JOIN publishers p ON p.id = l.publisher WHERE l.book=?", cid)?).get_cloned(0) ?? "",
+            published: calibre_date(cell_str(books, r, 3)),
+            description: (strings(mut cal, "SELECT text FROM comments WHERE book=?", cid)?).get_cloned(0) ?? "",
+            identifiers: ids,
+        }
+        let tags = strings(mut cal, "SELECT t.name FROM books_tags_link l JOIN tags t ON t.id = l.tag WHERE l.book=? ORDER BY t.name", cid)?
+        let cover: Option<Vec<u8>> = .None
+        if cell_int(books, r, 7) == 1 && std.sys.Fs.exists("$dir/cover.jpg")? { cover = .Some(std.sys.Fs.read("$dir/cover.jpg")?) }
+        let bytes = std.sys.Fs.read_regular_bounded(file, MAX_EPUB_BYTES + 1)?
+        let db = open_db(p)?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("BEGIN IMMEDIATE")?
+        let u: Vec<bsqlite.OwnedVal> = [txt(uuid)]
+        let known = db.query_params("SELECT id FROM books WHERE uuid=?", u.view_of())?
+        if known.len() > 0 {
+            report.existing += 1
+            ours.insert(cid, get_book(mut db, cell_int(known, 0, 0))?)
+            let _ = db.exec("COMMIT")?
+            continue
+        }
+        let origin = Origin { uuid: uuid.clone(), calibre_id: cid, source: "calibre", added: calibre_time(cell_str(books, r, 2)), meta: .Some(m), cover }
+        let receipt = try { import_epub(mut db, p, bytes.view_of(), origin, at)? } catch {
+            Reject { message, .. } => {
+                report.skipped.push(Skipped { calibre_id: cid, title, reason: message })
+                continue
+            },
+            _ => ?,
+        }
+        if receipt.status == "duplicate" {
+            report.skipped.push(Skipped { calibre_id: cid, title, reason: "same file as book ${receipt.book.id}" })
+            let _ = db.exec("COMMIT")?
+            continue
+        }
+        for tag in tags {
+            let before = scalar_int(mut db, "SELECT count(*) FROM collections", none.view_of())?
+            let col = ensure_collection(mut db, tag, at)?
+            if scalar_int(mut db, "SELECT count(*) FROM collections", none.view_of())? > before { report.collections += 1 }
+            let mp: Vec<bsqlite.OwnedVal> = [int(col), int(receipt.book.id)]
+            let _ = db.exec_params("INSERT OR IGNORE INTO memberships VALUES (?,?)", mp.view_of())?
+            report.memberships += 1
+        }
+        let _ = db.exec("COMMIT")?
+        report.added += 1
+        ours.insert(cid, get_book(mut db, receipt.book.id)?)
+    }
+
+    // Highlights and bookmarks become annotations; positions join the book's progress as an alternative.
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    let annots = cal.query_params("SELECT book, user_type, user, annot_id, annot_type, annot_data FROM annotations WHERE format='EPUB' ORDER BY id", none.view_of())?
+    for r in 0..annots.len() {
+        let .Some(b) = ours.lookup(cell_int(annots, r, 0)) else { continue }
+        let kind = cell_str(annots, r, 4)
+        let d = std.json.Value.parse(cell_str(annots, r, 5)) ?? std.json.Value.Null
+        if d.get_view("removed") is .Some(x) { if x.as_bool() ?? false { continue } }
+        let entity = derived_uuid("calibre-annotation:$library_id:${cell_int(annots, r, 0)}:${cell_str(annots, r, 1)}:${cell_str(annots, r, 2)}:${cell_str(annots, r, 3)}")
+        if head(mut db, "annotation", entity)?.is_some() { continue }
+        let calibre = "{\"annotID\":${json_str(cell_str(annots, r, 3))},\"type\":${json_str(kind)},\"userType\":${json_str(cell_str(annots, r, 1))},\"user\":${json_str(cell_str(annots, r, 2))},\"timestamp\":${json_str(str_of(d, "timestamp"))}}"
+        let data = if kind == "highlight" {
+            let quote = str_of(d, "highlighted_text")
+            if quote.is_empty() { continue }
+            let spine = if d.get_view("spine_index") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
+            let color = if d.get_view("style") is .Some(st) { if st.get_view("which") is .Some(w) { w.as_str() ?? "" } else { "" } } else { "" }
+            let parts = "{\"quote\":${json_str(clip(quote, 4096))},\"spine\":${std.num.max(spine, 0)}"
+            if color == "yellow" || color == "green" || color == "blue" || color == "red" || color == "purple" { parts.push(",\"color\":${json_str(color)}") }
+            let note = str_of(d, "notes")
+            if !note.is_empty() { parts.push(",\"note\":${json_str(clip(note, 4096))}") }
+            parts.push(",\"locator\":{\"cfi\":${json_str(str_of(d, "start_cfi"))},\"endCfi\":${json_str(str_of(d, "end_cfi"))},\"spineName\":${json_str(str_of(d, "spine_name"))},\"calibre\":$calibre}}")
+            report.highlights += 1
+            parts
+        } else if kind == "bookmark" {
+            let title = str_of(d, "title")
+            report.bookmarks += 1
+            "{\"quote\":${json_str(clip(if title.is_empty() { "Bookmark" } else { title }, 4096))},\"spine\":0,\"locator\":{\"cfi\":${json_str(str_of(d, "pos"))},\"bookmark\":true,\"calibre\":$calibre}}"
+        } else { continue }
+        validate_entity("annotation", data)?
+        let _ = append_change(mut db, Change { kind: "annotation", entity_id: entity, edition: b.edition.clone(), device: "calibre",
+            status: "confirmed", data })?
+    }
+    let positions = cal.query_params("SELECT book, user, device, cfi, epoch, pos_frac FROM last_read_positions WHERE format='EPUB' ORDER BY epoch", none.view_of())?
+    for r in 0..positions.len() {
+        let .Some(b) = ours.lookup(cell_int(positions, r, 0)) else { continue }
+        let device = "calibre:${cell_str(positions, r, 1)}:${cell_str(positions, r, 2)}"
+        let pct = std.num.clamp(cell_real(positions, r, 5), 0.0, 1.0)
+        let candidate = "{\"percentage\":${std.json.encode(pct)},\"progress\":${json_str(cell_str(positions, r, 3))},\"device\":${json_str(device)},\"timestamp\":${cell_real(positions, r, 4).to_i64()}}"
+        let current = head(mut db, "progress", b.progress_id)?
+        let prev = if current is .Some(c) { c.data.clone() } else { "{}" }
+        let data = progress_data(prev, device, candidate, false)
+        if data == prev { continue }
+        let _ = append_change(mut db, Change { kind: "progress", entity_id: b.progress_id.clone(), edition: b.edition.clone(),
+            device, status: "confirmed", data })?
+        report.positions += 1
+    }
+    let _ = db.exec("COMMIT")?
+    let _ = cal.exec("COMMIT")?
+    report
+}
+
+priv fn str_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+/// At most `max` bytes of `s`, cut at a character boundary.
+priv fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    s[0..s.floor_char_boundary(max)].clone()
+}
