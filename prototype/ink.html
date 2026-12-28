@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sanguine · Ink Studio</title>
+<!--styles-->
+<style>
+body{background:light-dark(#e6e5e2,#242424)}
+header,footer{max-width:1200px;margin:auto;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;gap:8px}
+header strong{font: bold 22px Georgia;letter-spacing:-1px}
+header small{font:12px var(--mono);margin-left:9px}
+.seg{border-radius:4px}.seg button{height:36px}
+footer{font-size:13px;justify-content:center;flex-wrap:wrap;text-align:center}
+footer button{text-decoration:underline;padding:6px}
+.screen{--line:var(--ink);--muted:color-mix(in srgb,var(--ink) 73%,var(--paper));--soft:color-mix(in srgb,var(--ink) 8%,var(--paper));--press:color-mix(in srgb,var(--ink) 20%,var(--paper))}
+.screen img:is(.page,.note-img){filter:url(#tint)}
+.screen .opts button img.swatch{filter:url(#tint)}
+.screen .opts button[aria-pressed=true] img.swatch{filter:invert(1) url(#tint)}
+.screen :is(.opts,.sq,.notecard,.toast,.returnbar){border-radius:var(--radius)}
+.screen.fine :is(.bar.top,.bar.tabs,.panel,.opts,.sq,.pager,.prog){border-width:1px!important}
+.screen .strip{pointer-events:none}
+.screen .strip i{height:3px;background:var(--ink)}
+.screen .strip b{width:100%;background:var(--press);display:flex}
+.screen .panel.studio{padding:0 18px 6px}
+.desktop .screen .studio{top:88px;display:flex;flex-direction:column;justify-content:center;border-top:0;border-left:3px solid}
+.screen .cv img{filter:grayscale(1) brightness(1.18)}
+.screen .done{font-size:12px}
+.screen .hot,.screen .hot.on{border:0}
+.screen .hot:after{content:'';position:absolute;width:12px;left:calc(50% - 6px);top:62%;border-bottom:2px solid}
+.screen .book:has(img) .cv:after{content:attr(data-title);position:absolute;bottom:0;left:0;right:0;background:var(--paper);border-top:1px solid;text-align:center;font:600 12px/1.3 var(--serif);padding:4px}
+.studio h2{display:flex;align-items:center;justify-content:space-between;margin:0;font: bold 22px/1.2 var(--serif);height:54px}
+.studio h2 button{font:600 13px var(--ui);padding:12px 0 12px 16px}
+.palette{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;padding:3px 0 15px;border-bottom:1px solid}
+.palette button{display:flex;align-items:center;justify-content:space-evenly;position:relative;height:58px;font:600 12px var(--ui);border:1px solid var(--ink);border-radius:var(--radius)}
+.palette button span{font: bold 24px var(--serif);letter-spacing:-1.5px}
+.palette button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
+.palette button[aria-pressed=true]:after{content:'';position:absolute;right:4px;top:4px;border-top:9px solid;border-left:9px solid transparent}
+.studio .row{min-height:58px}.studio .row .lbl{width:75px}.studio .opts button{min-height:40px;font-weight:600}
+.studio .row:last-child{min-height:46px;justify-content:space-between;font:12px var(--mono)}
+.studio .row:last-child button{text-decoration:underline;padding:10px 0}
+.dirA [data-act=sim]{display:none}
+.dirA .sub:before{content:'Recently opened';margin:auto auto auto 14px;font-weight:600}
+.screen .lib .grid{align-content:start}
+@media(max-width:550px){header small{display:none}header{padding:6px 10px}.seg button{padding:6px 9px}footer{font-size:12px}}
+</style></head><body>
+<header><div><strong>Ink</strong><small>Sanguine prototype</small></div>
+<nav class="seg"><button data-plat="ios">iOS</button><button data-plat="android">Android</button><button data-plat="desktop">Desktop</button></nav>
+<button id="reset">Reset</button></header>
+<svg width="0" height="0" style="position:absolute"><filter id="tint" color-interpolation-filters="sRGB"><feComponentTransfer>
+<feFuncR type="table"/><feFuncG type="table"/><feFuncB type="table"/>
+</feComponentTransfer></filter></svg>
+<main class="stage" id="stage"><div class="dev-wrap"><div id="device"></div></div></main>
+<footer><button id="read">Read</button> · <button id="style">Theme</button> · <button id="shelf">Library</button> · <button id="note">Footnote</button></footer>
+<footer>Tap the middle for controls. Tap either edge to turn. Only Chapter II of War and Peace has sample pages.</footer>
+<footer>Sanguine drew the pages. This prototype simulates colors, library data and device controls. Changes last until you reload.</footer>
+<script>
+const DATA = /*data*/null;
+/*reader*/
+// Can the same Ink controls serve a bright screen, a dim room and a monochrome reader?
+const colors = {
+  Ink:['#ffffff','#101010'], Linen:['#f6e7c9','#392416'], Sage:['#d8e6d7','#142f28'],
+  Slate:['#dfe8f5','#152d50'], Ember:['#311a19','#ffd6b6'], Night:['#111519','#e0e5ea']
+};
+const defaults = {rules:'Bold', corners:'Soft', progress:'Pages', turns:'Right', tone:'Full'};
+class Ink extends App {
+  appearance(bottom) {
+    const s=this.s;
+    const sides=this.plat==='desktop'?'left:50%;padding:0 54px':'';
+    const row=(label,key,values)=>`<div class="row"><span class="lbl">${label}</span><div class="opts">${values.map(v=>`<button data-act="${key}" data-arg="${v}" aria-pressed="${s[key]===v}">${v}</button>`).join('')}</div></div>`;
+    return `<section class="panel studio" style="bottom:${bottom}px;${sides}">
+      <h2>Appearance<button data-act="read">Done</button></h2>
+      <div class="palette">${Object.entries(colors).map(([name,[bg,fg]])=>`<button data-act="theme" data-arg="${name}" aria-pressed="${s.theme===name}" style="background:${bg};color:${fg}"><span>Aa</span>${name}</button>`).join('')}</div>
+      ${row('Contrast','tone',['Soft','Full'])}${row('Rules','rules',['Fine','Bold'])}${row('Corners','corners',['Sharp','Soft'])}
+      ${row('Progress','progress',['Pages','Line','Off'])}${row('Next tap','turns',['Left','Right','Both'])}
+      <div class="row"><button data-act="restore">Restore defaults</button><span>${s.theme} · ${FAMS[s.fam]} · ${SIZES[this.form][s.size]} px</span></div></section>`;
+  }
+  act(a,arg) {
+    if (Object.hasOwn(defaults,a)) return this.set({[a]:arg});
+    if (a==='restore') return this.set({...defaults,theme:'Ink'});
+    if (a==='read') return this.set({screen:'reader',chrome:false,panel:null,note:false,followed:false,toast:null});
+    super.act(a,arg);
+  }
+  zone(f) {
+    if (!this.s.panel && !this.s.note && (f<.33 || f>.67)) {
+      if(this.s.turns==='Both') return this.turn(1,'tap');
+      if(this.s.turns==='Left') f=1-f;
+    }
+    super.zone(f);
+  }
+  stripsA(g,c) {
+    if(this.s.followed || this.s.progress==='Pages') return super.stripsA(g,c);
+    if(this.s.progress==='Off') return '';
+    const pct=Math.min(100,100*(this.s.page+this.step())/c.total);
+    return `<div class="strip" style="top:${g.footTop}px;height:${g.footH}px"><b><i style="width:${pct}%"></i></b></div>`;
+  }
+  render() {
+    super.render();
+    const s=this.s,screen=this.host.firstElementChild;
+    screen.querySelectorAll('.book .cv img').forEach(img=>img.parentElement.dataset.title=img.alt.replace(/ cover$/, ''));
+    const [bg,fg]=colors[s.theme] || colors.Ink;
+    const rgb=[1,3,5].map((i,k)=>{
+      const paper=parseInt(bg.slice(i,i+2),16),ink=parseInt(fg.slice(i,i+2),16);
+      const value=s.tone==='Soft'?Math.round(.8*ink+.2*paper):ink;
+      document.querySelector('feFunc'+'RGB'[k]).setAttribute('tableValues',`${value/255} ${paper/255}`);
+      return value;
+    });
+    screen.style.setProperty('--paper',bg);
+    screen.style.setProperty('--ink',`rgb(${rgb.join(',')})`);
+    screen.style.setProperty('--radius',s.corners==='Soft'?'6px':'0px');
+    screen.classList.toggle('fine',s.rules==='Fine');
+  }
+}
+const device=document.querySelector('#device');
+let reader;
+function fit(){
+  const scale=Math.min(1,document.querySelector('#stage').clientWidth/device.offsetWidth,Math.max(.5,(innerHeight-103)/device.offsetHeight));
+  device.style.transform=`scale(${scale})`;
+  device.parentElement.style.cssText=`width:${device.offsetWidth*scale}px;height:${device.offsetHeight*scale}px`;
+}
+function build(reset=false){
+  const plat=['ios','android','desktop'].find(p=>location.hash==='#'+p)||'ios';
+  const host=document.createElement('div');device.replaceChildren(host);
+  device.className='device '+plat;
+  const anchor=reader?.cfg().pages[reader.s.page].offset || 0;
+  const state=reset||!reader?{...defaults,theme:'Ink',screen:'reader',chrome:true,panel:'theme'}:{...reader.s,toast:null};
+  if(reader)clearTimeout(reader.tt);
+  reader=new Ink(host,'A',plat,plat);
+  Object.assign(reader.s,state);
+  reader.reanchor(reader.cfg(),anchor && !reset?anchor:0,reader.s.fam,reader.s.size);
+  if(state.note)showNote();
+  document.querySelectorAll('[data-plat]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.plat===plat));
+  fit();
+}
+function showNote(){
+  reader.act('read');
+  reader.s.page=Math.floor(reader.cfg().marker.page/reader.step())*reader.step();
+  reader.openNote('preview');
+}
+document.querySelectorAll('[data-plat]').forEach(b=>b.onclick=()=>location.hash=b.dataset.plat);
+document.querySelector('#reset').onclick=()=>build(true);
+document.querySelector('#read').onclick=()=>reader.act('read');
+document.querySelector('#style').onclick=()=>{reader.act('read');reader.act('tab','theme')};
+document.querySelector('#shelf').onclick=()=>{reader.act('read');reader.act('lib')};
+document.querySelector('#note').onclick=showNote;
+addEventListener('hashchange',()=>build());addEventListener('resize',fit);
+addEventListener('keydown',e=>{if(e.key===' '&&e.target.closest('button'))return;if(reader.key(e))e.preventDefault()});
+build();
+</script></body></html>

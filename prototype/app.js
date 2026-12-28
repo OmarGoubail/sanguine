@@ -93,6 +93,7 @@ class App {
     if (!t || !this.host.contains(t)) return;
     window.__active = this;
     const a = t.dataset.act, arg = t.dataset.arg;
+    if (this.plat !== 'desktop') window.amp?.haptic?.('selection');
     if (a === 'zone') {
       const r = t.getBoundingClientRect(), f = (e.clientX - r.left) / r.width;
       return this.zone(f);
@@ -140,7 +141,7 @@ class App {
         log(`${this.name}: open War and Peace at Chapter II, page ${s.page + 1}`);
         return this.set({ screen: 'reader', chrome: this.plat === 'desktop' && this.dir === 'B', panel: null });
       }
-      case 'lib': return this.back('Library button');
+      case 'lib': return this.set({ screen: 'library', panel: null, chrome: false, followed: false });
       case 'sysback': return this.back('system Back');
       case 'next': return this.turn(1, 'button');
       case 'prev': return this.turn(-1, 'button');
@@ -182,6 +183,9 @@ class App {
   layout(fam, size) {
     const s = this.s, old = this.cfg(), anchor = old.pages[s.page].offset;
     const c = this.cfg(fam, size);
+    this.reanchor(c, anchor, fam, size);
+  }
+  reanchor(c, anchor, fam, size) {
     let i = 0;
     for (let k = 0; k < c.pages.length; k++) if (c.pages[k].offset <= anchor) i = k;
     if (this.step() === 2) i -= i % 2;
@@ -284,7 +288,7 @@ class App {
       <button class="cell grow" data-act="lib">${ic(this.plat === 'android' ? 'arrow' : 'back')} Library</button>
       <button class="cell" data-act="sim" data-arg="Search is not part of this prototype." aria-label="Search" data-src="sim">${ic('search')}</button>
       <button class="cell${s.mark ? ' pressed' : ''}" data-act="mark" aria-label="Bookmark" data-src="sim">${ic('bookmark')}</button>
-      <button class="cell" data-act="sim" data-arg="Settings is not part of this prototype." aria-label="Settings" data-src="sim">${ic('gear')}</button></div>`;
+      <button class="cell" data-act="tab" data-arg="theme" aria-label="Appearance">${ic('gear')}</button></div>`;
     const tab = (id, icon, label) => `<button class="cell tab" data-act="tab" data-arg="${id}" aria-selected="${s.panel === id}">${icon}${label}</button>`;
     h += `<div class="bar tabs" style="top:${tabsTop}px;height:${tabsH + (d ? 0 : 0)}px">${tab('toc', ic('toc'), 'Contents')}${tab('text', '<span style="font:600 19px/22px var(--serif)">Aa</span>', 'Text')}${tab('theme', ic('theme'), 'Theme')}</div>`;
     const pw = d ? 'left:50%;width:600px;margin-left:-300px;border-left:3px solid var(--line);border-right:3px solid var(--line);' : '';
@@ -299,7 +303,8 @@ class App {
           <span class="val">${sz[s.size]} px</span></div>
         <div class="row" style="min-height:34px;font:11px/1.35 var(--mono);color:var(--muted)">Pages re-laid by Sanguine · ${c.total} in this chapter</div></div>`;
     }
-    if (s.panel === 'theme') {
+    if (s.panel === 'theme' && this.appearance) h += this.appearance(g.H - tabsTop, pw);
+    else if (s.panel === 'theme') {
       const sw = { paper: '#fff', sepia: '#f5eddc', night: '#161616' };
       h += `<div class="panel" style="bottom:${g.H - tabsTop}px;${pw}"><div class="row"><span class="lbl">Theme</span><div class="opts">${THEMES.map(([k, l]) => `<button data-act="theme" data-arg="${k}" aria-pressed="${s.theme === k}" data-src="sim"><i style="width:16px;height:16px;border:2px solid currentColor;border-radius:3px;background:${sw[k]}"></i>${l}</button>`).join('')}</div></div>
         <div class="row" style="min-height:34px;font:11px/1.35 var(--mono);color:var(--muted)">Theme tint is simulated over the engine's gray pages</div></div>`;

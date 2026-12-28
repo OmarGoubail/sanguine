@@ -97,3 +97,10 @@ os.makedirs(os.path.join(ROOT, 'dist'), exist_ok=True)
 out = os.path.join(ROOT, 'dist', 'sanguine-prototypes.html')
 open(out, 'w', encoding='utf-8').write(html)
 print(out, len(html) // 1024, 'KB;', len(configs), 'settings;', sum(len(c['pages']) for c in configs.values()), 'pages')
+
+with open(os.path.join(ROOT, 'prototype', 'ink.html'), encoding='utf-8') as source:
+    studio = source.read()
+styles = html[html.index('<style>'):html.index('<style id="dirB">')]
+reader = app.split('// ---------- Prototype shell ----------')[0]
+with open(os.path.join(ROOT, 'dist', 'ink.html'), 'w', encoding='utf-8') as output:
+    output.write(studio.replace('<!--styles-->', styles).replace('/*reader*/', reader).replace('/*data*/null', blob))
