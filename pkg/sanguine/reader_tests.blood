@@ -12,7 +12,7 @@ test "first page ignores the tail and turns match full pagination" {
         let text = "<body><h1>Opening</h1>"
         for i in 0..40 {
             text.push("<p>Paragraph $i. The <i>quick</i> fox and the extraordinary brown bear went down to the river. They returned before sunset.</p>")
-            if i == 12 { text.push("<h2>After the storm</h2><blockquote>One<br/>two</blockquote>") }
+            if i == 12 { text.push("<h2>After the storm</h2><h3>At sea</h3><blockquote>One<br/>two</blockquote>") }
         }
         text.push("</body>")
         let chapter = Chapter.parse(text)?

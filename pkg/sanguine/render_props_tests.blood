@@ -1,0 +1,648 @@
+namespace sanguine
+
+// Properties of the public rendering contract, over generated chapters of styled paragraphs.
+//
+// Every case draws its input from a `std.Tape`, so a failing case shrinks to a small one. The parser property
+// is pure and runs as a tape test on the VM, which prints a `--replay` token. The others read the font files,
+// so they run natively: `hunt` drives the tape itself and shrinks with `std.tape.ShrinkCursor`. Its message
+// names the seed and trial, and `blood test pkg/sanguine --seed S -k NAME` gives the same smallest case again.
+
+/// Words for the generated paragraphs, as a reader sees them.
+priv fn word_pool() -> Vec<str> {
+    [
+        "a", "I", "office", "fi", "ffl", "extraordinarily", "well-known", "end.", "Yes,", "\u{201c}Quite\u{201d}", "\u{2018}twas",
+        "P\u{e1}vlovna\u{2019}s", "Lavr\u{fa}shka.", "e\u{301}clair", "na\u{ef}ve", "\u{1ec7}", "\u{301}",
+        "\u{3b1}\u{3b8}\u{3b7}\u{3bd}\u{3b1}", "\u{41c}\u{43e}\u{441}\u{43a}\u{432}\u{430}", "\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+        "\u{6f22}\u{5b57}", "\u{1f600}", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", "ab\u{200c}cd", "zero\u{200b}width",
+        "10\u{a0}km", "co\u{ad}operate", "\u{2014}", "word\u{2014}word", "x&y", "<i>", "\"quoted\"", "it's",
+        "http://example.com/averylongaddress", "Pneumonoultramicroscopicsilicovolcanoconiosis",
+        "Ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah",
+        "Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ]
+}
+
+/// What the parser must keep of a byte: its style, or `ANY` for a space or a forced break.
+priv const ANY: u8 = 255
+
+/// One drawn piece of a paragraph. `what`: 0 to 5 a word, 6 and 7 white space, 8 a `<br/>`, 9 a comment.
+@derive(Copy)
+priv struct Tok { what: u64, at: u64, style: u8, how: u64 }
+
+/// One drawn paragraph: how it is wrapped, its heading level, what stands before it, and its pieces.
+priv struct Drawn { wrap: u64, level: u8, noise: u64, toks: Vec<Tok> }
+
+/// A paragraph the parser must give back.
+priv struct Want { kind: Kind, level: u8, text: str, styles: Vec<u8> }
+
+/// A generated chapter and what it must parse into.
+priv struct Spec { source: str, wants: Vec<Want> }
+
+priv fn draw_tok(mut t: std.Tape, words: u64) -> Tok {
+    Tok { what: t.pick(10), at: t.pick(words), style: t.pick(4).to_u8(), how: t.pick(64) }
+}
+
+priv fn draw_block(mut t: std.Tape, words: u64) -> Drawn {
+    let wrap = t.pick(8)
+    let level = (1 + t.pick(6)).to_u8()
+    let noise = t.pick(6)
+    let toks = t.vec(14) { mut t => draw_tok(mut t, words) }
+    Drawn { wrap, level, noise, toks: move toks }
+}
+
+/// Writes a word as XHTML text: markup characters always as entities, others as entities when `how` says so.
+priv fn put_word(mut src: str, w: str, how: u64) {
+    let pos: u64 = 0
+    while pos < w.len() {
+        let d = std.text.decode_char(w, pos)
+        let c: u32 = d.c
+        let piece: view str = w[pos..pos + d.len]
+        if c == 0x26 { src.push("&amp;")
+        } else if c == 0x3C { src.push("&lt;")
+        } else if c == 0x3E { src.push("&gt;")
+        } else if c == 0x22 && how % 2 == 1 { src.push("&quot;")
+        } else if c == 0x27 && how % 2 == 1 { src.push("&apos;")
+        } else if c >= 0x80 && how % 4 >= 2 { src.push("&#$c;")
+        } else { src.push(piece) }
+        pos += d.len
+    }
+}
+
+/// The tags that give a piece its style, in one of the ways a book may write them.
+priv fn opening(tok: Tok) -> str {
+    let open = if tok.how % 16 == 15 { "<span class=\"s\">" } else { "" }
+    if (tok.style & ITALIC) != 0u8 { open.push("<${["i", "em", "cite"][tok.how / 8 % 3]}>") }
+    if (tok.style & BOLD) != 0u8 { open.push("<${["b", "strong"][tok.how / 32 % 2]}>") }
+    open
+}
+
+priv fn closing(tok: Tok) -> str {
+    let close = ""
+    if (tok.style & BOLD) != 0u8 { close.push("</${["b", "strong"][tok.how / 32 % 2]}>") }
+    if (tok.style & ITALIC) != 0u8 { close.push("</${["i", "em", "cite"][tok.how / 8 % 3]}>") }
+    if tok.how % 16 == 15 { close.push("</span>") }
+    close
+}
+
+/// Draws a chapter of styled paragraphs and works out, apart from the parser, what it must parse into.
+priv fn gen_spec(mut t: std.Tape) -> Spec {
+    let pool = word_pool()
+    let n = pool.len()
+    let drawn = t.vec(6) { mut t => draw_block(mut t, n) }
+    let src = "<html><head><title>T &amp; t</title><style>p { margin: 0 }</style></head><body>"
+    let wants: Vec<Want> = []
+    let noises = ["<hr/>", "<script>if (a &lt; b) { c() }</script>", "<!-- between -->", "\n  ", "<p> </p>", ""]
+    let gaps = [" ", "  ", "\n", "\t", " \r\n "]
+    for i in 0..drawn.len() {
+        let d = drawn[i]
+        src.push(noises[d.noise])
+        let kind: Kind = .Body
+        let level: u8 = 0
+        if d.wrap == 0 { src.push("<p>")
+        } else if d.wrap == 1 { src.push("<div>")
+        } else if d.wrap == 2 {
+            src.push("<h${d.level}>")
+            kind = .Heading
+            level = d.level
+        } else if d.wrap == 3 {
+            src.push("<blockquote>")
+            kind = .Quote
+        } else if d.wrap == 4 {
+            src.push("<ul><li>")
+            kind = .Item
+        } else if d.wrap == 5 {
+            src.push("<blockquote><p>")
+            kind = .Quote
+        } else if d.wrap == 6 {
+            src.push("<dl><dd>")
+            kind = .Item
+        } else { src.push("<p class=\"c\" id=\"p$i\">") }
+        // The model of white space: a run of it is one space between two words, and none at the start of a
+        // paragraph, after a forced break or at the end. Forced breaks at the end are dropped.
+        let text = ""
+        let styles: Vec<u8> = []
+        let pending = false
+        let kept: u64 = 0
+        for tok in d.toks {
+            if tok.what < 6 {
+                if pending && text.len() > 0 && !text.ends_with("\n") {
+                    text.push(" ")
+                    styles.push(ANY)
+                }
+                pending = false
+                let w = pool[tok.at]
+                src.push(opening(tok))
+                put_word(mut src, w, tok.how)
+                src.push(closing(tok))
+                text.push(w)
+                for _ in 0..w.len() { styles.push(tok.style) }
+                kept = text.len()
+            } else if tok.what < 8 {
+                src.push(opening(tok))
+                src.push(gaps[tok.how % 5])
+                src.push(closing(tok))
+                pending = true
+            } else if tok.what == 8 {
+                src.push(opening(tok))
+                src.push(if tok.how % 2 == 0 { "<br/>" } else { "<br />" })
+                src.push(closing(tok))
+                if text.len() > 0 {
+                    text.push("\n")
+                    styles.push(ANY)
+                }
+                pending = false
+            } else { src.push("<!-- note -->") }
+        }
+        if d.wrap == 0 || d.wrap == 7 { src.push("</p>")
+        } else if d.wrap == 1 { src.push("</div>")
+        } else if d.wrap == 2 { src.push("</h${d.level}>")
+        } else if d.wrap == 3 { src.push("</blockquote>")
+        } else if d.wrap == 4 { src.push("</li></ul>")
+        } else if d.wrap == 5 { src.push("</p></blockquote>")
+        } else { src.push("</dd></dl>") }
+        if kept > 0 {
+            styles.truncate(kept)
+            wants.push(Want { kind, level, text: text[0..kept].clone(), styles: move styles })
+        }
+    }
+    src.push("</body></html>")
+    Spec { source: src, wants: move wants }
+}
+
+priv fn kind_name(k: Kind) -> str {
+    match k {
+        .Body => "body",
+        .Heading => "heading",
+        .Quote => "quote",
+        .Item => "item",
+    }
+}
+
+/// The parser gives back exactly the paragraphs, kinds, levels, text and styles that the chapter was written with.
+priv fn parse_prop(mut t: std.Tape) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let c = Chapter.parse(spec.source) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    if c.blocks.len() != spec.wants.len() { return .Some("${c.blocks.len()} paragraphs, want ${spec.wants.len()}\n${spec.source}") }
+    for i in 0..c.blocks.len() {
+        let b = c.blocks[i]
+        let w = spec.wants[i]
+        if b.kind != w.kind || b.level != w.level {
+            return .Some("paragraph $i is ${kind_name(b.kind)} ${b.level}, want ${kind_name(w.kind)} ${w.level}\n${spec.source}")
+        }
+        if b.to <= b.from { return .Some("paragraph $i has no runs\n${spec.source}") }
+        let base = c.runs[b.from].start
+        for r in b.from..b.to {
+            let run = c.runs[r]
+            if run.end <= run.start { return .Some("paragraph $i has an empty run\n${spec.source}") }
+            if r > b.from && c.runs[r - 1].end != run.start { return .Some("paragraph $i has text outside its runs\n${spec.source}") }
+        }
+        let got: view str = c.text[base..c.runs[b.to - 1].end]
+        if got != w.text { return .Some("paragraph $i reads\n  [$got]\nwant\n  [${w.text}]\n${spec.source}") }
+        for r in b.from..b.to {
+            let run = c.runs[r]
+            for k in run.start..run.end {
+                let want = w.styles[k - base]
+                if want != ANY && want != run.style {
+                    return .Some("byte ${k - base} of paragraph $i has style ${run.style}, want $want\n${spec.source}")
+                }
+            }
+        }
+    }
+    .None
+}
+
+test "generated chapters parse into the paragraphs, words and styles they were written with" (seed: u64, mut t: std.Tape) {
+    // Twelve chapters a tape, so that the eight default seeds try a hundred; a shrink drops the ones that pass.
+    let bad = ""
+    for _ in 0..12 { if bad.is_empty() { bad = parse_prop(mut t) ?? "" } }
+    std.test.assert_eq(bad, bad.is_empty(), true)
+}
+
+/// Cases each seed of a native property tries.
+priv const TRIALS: u64 = 25
+/// Replays a shrink may spend.
+priv const SHRINK_STEPS: u64 = 600
+
+/// Runs `prop` on `TRIALS` fresh tapes for `seed`. The first failure is shrunk, and the message of its smallest
+/// form comes back with the draws that make it.
+@overflow(wrap)
+priv fn hunt(seed: u64, prop: (mut std.Tape) -> Option<str>) -> Option<str> {
+    for trial in 0..TRIALS {
+        let t = std.tape.fresh_biased(seed * 1000003 + trial)
+        if prop(mut t) is .None { continue }
+        let c = std.tape.ShrinkCursor.new(move t, SHRINK_STEPS)
+        loop {
+            let .Some(cand) = c.next_candidate() else { break }
+            let r = move cand
+            if prop(mut r) is .Some(_) {
+                let _ = c.record_tape(move r)
+            } else { c.record_reject() }
+        }
+        let draws = c.best().draws.clone()
+        let again = std.Tape.replaying(draws)
+        let msg = prop(mut again) ?? "the smallest case no longer fails"
+        return .Some("seed $seed, trial $trial, shrunk to draws ${std.text.show(draws)}\n$msg")
+    }
+    .None
+}
+
+/// Shaping keeps every glyph of the text once and in order: each paragraph is the runs of its text shaped one by
+/// one in their own faces, cut at forced breaks, and nothing else. A worker that shaped another chapter first
+/// gives the same glyphs.
+priv fn prepare_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let c = Chapter.parse(spec.source) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    let w = Worker.new()
+    if t.pick(2) == 1 {
+        let other = gen_spec(mut t)
+        let warm = Chapter.parse(other.source) catch { e => return .Some("the parser refused the chapter: $e\n${other.source}") }
+        let _ = warm.prepare(fonts, mut w)
+    }
+    let p = c.prepare(fonts, mut w)
+    if p.paras.len() != c.blocks.len() { return .Some("${p.paras.len()} prepared paragraphs, want ${c.blocks.len()}\n${spec.source}") }
+    let shapers: Vec<shape.Shaper> = []
+    for _ in 0..4 { shapers.push(shape.Shaper.new()) }
+    let cps: Vec<u32> = []
+    let forced: Vec<u32> = []
+    let g: u32 = 0
+    let q: u32 = 0
+    for i in 0..c.blocks.len() {
+        let b = c.blocks[i]
+        let para = p.paras[i]
+        if para.kind != b.kind || para.level != b.level { return .Some("paragraph $i changed kind\n${spec.source}") }
+        if para.glyph != g || para.break_from != q { return .Some("paragraph $i starts at glyph ${para.glyph} and break ${para.break_from}, want $g and $q\n${spec.source}") }
+        forced.clear()
+        for r in b.from..b.to {
+            let run = c.runs[r]
+            let f = run.style.to_u64()
+            let em = 1.0f32 / fonts.faces[f].upem
+            let pos = run.start
+            cps.clear()
+            while true {
+                let cut = pos == run.end || c.text.byte(pos) == '\n'
+                if cut && cps.len() > 0 {
+                    fonts.faces[f].shape(cps.view_of(), mut shapers[f])
+                    for sc in shapers[f].cells {
+                        if g >= para.glyph_end { return .Some("paragraph $i has ${para.glyph_end - para.glyph} glyphs, fewer than its text\n${spec.source}") }
+                        let cell = p.cell(g.to_u64())
+                        let ch = cps[sc.cluster.to_u64()]
+                        let space: Space = if ch == 0x20 { .Breaks } else if ch == 0xA0 { .Fixed } else { .No }
+                        let near = std.f32.abs(cell.advance - sc.advance.to_f32() * em) <= 1.0e-6 && std.f32.abs(cell.dx - sc.dx.to_f32() * em) <= 1.0e-6 && std.f32.abs(cell.dy - sc.dy.to_f32() * em) <= 1.0e-6
+                        if cell.id != sc.id || cell.font != run.style || cell.space != space || !near {
+                            return .Some("glyph $g of paragraph $i is ${cell.id} in face ${cell.font}, want ${sc.id} in face ${run.style}\n${spec.source}")
+                        }
+                        g += 1
+                    }
+                    cps.clear()
+                }
+                if pos == run.end { break }
+                if cut {
+                    forced.push(g)
+                    pos += 1
+                    continue
+                }
+                let d = std.text.decode_char(c.text, pos)
+                let cp: u32 = d.c
+                cps.push(cp)
+                pos += d.len
+            }
+        }
+        if para.glyph_end != g { return .Some("paragraph $i has ${para.glyph_end - para.glyph} glyphs, more than its text\n${spec.source}") }
+        let fi: u64 = 0
+        let prev = para.glyph
+        for k in para.break_from.to_u64()..para.break_to.to_u64() {
+            let at = p.breaks[k] >> 2
+            let how = p.breaks[k] & 3
+            if at < prev || at > para.glyph_end || how == 3 { return .Some("break $k of paragraph $i is out of place\n${spec.source}") }
+            if how == 2 {
+                if fi >= forced.len() || forced[fi] != at { return .Some("forced break $k of paragraph $i is at glyph $at, not where the text breaks\n${spec.source}") }
+                fi += 1
+            }
+            prev = at
+        }
+        if fi != forced.len() { return .Some("paragraph $i keeps $fi of its ${forced.len()} forced breaks\n${spec.source}") }
+        q = para.break_to
+    }
+    if g.to_u64() != p.glyphs.len() || q.to_u64() != p.breaks.len() { return .Some("the chapter has glyphs or breaks outside its paragraphs\n${spec.source}") }
+    .None
+}
+
+test "generated chapters shape into every glyph of their text, once and in order" (seed: u64) {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let bad = hunt(seed) { mut t => prepare_prop(mut t, fonts) }
+        if bad is .Some(m) { std.test.fail_msg(m) }
+    }
+}
+
+/// Reader settings up to `most` pixels a side, biased toward the edges: one pixel pages, margins wider than the
+/// page and tiny or huge fonts.
+priv fn gen_settings(mut t: std.Tape, most: u64) -> Settings {
+    let leadings = [1.5f32, 1.0f32, 1.2f32, 2.0f32]
+    let width = t.uint_span(1, most).to_u32()
+    let height = t.uint_span(1, most).to_u32()
+    let margin = t.uint_span(0, 120).to_f32() + t.pick(4).to_f32() * 0.25
+    let size = t.uint_span(1, 120).to_f32() + t.pick(4).to_f32() * 0.25
+    Settings { width, height, margin, size, leading: leadings[t.pick(4)], justify: t.pick(4) != 3 }
+}
+
+priv fn show_settings(s: Settings) -> str {
+    "width ${s.width} height ${s.height} margin ${s.margin} size ${s.size} leading ${s.leading} justify ${s.justify}"
+}
+
+priv fn heading_scale(p: Para) -> f32 {
+    if p.kind != .Heading { return 1.0 }
+    if p.level <= 1u8 { 1.6 } else if p.level == 2u8 { 1.35 } else { 1.15 }
+}
+
+/// Checks one layout against the contract a reader relies on:
+///
+/// - every paragraph is cut into lines in order, which hold all its glyphs once and drop only one breaking space
+///   between two lines;
+/// - each line ends where a line may end, with a drawn hyphen only where the text may take one;
+/// - a line stays inside its column unless it is one piece that cannot be broken;
+/// - pages hold every line once, in order, top to bottom inside the margins, and only a page's first line may
+///   pass its bottom;
+/// - on a page with room for six lines, no paragraph leaves one line alone at a page break. Keep a group of
+///   headings with its first body lines when the group fits on a fresh page.
+priv fn check_layout(p: Prepared, l: Layout, s: Settings, fonts: Fonts) -> Option<str> {
+    if l.placed.len() != l.lines.len() { return .Some("${l.placed.len()} lines placed of ${l.lines.len()}") }
+    let page_of: Vec<u64> = Vec.filled(l.lines.len(), 0u64)
+    let at: u32 = 0
+    for n in 0..l.pages.len() {
+        let pg = l.pages[n]
+        if pg.from != at || pg.to <= pg.from { return .Some("page $n holds lines ${pg.from} to ${pg.to}, want it to start at $at") }
+        for i in pg.from.to_u64()..pg.to.to_u64() { page_of[i] = n }
+        at = pg.to
+    }
+    if at.to_u64() != l.lines.len() { return .Some("pages hold $at lines of ${l.lines.len()}") }
+    for i in 0..l.placed.len() {
+        if l.placed[i].line.to_u64() != i { return .Some("place $i shows line ${l.placed[i].line}") }
+    }
+    let stops: Vec<Stop> = []
+    let space = fonts.space[0]
+    let width = s.width.to_f32()
+    let bottom = s.height.to_f32() - s.margin
+    let body_step = s.size * s.leading
+    let tall = s.height.to_f32() - 2.0 * s.margin >= 6.0 * std.f32.max(body_step, s.size * 1.6 * 1.25)
+    let li: u64 = 0
+    for pi in 0..p.paras.len() {
+        let para = p.paras[pi]
+        p.stops(para, fonts, mut stops)
+        let first = li
+        while li < l.lines.len() && l.lines[li].para.to_u64() == pi { li += 1 }
+        if li == first { return .Some("paragraph $pi has no line") }
+        let heading = para.kind == .Heading
+        let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
+        let right_inset = if para.kind == .Quote { inset } else { 0.0f32 }
+        let next = para.glyph
+        for k in first..li {
+            let line = l.lines[k]
+            if line.glyph != next {
+                if !(k > first && line.glyph == next + 1 && p.cell(next.to_u64()).space == .Breaks) {
+                    return .Some("line $k of paragraph $pi starts at glyph ${line.glyph}, want $next")
+                }
+            }
+            if line.glyph_end < line.glyph { return .Some("line $k ends before it starts") }
+            let last = k + 1 == li
+            let want_next = if last { para.glyph_end } else { l.lines[k + 1].glyph }
+            let ends = false
+            let interior = false
+            let hang: f32 = 0.0
+            for e in stops {
+                let kind_ok = (e.kind == .Hyphen) == (line.hyphen > 0u8) && (!last || e.kind == .End)
+                let face_ok = line.hyphen == 0u8 || line.hyphen - 1u8 == e.font
+                if e.glyph == line.glyph_end && e.next_glyph == want_next && kind_ok && face_ok {
+                    ends = true
+                    hang = e.hang
+                }
+                if e.glyph > line.glyph && e.glyph < line.glyph_end { interior = true }
+            }
+            if !ends { return .Some("line $k of paragraph $pi ends at glyph ${line.glyph_end}, where no line may end") }
+            next = line.glyph_end
+            if (!s.justify || heading) && line.stretch != 0.0 { return .Some("line $k is justified though it may not be") }
+            let pl = l.placed[k]
+            let size = s.size * heading_scale(para)
+            if pl.size != size { return .Some("line $k is drawn at ${pl.size} pixels, want $size") }
+            // A centred heading shares the room its last character may hang with its left side.
+            let left_edge = if heading { s.margin - hang * size * 0.5 } else { s.margin + inset + line.indent * size }
+            let right = pl.x + (line.width + line.stretch) * size
+            let limit = width - s.margin - right_inset + hang * size
+            let spread = p.spread(line, fonts)
+            if spread.gap < 0.0 - 0.3 * space - 1.0e-4 { return .Some("line $k of paragraph $pi squeezes its ${line.spaces} spaces by ${line.stretch} ems, to gap ${spread.gap}") }
+            let fits = right <= limit + 0.02 && pl.x >= left_edge - 0.02
+            if !heading && std.f32.abs(pl.x - left_edge) > 0.02 { return .Some("line $k starts at x ${pl.x}, want $left_edge") }
+            if !fits && interior {
+                return .Some("line $k of paragraph $pi runs from ${pl.x} to $right past $limit, with gap ${spread.gap}, though it could break earlier")
+            }
+            let step = if heading { size * 1.25 } else { body_step }
+            let top = pl.y - step * 0.5 - size * 0.33
+            if top < s.margin - 0.02 { return .Some("line $k starts at y $top, above the margin") }
+            let alone = k == l.pages[page_of[k]].from.to_u64()
+            if !alone && top + step > bottom + 0.02 { return .Some("line $k ends at y ${top + step}, below $bottom, though it is not the first line of its page") }
+            if !alone && pl.y <= l.placed[k - 1].y { return .Some("line $k is not below line ${k - 1}") }
+            if tall && !heading && k > first && page_of[k] != page_of[k - 1] && (k - first < 2 || li - k < 2) {
+                return .Some("paragraph $pi of ${li - first} lines breaks pages after its line ${k - first}")
+            }
+        }
+        if next != para.glyph_end { return .Some("paragraph $pi ends at glyph $next, want ${para.glyph_end}") }
+        if tall && heading && (pi == 0 || p.paras[pi - 1].kind != .Heading) {
+            let end = first
+            let height: f32 = 0.0
+            while end < l.lines.len() && p.paras[l.lines[end].para.to_u64()].kind == .Heading {
+                if end > first && l.lines[end - 1].para != l.lines[end].para { height += body_step }
+                height += l.placed[end].size * 1.25
+                end += 1
+            }
+            let last = if end == l.lines.len() { end - 1 } else { end }
+            if end < l.lines.len() { height += 3.5 * body_step }
+            if height <= bottom - s.margin && page_of[first] != page_of[last] {
+                return .Some("heading group $pi fits but splits after page ${page_of[first]}")
+            }
+        }
+    }
+    if li != l.lines.len() { return .Some("lines ${li} on are out of paragraph order") }
+    .None
+}
+
+priv fn layout_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let s = gen_settings(mut t, 1600)
+    let c = Chapter.parse(spec.source) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    let w = Worker.new()
+    let p = c.prepare(fonts, mut w)
+    let b = Breaker.new()
+    let l = p.lay_out(s, fonts, mut b)
+    let bad = check_layout(p, l, s, fonts)
+    if bad is .Some(m) { return .Some("$m\n${show_settings(s)}\n${spec.source}") }
+    .None
+}
+
+test "any generated chapter at any settings keeps every glyph once, inside its column and its page" (seed: u64) {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let bad = hunt(seed) { mut t => layout_prop(mut t, fonts) }
+        if bad is .Some(m) { std.test.fail_msg(m) }
+    }
+}
+
+priv fn same_lines(a: Layout, b: Layout, k: f32) -> Option<str> {
+    if a.lines.len() != b.lines.len() || a.pages.len() != b.pages.len() { return .Some("${a.lines.len()} lines on ${a.pages.len()} pages become ${b.lines.len()} lines on ${b.pages.len()} pages") }
+    for i in 0..a.lines.len() {
+        let x = a.lines[i]
+        let y = b.lines[i]
+        if x.para != y.para || x.glyph != y.glyph || x.glyph_end != y.glyph_end || x.width != y.width || x.spaces != y.spaces || x.stretch != y.stretch || x.hyphen != y.hyphen || x.indent != y.indent {
+            return .Some("line $i changes from glyphs ${x.glyph}..${x.glyph_end} to ${y.glyph}..${y.glyph_end}")
+        }
+        let p = a.placed[i]
+        let q = b.placed[i]
+        if q.line != p.line || q.x != p.x * k || q.y != p.y * k || q.size != p.size * k {
+            return .Some("line $i moves from ${p.x}, ${p.y} at ${p.size} to ${q.x}, ${q.y} at ${q.size}, scale $k")
+        }
+    }
+    for i in 0..a.pages.len() {
+        if a.pages[i].from != b.pages[i].from || a.pages[i].to != b.pages[i].to { return .Some("page $i changes") }
+    }
+    .None
+}
+
+/// A change of size is only a change of scale when the page, margin and font all grow together: the lines, their
+/// places and the pages stay the same. A breaker that laid out other chapters and sizes before gives the same layout.
+priv fn resize_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let s = gen_settings(mut t, 1600)
+    let k = [2.0f32, 4.0f32, 8.0f32][t.pick(3)]
+    let other = gen_spec(mut t)
+    let c = Chapter.parse(spec.source) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    let w = Worker.new()
+    let p = c.prepare(fonts, mut w)
+    let fresh = p.lay_out(s, fonts, mut Breaker.new())
+    let big = s
+    big.width = s.width * k.to_u32()
+    big.height = s.height * k.to_u32()
+    big.margin = s.margin * k
+    big.size = s.size * k
+    let b = Breaker.new()
+    let scaled = p.lay_out(big, fonts, mut b)
+    let bad = same_lines(fresh, scaled, k)
+    if bad is .Some(m) { return .Some("$m\n${show_settings(s)} grown $k times\n${spec.source}") }
+    let oc = Chapter.parse(other.source) catch { e => return .Some("the parser refused the chapter: $e\n${other.source}") }
+    let op = oc.prepare(fonts, mut w)
+    let _ = op.lay_out(gen_settings(mut t, 1600), fonts, mut b)
+    let again = p.lay_out(s, fonts, mut b)
+    let reused = same_lines(fresh, again, 1.0)
+    if reused is .Some(m) { return .Some("a used breaker: $m\n${show_settings(s)}\n${spec.source}\nafter\n${other.source}") }
+    .None
+}
+
+test "a size change that scales page, margin and font together moves nothing, and a used breaker changes nothing" (seed: u64) {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let bad = hunt(seed) { mut t => resize_prop(mut t, fonts) }
+        if bad is .Some(m) { std.test.fail_msg(m) }
+    }
+}
+
+/// A drawn page is its lines drawn one at a time and laid over each other: no line is left out, drawn twice or
+/// taken from another page. Ink adds up until it is black, so the two must agree to the byte. A glyph cache that
+/// drew another size first gives the same page.
+priv fn draw_prop(mut t: std.Tape, fonts: Fonts) -> Option<str> {
+    let spec = gen_spec(mut t)
+    let s = gen_settings(mut t, 500)
+    let c = Chapter.parse(spec.source) catch { e => return .Some("the parser refused the chapter: $e\n${spec.source}") }
+    let p = c.prepare(fonts, mut Worker.new())
+    let b = Breaker.new()
+    let l = p.lay_out(s, fonts, mut b)
+    if l.pages.is_empty() { return .None }
+    let n = t.pick(l.pages.len())
+    let fresh = GlyphCache.new()
+    let page: Vec<u8> = []
+    l.draw(p, n, s, fonts, mut fresh, mut page)
+    let other = gen_settings(mut t, 500)
+    let warm = GlyphCache.new()
+    let scratch: Vec<u8> = []
+    let ol = p.lay_out(other, fonts, mut b)
+    if !ol.pages.is_empty() { ol.draw(p, 0, other, fonts, mut warm, mut scratch) }
+    let again: Vec<u8> = []
+    l.draw(p, n, s, fonts, mut warm, mut again)
+    let area = s.width.to_u64() * s.height.to_u64()
+    if page.len() != area || again.len() != area { return .Some("page $n has ${page.len()} pixels, want $area") }
+    for i in 0..area {
+        if page[i] != again[i] { return .Some("pixel $i of page $n differs with a used glyph cache\n${show_settings(s)} after ${show_settings(other)}\n${spec.source}") }
+    }
+    let one = Layout { lines: l.lines.clone(), placed: l.placed.clone(), pages: [Page { from: 0, to: 0 }] }
+    let ink: Vec<u32> = Vec.filled(area, 0u32)
+    let line_page: Vec<u8> = []
+    let pg = l.pages[n]
+    for i in pg.from..pg.to {
+        one.pages[0] = Page { from: i, to: i + 1 }
+        one.draw(p, 0, s, fonts, mut fresh, mut line_page)
+        for x in 0..area { ink[x] += (255u8 - line_page[x]).to_u32() }
+    }
+    for x in 0..area {
+        let want = 255u32 - std.num.min(ink[x], 255u32)
+        if page[x].to_u32() != want {
+            return .Some("pixel ${x % s.width.to_u64()}, ${x / s.width.to_u64()} of page $n is ${page[x]}, but its lines make $want\n${show_settings(s)}\n${spec.source}")
+        }
+    }
+    .None
+}
+
+test "a drawn page is exactly its own lines, each drawn once, whatever the glyph cache drew before" (seed: u64) {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let bad = hunt(seed) { mut t => draw_prop(mut t, fonts) }
+        if bad is .Some(m) { std.test.fail_msg(m) }
+    }
+}
+
+// Regression cases from the generated layouts.
+
+priv fn filler() -> str {
+    "<p>Anna P\u{e1}vlovna\u{2019}s drawing room was gradually filling; the highest Petersburg society was assembled there, people differing widely in age and character but alike in the social circle to which they belonged.</p>"
+}
+
+test "a line of one long word stays inside its column" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let p = Chapter.parse("<html><body><p>x</p><p>The word Pneumonoultramicroscopicsilicovolcanoconiosis is long.</p></body></html>")?.prepare(fonts, mut Worker.new())
+        let s = Settings { width: 305, height: 900, margin: 20.0, size: 44.0 }
+        let l = p.lay_out(s, fonts, mut Breaker.new())
+        let stops: Vec<Stop> = []
+        p.stops(p.paras[1], fonts, mut stops)
+        for i in 0..l.lines.len() {
+            let line = l.lines[i]
+            let hang: f32 = 0.0
+            for e in stops { if line.para == 1 && e.glyph == line.glyph_end { hang = e.hang } }
+            // Before the fix, line 4 exceeded the allowed hyphen hang by 1.8 pixels.
+            assert l.placed[i].x + (line.width + line.stretch) * s.size <= 305.0 - 20.0 + hang * s.size + 0.02
+        }
+    }
+}
+
+test "words joined by no-break spaces never overlap" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let p = Chapter.parse("<html><body><p>Ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah\u{a0}ah, she said.</p></body></html>")?.prepare(fonts, mut Worker.new())
+        let l = p.lay_out(Settings { width: 300, height: 900, margin: 20.0, size: 44.0 }, fonts, mut Breaker.new())
+        // Before the fix, the first line lost about half an em per space.
+        for line in l.lines { assert p.spread(line, fonts).gap >= 0.0 - SHRINK * fonts.space[0] - 1.0e-4 }
+    }
+}
+
+test "a heading is never the last line of a page" {
+    provide { std.sys.Host } {
+        let fonts = literata()?
+        let w = Worker.new()
+        let b = Breaker.new()
+        let s = Settings { width: 1236, height: 1648, margin: 96.0, size: 44.0 }
+        let start = "<html><body>"
+        for _ in 0..8 { start.push(filler()) }
+        let two = "$start<h2>Chapter Two</h2><h3>In which nothing happens</h3>${filler()}</body></html>"
+        let three = "$start<h2>Chapter Two</h2><p>She was so ill that it was impossible for them to consider in how far she was to blame for what had happened, while the illness went on and on.</p></body></html>"
+        for src in [two, three] {
+            let p = Chapter.parse(src)?.prepare(fonts, mut w)
+            let l = p.lay_out(s, fonts, mut b)
+            for pg in l.pages { assert p.paras[l.lines[(pg.to - 1).to_u64()].para.to_u64()].kind != .Heading }
+        }
+    }
+}

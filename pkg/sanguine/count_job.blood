@@ -7,6 +7,7 @@ pub struct CountJob {
     priv block: u64
     priv closed: u64
     priv y: f32
+    priv group: Headings
     priv layout: Layout
     priv worker: Worker
     priv ready: Prepared
@@ -15,7 +16,7 @@ pub struct CountJob {
 
 pub fn Reader.count_job(mut r: Reader) -> CountJob {
     CountJob {
-        ticket: r.count.request(), block: 0, closed: 0, y: r.settings.margin,
+        ticket: r.count.request(), block: 0, closed: 0, y: r.settings.margin, group: Headings { pending: [], height: 0.0 },
         layout: Layout { lines: [], placed: [], pages: [] }, worker: Worker.new(),
         ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, breaker: Breaker.new(),
     }
@@ -29,12 +30,13 @@ pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
     if !r.count.wanted(job.ticket) || r.count.pages() is .Some(_) { return false }
     let i = job.block
     if i < r.chapter.blocks.len() {
-        job.layout.lines.clear()
-        if r.rows.lookup(i) is .Some(cached) {
+        if job.group.pending.is_empty() { job.layout.lines.clear() }
+        let block = if r.rows.lookup(i) is .Some(cached) {
             let rows = cached
+            let first = job.layout.lines.len()
             for k in 0..rows.count { job.layout.lines.push(r.layout.lines[rows.first + k]) }
-            rows.first = 0
-            let _ = place_block(rows, r.settings, mut job.layout, mut job.y, 0, false)
+            rows.first = first
+            rows
         } else {
             job.ready.glyphs.clear()
             job.ready.breaks.clear()
@@ -42,9 +44,10 @@ pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
             let source: Vec<u64> = []
             shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut job.worker, mut job.ready, false, mut source)
             let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
-            let rows = break_block(job.ready, 0, after, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
-            let _ = place_block(rows, r.settings, mut job.layout, mut job.y, 0, false)
+            break_block(job.ready, 0, after, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
         }
+        let more = block.heading && i + 1 < r.chapter.blocks.len() && r.chapter.blocks[i + 1].kind == .Heading
+        let _ = place_group(mut job.group, block, more, r.settings, mut job.layout, mut job.y, Cursor { block: i, line: 0 }, false)
         job.block += 1
         job.closed += job.layout.pages.len()
         job.layout.pages.clear()

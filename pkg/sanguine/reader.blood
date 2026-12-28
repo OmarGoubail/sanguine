@@ -19,6 +19,7 @@ pub struct Reader {
     priv source: Vec<u64>
     priv slots: Map<u64, u64>
     priv rows: Map<u64, Rows>
+    priv group: Headings
     priv layout: Layout
     priv start: Cursor
     priv end: Cursor
@@ -41,6 +42,7 @@ pub fn Reader.open_at(move chapter: Chapter, move fonts: Fonts, settings: Settin
     let r = Reader {
         chapter: move chapter, fonts: move fonts, settings,
         count: PageCount.new(), spine: 0, previous: [],
+        group: Headings { pending: [], height: 0.0 },
         worker: Worker.new(), breaker: Breaker.new(), cache: GlyphCache.new(),
         ready: Prepared { cells: [], glyphs: [], breaks: [], paras: [] }, source: [], slots: Map.new(),
         layout: Layout { lines: [], placed: [], pages: [] }, rows: Map.new(), start: first, end: first, history: [], earlier: [], shaped: 0,
@@ -126,12 +128,15 @@ priv fn Reader.fill(mut r: Reader, start: Cursor) {
     r.layout.placed.clear()
     r.layout.pages.clear()
     let y = r.settings.margin
+    r.group.pending.clear()
+    r.group.height = 0.0
     r.end = Cursor { block: r.chapter.blocks.len(), line: 0 }
     for i in start.block..r.chapter.blocks.len() {
         let rows = r.lines_for(i)
         let skip = if i == start.block { start.line } else { 0u64 }
-        if place_block(rows, r.settings, mut r.layout, mut y, skip, true) is .Some(line) {
-            r.end = Cursor { block: i, line }
+        let more = rows.heading && i + 1 < r.chapter.blocks.len() && r.chapter.blocks[i + 1].kind == .Heading
+        if place_group(mut r.group, rows, more, r.settings, mut r.layout, mut y, Cursor { block: i, line: skip }, true) is .Some(end) {
+            r.end = end
             break
         }
     }

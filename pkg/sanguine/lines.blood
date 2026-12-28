@@ -48,11 +48,12 @@ priv const MAX_GAP: f32 = 4.0
 pub struct Spread { pub gap: f32, pub letter: f32 }
 
 pub fn Prepared.spread(p: Prepared, line: Line, fonts: Fonts) -> Spread {
-    if line.stretch == 0.0 || line.spaces == 0 { return Spread { gap: 0.0, letter: 0.0 } }
+    if line.stretch == 0.0 { return Spread { gap: 0.0, letter: 0.0 } }
     let letters: u32 = if line.hyphen > 0u8 { 1 } else { 0 }
     for g in line.glyph.to_u64()..line.glyph_end.to_u64() { if p.cell(g).is_letter() { letters += 1 } }
     let n = (std.num.max(letters, 1) - 1).to_f32()
     let gaps = line.spaces.to_f32()
+    if gaps == 0.0 { return Spread { gap: 0.0, letter: line.stretch / n } }
     let grows = line.stretch > 0.0
     let each = if grows { LETTER_GROW } else { LETTER_SHRINK }
     let room = gaps * fonts.space[0] * (if grows { GROW } else { SHRINK }) + n * each
@@ -91,7 +92,8 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
         let closes = e.kind == .Forced || e.kind == .End
         let right = width - e.x + e.hang - (if hyphen { fonts.hyphen[e.font.to_u64()] } else { 0.0f32 })
         let spaces = e.spaces.to_f32()
-        let letters = (e.glyph - para.glyph - e.spaces).to_f32()
+        let letters = e.letters.to_f32()
+        let last_gap = if hyphen { letters } else { letters - 1.0 }
         let best = std.f64.INFINITY
         let from: u64 = j
         let starts: [Start] = b.starts
@@ -99,11 +101,11 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
             let s = starts[k]
             let slack = right + s.x
             let gaps = spaces - s.spaces
-            let between = letters - s.letters
+            let between = last_gap - s.letters
             let r: f32 = 0.0
             if slack < 0.0 {
-                let room = gaps * shrink + between * letter_shrink
-                if 0.0 - slack > room + 0.0001 {
+                let room = gaps * shrink + std.f32.max(0.0, between) * letter_shrink
+                if room == 0.0 || 0.0 - slack > room + 0.0001 {
                     // Later stops are further right, so this start can never fit again.
                     if k == low { low += 1 }
                     continue
@@ -133,7 +135,7 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
             from = j
         }
         let ladder = if hyphen { b.starts[from].ladder + 1.0 } else { 0.0f32 }
-        b.starts.push(Start { x: e.next_x, spaces: e.next_spaces.to_f32(), letters: (e.next_glyph - para.glyph - e.next_spaces).to_f32(), ladder, cost: best })
+        b.starts.push(Start { x: e.next_x, spaces: e.next_spaces.to_f32(), letters, ladder, cost: best })
         b.pred.push(from.to_u32())
         if closes || low > j + 1 { low = j + 1 }
     }
@@ -159,9 +161,12 @@ pub fn Prepared.break_para(p: Prepared, index: u64, width: f32, indent: f32, jus
         let slack = width - ind - w + e.hang
         let gaps = e.spaces - ss
         let closes = e.kind == .Forced || e.kind == .End
-        let letters = (e.glyph - sg - gaps).to_f32()
+        let letters = std.f32.max(0.0, e.letters.to_f32() - b.starts[prev].letters - (if hy { 0.0f32 } else { 1.0f32 }))
         let stretch: f32 = 0.0
-        if justify && gaps > 0 && (slack < 0.0 || (!closes && (slack - letters * LETTER_MOST) / gaps.to_f32() <= space * (MAX_GAP - 1.0))) { stretch = slack }
+        if slack < 0.0 {
+            // An unbreakable run can overflow, but it must never collapse its spaces.
+            stretch = std.f32.max(slack, 0.0 - (gaps.to_f32() * shrink + letters * letter_shrink))
+        } else if justify && gaps > 0 && !closes && (slack - letters * LETTER_MOST) / gaps.to_f32() <= space * (MAX_GAP - 1.0) { stretch = slack }
         out.push(Line { para: index.to_u32(), glyph: sg, glyph_end: e.glyph, width: w, spaces: gaps, stretch, hyphen: if hy { e.font + 1u8 } else { 0u8 }, indent: ind })
         prev = k
     }

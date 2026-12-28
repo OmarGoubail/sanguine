@@ -1,6 +1,8 @@
 # Sanguine
 
-An EPUB engine written in Blood. It turns a book into page images and keeps the layout separate from the font size, so a size change only breaks lines again.
+An EPUB engine written in Blood. `Book.read_at` parses the selected chapter and shapes paragraphs near the visible page. The render tool still reads the entire archive. A single long paragraph can delay the first page.
+
+`Reader.position` maps a touch to a UTF-8 byte in normalized chapter text. Use that byte for `resize` or `change_font`. Save `bookmark()` with the same book edition. `turn` crosses chapter boundaries. `count_job` is optional: call `count_step` once per idle opportunity until it returns false. A resize invalidates old counts. `page_count` counts the chapter from its start, independently of the current anchor.
 
 It is early. It reads headings, paragraphs, quotes, lists, bold and italic in left-to-right books. It does not yet read publisher CSS, images, tables, links, embedded fonts or right-to-left text.
 
@@ -15,7 +17,12 @@ It is early. It reads headings, paragraphs, quotes, lists, bold and italic in le
 
 ```sh
 blood check && blood test pkg/sanguine
+# Blood's verify package is a test-only dependency. The parser tape runs in the VM.
+blood test tools/countcheck && tools/countcheck/mutate.sh
+bench/limits/check.sh
 blood build render.main -o build/render
+# Change size twice, change font, turn, go back and reopen. Supply the second family's file prefix.
+./build/render BOOK.epub assets/fonts/Literata 740 1040 30 46 build/page- session PATH/NotoSerif
 # Uses every core; BLOOD_THREADS=1 keeps it to one.
 ./build/render BOOK.epub assets/fonts/Literata 1236 1648 44 96 build/page- 30
 

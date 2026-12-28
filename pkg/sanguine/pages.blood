@@ -31,10 +31,12 @@ pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) 
     let capacity = p.glyphs.len() / 40 + p.paras.len()
     let l = Layout { lines: Vec.with_capacity(capacity), placed: Vec.with_capacity(capacity), pages: [] }
     let y = s.margin
+    let group = Headings { pending: [], height: 0.0 }
     for i in 0..p.paras.len() {
         let after_heading = i == 0 || p.paras[i - 1].kind == .Heading
         let rows = break_block(p, i, after_heading, s, fonts, mut b, mut l.lines)
-        let _ = place_block(rows, s, mut l, mut y, 0, false)
+        let more = rows.heading && i + 1 < p.paras.len() && p.paras[i + 1].kind == .Heading
+        let _ = place_group(mut group, rows, more, s, mut l, mut y, Cursor { block: i, line: 0 }, false)
     }
     finish_page(mut l)
     l
@@ -73,15 +75,43 @@ priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, fro
     }
 }
 
+/// Hold consecutive titles together, looking ahead by at most one screen of headings.
+priv struct Headings { pending: Vec<Rows>, height: f32 }
+
+priv fn place_group(mut h: Headings, rows: Rows, more: bool, s: Settings, mut layout: Layout, mut y: f32, at: Cursor, single: bool) -> Option<Cursor> {
+    if more && at.line == 0 && h.height < s.height.to_f32() - 2.0 * s.margin {
+        h.pending.push(rows)
+        h.height += rows.gap + rows.step * rows.count.to_f32()
+        return .None
+    }
+    let grouped = !h.pending.is_empty()
+    if grouped {
+        h.height += rows.gap + rows.step * rows.count.to_f32()
+        for i in 0..h.pending.len() {
+            let title = h.pending[i]
+            h.height -= title.gap + title.step * title.count.to_f32()
+            if place_block(title, s, mut layout, mut y, 0, single, i == 0, h.height) is .Some(line) {
+                return .Some(Cursor { block: at.block - h.pending.len() + i, line })
+            }
+        }
+        h.pending.clear()
+        h.height = 0.0
+    }
+    if place_block(rows, s, mut layout, mut y, at.line, single, !grouped, 0.0) is .Some(line) {
+        return .Some(Cursor { block: at.block, line })
+    }
+    .None
+}
+
 /// A one-page request returns the first line not placed, relative to this paragraph.
-priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, skip: u64, single: bool) -> Option<u64> {
+priv fn place_block(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, skip: u64, single: bool, first: bool, following: f32) -> Option<u64> {
     let bottom = s.height.to_f32() - s.margin
     let body_step = s.size * s.leading
     let page_from = if layout.pages.is_empty() { 0u64 } else { layout.pages[layout.pages.len() - 1].to.to_u64() }
     if layout.placed.len() != page_from {
         y += rows.gap
-        // A heading stays with the first two lines after it.
-        if rows.heading && y + (rows.step * rows.count.to_f32() + body_step * 2.5) > bottom {
+        // A three-line paragraph cannot split into two lines and a widow.
+        if first && rows.heading && y + rows.step * rows.count.to_f32() + following + body_step * 3.5 > bottom {
             if single { return .Some(0) }
             finish_page(mut layout)
             page_from = layout.placed.len()
