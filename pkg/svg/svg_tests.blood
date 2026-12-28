@@ -105,12 +105,100 @@ test "a stroke under a stretching transform widens with it" {
 }
 
 test "left-out content is listed once each while the rest is drawn" {
-    let p = draw(doc(10, 10, "<style>rect{fill:red}</style><text>hi</text><text>again</text><rect width='5' height='5' fill='url(#g) black'/><rect x='5' width='5' height='5' fill='url(#g)'/><image href='a.png'/><g clip-path='url(#c)'/>"), 10, 10)?
+    let p = draw(doc(10, 10, "<style>g rect{fill:red}</style><text>hi</text><text>again</text><rect width='5' height='5' fill='url(#g) black'/><rect x='5' width='5' height='5' fill='url(#g)'/><image href='a.png'/><g clip-path='url(#c)'/>"), 10, 10)?
     assert !p.is_exact()
     assert left_out(p) == [Feature.Stylesheet, Feature.Text, Feature.PaintServer, Feature.Image, Feature.ClipPath]
     assert at(p, 2, 2) == 0 && at(p, 7, 2) == 255
-    let defs = draw(doc(4, 4, "<defs><style>.a{fill:red}</style></defs><rect class='a' width='4' height='4'/>"), 4, 4)?
-    assert left_out(defs) == [Feature.Stylesheet]
+}
+
+test "style rules apply by specificity, then place, between attributes and the style attribute" {
+    let sheet = "<style>/* rect{fill:black} */ .b{fill:#808080} rect, circle{fill:black} #w{fill:white} .w.x{fill:white} .i{fill:white !important}</style>"
+    // Each 1-pixel rect: the class beats the later type rule, the id beats both, both classes must be present,
+    // the rule beats the attribute, the style attribute beats the rule, and an important rule beats the style attribute.
+    let body = "<rect class='b' width='1' height='1'/><rect x='1' id='w' class='b' width='1' height='1'/><rect x='2' class='w' width='1' height='1'/><rect x='3' class='w x' width='1' height='1'/><rect x='4' class='b' fill='white' width='1' height='1'/><rect x='5' class='b' style='fill:white' width='1' height='1'/><rect x='6' class='i' style='fill:black' width='1' height='1'/>"
+    let p = draw(doc(7, 1, "$sheet$body"), 7, 1)?
+    assert p.is_exact()
+    assert [at(p, x, 0) for x in 0..7] == [128u8, 255, 0, 255, 128, 255, 255]
+    // A sheet after the shapes, even in definitions, still styles them.
+    let late = draw(doc(2, 1, "<rect class='a' width='1' height='1'/><defs><style><![CDATA[.a{fill:white}]]></style></defs>"), 2, 1)?
+    assert late.is_exact() && at(late, 0, 0) == 255
+}
+
+test "style rules that are not read are noted while the rest apply" {
+    let p = draw(doc(3, 1, "<style>@media print{.a{fill:black}} g > rect{fill:black} .a{fill:#808080} a:hover{fill:black}</style><g><rect class='a' width='1' height='1'/></g>"), 3, 1)?
+    assert left_out(p) == [Feature.Stylesheet]
+    assert at(p, 0, 0) == 128
+    let other = draw(doc(1, 1, "<style type='text/sass'>.a{fill:white}</style><rect class='a' width='1' height='1'/>"), 1, 1)?
+    assert left_out(other) == [Feature.Stylesheet] && at(other, 0, 0) == 0
+}
+
+test "rule matching counts against the work limit" {
+    let rules = ""
+    for i in 0..200u64 { rules = "$rules .c$i{fill:black}" }
+    let shapes = ""
+    for _ in 0..200u64 { shapes = "$shapes<rect width='1' height='1'/>" }
+    let source = doc(1, 1, "<style>$rules</style>$shapes")
+    let limits = Limits { max_work: 20_000 }
+    assert refusal(source, 1, 1, limits) == .Some(Error.TooLarge { limit: .Work })
+    assert refusal(source, 1, 1, Limits.standard()) == .None
+}
+
+/// The gray of a black-to-white gradient at `t`, from 0 to 1.
+priv fn ramp_gray(t: f64) -> u8 { std.f64.floor(t * 255.0 + 0.5).to_u64().to_u8() }
+
+/// Whether `got` is within two levels of `want`, the ramp's step and rounding.
+priv fn near(got: u8, want: u8) -> bool { std.num.max(got, want) - std.num.min(got, want) <= 2 }
+
+test "a linear gradient runs from its first stop to its last across the shape" {
+    let stops = "<stop offset='0' stop-color='black'/><stop offset='1' style='stop-color:#fff'/>"
+    // Across the user space from 0 to 10, and across a shape's own box from 10 to 20 by default.
+    let user = "<linearGradient id='u' gradientUnits='userSpaceOnUse' x1='0' x2='10'>$stops</linearGradient>"
+    let own = "<linearGradient id='b'>$stops</linearGradient>"
+    let p = draw(doc(20, 2, "<defs>$user$own</defs><rect width='10' height='1' fill='url(#u)'/><rect x='10' width='10' height='1' fill='url(#b)'/><rect x='10' y='1' width='10' height='1' fill='url(#u)'/>"), 20, 2)?
+    assert p.is_exact()
+    for x in 0..10u64 {
+        let want = ramp_gray((x.to_f64() + 0.5) / 10.0)
+        assert near(at(p, x, 0), want) && near(at(p, x + 10, 0), want)
+    }
+    // Past its end, a user-space gradient pads with its last stop.
+    assert at(p, 15, 1) == 255
+}
+
+test "a gradient follows its transform, the shape's transform and its spread" {
+    let stops = "<stop offset='0'/><stop offset='1' stop-color='white'/>"
+    let grads = "<linearGradient id='p' gradientUnits='userSpaceOnUse' x2='5'>$stops</linearGradient><linearGradient id='f' href='#p' spreadMethod='reflect'/><linearGradient id='r' href='#p' spreadMethod='repeat'/><linearGradient id='v' href='#p' gradientTransform='rotate(90)'/><linearGradient id='ff' href='#f'/>"
+    let p = draw(doc(10, 10, "$grads<rect width='10' height='1' fill='url(#p)'/><rect y='1' width='10' height='1' fill='url(#f)'/><rect y='2' width='10' height='1' fill='url(#r)'/><rect y='3' width='5' height='1' fill='url(#p)' transform='translate(0 3) scale(2 1) translate(0 -3)'/><rect x='9' y='4' width='1' height='6' fill='url(#v)'/><rect y='5' width='8' height='1' fill='url(#ff)'/>"), 10, 10)?
+    assert p.is_exact()
+    // At x = 6.5, t is 1.3: padded, reflected and repeated.
+    assert at(p, 6, 0) == 255 && near(at(p, 6, 1), ramp_gray(0.7)) && near(at(p, 6, 2), ramp_gray(0.3))
+    // A reference to a reference takes the spread and the stops of both.
+    assert near(at(p, 6, 5), ramp_gray(0.7))
+    // Scaled by two, the gradient reaches white at x = 10, not 5.
+    assert near(at(p, 2, 3), ramp_gray(0.25)) && near(at(p, 7, 3), ramp_gray(0.75))
+    // Turned a quarter, it runs down instead of across.
+    assert near(at(p, 9, 4), ramp_gray(0.9)) && at(p, 9, 6) == 255
+}
+
+test "a gradient's stops count against the work limit each time a shape uses it" {
+    let stops = ""
+    for i in 0..2000u64 { stops = "$stops<stop offset='${i.to_f64() / 2000.0}'/>" }
+    let shapes = ""
+    for _ in 0..200u64 { shapes = "$shapes<rect width='1' height='1' fill='url(#g)'/>" }
+    let source = doc(1, 1, "<linearGradient id='g'>$stops</linearGradient>$shapes")
+    assert refusal(source, 1, 1, Limits { max_work: 200_000 }) == .Some(Error.TooLarge { limit: .Work })
+    assert refusal(source, 1, 1, Limits.standard()) == .None
+}
+
+test "stop opacity fades a gradient, and one stop paints a solid color" {
+    let p = draw(doc(2, 1, "<linearGradient id='h'><stop stop-opacity='0.5'/><stop offset='1' stop-opacity='0.5'/></linearGradient><linearGradient id='o'><stop stop-color='#808080'/></linearGradient><rect width='1' height='1' fill='url(#h)'/><rect x='1' width='1' height='1' fill='url(#o)'/>"), 2, 1)?
+    assert p.is_exact()
+    assert near(at(p, 0, 0), 128) && at(p, 1, 0) == 128
+}
+
+test "paint servers that are not drawn are noted and use their fallback" {
+    let p = draw(doc(3, 1, "<rect width='1' height='1' fill='url(#later) #808080'/><linearGradient id='later'><stop/></linearGradient><radialGradient id='r'><stop/></radialGradient><rect x='1' width='1' height='1' fill='url(#r) black'/><linearGradient id='bad' href='#r'><stop/></linearGradient><rect x='2' width='1' height='1' fill='url(#bad)'/>"), 3, 1)?
+    assert left_out(p) == [Feature.PaintServer]
+    assert at(p, 0, 0) == 128 && at(p, 1, 0) == 0 && at(p, 2, 0) == 255
 }
 
 test "content that is not drawn on purpose does not count as left out" {
@@ -250,6 +338,39 @@ test "mutated and truncated documents draw or fail, and never trap" {
     }
     // Most edits land in attribute values and still draw.
     assert drawn > 500
+}
+
+test "mutated stylesheets and gradients draw or fail, and never trap" {
+    let seed = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><style>/* x */ .a{fill:url(#g)} #b, rect.c{stroke:#000 !important;stroke-width:2} @media print{rect{fill:red}}</style><linearGradient id='g' x1='10%' x2='1' gradientTransform='skewX(20)' spreadMethod='reflect'><stop offset='0'/><stop offset='50%' stop-color='#fff' stop-opacity='.5'/></linearGradient><linearGradient id='h' href='#g' gradientUnits='userSpaceOnUse' x2='20'/><rect class='a' width='10' height='10'/><rect id='b' class='c' x='10' width='10' height='10' fill='url(#h) red'/></svg>"
+    let bytes: [u8] = seed
+    for cut in 0..bytes.len() {
+        assert refusal(bytes[0..cut], 20, 10, Limits.standard()).is_some()
+    }
+    let glyphs: [u8] = "<>/='\" -.e019#()%{}:;,!*@"
+    let state: u64 = 11
+    let drawn: u64 = 0
+    for _ in 0..2000 {
+        let edited = Vec.with_capacity<u8>(bytes.len() + 8)
+        for b in bytes { edited.push(b) }
+        for _ in 0..1 + next(mut state) % 4 {
+            let i = next(mut state) % edited.len()
+            let g = glyphs[next(mut state) % glyphs.len()]
+            match next(mut state) % 3 {
+                0 => edited[i] = g,
+                1 => edited.insert(i, g)?,
+                _ => { let _ = edited.remove(i) ?? 0u8 },
+            }
+        }
+        match try render(edited, 20, 10, Limits.standard(), []) {
+            .Ok(p) => {
+                assert p.gray.len() == 200
+                drawn += 1
+            },
+            .Err(_) => {},
+        }
+    }
+    // Edits in names and values still draw.
+    assert drawn > 300
 }
 
 priv fn literata() -> Vec<shape.Font> needs { std.sys.Fs } fails { std.sys.IoError, shape.BadFont } {

@@ -306,6 +306,8 @@ priv enum Paint {
     Current
     /// A gradient or pattern, which is not drawn. `fallback` is the color written after its reference.
     Server { fallback: Option<Color> }
+    /// The linear gradient at `index` among those the document defined.
+    Gradient { index: u64, fallback: Option<Color> }
 }
 
 priv fn paint(raw: [u8]) -> Option<Paint> {
@@ -321,6 +323,18 @@ priv fn paint(raw: [u8]) -> Option<Paint> {
         return .Some(.Server { fallback: .Some(color(rest)?) })
     }
     .Some(.Solid { color: color(s)? })
+}
+
+/// The id that a `url(#id)` paint names, or none for another kind of paint or a link outside the document.
+priv fn url_id(raw: [u8]) -> Option<[u8]> {
+    let s = trimmed(raw)
+    if s.len() < 5 || !is_word(s[0..4], "url(") { return .None }
+    let close = s.find_byte(0, s.len(), ')')
+    if close == s.len() { return .None }
+    let inner = trimmed(s[4..close])
+    if inner.len() >= 2 && (inner[0] == '"' || inner[0] == '\'') && inner[inner.len() - 1] == inner[0] { inner = trimmed(inner[1..inner.len() - 1]) }
+    if inner.len() < 2 || inner[0] != '#' { return .None }
+    .Some(inner[1..inner.len()])
 }
 
 priv fn radians(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }

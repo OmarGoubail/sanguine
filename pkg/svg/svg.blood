@@ -1,7 +1,8 @@
-/// Draws SVG illustrations in grayscale: sizes and view boxes, transforms, paths, basic shapes, fills, strokes and
-/// one-line horizontal text labels in the faces the caller gives. Images, references, stylesheets, gradients,
-/// clipping, masks, filters, markers and text that needs more than a plain label are left out, and each `Picture`
-/// lists what it left out, so a caller can tell a faithful drawing from a partial one.
+/// Draws SVG illustrations in grayscale: sizes and view boxes, transforms, paths, basic shapes, fills, strokes,
+/// linear gradients, `style` rules that select one element by type, class or id, and one-line horizontal text labels
+/// in the faces the caller gives. Images, references, other stylesheet rules, other paint servers, clipping, masks,
+/// filters, markers and text that needs more than a plain label are left out, and each `Picture` lists what it left
+/// out, so a caller can tell a faithful drawing from a partial one.
 namespace svg
 
 /// Bounds on one drawing. A drawing that would pass one fails `Error.TooLarge` instead.
@@ -55,9 +56,11 @@ pub enum Feature {
     NestedSvg
     ForeignObject
     Switch
-    /// A `style` element. Its rules are not applied.
+    /// A `style` rule that was not applied: a selector of more than one element, a pseudo-class, an at-rule, a
+    /// nested rule or a sheet that is not CSS.
     Stylesheet
-    /// A gradient or pattern fill or stroke, drawn in its fallback color or not at all.
+    /// A radial gradient, a pattern, a gradient that a fill names before defining it or that refers to one it
+    /// cannot read, or a gradient fill of text. Drawn in its fallback color or not at all.
     PaintServer
     ClipPath
     Mask
@@ -293,8 +296,9 @@ priv struct Geometry {
     glyph_placement: bool
 }
 
-/// What an element's own attributes say.
-priv struct Element { style: Style, own: Matrix, opacity: f64, shown: bool, geometry: Geometry }
+/// What an element's own attributes and the stylesheet say. `stop_color` and `stop_opacity` matter only for a
+/// gradient stop.
+priv struct Element { style: Style, own: Matrix, opacity: f64, shown: bool, geometry: Geometry, stop_color: Color, stop_opacity: f64 }
 
 priv struct Walk {
     canvas: Canvas
@@ -315,6 +319,13 @@ priv struct Walk {
     /// The width and height that percentages refer to, in user units.
     vw: f64
     vh: f64
+    sheet: Sheet
+    /// Linear gradients defined so far, and the first one of each id.
+    gradients: Vec<Gradient>
+    gradient_ids: Map<str, u64>
+    /// The gradient whose element is open, and that element's place in the stack.
+    building: Option<u64>
+    building_depth: u64
 }
 
 /// A namespace prefix that an open element declares, and whether it names SVG. `depth` is that element's place
@@ -384,11 +395,14 @@ priv fn Walk.unbind(mut w: Walk) {
 }
 
 /// Whether names with `prefix` are SVG names. Unprefixed names count as SVG when no default namespace is declared.
-priv fn Walk.is_svg(w: Walk, prefix: [u8]) -> bool {
-    let i = w.bindings.len()
+priv fn Walk.is_svg(w: Walk, prefix: [u8]) -> bool { svg_prefix(w.bindings, prefix) }
+
+/// Whether `bindings`, innermost last, make names with `prefix` SVG names.
+priv fn svg_prefix(bindings: [Binding], prefix: [u8]) -> bool {
+    let i = bindings.len()
     while i > 0 {
         i -= 1
-        if std.bytes.eq(w.bindings[i].prefix, prefix) { return w.bindings[i].svg }
+        if std.bytes.eq(bindings[i].prefix, prefix) { return bindings[i].svg }
     }
     prefix.len() == 0
 }
@@ -408,7 +422,11 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits, faces: [sha
     if width == 0 || height == 0 { fail Error.Empty }
     if width > limits.max_side || height > limits.max_side { fail Error.TooLarge { limit: .Side } }
     if width * height > limits.max_pixels { fail Error.TooLarge { limit: .Pixels } }
-    let w = Walk { canvas: canvas(width, height, limits), issues: [], stack: [], bindings: [], entities: [], label: .None, shaper: shape.Shaper.new(), curves: [], text: 0, max_text: limits.max_text, labels: [], vw: width.to_f64(), vh: height.to_f64() }
+    // Rules may come after what they style, so every sheet is read before anything is drawn.
+    let gathered = gather_sheets(source)
+    let sheet = parse_sheet(gathered.texts)
+    let w = Walk { canvas: canvas(width, height, limits), issues: [], stack: [], bindings: [], entities: [], label: .None, shaper: shape.Shaper.new(), curves: [], text: 0, max_text: limits.max_text, labels: [], vw: width.to_f64(), vh: height.to_f64(), sheet, gradients: [], gradient_ids: Map.new(), building: .None, building_depth: 0 }
+    if gathered.other_type || w.sheet.skipped { w.note(.Stylesheet, gathered.at) }
     let s = xml.Scanner.new()
     s.push(source)
     s.finish()
@@ -431,7 +449,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits, faces: [sha
                     w.bind(token, buf)
                     if !started {
                         if !w.is_svg(token.prefix(buf)) { fail Error.NotSvg }
-                        w.begin(read_root(token, buf)?, token, buf)
+                        w.begin(read_root(token, buf)?, token, buf)?
                         started = true
                     } else {
                         w.open(token, buf)?
@@ -441,6 +459,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits, faces: [sha
                         let _ = w.stack.pop() ?? Frame { name: [], style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true }
                         w.unbind()
                         w.close_label(faces)?
+                        w.close_gradient()
                         if w.stack.is_empty() { ended = true }
                     }
                 } else if token.kind is .EndTag {
@@ -449,6 +468,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits, faces: [sha
                     let _ = w.stack.pop() ?? Frame { name: [], style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true }
                     w.unbind()
                     w.close_label(faces)?
+                    w.close_gradient()
                     if w.stack.is_empty() { ended = true }
                 } else if token.kind is .Text || token.kind is .Cdata {
                     w.characters(token, buf)
@@ -462,7 +482,7 @@ pub fn render(source: [u8], width: u64, height: u64, limits: Limits, faces: [sha
 }
 
 /// Opens the root element: maps its view box onto the picture.
-priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) {
+priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) fails { Error } {
     let pw = w.canvas.width.to_f64()
     let ph = w.canvas.height.to_f64()
     let (iw, ih) = root.dims.size()
@@ -483,7 +503,7 @@ priv fn Walk.begin(mut w: Walk, root: Root, t: xml.Token, buf: [u8]) {
         w.vw = vb.width
         w.vh = vb.height
     }
-    let e = w.read(t, buf, Style.initial())
+    let e = w.read(t, buf, Style.initial())?
     let name = t.qualified(buf).to_vec()
     if e.opacity < 1.0 { w.note(.GroupOpacity, t.start) }
     w.stack.push(Frame { name, style: move e.style, matrix: times(matrix, e.own), opacity: e.opacity, hidden: hidden || !e.shown })
@@ -507,18 +527,22 @@ priv fn Walk.open(mut w: Walk, t: xml.Token, buf: [u8]) fails { Error } {
     let skip = w.stack[top].hidden || !w.is_svg(t.prefix(buf))
     let local = t.local(buf)
     if w.label.is_some() {
-        w.open_in_label(t, buf, move name, skip)
+        w.open_in_label(t, buf, move name, skip)?
         return
     }
     if !skip && std.bytes.eq(local, "text") {
-        w.open_label(t, buf, move name)
+        w.open_label(t, buf, move name)?
         return
+    }
+    // Gradients are defined wherever they sit, even inside `defs` or a hidden group.
+    if w.is_svg(t.prefix(buf)) && std.bytes.eq(local, "linearGradient") {
+        w.open_gradient(t, buf)
+    } else if w.is_svg(t.prefix(buf)) && std.bytes.eq(local, "stop") && w.building.is_some() && w.building_depth + 1 == w.stack.len() {
+        w.add_stop(t, buf)?
     }
     let shape = listed(" path rect circle ellipse line polyline polygon ", local)
     let container = std.bytes.eq(local, "g") || std.bytes.eq(local, "a")
     if skip || !(shape || container) {
-        // A stylesheet anywhere, even among definitions, may restyle what is drawn.
-        if std.bytes.eq(local, "style") && w.is_svg(t.prefix(buf)) { w.note(.Stylesheet, t.start) }
         if !skip {
             let missing: Option<Feature> = if std.bytes.eq(local, "image") {
                 .Some(.Image)
@@ -541,7 +565,7 @@ priv fn Walk.open(mut w: Walk, t: xml.Token, buf: [u8]) fails { Error } {
     let parent = w.stack[top].style.clone()
     let matrix = w.stack[top].matrix
     let opacity = w.stack[top].opacity
-    let e = w.read(t, buf, move parent)
+    let e = w.read(t, buf, move parent)?
     let m = times(matrix, e.own)
     let alpha = opacity * e.opacity
     if container {
@@ -567,26 +591,34 @@ priv fn Walk.resolve(mut w: Walk, p: Paint, current: Color, at: u64) -> Option<C
             w.note(.PaintServer, at)
             fallback
         },
+        // Only shapes take gradients.
+        .Gradient { fallback, .. } => {
+            w.note(.PaintServer, at)
+            fallback
+        },
     }
 }
 
 /// Fills, then strokes, one shape.
 priv fn Walk.draw(mut w: Walk, cmds: [Cmd], style: Style, m: Matrix, alpha: f64, faded: bool, at: u64) fails { Error } {
     w.canvas.held = 0
-    let fill = w.resolve(style.fill, style.color, at)
-    let stroke: Option<Color> = if style.width > 0.0 { w.resolve(style.stroke, style.color, at) } else { .None }
-    if faded && fill.is_some() && stroke.is_some() { w.note(.GroupOpacity, at) }
     let half = style.width / 2.0
-    let margin = if stroke.is_some() { half * stretch(m) * std.f64.max(style.miter, 1.5) } else { 0.0 }
+    let stroked = style.width > 0.0 && style.stroke != .Nothing
+    let margin = if stroked { half * stretch(m) * std.f64.max(style.miter, 1.5) } else { 0.0 }
     let polys = flatten(cmds, m, margin, mut w.canvas)?
+    let fill = w.ink(style.fill, style.color, polys, m, at)
+    let stroke: Option<Ink> = if style.width > 0.0 { w.ink(style.stroke, style.color, polys, m, at) } else { .None }
+    if faded && fill.is_some() && stroke.is_some() { w.note(.GroupOpacity, at) }
     if fill is .Some(f) {
         fill_polys(polys, m, mut w.canvas)?
-        fill_edges(mut w.canvas, style.even_odd, f.gray, f.alpha * style.fill_opacity * alpha)?
+        if f.ramp is .Some(r) { ramp_table(w.gradients[w.gradients[r.index].spec.stops_of].stops, mut w.canvas)? }
+        fill_edges(mut w.canvas, style.even_odd, f.color.gray, f.color.alpha * style.fill_opacity * alpha, f.ramp)?
     }
     if stroke is .Some(s) {
         let pen = Pen { half, cap: style.cap, join: style.join, miter: style.miter, dashes: style.dashes.clone(), offset: style.dash_offset }
         stroke_polys(polys, pen, m, mut w.canvas)?
-        fill_edges(mut w.canvas, false, s.gray, s.alpha * style.stroke_opacity * alpha)?
+        if s.ramp is .Some(r) { ramp_table(w.gradients[w.gradients[r.index].spec.stops_of].stops, mut w.canvas)? }
+        fill_edges(mut w.canvas, false, s.color.gray, s.color.alpha * style.stroke_opacity * alpha, s.ramp)?
     }
     if w.canvas.lost {
         w.canvas.lost = false
@@ -595,14 +627,155 @@ priv fn Walk.draw(mut w: Walk, cmds: [Cmd], style: Style, m: Matrix, alpha: f64,
     }
 }
 
-/// Reads an element's attributes and its `style` attribute over its parent's style.
-priv fn Walk.read(mut w: Walk, t: xml.Token, buf: [u8], move parent: Style) -> Element {
+/// Starts a gradient: takes what it refers to, then its own attributes.
+priv fn Walk.open_gradient(mut w: Walk, t: xml.Token, buf: [u8]) {
+    let index = w.gradients.len()
+    let g = Spec { x1: .None, y1: .None, x2: .None, y2: .None, bbox: .None, transform: .None, spread: .None, stops_of: index, broken: false }
+    let id: str = ""
+    let it = t.attrs(buf)
+    while it.next(buf) is .Some(a) {
+        let key = a.local(buf)
+        if std.bytes.eq(key, "href") {
+            let target: [u8] = a.value(buf)
+            let found: Option<u64> = if target.len() > 1 && target[0] == '#' { w.gradient_ids.lookup(std.text.from_utf8_lossy(target[1..target.len()])) } else { .None }
+            if found is .Some(i) {
+                g = w.gradients[i].spec.clone()
+            } else {
+                g.broken = true
+            }
+        }
+    }
+    let it2 = t.attrs(buf)
+    while it2.next(buf) is .Some(a) {
+        if a.prefix(buf).len() > 0 { continue }
+        let key = a.local(buf)
+        let value: [u8] = a.value(buf)
+        let ok = true
+        if std.bytes.eq(key, "id") {
+            id = a.value(buf)
+        } else if listed(" x1 y1 x2 y2 ", key) {
+            let c = coord(value)
+            if c.is_none() { ok = false }
+            if std.bytes.eq(key, "x1") { g.x1 = c } else if std.bytes.eq(key, "y1") { g.y1 = c } else if std.bytes.eq(key, "x2") { g.x2 = c } else { g.y2 = c }
+        } else if std.bytes.eq(key, "gradientUnits") {
+            if std.bytes.eq(value, "userSpaceOnUse") { g.bbox = .Some(false) } else if std.bytes.eq(value, "objectBoundingBox") { g.bbox = .Some(true) } else { ok = false }
+        } else if std.bytes.eq(key, "gradientTransform") {
+            if transform(value) is .Some(m) { g.transform = .Some(m) } else { ok = false }
+        } else if std.bytes.eq(key, "spreadMethod") {
+            if std.bytes.eq(value, "pad") { g.spread = .Some(.Pad) } else if std.bytes.eq(value, "reflect") { g.spread = .Some(.Reflect) } else if std.bytes.eq(value, "repeat") { g.spread = .Some(.Repeat) } else { ok = false }
+        }
+        if !ok { w.note(.BadValue, a.name_start) }
+    }
+    w.gradients.push(Gradient { spec: move g, stops: [] })
+    if id.len() > 0 && w.gradient_ids.lookup(id) is .None { w.gradient_ids.insert(id, index) }
+    w.building = .Some(index)
+    w.building_depth = w.stack.len()
+}
+
+/// Adds a `stop` of the open gradient. Offsets never go back.
+priv fn Walk.add_stop(mut w: Walk, t: xml.Token, buf: [u8]) fails { Error } {
+    let .Some(index) = w.building else { return }
+    let e = w.read(t, buf, Style.initial())?
+    let offset: f64 = 0.0
+    if t.attr(buf, "offset") is .Some(a) {
+        if fraction(a.value(buf)) is .Some(v) { offset = v } else { w.note(.BadValue, a.name_start) }
+    }
+    // Its own stops replace those it refers to.
+    let g = index
+    w.gradients[g].spec.stops_of = g
+    let n = w.gradients[g].stops.len()
+    if n > 0 { offset = std.f64.max(offset, w.gradients[g].stops[n - 1].offset) }
+    w.gradients[g].stops.push(Stop { offset, gray: e.stop_color.gray, alpha: e.stop_color.alpha * e.stop_opacity })
+}
+
+/// Ends the open gradient once its element has closed.
+priv fn Walk.close_gradient(mut w: Walk) {
+    if w.building.is_some() && w.stack.len() <= w.building_depth { w.building = .None }
+}
+
+/// `p` pointing at the gradient its `url` names, when one is defined by now.
+priv fn Walk.linked(w: Walk, p: Paint, raw: [u8]) -> Paint {
+    let .Server { fallback } = p else { return p }
+    let .Some(id) = url_id(raw) else { return p }
+    let .Some(index) = w.gradient_ids.lookup(std.text.from_utf8_lossy(id)) else { return p }
+    .Gradient { index, fallback }
+}
+
+/// What `p` paints a shape with, if anything. `polys` are the shape in user space and `m` maps them to pixels.
+priv fn Walk.ink(mut w: Walk, p: Paint, current: Color, polys: [Poly], m: Matrix, at: u64) -> Option<Ink> {
+    let .Gradient { index, fallback } = p else {
+        let c = w.resolve(p, current, at)?
+        return .Some(Ink { color: c, ramp: .None })
+    }
+    let g = w.gradients[index].spec.clone()
+    if g.broken {
+        w.note(.PaintServer, at)
+        return .Some(Ink { color: fallback?, ramp: .None })
+    }
+    let n = w.gradients[g.stops_of].stops.len()
+    if n == 0 { return .None }
+    let end = w.gradients[g.stops_of].stops[n - 1]
+    let last = Color { gray: end.gray, alpha: end.alpha }
+    if n == 1 { return .Some(Ink { color: last, ramp: .None }) }
+    let bbox = g.bbox ?? true
+    let frame = identity()
+    if bbox {
+        let lo = Point { x: std.f64.INFINITY, y: std.f64.INFINITY }
+        let hi = Point { x: std.f64.NEG_INFINITY, y: std.f64.NEG_INFINITY }
+        for poly in polys {
+            for q in poly.pts {
+                lo = Point { x: std.f64.min(lo.x, q.x), y: std.f64.min(lo.y, q.y) }
+                hi = Point { x: std.f64.max(hi.x, q.x), y: std.f64.max(hi.y, q.y) }
+            }
+        }
+        // A box without width or height has no gradient to show.
+        if !(hi.x > lo.x && hi.y > lo.y) { return .None }
+        frame = Matrix { a: hi.x - lo.x, b: 0.0, c: 0.0, d: hi.y - lo.y, e: lo.x, f: lo.y }
+    }
+    let x1 = if g.x1 is .Some(c) { resolve_coord(c, bbox, w.vw) } else { 0.0 }
+    let y1 = if g.y1 is .Some(c) { resolve_coord(c, bbox, w.vh) } else { 0.0 }
+    let x2 = if g.x2 is .Some(c) { resolve_coord(c, bbox, w.vw) } else if bbox { 1.0 } else { w.vw }
+    let y2 = if g.y2 is .Some(c) { resolve_coord(c, bbox, w.vh) } else { 0.0 }
+    let dx = x2 - x1
+    let dy = y2 - y1
+    let span = dx * dx + dy * dy
+    // Both ends at one place paint the last stop.
+    if !(span > 0.0) { return .Some(Ink { color: last, ramp: .None }) }
+    let gm = times(m, times(frame, g.transform ?? identity()))
+    let det = gm.a * gm.d - gm.b * gm.c
+    if !(det != 0.0 && std.f64.is_finite(det)) { return .None }
+    // The inverse of `gm` takes a pixel back to gradient space, where `t` is its share of the way from one end to
+    // the other.
+    let ia = gm.d / det
+    let ib = 0.0 - gm.b / det
+    let ic = 0.0 - gm.c / det
+    let id = gm.a / det
+    let ie = (gm.c * gm.f - gm.d * gm.e) / det
+    let jf = (gm.b * gm.e - gm.a * gm.f) / det
+    let ramp = Ramp {
+        tx: (ia * dx + ib * dy) / span
+        ty: (ic * dx + id * dy) / span
+        t0: ((ie - x1) * dx + (jf - y1) * dy) / span
+        spread: g.spread ?? .Pad
+        index
+    }
+    if !(std.f64.is_finite(ramp.tx) && std.f64.is_finite(ramp.ty) && std.f64.is_finite(ramp.t0)) { return .None }
+    .Some(Ink { color: Color { gray: 0.0, alpha: 1.0 }, ramp: .Some(ramp) })
+}
+
+
+/// Reads an element's attributes, the stylesheet rules that select it and its `style` attribute over its parent's
+/// style, in CSS order: attributes, rules, the `style` attribute, then important rules and important declarations of
+/// the `style` attribute. Matching counts as drawing work.
+priv fn Walk.read(mut w: Walk, t: xml.Token, buf: [u8], move parent: Style) -> Element fails { Error } {
     let e = Element {
         style: move parent
         own: identity()
         opacity: 1.0
         shown: true
         geometry: Geometry { x: .None, y: .None, width: .None, height: .None, rx: .None, ry: .None, cx: .None, cy: .None, r: .None, x1: .None, y1: .None, x2: .None, y2: .None, points: .None, d: .None, dx: .None, dy: .None, glyph_placement: false }
+        stop_color: Color { gray: 0.0, alpha: 1.0 }
+        stop_opacity: 1.0
     }
     let css: Option<str> = .None
     let it = t.attrs(buf)
@@ -654,21 +827,32 @@ priv fn Walk.read(mut w: Walk, t: xml.Token, buf: [u8], move parent: Style) -> E
             w.property(mut e, key, value, a.name_start)
         }
     }
-    if css is .Some(text) {
-        let src: [u8] = text
-        let at: u64 = 0
-        while at < src.len() {
-            let end = src.find_byte(at, src.len(), ';')
-            let decl = src[at..end]
-            let colon = decl.find_byte(0, decl.len(), ':')
-            if colon < decl.len() {
-                let value = trimmed(decl[colon + 1..decl.len()])
-                let bang = value.find_byte(0, value.len(), '!')
-                w.property(mut e, trimmed(decl[0..colon]), trimmed(value[0..bang]), t.start)
+    let inline: Vec<Decl> = if css is .Some(text) { declarations(text) } else { [] }
+    if w.sheet.selectors.is_empty() {
+        for d in inline { w.property(mut e, d.key, d.value, t.start) }
+        return e
+    }
+    let tag = t.local(buf)
+    let id: str = if t.attr(buf, "id") is .Some(a) { a.value(buf) } else { "" }
+    let classes: str = if t.attr(buf, "class") is .Some(a) { a.value(buf) } else { "" }
+    // Each selector compares a few names, and a class reads the element's class list.
+    charge(mut w.canvas, w.sheet.selectors.len() * (1 + classes.len() / 64))?
+    let sheet = std.mem.replace(mut w.sheet, empty_sheet())
+    let matched: Vec<u64> = []
+    for sel in sheet.selectors {
+        if selects(sel, tag, id, classes) { matched.push(sel.block) }
+    }
+    for important in [false, true] {
+        for b in matched {
+            for d in sheet.blocks[b] {
+                if d.important == important { w.property(mut e, d.key, d.value, t.start) }
             }
-            at = end + 1
+        }
+        for d in inline {
+            if d.important == important { w.property(mut e, d.key, d.value, t.start) }
         }
     }
+    w.sheet = move sheet
     e
 }
 
@@ -678,9 +862,19 @@ priv fn Walk.property(mut w: Walk, mut e: Element, key: [u8], raw: [u8], at: u64
     if std.bytes.eq(value, "inherit") { return }
     let ok = true
     if std.bytes.eq(key, "fill") {
-        if paint(value) is .Some(p) { e.style.fill = p } else { ok = false }
+        if paint(value) is .Some(p) { e.style.fill = w.linked(p, value) } else { ok = false }
     } else if std.bytes.eq(key, "stroke") {
-        if paint(value) is .Some(p) { e.style.stroke = p } else { ok = false }
+        if paint(value) is .Some(p) { e.style.stroke = w.linked(p, value) } else { ok = false }
+    } else if std.bytes.eq(key, "stop-color") {
+        if is_word(value, "currentcolor") {
+            e.stop_color = e.style.color
+        } else if color(value) is .Some(c) {
+            e.stop_color = c
+        } else {
+            ok = false
+        }
+    } else if std.bytes.eq(key, "stop-opacity") {
+        if fraction(value) is .Some(v) { e.stop_opacity = v } else { ok = false }
     } else if std.bytes.eq(key, "color") {
         if color(value) is .Some(c) { e.style.color = c } else { ok = false }
     } else if std.bytes.eq(key, "fill-opacity") {
@@ -892,12 +1086,12 @@ priv fn Walk.coordinate(mut w: Walk, raw: Option<str>, percent: f64, mut plain: 
 }
 
 /// Opens a `text` element: starts a label at its position.
-priv fn Walk.open_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>) {
+priv fn Walk.open_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>) fails { Error } {
     let top = w.stack.len() - 1
     let parent = w.stack[top].style.clone()
     let matrix = w.stack[top].matrix
     let opacity = w.stack[top].opacity
-    let e = w.read(t, buf, move parent)
+    let e = w.read(t, buf, move parent)?
     if !e.shown {
         w.stack.push(Frame { name, style: Style.initial(), matrix: identity(), opacity: 1.0, hidden: true })
         return
@@ -914,7 +1108,7 @@ priv fn Walk.open_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>
 
 /// Opens an element inside a label. A `tspan` without positions restyles what it holds. Titles and descriptions
 /// hold nothing to draw. Anything else makes the label more than a plain one.
-priv fn Walk.open_in_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>, skip: bool) {
+priv fn Walk.open_in_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<u8>, skip: bool) fails { Error } {
     let top = w.stack.len() - 1
     let local = t.local(buf)
     let quiet = skip || std.bytes.eq(local, "title") || std.bytes.eq(local, "desc") || std.bytes.eq(local, "metadata")
@@ -926,7 +1120,7 @@ priv fn Walk.open_in_label(mut w: Walk, t: xml.Token, buf: [u8], move name: Vec<
     let parent = w.stack[top].style.clone()
     let matrix = w.stack[top].matrix
     let opacity = w.stack[top].opacity
-    let e = w.read(t, buf, move parent)
+    let e = w.read(t, buf, move parent)?
     let g = e.geometry
     let placed = g.x.is_some() || g.y.is_some() || g.dx.is_some() || g.dy.is_some() || g.glyph_placement
     if placed || !e.style.plain_text || e.opacity < 1.0 || e.own != identity() { w.unplain() }
@@ -1007,7 +1201,7 @@ priv fn Walk.close_label(mut w: Walk, faces: [shape.Font]) fails { Error } {
         let .Some(fill) = w.resolve(style.fill, style.color, l.at) else { continue }
         w.canvas.held = 0
         fill_quads(outlines[i], l.matrix, mut w.canvas)?
-        fill_edges(mut w.canvas, false, fill.gray, fill.alpha * style.fill_opacity * l.opacity)?
+        fill_edges(mut w.canvas, false, fill.gray, fill.alpha * style.fill_opacity * l.opacity, .None)?
         if w.canvas.lost {
             w.canvas.lost = false
             w.canvas.edges.clear()

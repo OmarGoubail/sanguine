@@ -35,10 +35,12 @@ priv struct Canvas {
     /// Points and edges that the current shape holds, and how many it may.
     held: u64
     max_held: u64
+    /// The ink and opacity at each step of the current gradient, interleaved.
+    ramp: Vec<f32>
 }
 
 priv fn canvas(width: u64, height: u64, limits: Limits) -> Canvas {
-    Canvas { width, height, gray: Vec.filled(width * height, 255u8), area: [], edges: [], lost: false, work: 0, max_work: limits.max_work, held: 0, max_held: limits.max_held }
+    Canvas { width, height, gray: Vec.filled(width * height, 255u8), area: [], edges: [], lost: false, work: 0, max_work: limits.max_work, held: 0, max_held: limits.max_held, ramp: [] }
 }
 
 /// Counts work against the limit.
@@ -113,7 +115,8 @@ priv fn Canvas.cut(mut c: Canvas, p: Point, q: Point, down: bool, w: f64) fails 
 }
 
 /// Draws the collected edges in `gray` (0 to 1) at `alpha`, and forgets them.
-priv fn fill_edges(mut c: Canvas, even_odd: bool, gray: f64, alpha: f64) fails { Error } {
+/// With a `ramp`, each pixel takes its ink from the canvas's ramp table and its opacity times `alpha`.
+priv fn fill_edges(mut c: Canvas, even_odd: bool, gray: f64, alpha: f64, ramp: Option<Ramp>) fails { Error } {
     c.held -= std.num.min(c.held, c.edges.len())
     if c.lost || c.edges.is_empty() || alpha <= 0.0 {
         c.edges.clear()
@@ -175,7 +178,12 @@ priv fn fill_edges(mut c: Canvas, even_odd: bool, gray: f64, alpha: f64) fails {
                 if x >= stride { break }
             } else {
                 let was = c.gray[row + x].to_f32()
-                c.gray[row + x] = (was + (ink - was) * k * a + 0.5f32).to_u8()
+                if ramp is .Some(r) {
+                    let i = 2 * ramp_step(r, (ox + x).to_f64() + 0.5, (oy + y).to_f64() + 0.5)
+                    c.gray[row + x] = (was + (c.ramp[i] - was) * k * a * c.ramp[i + 1] + 0.5f32).to_u8()
+                } else {
+                    c.gray[row + x] = (was + (ink - was) * k * a + 0.5f32).to_u8()
+                }
             }
             x += 1
         }
