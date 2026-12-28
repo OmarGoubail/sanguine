@@ -1,0 +1,580 @@
+namespace mathml
+
+/// What a node is. `Fenced` exists only while its element is open: closing it rewrites it into a `Row` with
+/// its fences and separators as operators.
+@derive(Copy, Eq)
+pub enum Tag {
+    Math, Row, Ident, Number, Op, Text, Space, Frac, Sqrt, Root, Sub, Sup, SubSup, Under, Over, UnderOver,
+    Fenced, Style, Phantom, Enclose, Table, Tr, LabeledTr, Td, Multi, Pre, Empty, Semantics,
+    /// An element we do not know: its children show side by side, spaced apart so they stay legible.
+    Unknown,
+}
+
+/// `kids[kid..kid + count)` are the children and `text[start..end)` the text: a token's characters, a table's
+/// `columnalign` or an enclosure's `notation`.
+@derive(Copy)
+pub struct Node {
+    pub tag: Tag
+    pub flags: u32
+    /// A space's width or a fraction's rule thickness in ems, or a style's script level.
+    pub value: f32
+    pub kid: u32
+    pub count: u32
+    pub start: u32
+    pub end: u32
+}
+
+/// One `<math>` element, independent of the font. `nodes[0]` is the `math` element. `alt` marks an element with
+/// nothing to lay out but its `alttext`, which is then all of `text`.
+pub struct Expr { pub nodes: Vec<Node>, pub kids: Vec<u32>, pub text: str, pub display: bool, pub alt: bool = false }
+
+// The low three bits of `flags` choose `mathvariant`.
+pub const NORMAL: u32 = 1
+pub const BOLD: u32 = 2
+pub const ITALIC: u32 = 3
+pub const BOLD_ITALIC: u32 = 4
+pub const VARIANT: u32 = 7
+pub const DISPLAY_SET: u32 = 8
+pub const DISPLAY_ON: u32 = 16
+pub const LEVEL_SET: u32 = 32
+/// `value` adds to the script level instead of setting it.
+pub const LEVEL_ADD: u32 = 64
+pub const STRETCHY_SET: u32 = 128
+pub const STRETCHY_ON: u32 = 256
+pub const LARGEOP_SET: u32 = 512
+pub const LARGEOP_ON: u32 = 1024
+pub const MOVABLE_SET: u32 = 2048
+pub const MOVABLE_ON: u32 = 4096
+pub const ACCENT: u32 = 8192
+pub const ACCENT_UNDER: u32 = 16384
+pub const BEVELLED: u32 = 32768
+/// A fraction's `value` multiplies the default rule instead of giving its thickness.
+pub const THICK_TIMES: u32 = 65536
+/// A space or fraction has its own `value`.
+pub const VALUE_SET: u32 = 131072
+
+/// Deeper elements keep their text but lose their structure, so no expression can exhaust the stack.
+priv const MAX_DEPTH: u64 = 40
+/// An expression stops growing at this many nodes; the rest of its text is dropped.
+priv const MAX_NODES: u64 = 20000
+
+@derive(Copy)
+priv struct Open { node: u32, mark: u64 }
+
+priv struct Parse { nodes: Vec<Node>, kids: Vec<u32>, text: std.bytes.Bytes, pending: Vec<u32>, stack: Vec<Open> }
+
+priv fn is_ws(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+priv fn tag_of(n: [u8]) -> Tag {
+    if std.bytes.eq(n, "mi") { return .Ident }
+    if std.bytes.eq(n, "mn") { return .Number }
+    if std.bytes.eq(n, "mo") { return .Op }
+    if std.bytes.eq(n, "mtext") || std.bytes.eq(n, "ms") || std.bytes.eq(n, "mglyph") { return .Text }
+    if std.bytes.eq(n, "mspace") { return .Space }
+    if std.bytes.eq(n, "mfrac") { return .Frac }
+    if std.bytes.eq(n, "msqrt") { return .Sqrt }
+    if std.bytes.eq(n, "mroot") { return .Root }
+    if std.bytes.eq(n, "msub") { return .Sub }
+    if std.bytes.eq(n, "msup") { return .Sup }
+    if std.bytes.eq(n, "msubsup") { return .SubSup }
+    if std.bytes.eq(n, "munder") { return .Under }
+    if std.bytes.eq(n, "mover") { return .Over }
+    if std.bytes.eq(n, "munderover") { return .UnderOver }
+    if std.bytes.eq(n, "mfenced") { return .Fenced }
+    if std.bytes.eq(n, "mstyle") { return .Style }
+    if std.bytes.eq(n, "mphantom") { return .Phantom }
+    if std.bytes.eq(n, "menclose") { return .Enclose }
+    if std.bytes.eq(n, "mtable") { return .Table }
+    if std.bytes.eq(n, "mtr") { return .Tr }
+    if std.bytes.eq(n, "mlabeledtr") { return .LabeledTr }
+    if std.bytes.eq(n, "mtd") { return .Td }
+    if std.bytes.eq(n, "mmultiscripts") { return .Multi }
+    if std.bytes.eq(n, "mprescripts") { return .Pre }
+    if std.bytes.eq(n, "none") { return .Empty }
+    if std.bytes.eq(n, "semantics") || std.bytes.eq(n, "maction") { return .Semantics }
+    for t in ["mrow", "merror", "mpadded", "math", "mstack", "msrow", "mscarries"] {
+        if std.bytes.eq(n, t) { return .Row }
+    }
+    .Unknown
+}
+
+pub fn Tag.is_token(t: Tag) -> bool { t == .Ident || t == .Number || t == .Op || t == .Text }
+
+/// Reads a decimal number from the start of `v`, and how many bytes it took.
+priv fn number(v: [u8]) -> (f32, u64) {
+    let i: u64 = 0
+    let negative = false
+    if i < v.len && (v[i] == '-' || v[i] == '+') {
+        negative = v[i] == '-'
+        i += 1
+    }
+    let whole: f32 = 0.0
+    let digits: u64 = 0
+    while i < v.len && v[i] >= '0' && v[i] <= '9' {
+        whole = whole * 10.0 + (v[i] - '0').to_f32()
+        i += 1
+        digits += 1
+    }
+    if i < v.len && v[i] == '.' {
+        i += 1
+        let unit: f32 = 0.1
+        while i < v.len && v[i] >= '0' && v[i] <= '9' {
+            whole += (v[i] - '0').to_f32() * unit
+            unit *= 0.1
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 { return (0.0, 0) }
+    (if negative { 0.0 - whole } else { whole }, i)
+}
+
+/// A named MathML space in ems, from `veryverythinmathspace` to `veryverythickmathspace`.
+priv fn named_space(v: [u8]) -> Option<f32> {
+    let names = ["veryverythinmathspace", "verythinmathspace", "thinmathspace", "mediummathspace", "thickmathspace", "verythickmathspace", "veryverythickmathspace"]
+    let negative = v.len > 8 && v[0] == 'n' && v[1] == 'e' && v[2] == 'g' && v[3] == 'a' && v[4] == 't' && v[5] == 'i' && v[6] == 'v' && v[7] == 'e'
+    let rest = if negative { v[8..v.len] } else { v }
+    for i in 0..names.len {
+        if std.bytes.eq(rest, names[i]) {
+            let em = (i + 1).to_f32() / 18.0
+            return .Some(if negative { 0.0 - em } else { em })
+        }
+    }
+    .None
+}
+
+/// A length in ems, or `.None` for a bare number, a percentage or something unreadable.
+priv fn length(v: [u8]) -> Option<f32> {
+    if named_space(v) is .Some(em) { return .Some(em) }
+    let (n, used) = number(v)
+    if used == 0 { return .None }
+    let unit = v[used..v.len]
+    if std.bytes.eq(unit, "em") { return .Some(n) }
+    if std.bytes.eq(unit, "ex") { return .Some(n * 0.43) }
+    if std.bytes.eq(unit, "px") { return .Some(n / 16.0) }
+    if std.bytes.eq(unit, "pt") { return .Some(n / 12.0) }
+    if std.bytes.eq(unit, "mm") { return .Some(n / 4.23) }
+    if unit.len == 0 && n == 0.0 { return .Some(0.0) }
+    .None
+}
+
+priv fn variant(v: [u8]) -> u32 {
+    if std.bytes.eq(v, "normal") { return NORMAL }
+    if std.bytes.eq(v, "bold") || std.bytes.eq(v, "double-struck") || std.bytes.eq(v, "bold-fraktur") || std.bytes.eq(v, "bold-sans-serif") { return BOLD }
+    if std.bytes.eq(v, "italic") || std.bytes.eq(v, "script") || std.bytes.eq(v, "sans-serif-italic") { return ITALIC }
+    if std.bytes.eq(v, "bold-italic") || std.bytes.eq(v, "bold-script") || std.bytes.eq(v, "sans-serif-bold-italic") { return BOLD_ITALIC }
+    if v.len > 0 { return NORMAL }
+    0
+}
+
+priv fn flag(token: xml.Token, buf: [u8], name: str, set: u32, on: u32) -> u32 {
+    let .Some(a) = token.attr(buf, name) else { return 0 }
+    if std.bytes.eq(a.raw_value(buf), "true") { set | on } else { set }
+}
+
+priv fn Parse.push_text(mut p: Parse, s: [u8]) { p.text.push_bytes(s) }
+
+/// Opens an element whose start tag is `token`.
+priv fn Parse.open(mut p: Parse, tag: Tag, token: xml.Token, buf: [u8]) {
+    let n = Node { tag, flags: 0, value: 0.0, kid: 0, count: 0, start: p.text.len().to_u32(), end: 0 }
+    if token.attr(buf, "mathvariant") is .Some(a) { n.flags = n.flags | variant(a.raw_value(buf)) }
+    n.flags = n.flags | flag(token, buf, "displaystyle", DISPLAY_SET, DISPLAY_ON)
+    if tag == .Op {
+        n.flags = n.flags | flag(token, buf, "stretchy", STRETCHY_SET, STRETCHY_ON) | flag(token, buf, "largeop", LARGEOP_SET, LARGEOP_ON) | flag(token, buf, "movablelimits", MOVABLE_SET, MOVABLE_ON)
+    }
+    if tag == .Over || tag == .UnderOver {
+        if token.attr(buf, "accent") is .Some(a) { if std.bytes.eq(a.raw_value(buf), "true") { n.flags = n.flags | ACCENT } }
+    }
+    if tag == .Under || tag == .UnderOver {
+        if token.attr(buf, "accentunder") is .Some(a) { if std.bytes.eq(a.raw_value(buf), "true") { n.flags = n.flags | ACCENT_UNDER } }
+    }
+    if tag == .Style {
+        if token.attr(buf, "scriptlevel") is .Some(a) {
+            let v = a.raw_value(buf)
+            let (level, used) = number(v)
+            if used > 0 {
+                n.value = level
+                n.flags = n.flags | LEVEL_SET | (if v[0] == '+' || v[0] == '-' { LEVEL_ADD } else { 0u32 })
+            }
+        }
+    }
+    if tag == .Frac {
+        if token.attr(buf, "bevelled") is .Some(a) { if std.bytes.eq(a.raw_value(buf), "true") { n.flags = n.flags | BEVELLED } }
+        if token.attr(buf, "linethickness") is .Some(a) {
+            let v = a.raw_value(buf)
+            if std.bytes.eq(v, "thin") { n.value = 0.5; n.flags = n.flags | VALUE_SET | THICK_TIMES }
+            else if std.bytes.eq(v, "medium") { n.value = 1.0; n.flags = n.flags | VALUE_SET | THICK_TIMES }
+            else if std.bytes.eq(v, "thick") { n.value = 2.0; n.flags = n.flags | VALUE_SET | THICK_TIMES }
+            else if length(v) is .Some(em) { n.value = std.f32.max(em, 0.0); n.flags = n.flags | VALUE_SET }
+            else {
+                let (times, used) = number(v)
+                if used > 0 && used == v.len { n.value = std.f32.max(times, 0.0); n.flags = n.flags | VALUE_SET | THICK_TIMES }
+            }
+        }
+    }
+    if tag == .Space {
+        if token.attr(buf, "width") is .Some(a) {
+            if length(a.raw_value(buf)) is .Some(em) { n.value = std.f32.clamp(em, -2.0, 20.0); n.flags = n.flags | VALUE_SET }
+        }
+    }
+    if tag == .Table {
+        if token.attr(buf, "columnalign") is .Some(a) { p.push_text(a.raw_value(buf)) }
+    }
+    if tag == .Enclose {
+        if token.attr(buf, "notation") is .Some(a) { p.push_text(a.raw_value(buf)) } else { p.push_text("longdiv") }
+    }
+    if tag == .Fenced {
+        // Kept as `open \x01 close \x01 separators` until the element closes.
+        if token.attr(buf, "open") is .Some(a) { p.push_text(a.raw_value(buf)) } else { p.push_text("(") }
+        p.text.push_byte(1)
+        if token.attr(buf, "close") is .Some(a) { p.push_text(a.raw_value(buf)) } else { p.push_text(")") }
+        p.text.push_byte(1)
+        if token.attr(buf, "separators") is .Some(a) { p.push_text(a.raw_value(buf)) } else { p.push_text(",") }
+    }
+    if token.named(buf, "ms") { p.text.push_byte('"') }
+    if token.named(buf, "mglyph") {
+        if token.attr(buf, "alt") is .Some(a) { p.push_text(a.raw_value(buf)) }
+    }
+    n.end = p.text.len().to_u32()
+    p.nodes.push(n)
+    p.stack.push(Open { node: (p.nodes.len() - 1).to_u32(), mark: p.pending.len() })
+}
+
+/// Adds a token's text, with each run of white space as one space and none at the start.
+priv fn Parse.add_text(mut p: Parse, t: [u8]) {
+    let top = p.stack[p.stack.len() - 1].node.to_u64()
+    let start = p.nodes[top].start.to_u64()
+    let i: u64 = 0
+    while i < t.len {
+        if is_ws(t[i]) {
+            let len = p.text.len()
+            if len > start && p.text.view_of()[len - 1] != ' ' { p.text.push_byte(' ') }
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < t.len && !is_ws(t[j]) { j += 1 }
+        p.text.push_bytes(t[i..j])
+        i = j
+    }
+    let end = p.text.len()
+    p.nodes[top].end = (if end > start && p.text.view_of()[end - 1] == ' ' { end - 1 } else { end }).to_u32()
+}
+
+/// A new operator node with `text`, outside the tree until a parent takes it.
+priv fn Parse.operator(mut p: Parse, text: [u8]) -> u32 {
+    let start = p.text.len().to_u32()
+    p.text.push_bytes(text)
+    p.nodes.push(Node { tag: .Op, flags: 0, value: 0.0, kid: 0, count: 0, start, end: p.text.len().to_u32() })
+    (p.nodes.len() - 1).to_u32()
+}
+
+/// Closes the innermost open element and hands it to its parent.
+priv fn Parse.close(mut p: Parse) {
+    let o = p.stack[p.stack.len() - 1]
+    p.stack.truncate(p.stack.len() - 1)
+    let at = o.node.to_u64()
+    if p.nodes[at].tag == .Fenced { p.unfence(o) }
+    else {
+        p.nodes[at].kid = p.kids.len().to_u32()
+        p.nodes[at].count = (p.pending.len() - o.mark).to_u32()
+        for i in o.mark..p.pending.len() { p.kids.push(p.pending[i]) }
+        p.pending.truncate(o.mark)
+    }
+    if p.text.len() > 0 && p.nodes[at].tag == .Text && p.text.view_of()[p.nodes[at].start.to_u64()] == '"' && p.nodes[at].end.to_u64() == p.text.len() {
+        p.text.push_byte('"')
+        p.nodes[at].end = p.text.len().to_u32()
+    }
+    if !p.stack.is_empty() { p.pending.push(o.node) }
+}
+
+/// Rewrites an `mfenced` into a row of its fences, children and separators.
+priv fn Parse.unfence(mut p: Parse, o: Open) {
+    let at = o.node.to_u64()
+    let spec: Vec<u8> = p.text.view_of()[p.nodes[at].start.to_u64()..p.nodes[at].end.to_u64()].to_vec()
+    let a: u64 = 0
+    while a < spec.len() && spec[a] != 1 { a += 1 }
+    let b = std.num.min(a + 1, spec.len())
+    while b < spec.len() && spec[b] != 1 { b += 1 }
+    let seps: Vec<u8> = []
+    for i in std.num.min(b + 1, spec.len())..spec.len() {
+        if !is_ws(spec[i]) { seps.push(spec[i]) }
+    }
+    let row: Vec<u32> = []
+    let opener = spec.view_of()[0..a]
+    if opener.len > 0 { row.push(p.operator(opener)) }
+    let count = p.pending.len() - o.mark
+    for i in 0..count {
+        if i > 0 && !seps.is_empty() {
+            // Separators are single characters; the last one repeats.
+            let k = std.num.min(i - 1, seps.len() - 1)
+            let s = k
+            while s > 0 && (seps[s] & 0xC0u8) == 0x80u8 { s -= 1 }
+            let e = s + 1
+            while e < seps.len() && (seps[e] & 0xC0u8) == 0x80u8 { e += 1 }
+            row.push(p.operator(seps.view_of()[s..e]))
+        }
+        row.push(p.pending[o.mark + i])
+    }
+    let closer = spec.view_of()[std.num.min(a + 1, spec.len())..b]
+    if closer.len > 0 { row.push(p.operator(closer)) }
+    p.pending.truncate(o.mark)
+    p.nodes[at].tag = .Row
+    p.nodes[at].start = 0
+    p.nodes[at].end = 0
+    p.nodes[at].kid = p.kids.len().to_u32()
+    p.nodes[at].count = row.len().to_u32()
+    p.kids.append_copy(row)
+}
+
+/// Reads one `<math>` element whose start tag `start` the scanner just gave, through its end tag.
+pub fn read(mut s: xml.Scanner, start: xml.Token) -> Expr fails { xml.Error } {
+    let p = Parse { nodes: [], kids: [], text: std.bytes.Bytes.new(), pending: [], stack: [] }
+    let display = false
+    if start.attr(s.buffer(), "display") is .Some(a) { display = std.bytes.eq(a.raw_value(s.buffer()), "block") }
+    if start.attr(s.buffer(), "mode") is .Some(a) { display = display || std.bytes.eq(a.raw_value(s.buffer()), "display") }
+    p.open(.Math, start, s.buffer())
+    let alt: Vec<u8> = []
+    if start.attr(s.buffer(), "alttext") is .Some(a) { alt = std.bytes.of_str(a.value(s.buffer())) }
+    let scratch = std.bytes.Bytes.new()
+    // Inside an annotation, which is never shown, or past the depth limit, where only text counts.
+    let hidden: u64 = 0
+    let flat: u64 = 0
+    if start.kind == .StartTag {
+        loop {
+            match s.next()? {
+                .Token { token } => {
+                    match token.kind {
+                        .StartTag | .EmptyTag => {
+                            let empty = token.kind == .EmptyTag
+                            let name = token.local(s.buffer())
+                            if hidden > 0 || std.bytes.eq(name, "annotation") || std.bytes.eq(name, "annotation-xml") {
+                                if !empty { hidden += 1 }
+                            } else if flat > 0 || p.stack.len() >= MAX_DEPTH || p.nodes.len() >= MAX_NODES {
+                                if !empty { flat += 1 }
+                            } else {
+                                p.open(tag_of(name), token, s.buffer())
+                                if empty { p.close() }
+                            }
+                        }
+                        .EndTag => {
+                            if hidden > 0 { hidden -= 1 }
+                            else if flat > 0 { flat -= 1 }
+                            else {
+                                p.close()
+                                if p.stack.is_empty() { break }
+                            }
+                        }
+                        .Text | .Cdata => {
+                            if hidden == 0 && p.nodes.len() < MAX_NODES {
+                                scratch.clear()
+                                if token.kind == .Text { xml.decode_into(token.content(s.buffer()), mut scratch) }
+                                else { scratch.push_bytes(token.content(s.buffer())) }
+                                let top = p.nodes[p.stack[p.stack.len() - 1].node.to_u64()].tag
+                                if top.is_token() { p.add_text(scratch.view_of()) }
+                                else {
+                                    let blank = true
+                                    for b in scratch.view_of() { if !is_ws(b) { blank = false } }
+                                    // Text loose in a layout element still shows, as text.
+                                    if !blank {
+                                        p.open(.Text, token, s.buffer())
+                                        p.add_text(scratch.view_of())
+                                        p.close()
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                },
+                .NeedMore | .Eof => break,
+            }
+        }
+    }
+    // A chapter cut short ends the expression with it.
+    while !p.stack.is_empty() { p.close() }
+    let only_alt = p.nodes[0].count == 0 && !alt.is_empty()
+    if only_alt {
+        p.text.clear()
+        // Nothing to lay out: show the author's text alternative instead.
+        let start_at = p.text.len().to_u32()
+        p.text.push_bytes(alt)
+        p.nodes.push(Node { tag: .Text, flags: 0, value: 0.0, kid: 0, count: 0, start: start_at, end: p.text.len().to_u32() })
+        p.nodes[0].kid = p.kids.len().to_u32()
+        p.nodes[0].count = 1
+        p.kids.push((p.nodes.len() - 1).to_u32())
+    }
+    Expr { nodes: move p.nodes, kids: move p.kids, text: std.text.from_utf8_lossy(p.text.view_of()), display, alt: only_alt }
+}
+
+pub fn Expr.kid(e: Expr, n: u32, i: u64) -> u32 { e.kids[e.nodes[n.to_u64()].kid.to_u64() + i] }
+
+pub fn Expr.text_of(e: Expr, n: u32) -> view str {
+    let node = e.nodes[n.to_u64()]
+    e.text[node.start.to_u64()..node.end.to_u64()]
+}
+
+/// The row whose children are the expression's top level: through a lone `mrow` or `semantics`.
+pub fn Expr.top(e: Expr) -> u32 {
+    let n: u32 = 0
+    loop {
+        let node = e.nodes[n.to_u64()]
+        if node.tag == .Semantics && node.count > 0 {
+            n = e.kid(n, 0)
+            continue
+        }
+        if node.count == 1 && node.flags == 0 {
+            let k = e.kid(n, 0)
+            if e.nodes[k.to_u64()].tag == .Row || e.nodes[k.to_u64()].tag == .Semantics {
+                n = k
+                continue
+            }
+        }
+        break
+    }
+    if e.nodes[n.to_u64()].tag.is_token() { 0 } else { n }
+}
+
+/// Where a line may break in the top row: after a relation or binary operator outside any fence, and never
+/// after a sign. `out` holds the first child of each piece and then the child count.
+pub fn Expr.pieces(e: Expr, mut out: Vec<u32>) {
+    out.clear()
+    let row = e.top()
+    let node = e.nodes[row.to_u64()]
+    out.push(0)
+    let depth: u64 = 0
+    for i in 0..node.count.to_u64() {
+        let k = e.kid(row, i)
+        if e.nodes[k.to_u64()].tag != .Op { continue }
+        let class = classify(e.text_of(k))
+        if class == .Open { depth += 1 }
+        else if class == .Close { if depth > 0 { depth -= 1 } }
+        else if (class == .Rel || class == .Bin) && depth == 0 && i > 0 && i + 1 < node.count.to_u64() {
+            let before = e.kid(row, i - 1)
+            if e.nodes[before.to_u64()].tag != .Op { out.push((i + 1).to_u32()) }
+        }
+    }
+    out.push(node.count)
+}
+
+priv fn push_text(mut out: std.bytes.Bytes, t: view str) {
+    // Spaces would let the paragraph cutter split an expression, so they become no-break spaces.
+    for c in t.chars() {
+        if c == 0x20 { out.push_str("\u{a0}") }
+        else if c == 0x2061 || c == 0x2062 || c == 0x2063 || c == 1 { }
+        else { push_utf8(mut out, c) }
+    }
+}
+
+/// Appends `c` as UTF-8.
+priv fn push_utf8(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 { out.push_byte(c.to_u8()) }
+    else if c < 0x800 {
+        out.push_byte((0xC0 | (c >> 6)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 | (c >> 12)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (c >> 18)).to_u8())
+        out.push_byte((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    }
+}
+
+priv fn Expr.simple(e: Expr, n: u32) -> bool {
+    let node = e.nodes[n.to_u64()]
+    if node.tag.is_token() { return true }
+    node.count == 1 && (node.tag == .Row || node.tag == .Style) && e.simple(e.kid(n, 0))
+}
+
+priv fn Expr.group(e: Expr, n: u32, mut out: std.bytes.Bytes) {
+    if e.simple(n) { e.linear(n, mut out); return }
+    out.push_str("(")
+    e.linear(n, mut out)
+    out.push_str(")")
+}
+
+/// Children `[from, to)` of `n` as plain text, such as `(a+b)/2` or `x^2`, for search, positions and copying.
+pub fn Expr.linear_kids(e: Expr, n: u32, from: u64, to: u64, mut out: std.bytes.Bytes) {
+    for i in from..to { e.linear(e.kid(n, i), mut out) }
+}
+
+pub fn Expr.linear(e: Expr, n: u32, mut out: std.bytes.Bytes) {
+    let node = e.nodes[n.to_u64()]
+    let count = node.count.to_u64()
+    match node.tag {
+        .Ident | .Number | .Op | .Text => push_text(mut out, e.text_of(n)),
+        .Space => { if node.value > 0.1 { out.push_str("\u{a0}") } },
+        .Phantom | .Empty | .Pre => {},
+        .Frac => {
+            if count != 2 { e.linear_kids(n, 0, count, mut out); return }
+            e.group(e.kid(n, 0), mut out)
+            out.push_str("/")
+            e.group(e.kid(n, 1), mut out)
+        },
+        .Sqrt => {
+            out.push_str("\u{221a}")
+            if count == 1 { e.group(e.kid(n, 0), mut out) } else {
+                out.push_str("(")
+                e.linear_kids(n, 0, count, mut out)
+                out.push_str(")")
+            }
+        },
+        .Root => {
+            if count != 2 { e.linear_kids(n, 0, count, mut out); return }
+            e.group(e.kid(n, 1), mut out)
+            out.push_str("\u{221a}")
+            e.group(e.kid(n, 0), mut out)
+        },
+        .Sub | .Sup | .Under | .Over => {
+            if count != 2 { e.linear_kids(n, 0, count, mut out); return }
+            e.linear(e.kid(n, 0), mut out)
+            if node.tag == .Over && (node.flags & ACCENT) != 0 { e.linear(e.kid(n, 1), mut out); return }
+            out.push_str(if node.tag == .Sub || node.tag == .Under { "_" } else { "^" })
+            e.group(e.kid(n, 1), mut out)
+        },
+        .SubSup | .UnderOver => {
+            if count != 3 { e.linear_kids(n, 0, count, mut out); return }
+            e.linear(e.kid(n, 0), mut out)
+            out.push_str("_")
+            e.group(e.kid(n, 1), mut out)
+            out.push_str("^")
+            e.group(e.kid(n, 2), mut out)
+        },
+        .Multi => {
+            if count == 0 { return }
+            e.linear(e.kid(n, 0), mut out)
+            let i: u64 = 1
+            while i + 1 < count + 1 && i < count {
+                let k = e.kid(n, i)
+                if e.nodes[k.to_u64()].tag == .Pre { i += 1; continue }
+                out.push_str(if i % 2 == 1 { "_" } else { "^" })
+                e.group(k, mut out)
+                i += 1
+            }
+        },
+        .Table => {
+            for r in 0..count {
+                if r > 0 { out.push_str(";\u{a0}") }
+                e.linear(e.kid(n, r), mut out)
+            }
+        },
+        .Tr | .LabeledTr => {
+            for c in 0..count {
+                if c > 0 { out.push_str("\u{a0}") }
+                e.linear(e.kid(n, c), mut out)
+            }
+        },
+        .Semantics => { if count > 0 { e.linear(e.kid(n, 0), mut out) } },
+        .Unknown => {
+            for c in 0..count {
+                if c > 0 { out.push_str("\u{a0}") }
+                e.linear(e.kid(n, c), mut out)
+            }
+        },
+        _ => e.linear_kids(n, 0, count, mut out),
+    }
+}

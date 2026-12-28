@@ -1,0 +1,244 @@
+namespace sanguine
+
+// Formulas reach the reader through this file only. The parser keeps each `<math>` as a `mathml.Expr` and writes
+// it into the text plainly, one `MATH` run per piece between which a line may break. Shaping lays out each piece
+// as one cell of font `MATH_FONT`, and drawing paints that cell's items. Prose never takes these paths.
+
+/// A piece of formula `math`: children `[from, to)` of its top row, whose plain text is `text[start..end)`.
+@derive(Copy)
+pub struct MathPiece { pub start: u64, pub end: u64, pub math: u32, pub from: u32, pub to: u32 }
+
+/// The font of a cell that is the laid-out formula piece `Prepared.maths[id]`. Drawing takes 255 for no font yet.
+pub const MATH_FONT: u8 = 254
+
+/// Gives each piece of `e` its plain text, with a space before it when the source had one. A displayed formula
+/// becomes a block of its own.
+priv fn add_math(mut b: Builder, move e: mathml.Expr, top: Open) {
+    // Only a text alternative: it reads, and wraps, as prose.
+    if e.alt {
+        let t: [u8] = e.text
+        add_text(mut b, t, top.style, top.family)
+        return
+    }
+    let display = e.display
+    if display { close_block(mut b, top) }
+    let cuts: Vec<u32> = []
+    e.pieces(mut cuts)
+    let row = e.top()
+    let k = b.maths.len().to_u32()
+    let scratch = std.bytes.Bytes.new()
+    let first = true
+    for i in 0..cuts.len() - 1 {
+        if cuts[i] == cuts[i + 1] { continue }
+        scratch.clear()
+        e.linear_kids(row, cuts[i].to_u64(), cuts[i + 1].to_u64(), mut scratch)
+        // A piece with nothing to write out, such as a lone space, still needs a byte to stand on.
+        if scratch.is_empty() { scratch.push_str("\u{fffc}") }
+        if first && b.space {
+            let fresh = b.runs.len() == b.block_run
+            let after_break = b.text.len() > 0 && b.text.view_of()[b.text.len() - 1] == '\n'
+            if !fresh && !after_break {
+                let at = b.text.len()
+                b.text.push_byte(' ')
+                b.runs.push(Run { start: at, end: at + 1, style: top.style, family: top.family })
+            }
+        }
+        first = false
+        if !b.waiting_spans.is_empty() || !b.waiting_links.is_empty() { settle(mut b) }
+        let start = b.text.len()
+        b.text.push_bytes(scratch.view_of())
+        b.runs.push(Run { start, end: b.text.len(), style: MATH })
+        b.pieces.push(MathPiece { start, end: b.text.len(), math: k, from: cuts[i], to: cuts[i + 1] })
+    }
+    b.space = false
+    if !first { b.maths.push(move e) }
+    if display {
+        let o = top
+        o.kind = .Math
+        o.level = 0
+        close_block(mut b, o)
+    }
+}
+
+/// How far the tallest formula of a paragraph reaches above and below the baseline, and its widest piece, in ems.
+@derive(Copy)
+pub struct MathSize { pub above: f32, pub below: f32, pub widest: f32 }
+
+/// Whether a paragraph has a formula piece. Only a chapter with formulas looks.
+priv fn has_math(c: Chapter, b: Block) -> bool {
+    if c.pieces.is_empty() { return false }
+    for r in b.from..b.to { if c.runs[r].style == MATH { return true } }
+    false
+}
+
+/// Shapes a paragraph with formulas: its text between them as usual, and each piece of a formula as one cell.
+priv fn shape_with_math(c: Chapter, b: Block, fonts: Fonts, mut w: Worker, mut p: Prepared, track: bool, mut source: Vec<u64>) -> MathSize {
+    let size = MathSize { above: 0.0, below: 0.0, widest: 0.0 }
+    let first = w.glyphs.len()
+    let r = b.from
+    while r < b.to {
+        let run = c.runs[r]
+        if run.style != MATH {
+            let e = r
+            while e < b.to && c.runs[e].style != MATH { e += 1 }
+            let _ = shape_runs(c.text, c.runs.view_of()[r..e], b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            r = e
+            continue
+        }
+        r += 1
+        let .Some(piece) = shape_math(c, run, fonts, mut w, mut p) else {
+            let plain: Vec<Run> = [Run { start: run.start, end: run.end, style: 0 }]
+            let _ = shape_runs(c.text, plain, b.dir, c.face_map, fonts, mut w, track, .None, mut source)
+            continue
+        }
+        let k = p.maths.len() - 1
+        // A line may break between two pieces of a formula, after the operator that ends the first.
+        if piece.from > 0 && w.glyphs.len() > first { w.breaks.push((w.glyphs.len().to_u32() << 2) | SOFT) }
+        w.glyphs.push(math_cell(mut w, k.to_u16()))
+        if track { source.push(run.start) }
+        size.above = std.f32.max(size.above, p.maths[k].ascent)
+        size.below = std.f32.max(size.below, p.maths[k].descent)
+        size.widest = std.f32.max(size.widest, p.maths[k].width)
+    }
+    size
+}
+
+/// Lays out the formula piece that is exactly `run`. `.None` when the run is not one, as after a cut through a
+/// formula in a giant paragraph or past the cell limit; the caller then shapes its plain text.
+priv fn shape_math(c: Chapter, run: Run, fonts: Fonts, mut w: Worker, mut p: Prepared) -> Option<MathPiece> {
+    if p.maths.len() >= 65535 { return .None }
+    let lo: u64 = 0
+    let hi = c.pieces.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c.pieces[mid].start < run.start { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == c.pieces.len() { return .None }
+    let piece = c.pieces[lo]
+    if piece.start != run.start || piece.end != run.end || piece.math.to_u64() >= c.maths.len() { return .None }
+    // Formulas use the reader's faces: a publisher face may lack the symbols, and has no italic correction we know.
+    p.maths.push(w.math.lay_out(c.maths[piece.math.to_u64()], fonts.faces.view_of()[0..std.num.min(READER_FACES, fonts.faces.len())], fonts.math, piece.from, piece.to))
+    .Some(piece)
+}
+
+/// Adds a face that formulas take symbols from when the reader's faces lack them, such as a math font.
+/// It stays through `Fonts.replace_reader`.
+pub fn Fonts.add_math_face(mut f: Fonts, move data: Vec<u8>) fails { BadBook } {
+    let face = shape.Font.load(move data) catch { shape.BadFont {} => fail BadBook { reason: "bad math font" } }
+    if f.math.len() < 8 { f.math.push(move face) }
+}
+
+/// The formulas wholly inside text `[from, to)`, renumbered for a chapter that starts at `from`.
+priv fn maths_between(c: Chapter, from: u64, to: u64, mut maths: Vec<mathml.Expr>, mut pieces: Vec<MathPiece>) {
+    let last: u32 = std.u32.MAX
+    for piece in c.pieces {
+        if piece.start < from || piece.end > to { continue }
+        if piece.math != last {
+            maths.push(c.maths[piece.math.to_u64()].clone())
+            last = piece.math
+        }
+        pieces.push(MathPiece { start: piece.start - from, end: piece.end - from, math: (maths.len() - 1).to_u32(), from: piece.from, to: piece.to })
+    }
+}
+
+/// Draws a formula piece with its pen at `x` on baseline `y`, at `size` pixels to the em.
+priv fn draw_math(mut out: Vec<u8>, w: u64, h: u64, mut c: GlyphCache, fonts: Fonts, bx: mathml.Box, x: f32, y: f32, size: f32) {
+    let baseline = std.f32.floor(y + 0.5)
+    for it in bx.items {
+        if it.mark == .Fill {
+            c.curves.clear()
+            let n = it.count.to_u64()
+            let p = it.from.to_u64()
+            for k in 0..n {
+                let j = (k + 1) % n
+                let ax = x + bx.points[p + 2 * k] * size
+                let ay = baseline - bx.points[p + 2 * k + 1] * size
+                let bx1 = x + bx.points[p + 2 * j] * size
+                let by1 = baseline - bx.points[p + 2 * j + 1] * size
+                c.curves.push(shape.Curve { x0: ax, y0: ay, cx: (ax + bx1) * 0.5, cy: (ay + by1) * 0.5, x1: bx1, y1: by1 })
+            }
+            fill_curves(mut out, w, h, mut c)
+            continue
+        }
+        // Faces past the reader's four are the math faces, which draw from their outlines without the cache.
+        let extra = it.face.to_u64() >= READER_FACES
+        if extra && it.face.to_u64() - READER_FACES >= fonts.math.len() { continue }
+        if !extra && it.face.to_u64() >= fonts.faces.len() { continue }
+        let face = if extra { fonts.math[it.face.to_u64() - READER_FACES] } else { fonts.faces[it.face.to_u64()] }
+        let px = x + it.x * size
+        let py = baseline - it.y * size
+        if !extra && ((it.sx == 1.0 && it.sy == 1.0) || !face.has_outlines()) {
+            let sheet = sheet_for(mut c, fonts, it.face, size * it.size)
+            place(mut out, w, h, mut c, fonts, sheet, it.id, px, std.f32.floor(py + 0.5))
+            continue
+        }
+        // A stretched fence or arrow is drawn from its outline, scaled on one axis.
+        face.outline(it.id.to_u32(), mut c.curves)
+        let kx = size * it.size / face.upem * it.sx
+        let ky = size * it.size / face.upem * it.sy
+        for q in mut c.curves {
+            q = shape.Curve { x0: px + q.x0 * kx, y0: py - q.y0 * ky, cx: px + q.cx * kx, cy: py - q.cy * ky, x1: px + q.x1 * kx, y1: py - q.y1 * ky }
+        }
+        fill_curves(mut out, w, h, mut c)
+    }
+}
+
+/// Darkens the page inside `c.curves`, which are in page pixels, by the area covered of each pixel.
+priv fn fill_curves(mut page: Vec<u8>, width: u64, height: u64, mut c: GlyphCache) {
+    if c.curves.is_empty() { return }
+    let x_min = std.f32.INFINITY
+    let x_max = std.f32.NEG_INFINITY
+    let y_min = std.f32.INFINITY
+    let y_max = std.f32.NEG_INFINITY
+    for q in c.curves {
+        x_min = std.f32.min(x_min, std.f32.min(q.x0, std.f32.min(q.cx, q.x1)))
+        x_max = std.f32.max(x_max, std.f32.max(q.x0, std.f32.max(q.cx, q.x1)))
+        y_min = std.f32.min(y_min, std.f32.min(q.y0, std.f32.min(q.cy, q.y1)))
+        y_max = std.f32.max(y_max, std.f32.max(q.y0, std.f32.max(q.cy, q.y1)))
+    }
+    let left = std.f32.floor(x_min)
+    let top = std.f32.floor(y_min)
+    let wd = std.f32.ceil(x_max) - left
+    let ht = std.f32.ceil(y_max) - top
+    if !(wd > 0.0 && ht > 0.0 && wd <= MAX_SIDE && ht <= MAX_SIDE) { return }
+    let cols = wd.to_u64()
+    let rows = ht.to_u64()
+    let stride = cols + 2
+    c.area.clear()
+    for _ in 0..stride * rows { c.area.push(0.0) }
+    for q in c.curves {
+        let ax = q.x0 - left
+        let ay = q.y0 - top
+        let bend = std.f32.abs(q.x0 - 2.0 * q.cx + q.x1) + std.f32.abs(q.y0 - 2.0 * q.cy + q.y1)
+        let n = std.f32.ceil(std.f32.sqrt(bend * 5.0))
+        if n <= 1.0 {
+            raster.edge(mut c.area, stride, wd, ht, ax, ay, q.x1 - left, q.y1 - top)
+            continue
+        }
+        let px = ax
+        let py = ay
+        for i in 1..=n.to_u64() {
+            let t = i.to_f32() / n
+            let u = 1.0f32 - t
+            let nx = u * u * q.x0 + 2.0 * u * t * q.cx + t * t * q.x1 - left
+            let ny = u * u * q.y0 + 2.0 * u * t * q.cy + t * t * q.y1 - top
+            raster.edge(mut c.area, stride, wd, ht, px, py, nx, ny)
+            px = nx
+            py = ny
+        }
+    }
+    let x0 = left.to_i32_sat().to_i64()
+    let y0 = top.to_i32_sat().to_i64()
+    for row in 0..rows {
+        let y = y0 + row.to_i64()
+        let sum: f32 = 0.0
+        for col in 0..cols {
+            sum += c.area[row * stride + col]
+            let x = x0 + col.to_i64()
+            if y < 0 || y >= height.to_i64() || x < 0 || x >= width.to_i64() { continue }
+            let a = (std.f32.min(std.f32.abs(sum), 1.0) * 255.0 + 0.5).to_u8()
+            let at = y.to_u64() * width + x.to_u64()
+            page[at] = if page[at] > a { page[at] - a } else { 0 }
+        }
+    }
+}

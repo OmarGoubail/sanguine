@@ -1,0 +1,217 @@
+namespace sanguine
+
+priv const MATH_NS: str = "xmlns=\"http://www.w3.org/1998/Math/MathML\""
+
+/// A paragraph of prose with an inline fraction in it.
+priv fn fraction_para(i: u64) -> str {
+    "<p>Paragraph $i holds <math $MATH_NS><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></mfrac></math> in a sentence long enough to fill a few lines of a narrow page, so that every row of it can be measured.</p>"
+}
+
+priv fn prose_para(i: u64) -> str { "<p>Paragraph $i is plain prose of the same length, long enough to fill a few lines of a narrow page as well, with no formula.</p>" }
+
+/// A displayed sum that is too long for a narrow page: eight terms joined by plus signs.
+priv fn long_display() -> str {
+    let m = "<math $MATH_NS display=\"block\">"
+    for k in 1..9 {
+        if k > 1 { m.push("<mo>+</mo>") }
+        m.push("<msup><mrow><mo>(</mo><mi>x</mi><mo>-</mo><msub><mi>a</mi><mn>$k</mn></msub><mo>)</mo></mrow><mn>$k</mn></msup>")
+    }
+    m.push("</math>")
+    m
+}
+
+test "formulas become pieces of plain text, and a displayed one a block of its own" {
+    let c = Chapter.parse("<body><p>Let <math $MATH_NS><msup><mi>x</mi><mn>2</mn></msup><mo>=</mo><mi>y</mi></math> hold.</p><p>So<math $MATH_NS display=\"block\"><mi>a</mi><mo>+</mo><mi>b</mi></math>ends <math $MATH_NS alttext=\"z over two\"/> here.</p></body>")?
+    assert c.blocks.len() == 4
+    assert block_text(c, 0) == "Let x^2=y hold."
+    assert block_text(c, 1) == "So" && c.blocks[2].kind == .Math && block_text(c, 2) == "a+b"
+    // A formula with only a text alternative reads as prose.
+    assert block_text(c, 3) == "ends z over two here."
+    assert c.maths.len() == 2 && c.pieces.len() == 4
+    let math_runs: u64 = 0
+    for r in c.runs { if r.style == MATH { math_runs += 1 } }
+    assert math_runs == 4
+    let first: view str = c.text[c.pieces[0].start..c.pieces[0].end]
+    let second: view str = c.text[c.pieces[1].start..c.pieces[1].end]
+    assert first == "x^2=" && second == "y" && c.pieces[1].from == 2 && c.pieces[1].math == 0
+}
+
+test "a tall formula makes the rows of its paragraph taller and leaves prose rows alone" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<body>${prose_para(0)}${fraction_para(1)}${prose_para(2)}</body>")?
+        let fonts = literata()?
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = c.prepare(fonts, mut w)
+        assert p.maths.len() == 1 && p.paras[0].math == 0 && p.paras[1].math == 1
+        let s = Settings { width: 360, height: 2000, margin: 16.0, size: 20.0 }
+        let l = p.lay_out(s, fonts, mut b)
+        let steps: Vec<Vec<f32>> = [[], [], []]
+        for i in 1..l.placed.len() {
+            let a = l.lines[l.placed[i - 1].line.to_u64()].para
+            if a == l.lines[l.placed[i].line.to_u64()].para { steps[a.to_u64()].push(l.placed[i].y - l.placed[i - 1].y) }
+        }
+        for k in [0u64, 2u64] {
+            assert steps[k].len() >= 2
+            for d in steps[k] { assert std.f32.abs(d - 30.0) < 0.01 }
+        }
+        assert steps[1].len() >= 2
+        // A text-style fraction reaches just past the usual line, so its rows grow a little, all by the same step.
+        for d in steps[1] { assert d > 30.5 && d < 45.0 && std.f32.abs(d - steps[1][0]) < 0.01 }
+    }
+}
+
+test "a displayed formula breaks after its operators on a narrow page and centres each line" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<body><p>Before.</p>${long_display()}<p>After the formula.</p></body>")?
+        let fonts = literata()?
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = c.prepare(fonts, mut w)
+        for width in [240u32, 360u32, 900u32] {
+            let s = Settings { width, height: 1200, margin: 16.0, size: 20.0 }
+            let l = p.lay_out(s, fonts, mut b)
+            let rows: u64 = 0
+            let column = width.to_f32() - 32.0
+            for at in l.placed {
+                let line = l.lines[at.line.to_u64()]
+                if p.paras[line.para.to_u64()].kind != .Math { continue }
+                rows += 1
+                assert line.width * at.size <= column + 0.5
+                let left = at.x - 16.0
+                let right = column - left - line.width * at.size
+                assert left >= 0.0 && std.f32.abs(left - right) < 1.0
+            }
+            assert if width == 900 { rows == 1 } else { rows >= 2 }
+        }
+        // The paragraph after a displayed formula carries on it without an indent.
+        let s = Settings { width: 360, height: 1200, margin: 16.0, size: 20.0 }
+        let l = p.lay_out(s, fonts, mut b)
+        let last = l.placed[l.placed.len() - 1]
+        assert last.x == 16.0
+    }
+}
+
+test "a displayed piece too wide for the page shrinks to fit, but no smaller than readable" {
+    provide { std.sys.Host } {
+        let num = ""
+        for k in 0..12 { num.push("<msub><mi>x</mi><mn>$k</mn></msub>") }
+        let c = Chapter.parse("<body><math $MATH_NS display=\"block\"><mfrac><mrow>$num</mrow><mn>2</mn></mfrac></math></body>")?
+        let fonts = literata()?
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = c.prepare(fonts, mut w)
+        let wide = p.lay_out(Settings { width: 900, height: 600, margin: 16.0, size: 20.0 }, fonts, mut b)
+        assert wide.placed[0].size == 20.0
+        let narrow = p.lay_out(Settings { width: 260, height: 600, margin: 16.0, size: 20.0 }, fonts, mut b)
+        let size = narrow.placed[0].size
+        assert size < 20.0 && size >= 12.0
+        let tiny = p.lay_out(Settings { width: 120, height: 600, margin: 16.0, size: 20.0 }, fonts, mut b)
+        assert tiny.placed[0].size == 12.0
+    }
+}
+
+test "a drawn fraction puts ink above and below its baseline, inline and displayed" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<body><p>Then <math $MATH_NS><mfrac><mi>a</mi><mi>b</mi></mfrac></math> holds.</p><math $MATH_NS display=\"block\"><mfrac><mi>a</mi><mi>b</mi></mfrac></math></body>")?
+        let fonts = literata()?
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = c.prepare(fonts, mut w)
+        let s = Settings { width: 400, height: 400, margin: 16.0, size: 30.0 }
+        let l = p.lay_out(s, fonts, mut b)
+        let page: Vec<u8> = []
+        let cache = GlyphCache.new()
+        l.draw(p, 0, s, fonts, mut cache, mut page)
+        for i in 0..l.placed.len() {
+            let at = l.placed[i]
+            let line = l.lines[at.line.to_u64()]
+            // Find the formula's cell on the line and look at the pixels over it.
+            let pen: f32 = 0.0
+            let x0: f32 = 0.0
+            let x1: f32 = 0.0
+            for g in line.glyph.to_u64()..line.glyph_end.to_u64() {
+                let cell = p.cell(g)
+                if cell.font == MATH_FONT {
+                    x0 = at.x + pen * at.size
+                    x1 = x0 + cell.advance * at.size
+                }
+                pen += cell.advance
+            }
+            assert x1 > x0
+            let above: u64 = 0
+            let below: u64 = 0
+            let base = std.f32.floor(at.y + 0.5).to_u64()
+            for y in base - 30..base + 30 {
+                for x in x0.to_u64()..x1.to_u64() {
+                    if page[y * 400 + x] < 128 { if y + 12 < base { above += 1 } else if y > base + 2 { below += 1 } }
+                }
+            }
+            assert above > 20 && below > 20
+        }
+    }
+}
+
+test "the reader shows, counts, resizes around and reports formulas as the full layout does" {
+    provide { std.sys.Host } {
+        let text = "<body><h1>Formulas</h1>"
+        for i in 0..24 {
+            text.push(if i % 3 == 0 { fraction_para(i) } else { prose_para(i) })
+            if i == 10 { text.push(long_display()) }
+        }
+        text.push("</body>")
+        let chapter = Chapter.parse(text)?
+        let fonts = literata()?
+        let s = Settings { width: 300, height: 420, margin: 14.0, size: 18.0 }
+        let w = Worker.new()
+        let b = Breaker.new()
+        let p = chapter.prepare(fonts, mut w)
+        let all = p.lay_out(s, fonts, mut b)
+        let cache = GlyphCache.new()
+        let expected: Vec<u8> = []
+        let actual: Vec<u8> = []
+        let piece = chapter.pieces[chapter.pieces.len() - 1]
+        let reader = Reader.new(chapter.clone(), literata()?, s)
+        let seen = false
+        for i in 0..all.pages.len() {
+            if i > 0 { assert reader.forward() }
+            reader.draw(mut actual)
+            all.draw(p, i, s, fonts, mut cache, mut expected)
+            assert std.bytes.eq(actual, expected)
+            if reader.page_text().contains("(a+b)/2") { seen = true }
+        }
+        assert seen
+        let job = reader.count_job()
+        while reader.count_step(mut job) {}
+        assert reader.page_count() == .Some(all.pages.len())
+        // A resize keeps a formula on the page, also when the formula is the held place.
+        for size in [24.0f32, 14.0f32] {
+            let t = s
+            t.size = size
+            reader.resize(t, piece.start, 200.0)
+            assert reader.contains(piece.start)
+            let resized = p.lay_out(t, fonts, mut b)
+            let job2 = reader.count_job()
+            while reader.count_step(mut job2) {}
+            assert reader.page_count() == .Some(resized.pages.len())
+        }
+        assert reader.bookmark().offset <= piece.start
+    }
+}
+
+test "a note preview keeps the formulas of its note" {
+    provide { std.sys.Host } {
+        let c = Chapter.parse("<body><p>Text<a href=\"#n1\">1</a>.</p><p id=\"n1\">1. Where <math $MATH_NS><msqrt><mi>x</mi></msqrt><mo>=</mo><mn>2</mn></math> and <math $MATH_NS><msup><mi>e</mi><mi>x</mi></msup></math> hold.</p></body>")?
+        let .Some(note) = note_in(c, Target { spine: 0, fragment: .Some("n1") }) else { assert false; return }
+        assert note.chapter.text == "1. Where \u{221a}x=2 and e^x hold."
+        assert note.chapter.maths.len() == 2 && note.chapter.pieces.len() == 3
+        for k in note.chapter.pieces {
+            let piece: view str = note.chapter.text[k.start..k.end]
+            assert piece == "\u{221a}x=" || piece == "2" || piece == "e^x"
+        }
+        let fonts = literata()?
+        let w = Worker.new()
+        let p = note.chapter.prepare(fonts, mut w)
+        assert p.maths.len() == 3 && p.paras[0].math == 1
+    }
+}

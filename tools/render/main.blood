@@ -119,6 +119,8 @@ priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } 
     if !more.is_empty() {
         for path in more.split(":") { if !path.is_empty() { fonts.add_fallback(std.sys.Fs.read(path)?)? } }
     }
+    // A math font, such as Noto Sans Math, gives formulas the symbols the family lacks.
+    if std.sys.Env.var("SANGUINE_MATH_FONT") is .Some(math) { fonts.add_math_face(std.sys.Fs.read(math)?)? }
     fonts
 }
 

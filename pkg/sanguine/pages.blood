@@ -46,7 +46,7 @@ pub fn Prepared.lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) 
     // The rows of the blocks of the table being placed.
     let table: Map<u64, Rows> = Map.new()
     for i in 0..p.paras.len() {
-        let after_heading = i == 0 || p.paras[i - 1].kind == .Heading
+        let after_heading = i == 0 || sets_off(p.paras[i - 1].kind)
         let cell = p.paras[i].cell
         let rows = if cell != 0 {
             if table.lookup(i) is .None {
@@ -120,7 +120,10 @@ priv struct Rows {
     rule_wide: f32 = 0.0,
     below: u8 = 0,
     table_wide: f32 = 0.0,
+    lift: f32 = 0.0,
 }
+
+priv fn sets_off(k: Kind) -> bool { k == .Heading || k == .Math }
 
 /// `cont` says that this block carries on the paragraph of the block before it, `after_table` that a table ends just
 /// above it, and `wrap` is the float it starts beside. None depends on where the block falls on a page, so every path
@@ -145,6 +148,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
     let size = s.size * (if (look.sets & LOOK_SIZE) != 0 { look.size } else { kind_scale(para.kind, para.level) })
     let heading = para.kind == .Heading
     let note = para.kind == .Picture
+    let display = para.kind == .Math
     let full = s.width.to_f32() - s.margin * 2.0
     let inset = if para.kind == .Quote || para.kind == .Item { s.size * 1.5 } else { 0.0f32 }
     let right = if para.kind == .Quote { inset } else { 0.0f32 }
@@ -162,7 +166,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
     let wide = full - inset - right
     // Ragged or justified body text is the reader's choice; a book may still centre or right-align a paragraph.
     let caption = para.kind == .Caption
-    let align = if note { CENTRE } else if heading || caption {
+    let align = if note || display { CENTRE } else if heading || caption {
         if look.align == .Left || look.align == .Justify { FLUSH } else if look.align == .Right { RIGHT } else { CENTRE }
     } else if look.align == .Center { CENTRE } else if look.align == .Right { RIGHT } else { FLUSH }
     // The reader's own indent is for running text, not for centred or right-aligned lines.
@@ -172,15 +176,24 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
         let want = (look.indent_em * s.size + look.indent_pct * wide) / size
         indent = std.f32.min(std.f32.max(want, 0.0 - inset / size), std.f32.max(0.0, wide * 0.5 / size))
     }
+    let math = if para.math > 0 { p.math_sizes[(para.math - 1).to_u64()] } else { MathSize { above: 0.0, below: 0.0, widest: 0.0 } }
+    if display && math.widest * size > wide { size = std.f32.max(wide / math.widest, size * 0.6) }
     let step = ruby_step(para, if heading { size * 1.25 } else { size * s.leading }, size)
-    let gap = if cont { 0.0f32 } else if heading || note { s.size * s.leading } else if after_heading { step * 0.5 } else { 0.0f32 }
+    let gap = if cont { 0.0f32 } else if heading || note { s.size * s.leading } else if display || after_heading { step * 0.5 } else { 0.0f32 }
+    let lift: f32 = 0.0
+    if para.math > 0 {
+        let high = step * 0.5 + size * 0.33
+        let need_high = std.f32.max(high, (math.above + 0.12) * size)
+        step = need_high + std.f32.max(step - high, (math.below + 0.12) * size)
+        lift = need_high - (step * 0.5 + size * 0.33)
+    }
     if (look.sets & LOOK_BEFORE) != 0 && !cont {
         let asked = std.f32.min(std.f32.max(look.before_em * s.size, look.before_pct * full), MOST_BEFORE * s.size)
         gap = if (look.sets & LOOK_DEFAULT_GAP) != 0 { std.f32.max(asked, gap) } else { asked }
     }
     if after_table && !cont { gap = std.f32.max(gap, TABLE_GAP * s.size * s.leading) }
     let first = lines.len()
-    let justify = s.justify && !heading && align == FLUSH
+    let justify = s.justify && !heading && !display && align == FLUSH
     if wide - wrap.room < size * 3.0 { gap = std.f32.max(gap, wrap.reach) }
     // Each line whose top is above the bottom of a float stands beside it. The rest take the whole column again.
     let beside: u64 = 0
@@ -200,7 +213,7 @@ priv fn break_block(p: Prepared, i: u64, after_heading: bool, after_table: bool,
     let after = if reach > 0.01 { Wrap { reach, room: wrap.room, side: wrap.side } } else { NO_WRAP }
     Rows {
         first, count, size, step, gap, inset, heading, cont, after_heading, joins: para.seam != .None, wide, align, rtl: para.rtl && look.align != .Left,
-        beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after, keep: caption,
+        beside: std.num.min(beside, count), shift: if wrap.side == FLOAT_LEFT { wrap.room } else { 0.0f32 }, narrow: wrap.room, after, keep: caption, lift,
     }
 }
 
@@ -221,7 +234,7 @@ priv fn place_lines(rows: Rows, s: Settings, mut layout: Layout, mut y: f32, fro
         if rows.align == CENTRE { x = left + (room - (l.indent + l.width) * rows.size) * 0.5 + l.indent * rows.size }
         if rows.align == RIGHT { x = left + room - l.width * rows.size }
         if rows.align == FLUSH && rows.rtl { x = left + room - (l.indent + l.width + l.stretch) * rows.size }
-        layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33, size: rows.size })
+        layout.placed.push(Placed { line: (rows.first + i).to_u32(), x, y: y + rows.step * 0.5 + rows.size * 0.33 + rows.lift, size: rows.size })
         y += rows.step
     }
 }

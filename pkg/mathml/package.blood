@@ -1,0 +1,9 @@
+Package {
+    name: "mathml"
+    deps: [
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "shape" }
+    ]
+    caps: []
+    test_caps: [.Fs]
+}

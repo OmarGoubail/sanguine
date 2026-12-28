@@ -30,6 +30,9 @@ priv fn GlyphCache.sheet(mut c: GlyphCache, fonts: Fonts, font: u8, size: f32) -
     c.sheets.len() - 1
 }
 
+/// The sheet for a face and size, for formulas, which draw from another file.
+priv fn sheet_for(mut c: GlyphCache, fonts: Fonts, font: u8, size: f32) -> u64 { c.sheet(fonts, font, size) }
+
 /// Finds a drawn glyph, or draws it.
 priv fn GlyphCache.find(mut c: GlyphCache, fonts: Fonts, sheet: u64, id: u16, phase: u64) -> Bitmap {
     let slot = id.to_u64() * PHASES + phase
@@ -213,6 +216,11 @@ pub fn Layout.draw(l: Layout, p: Prepared, page: u64, s: Settings, fonts: Fonts,
                 x = at.x + (from + gl.dx) * at.size + extra
             }
             if gl.font != font {
+                // A formula's cell differs from every text font, so prose never takes this test.
+                if gl.font == MATH_FONT {
+                    draw_math(mut out, w, h, mut c, fonts, p.maths[gl.id.to_u64()], x, at.y, at.size)
+                    continue
+                }
                 font = gl.font
                 sheet = c.sheet(fonts, font, at.size)
             }

@@ -2,10 +2,12 @@ namespace sanguine
 
 pub const ITALIC: u8 = 1
 pub const BOLD: u8 = 2
+/// A run that is one piece of a formula, laid out by `pkg/mathml` instead of shaped as text.
+pub const MATH: u8 = 4
 
 /// A `Caption` is a table caption: centred, at the body size, and kept with the table.
 @derive(Copy, Eq)
-pub enum Kind { Body, Heading, Quote, Item, Picture, Caption }
+pub enum Kind { Body, Heading, Quote, Item, Picture, Caption, Math }
 
 /// Text of one style: `text[start..end)`. `family` is a place in Chapter.faces families from 1, or 0 for the
 /// reader's family.
@@ -30,6 +32,7 @@ pub struct Span { pub start: u64, pub end: u64 }
 /// `links` are in document order. `ids` gives the text of each element `id` (and each `<a name>`); the first wins.
 /// `rubies` hold the readings of `<ruby>` bases, which are not in `text`.
 pub struct Chapter {
+    pub maths: Vec<mathml.Expr> = [], pub pieces: Vec<MathPiece> = [],
     pub text: str, pub runs: Vec<Run>, pub blocks: Vec<Block>, pub links: Vec<Link> = [], pub ids: Map<str, Span> = Map.new(),
     pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [], pub rubies: Vec<Ruby> = [],
     pub tables: Vec<Table> = [], pub table_cells: Vec<TableCell> = [],
@@ -80,6 +83,8 @@ priv struct Builder {
     gap: Measure
     gap_sets: u8
     ruby: RubyState
+    maths: Vec<mathml.Expr>
+    pieces: Vec<MathPiece>
 }
 
 /// Starts what waits at the current end of the text.
@@ -322,6 +327,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
         text: std.bytes.Bytes.with_capacity(raw.len), runs: [], blocks: [], block_run: 0, space: false,
         links: [], spans: [], names: [], waiting_links: [], waiting_spans: [], pictures: [], grid: new_grid(),
         layout: styles.layout || has_inline_style(raw), looks: [], gap: Measure { em: 0.0, pct: 0.0 }, gap_sets: 0, ruby: ruby_state(),
+        maths: [], pieces: [],
     }
     // Only a book that declares a face spends anything on families.
     let fonted = !styles.names.is_empty()
@@ -348,6 +354,11 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                     .StartTag => {
                         let buf = s.buffer()
                         let name = token.local(buf)
+                        if !top.skip && std.bytes.eq(name, "math") {
+                            let e = mathml.read(mut s, token)?
+                            add_math(mut b, move e, top)
+                            continue
+                        }
                         let o = enter(top, name)
                         if o.svg && !top.skip {
                             svg_start = token.start
@@ -429,6 +440,11 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
                         }
                     }
                     .EmptyTag => {
+                        if !top.skip && token.named(s.buffer(), "math") {
+                            let e = mathml.read(mut s, token)?
+                            add_math(mut b, move e, top)
+                            continue
+                        }
                         let buf = s.buffer()
                         if tree && !top.skip {
                             let name = token.local(buf)
@@ -487,6 +503,7 @@ priv fn parse_pieces(raw: [u8], long: u64, piece: u64, styles: Styles) -> Chapte
         if ids.lookup(b.names[i]) is .None { ids.insert(b.names[i].clone(), b.spans[i]) }
     }
     let c = Chapter { text: std.text.from_utf8_lossy(b.text.view_of()), runs: move b.runs, blocks: move b.blocks, links: move links, ids: move ids, pictures: move b.pictures, looks: move b.looks, rubies: move b.ruby.found,
+        maths: move b.maths, pieces: move b.pieces,
         tables: move b.grid.tables, table_cells: move b.grid.cells }
     if fonted {
         for r in c.runs {

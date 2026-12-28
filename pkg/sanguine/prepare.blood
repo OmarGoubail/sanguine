@@ -47,6 +47,7 @@ pub struct Stop {
 /// `side` is the block's float, and `cell` its table cell, as in Block.
 @derive(Copy)
 pub struct Para {
+    pub math: u32 = 0,
     pub kind: Kind, pub level: u8, pub glyph: u32, pub glyph_end: u32, pub break_from: u32, pub break_to: u32, pub seam: Seam,
     pub picture: u32 = 0, pub pw: u32 = 0, pub ph: u32 = 0, pub look: Look, pub side: u8 = 0,
     pub bidi: u32 = NO_BIDI, pub rtl: bool = false,
@@ -56,6 +57,8 @@ pub struct Para {
 
 /// A chapter that is shaped and ready for line breaking at any size or width.
 pub struct Prepared {
+    pub maths: Vec<mathml.Box> = []
+    pub math_sizes: Vec<MathSize> = []
     pub cells: Vec<Cell>
     /// The text, as places in `cells`.
     pub glyphs: Vec<u16>
@@ -122,6 +125,7 @@ pub fn Prepared.stops(p: Prepared, para: Para, fonts: Fonts, mut out: Vec<Stop>)
 /// The four faces of the reader's family, indexed by `ITALIC | BOLD`, then the publisher faces that chapters
 /// loaded with `attach`.
 pub struct Fonts {
+    priv math: Vec<shape.Font> = []
     pub faces: Vec<shape.Font>
     pub space: Vec<f32>
     pub hyphen: Vec<f32>
@@ -144,6 +148,7 @@ pub struct Fonts {
 
 /// Per-thread shaping state.
 pub struct Worker {
+    math: mathml.Context
     shapers: Vec<shape.Shaper>
     hypher: textbreak.Hypher
     cps: Vec<u32>
@@ -172,6 +177,9 @@ priv struct Key { id: u16, font: u8, space: Space, advance: i32, dx: i32, dy: i3
 
 /// The most cells a chapter can have. No real text comes near it; what is left over shows as a missing glyph.
 priv const MAX_CELLS: u64 = 65534
+
+/// The cell for formula piece `id`: its advance comes from the piece when the cells are made.
+priv fn math_cell(mut w: Worker, id: u16) -> u16 { w.place(Key { id, font: MATH_FONT, space: .No, advance: 0, dx: 0, dy: 0, hang: 0.0 }) }
 
 @overflow(wrap)
 priv fn hash_key(k: Key) -> u64 {
@@ -214,7 +222,7 @@ priv struct HyphenWord { at: u32, count: u32 }
 pub fn Worker.new() -> Worker {
     let shapers: Vec<shape.Shaper> = []
     for _ in 0u64..4u64 { shapers.push(shape.Shaper.new()) }
-    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [], keys: [], slots: Vec.filled(2048, 0u16), glyphs: [], breaks: [], bidi: [], glyph_levels: [] }
+    Worker { shapers: move shapers, hypher: textbreak.Hypher.english(), cps: [], marks: [], at: [], levels: [], points: [], words: Map.new(), word_points: [], keys: [], slots: Vec.filled(2048, 0u16), glyphs: [], breaks: [], bidi: [], glyph_levels: [], math: mathml.Context.new() }
 }
 
 pub fn Fonts.load(move data: Vec<Vec<u8>>) -> Fonts fails { BadBook } {
@@ -312,6 +320,7 @@ priv fn mark_breaks(text: str, mut w: Worker) {
 /// Shapes a chapter and finds every place a line may end. Publisher faces apply when Fonts.attach mapped them.
 pub fn Chapter.prepare(c: Chapter, fonts: Fonts, mut w: Worker) -> Prepared {
     w.keys.clear()
+    w.math.reset()
     for i in 0..w.slots.len() { w.slots[i] = 0 }
     let p = Prepared { cells: [], glyphs: [], breaks: [], paras: Vec.with_capacity(c.blocks.len()), tables: c.tables.clone(), table_cells: c.table_cells.clone() }
     let source: Vec<u64> = []
@@ -338,6 +347,7 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
         let first_glyph = w.glyphs.len().to_u32()
         let first_break = w.breaks.len().to_u32()
         let ruby_from = p.rubies.len().to_u32()
+        let math: u32 = 0
         let pw: u32 = 0
         let ph: u32 = 0
         let first_level = w.glyph_levels.len()
@@ -356,6 +366,9 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
                 let runs: Vec<Run> = [Run { start: 0, end: note.len(), style: ITALIC }]
                 bidi = shape_runs(note, runs, b.dir, c.face_map, fonts, mut w, track, .Some(mark), mut source)
             }
+        } else if has_math(c, b) {
+            p.math_sizes.push(shape_with_math(c, b, fonts, mut w, mut p, track, mut source))
+            math = p.math_sizes.len().to_u32()
         } else {
             let (ruby_lo, ruby_hi) = rubies_in(c, c.runs[b.from].start, c.runs[b.to - 1].end)
             w.src.clear()
@@ -366,11 +379,15 @@ priv fn shape_blocks(c: Chapter, blocks: [Block], fonts: Fonts, mut w: Worker, m
         }
         p.paras.push(Para { kind: b.kind, level: b.level, glyph: base + first_glyph, glyph_end: base + w.glyphs.len().to_u32(), break_from: stops + first_break, break_to: stops + w.breaks.len().to_u32(), seam: b.seam, picture: b.picture, pw, ph, side: b.side,
             look: if b.look == 0 { Look.plain() } else { c.looks[(b.look - 1).to_u64()] },
-            ruby_from, ruby_to: p.rubies.len().to_u32(), cell: b.cell,
+            ruby_from, ruby_to: p.rubies.len().to_u32(), cell: b.cell, math,
             bidi: if bidi is .Some(_) { (p.levels.len() + first_level).to_u32() } else { NO_BIDI }, rtl: bidi ?? false })
     }
     for i in p.cells.len()..w.keys.len() {
         let k = w.keys[i]
+        if k.font == MATH_FONT {
+            p.cells.push(Cell { advance: p.maths[k.id.to_u64()].width, dx: 0.0, dy: 0.0, hang: 0.0, id: k.id, font: MATH_FONT, space: .No })
+            continue
+        }
         let em = 1.0f32 / fonts.faces[k.font.to_u64()].upem
         let advance = k.advance.to_f32() * em
         p.cells.push(Cell { advance, dx: k.dx.to_f32() * em, dy: k.dy.to_f32() * em, hang: advance * k.hang, id: k.id, font: k.font, space: k.space })

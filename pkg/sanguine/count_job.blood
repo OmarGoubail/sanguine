@@ -73,7 +73,7 @@ pub fn Reader.count_step(mut r: Reader, mut job: CountJob) -> bool {
             job.clear_block()
             let source: Vec<u64> = []
             shape_blocks(r.chapter, r.chapter.blocks.view_of()[i..i + 1], r.fonts, mut job.worker, mut job.ready, false, mut source)
-            let after = i == 0 || r.chapter.blocks[i - 1].kind == .Heading
+            let after = i == 0 || sets_off(r.chapter.blocks[i - 1].kind)
             let after_table = i > 0 && r.chapter.blocks[i - 1].cell != 0
             break_block(job.ready, 0, after, after_table, r.chapter.continues(i), job.wrap, r.settings, r.fonts, mut job.breaker, mut job.layout.lines)
         }

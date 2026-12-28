@@ -1,0 +1,944 @@
+namespace mathml
+
+// Every length here is in ems of the surrounding text, with y up from the baseline. The constants follow TeX's
+// placement rules for fractions, scripts and radicals, since a text font has no OpenType MATH table.
+
+/// How an operator spaces and stretches.
+@derive(Copy, Eq)
+pub enum Class { Ord, Rel, Bin, Punct, Large, Open, Close, Fence, Invisible }
+
+@derive(Copy, Eq)
+pub enum Mark { Glyph, Fill }
+
+/// What to draw. A glyph is `id` of face `face` at `size` ems with its pen at `(x, y)`, stretched by `sx` and `sy`.
+/// A fill is the polygon `points[from..from + 2 * count)`, as x and y pairs.
+@derive(Copy)
+pub struct Item { pub mark: Mark, pub face: u8, pub id: u16, pub x: f32, pub y: f32, pub size: f32, pub sx: f32, pub sy: f32, pub from: u32, pub count: u32 }
+
+/// One laid-out piece of an expression, which sits on the line like a glyph `width` wide.
+pub struct Box { pub width: f32, pub ascent: f32, pub descent: f32, pub items: Vec<Item>, pub points: Vec<f32> }
+
+/// A glyph's ink in ems.
+@derive(Copy)
+pub struct Ink { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32 }
+
+/// Layout state for one set of faces: their measured ink and the items being built.
+pub struct Context {
+    inks: Map<u32, Ink>
+    curves: Vec<shape.Curve>
+    items: Vec<Item>
+    points: Vec<f32>
+    ready: bool
+    /// The height of `x`, the math axis where fraction bars and minus signs sit, and the rule thickness.
+    xh: f32
+    axis: f32
+    rule: f32
+}
+
+pub fn Context.new() -> Context {
+    Context { inks: Map.new(), curves: [], items: [], points: [], ready: false, xh: 0.5, axis: 0.25, rule: 0.05 }
+}
+
+/// Forgets measurements, for another set of faces.
+pub fn Context.reset(mut c: Context) {
+    c.inks = Map.new()
+    c.ready = false
+}
+
+@derive(Copy)
+priv struct St { level: u32, display: bool, cramped: bool, variant: u32 }
+
+/// A laid-out node: its items are `items[from..to)`. `single` marks one character, whose scripts sit at fixed
+/// heights; `italic` is how far its last letter leans past its advance.
+@derive(Copy)
+priv struct Dim { w: f32, asc: f32, desc: f32, from: u64, to: u64, italic: f32, single: bool }
+
+priv fn scale(level: u32) -> f32 { if level == 0 { 1.0 } else if level == 1 { 0.71 } else { 0.5 } }
+
+priv fn script(st: St) -> St { St { level: st.level + 1, display: false, cramped: st.cramped, variant: st.variant } }
+
+priv fn cramp(st: St) -> St { St { level: st.level, display: st.display, cramped: true, variant: st.variant } }
+
+priv fn one(t: view str) -> Option<u32> {
+    if t.is_empty() { return .None }
+    let d = std.text.decode_char(t, 0)
+    if d.len == t.len() { .Some(d.c) } else { .None }
+}
+
+priv fn in_list(c: u32, list: [u32]) -> bool {
+    for x in list { if x == c { return true } }
+    false
+}
+
+priv fn is_integral(c: u32) -> bool { (c >= 0x222B && c <= 0x2233) || c == 0x2A0C }
+
+pub fn classify(t: view str) -> Class {
+    let .Some(c) = one(t) else {
+        if t == ":=" || t == "<=" || t == ">=" || t == "!=" || t == "==" || t == "->" || t == "=>" || t == "<->" { return .Rel }
+        // Multi-letter operators such as lim and max take limits like a sum.
+        let letters = !t.is_empty()
+        for ch in t.chars() { if !((ch >= 0x61 && ch <= 0x7A) || (ch >= 0x41 && ch <= 0x5A)) { letters = false } }
+        return if letters { .Large } else { .Ord }
+    }
+    if in_list(c, [0x3D, 0x3C, 0x3E, 0x2264, 0x2265, 0x2260, 0x2248, 0x2261, 0x223C, 0x2243, 0x2245, 0x2250, 0x221D, 0x226A, 0x226B, 0x227A, 0x227B, 0x2282, 0x2283, 0x2286, 0x2287, 0x2208, 0x2209, 0x220B, 0x2192, 0x2190, 0x2194, 0x21D2, 0x21D0, 0x21D4, 0x21A6, 0x27F6, 0x27F9, 0x27FA, 0x2191, 0x2193, 0x2223, 0x22A2, 0x22A8, 0x3A, 0x2254, 0x2A7D, 0x2A7E, 0x2272, 0x2273, 0x225C]) { return .Rel }
+    if in_list(c, [0x2B, 0x2D, 0x2212, 0xB1, 0x2213, 0xD7, 0xF7, 0xB7, 0x22C5, 0x2217, 0x2A, 0x2218, 0x2219, 0x222A, 0x2229, 0x2227, 0x2228, 0x2295, 0x2297, 0x2296, 0x2299, 0x2216, 0x228E, 0x2293, 0x2294, 0x22C6, 0x2020, 0x2021, 0x2240, 0x22B2, 0x22B3, 0x2A2F]) { return .Bin }
+    if c == 0x2C || c == 0x3B { return .Punct }
+    if (c >= 0x2211 && c <= 0x2211) || c == 0x220F || c == 0x2210 || is_integral(c) || (c >= 0x22C0 && c <= 0x22C3) || (c >= 0x2A00 && c <= 0x2A06) { return .Large }
+    if in_list(c, [0x28, 0x5B, 0x7B, 0x27E8, 0x2308, 0x230A, 0x2329, 0x27E6, 0x27EE, 0x3008]) { return .Open }
+    if in_list(c, [0x29, 0x5D, 0x7D, 0x27E9, 0x2309, 0x230B, 0x232A, 0x27E7, 0x27EF, 0x3009]) { return .Close }
+    if c == 0x7C || c == 0x2016 || c == 0x2225 { return .Fence }
+    if c >= 0x2061 && c <= 0x2064 { return .Invisible }
+    .Ord
+}
+
+/// The glyph of `c`: in the chosen face, else the regular face, else a face of `extra`, which count on from the
+/// last of `faces`.
+priv fn find(faces: [shape.Font], extra: [shape.Font], face: u8, c: u32) -> (u8, u32) {
+    let f = face.to_u64()
+    if f < faces.len {
+        let g = faces[f].glyph(c)
+        if g != 0 { return (face, g) }
+    }
+    if faces.len > 0 {
+        let g = faces[0].glyph(c)
+        if g != 0 { return (0u8, g) }
+    }
+    for i in 0..extra.len {
+        let g = extra[i].glyph(c)
+        if g != 0 { return ((faces.len + i).to_u8(), g) }
+    }
+    (if f < faces.len { face } else { 0u8 }, 0)
+}
+
+priv fn face_at(faces: [shape.Font], extra: [shape.Font], f: u8) -> view shape.Font {
+    if f.to_u64() < faces.len { faces[f.to_u64()] } else { extra[f.to_u64() - faces.len] }
+}
+
+/// A mathematical letter or digit from U+1D400 on, or a double-struck capital, as a plain one and the face
+/// that comes closest: bold, italic or bold italic.
+priv fn alnum(c: u32) -> Option<(u32, u8)> {
+    let doubled = [0x211Du32, 0x2115, 0x2124, 0x211A, 0x2102, 0x2119, 0x210D]
+    let plain = [0x52u32, 0x4E, 0x5A, 0x51, 0x43, 0x50, 0x48]
+    for i in 0..doubled.len { if doubled[i] == c { return .Some((plain[i], 2u8)) } }
+    if c == 0x210E { return .Some((0x68, 1u8)) }
+    if c >= 0x1D400 && c < 0x1D6A4 {
+        let k = (c - 0x1D400) / 52
+        let i = (c - 0x1D400) % 52
+        let letter = if i < 26 { 0x41 + i } else { 0x61 + i - 26 }
+        let faces = [2u8, 1u8, 3u8, 1u8, 3u8, 0u8, 2u8, 2u8, 0u8, 2u8, 1u8, 3u8, 0u8]
+        return .Some((letter, faces[k.to_u64()]))
+    }
+    if c >= 0x1D7CE && c <= 0x1D7FF {
+        let k = (c - 0x1D7CE) / 10
+        return .Some((0x30 + (c - 0x1D7CE) % 10, if k == 0 || k == 1 || k == 3 { 2u8 } else { 0u8 }))
+    }
+    .None
+}
+
+/// Plain characters that read the same as a symbol the faces lack.
+priv fn stand_in(c: u32) -> Option<str> {
+    if c == 0x27E8 || c == 0x2329 || c == 0x3008 { return .Some("<") }
+    if c == 0x27E9 || c == 0x232A || c == 0x3009 { return .Some(">") }
+    if c == 0x2016 || c == 0x2225 { return .Some("||") }
+    if c == 0x22EF { return .Some("\u{b7}\u{b7}\u{b7}") }
+    if c == 0x2218 { return .Some("\u{b0}") }
+    if c == 0x2212 { return .Some("-") }
+    if c == 0x2032 { return .Some("'") }
+    if c == 0x2033 { return .Some("''") }
+    if c == 0x2192 || c == 0x27F6 { return .Some("->") }
+    if c == 0x2190 { return .Some("<-") }
+    if c == 0x21D2 || c == 0x27F9 { return .Some("=>") }
+    if c == 0x21D4 || c == 0x27FA { return .Some("<=>") }
+    if c == 0x2194 { return .Some("<->") }
+    if c == 0x2264 { return .Some("<=") }
+    if c == 0x2265 { return .Some(">=") }
+    if c == 0x2260 { return .Some("!=") }
+    .None
+}
+
+/// The spacing form of a combining accent, so it can stand over a base on its own.
+priv fn spacing_accent(c: u32) -> u32 {
+    if c == 0x302 || c == 0x5E { return 0x2C6 }
+    if c == 0x303 || c == 0x7E { return 0x2DC }
+    if c == 0x307 { return 0x2D9 }
+    if c == 0x308 { return 0xA8 }
+    if c == 0x30C { return 0x2C7 }
+    if c == 0x301 { return 0xB4 }
+    if c == 0x300 { return 0x60 }
+    if c == 0x306 { return 0x2D8 }
+    if c == 0x20D7 { return 0x2192 }
+    if c == 0x20D6 { return 0x2190 }
+    c
+}
+
+priv fn is_bar(c: u32) -> bool { c == 0x203E || c == 0xAF || c == 0x305 || c == 0x304 || c == 0x5F || c == 0x332 || c == 0x2015 || c == 0x2014 || c == 0x2500 }
+
+priv fn is_arrow(c: u32) -> bool { c == 0x2192 || c == 0x2190 || c == 0x2194 || c == 0x27F6 || c == 0x27F5 || c == 0x21C0 || c == 0x21BC }
+
+/// Measures the faces once: the axis and rule come from the minus sign, as in TeX fonts.
+priv fn Context.init(mut c: Context, faces: [shape.Font], extra: [shape.Font]) {
+    if c.ready { return }
+    c.ready = true
+    if faces.len == 0 { return }
+    let (fx, x) = find(faces, extra, 0, 0x78)
+    if x != 0 { c.xh = c.ink(faces, extra, fx, x).y1 }
+    let (fm, m) = find(faces, extra, 0, 0x2212)
+    if m != 0 {
+        let i = c.ink(faces, extra, fm, m)
+        if i.y1 > i.y0 {
+            c.axis = (i.y0 + i.y1) * 0.5
+            c.rule = std.f32.clamp(i.y1 - i.y0, 0.03, 0.09)
+        }
+    }
+}
+
+priv fn Context.ink(mut c: Context, faces: [shape.Font], extra: [shape.Font], f: u8, g: u32) -> Ink {
+    let key = (f.to_u32() << 16) | g
+    if c.inks.lookup(key) is .Some(known) { return known }
+    let face = face_at(faces, extra, f)
+    let em = 1.0f32 / face.upem
+    let ink = Ink { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }
+    if face.has_outlines() {
+        face.outline(g, mut c.curves)
+        if !c.curves.is_empty() {
+            ink = Ink { x0: std.f32.INFINITY, y0: std.f32.INFINITY, x1: std.f32.NEG_INFINITY, y1: std.f32.NEG_INFINITY }
+            for q in c.curves {
+                ink.x0 = std.f32.min(ink.x0, std.f32.min(q.x0, std.f32.min(q.cx, q.x1)))
+                ink.x1 = std.f32.max(ink.x1, std.f32.max(q.x0, std.f32.max(q.cx, q.x1)))
+                ink.y0 = std.f32.min(ink.y0, std.f32.min(q.y0, std.f32.min(q.cy, q.y1)))
+                ink.y1 = std.f32.max(ink.y1, std.f32.max(q.y0, std.f32.max(q.cy, q.y1)))
+            }
+            ink = Ink { x0: ink.x0 * em, y0: ink.y0 * em, x1: ink.x1 * em, y1: ink.y1 * em }
+        }
+    } else if g != 0 {
+        // A face we cannot read the outlines of: assume a lowercase letter.
+        ink = Ink { x0: 0.0, y0: 0.0, x1: face.advance(g).to_f32() * em, y1: 0.5 }
+    }
+    c.inks.insert(key, ink)
+    ink
+}
+
+priv fn Context.empty(c: Context) -> Dim {
+    Dim { w: 0.0, asc: std.f32.NEG_INFINITY, desc: std.f32.NEG_INFINITY, from: c.items.len(), to: c.items.len(), italic: 0.0, single: false }
+}
+
+/// Ends a node: an empty one has no height.
+priv fn Context.done(c: Context, d: Dim) -> Dim {
+    let r = d
+    r.to = c.items.len()
+    if r.asc == std.f32.NEG_INFINITY { r.asc = 0.0 }
+    if r.desc == std.f32.NEG_INFINITY { r.desc = 0.0 }
+    r
+}
+
+priv fn Context.shift(mut c: Context, d: Dim, dx: f32, dy: f32) {
+    for i in d.from..d.to {
+        c.items[i].x += dx
+        c.items[i].y += dy
+        if c.items[i].mark == .Fill {
+            let p = c.items[i].from.to_u64()
+            for k in 0..c.items[i].count.to_u64() {
+                c.points[p + 2 * k] += dx
+                c.points[p + 2 * k + 1] += dy
+            }
+        }
+    }
+}
+
+priv fn Context.poly(mut c: Context, pts: [f32]) {
+    let from = c.points.len().to_u32()
+    for v in pts { c.points.push(v) }
+    c.items.push(Item { mark: .Fill, face: 0, id: 0, x: 0.0, y: 0.0, size: 0.0, sx: 1.0, sy: 1.0, from, count: (pts.len / 2).to_u32() })
+}
+
+priv fn Context.rect(mut c: Context, x0: f32, y0: f32, x1: f32, y1: f32) { c.poly([x0, y0, x1, y0, x1, y1, x0, y1]) }
+
+/// A straight stroke `w` wide from `(ax, ay)` to `(bx, by)`.
+priv fn Context.stroke(mut c: Context, ax: f32, ay: f32, bx: f32, by: f32, w: f32) {
+    let dx = bx - ax
+    let dy = by - ay
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    if len == 0.0 { return }
+    let nx = 0.0 - dy / len * w * 0.5
+    let ny = dx / len * w * 0.5
+    c.poly([ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny])
+}
+
+priv fn Context.glyph(mut c: Context, faces: [shape.Font], extra: [shape.Font], f: u8, g: u32, s: f32, sy: f32, mut d: Dim) {
+    let face = face_at(faces, extra, f)
+    let adv = face.advance(g).to_f32() / face.upem * s
+    let ink = c.ink(faces, extra, f, g)
+    c.items.push(Item { mark: .Glyph, face: f, id: g.to_u16(), x: d.w, y: 0.0, size: s, sx: 1.0, sy, from: 0, count: 0 })
+    if ink.y1 > ink.y0 {
+        d.asc = std.f32.max(d.asc, ink.y1 * s * sy)
+        d.desc = std.f32.max(d.desc, 0.0 - ink.y0 * s * sy)
+    }
+    d.italic = if f == 1u8 || f == 3u8 { std.f32.max(0.0, ink.x1 * s - adv) } else { 0.0f32 }
+    d.w += adv
+}
+
+/// Adds one character, through the stand-ins when no face has it.
+priv fn Context.char(mut c: Context, faces: [shape.Font], extra: [shape.Font], face: u8, ch: u32, s: f32, sy: f32, mut d: Dim) {
+    if ch >= 0x2061 && ch <= 0x2064 { return }
+    let (f, g) = find(faces, extra, face, ch)
+    if g == 0 {
+        if alnum(ch) is .Some(m) {
+            let (f2, g2) = find(faces, extra, m.1, m.0)
+            if g2 != 0 {
+                c.glyph(faces, extra, f2, g2, s, sy, mut d)
+                return
+            }
+        }
+        if stand_in(ch) is .Some(alt) {
+            for a in alt.chars() {
+                let (f3, g3) = find(faces, extra, face, a)
+                c.glyph(faces, extra, f3, g3, s, sy, mut d)
+            }
+            return
+        }
+    }
+    c.glyph(faces, extra, f, g, s, sy, mut d)
+}
+
+priv fn Context.chars(mut c: Context, faces: [shape.Font], extra: [shape.Font], t: view str, face: u8, s: f32, sy: f32) -> Dim {
+    let d = c.empty()
+    let n: u64 = 0
+    for ch in t.chars() {
+        c.char(faces, extra, face, ch, s, sy, mut d)
+        n += 1
+    }
+    d.single = n == 1
+    c.done(d)
+}
+
+priv fn face_for(v: u32, fallback: u8) -> u8 {
+    if v == NORMAL { 0u8 } else if v == BOLD { 2u8 } else if v == ITALIC { 1u8 } else if v == BOLD_ITALIC { 3u8 } else { fallback }
+}
+
+/// What an operator draws: a minus for a hyphen and a prime for an apostrophe.
+priv fn op_text(t: view str) -> str {
+    if t == "-" { return "\u{2212}" }
+    if t == "'" { return "\u{2032}" }
+    if t == "''" { return "\u{2033}" }
+    t.to_owned()
+}
+
+/// The operator at the core of `n`, as in `<msub><mo>∑</mo>…</msub>`.
+priv fn Expr.core(e: Expr, n: u32) -> Option<u32> {
+    let node = e.nodes[n.to_u64()]
+    if node.tag == .Op { return .Some(n) }
+    if node.count == 0 { return .None }
+    let t = node.tag
+    if t == .Sub || t == .Sup || t == .SubSup || t == .Under || t == .Over || t == .UnderOver || t == .Multi { return e.core(e.kid(n, 0)) }
+    if (t == .Row || t == .Style) && node.count == 1 { return e.core(e.kid(n, 0)) }
+    .None
+}
+
+priv fn Expr.class_of(e: Expr, n: u32) -> Class {
+    let .Some(op) = e.core(n) else { return .Ord }
+    classify(e.text_of(op))
+}
+
+/// Space before and after child `i` of `row`, by its operator class and whether it starts or ends the row.
+priv fn Expr.spacing(e: Expr, row: u32, i: u64, st: St) -> (f32, f32) {
+    let count = e.nodes[row.to_u64()].count.to_u64()
+    let class = e.class_of(e.kid(row, i))
+    if class == .Ord || class == .Open || class == .Close || class == .Fence { return (0.0, 0.0) }
+    let s = scale(st.level)
+    let thin = s * 3.0 / 18.0
+    let prev = if i > 0 { e.class_of(e.kid(row, i - 1)) } else { Class.Ord }
+    let prefix = i == 0 || prev == .Rel || prev == .Bin || prev == .Punct || prev == .Open || prev == .Large
+    let postfix = i + 1 == count
+    let script = st.level > 0
+    match class {
+        .Rel => {
+            if script { return (0.0, 0.0) }
+            let thick = s * 5.0 / 18.0
+            (if prefix { 0.0f32 } else { thick }, if postfix { 0.0f32 } else { thick })
+        },
+        .Bin => {
+            if script || prefix || postfix { return (0.0, 0.0) }
+            let medium = s * 4.0 / 18.0
+            (medium, medium)
+        },
+        .Punct => (0.0, if script { 0.0f32 } else { thin }),
+        .Large => (if prefix || script { 0.0f32 } else { thin }, if postfix { 0.0f32 } else { thin }),
+        .Invisible => {
+            // Function application leaves a thin space before an argument that is not in brackets.
+            let t = e.text_of(e.core(e.kid(row, i)) ?? 0)
+            if one(t) != .Some(0x2061) || postfix { return (0.0, 0.0) }
+            if e.class_of(e.kid(row, i + 1)) == .Open { (0.0, 0.0) } else { (0.0, thin) }
+        },
+        _ => (0.0, 0.0),
+    }
+}
+
+priv fn Expr.stretches(e: Expr, n: u32) -> bool {
+    let node = e.nodes[n.to_u64()]
+    if node.tag != .Op { return false }
+    let class = classify(e.text_of(n))
+    if class != .Open && class != .Close && class != .Fence { return false }
+    (node.flags & STRETCHY_SET) == 0 || (node.flags & STRETCHY_ON) != 0
+}
+
+priv fn Context.token(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St) -> Dim {
+    let node = e.nodes[n.to_u64()]
+    let t = e.text_of(n)
+    let v = if (node.flags & VARIANT) != 0 { node.flags & VARIANT } else { st.variant }
+    let s = scale(st.level)
+    if node.tag == .Ident {
+        let ch = one(t) ?? 0
+        // A lone letter is a variable and leans; upright Greek capitals and words stay upright.
+        let leans = ch != 0 && !(ch >= 0x391 && ch <= 0x3A9) && !(ch >= 0x30 && ch <= 0x39)
+        return c.chars(faces, extra, t, face_for(v, if leans { 1u8 } else { 0u8 }), s, 1.0)
+    }
+    if node.tag != .Op { return c.chars(faces, extra, t, face_for(v, 0u8), s, 1.0) }
+    let text = op_text(t)
+    let ch = one(text) ?? 0
+    let large = classify(text) == .Large && ch != 0 && ((node.flags & LARGEOP_SET) == 0 || (node.flags & LARGEOP_ON) != 0)
+    if !large { return c.chars(faces, extra, text, face_for(v, 0u8), s, 1.0) }
+    // A big operator is centred on the axis, and larger in a displayed formula.
+    let integral = is_integral(ch)
+    let grow: f32 = if st.display { if integral { 1.2 } else { 1.45 } } else { 1.0 }
+    let tall: f32 = if integral { if st.display { 1.7 } else { 1.25 } } else { 1.0 }
+    let d = c.chars(faces, extra, text, face_for(v, 0u8), s * grow, tall)
+    let dy = c.axis * s - (d.asc - d.desc) * 0.5
+    c.shift(d, 0.0, dy)
+    d.asc += dy
+    d.desc -= dy
+    d.single = false
+    d
+}
+
+/// A fence stretched to cover `asc` and `desc` symmetrically about the axis, or at its own size when that does.
+priv fn Context.fence(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St, asc: f32, desc: f32) -> Dim {
+    let s = scale(st.level)
+    let axis = c.axis * s
+    let text = op_text(e.text_of(n))
+    let natural = c.chars(faces, extra, text, 0u8, s, 1.0)
+    let have = natural.asc + natural.desc
+    let need = 2.0f32 * std.f32.max(asc - axis, desc + axis) * 1.08
+    if have <= 0.0 || need <= have * 1.12 { return natural }
+    c.items.truncate(natural.from)
+    let d = c.chars(faces, extra, text, 0u8, s, need / have)
+    let dy = axis - (d.asc - d.desc) * 0.5
+    c.shift(d, 0.0, dy)
+    d.asc += dy
+    d.desc -= dy
+    d
+}
+
+/// Children `[from, to)` of `n` side by side, with operator spacing and fences stretched to the rest.
+priv fn Context.row(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, from: u64, to: u64, st: St) -> Dim {
+    let all = c.empty()
+    let dims: Vec<Dim> = []
+    let asc = std.f32.NEG_INFINITY
+    let desc = std.f32.NEG_INFINITY
+    for i in from..to {
+        let k = e.kid(n, i)
+        if e.stretches(k) {
+            dims.push(c.empty())
+            continue
+        }
+        let d = c.node(e, faces, extra, k, st)
+        asc = std.f32.max(asc, d.asc)
+        desc = std.f32.max(desc, d.desc)
+        dims.push(d)
+    }
+    for i in from..to {
+        let k = e.kid(n, i)
+        if e.stretches(k) {
+            dims[i - from] = c.fence(e, faces, extra, k, st, std.f32.max(asc, 0.0), std.f32.max(desc, 0.0))
+        }
+    }
+    let x: f32 = 0.0
+    for i in from..to {
+        let (before, after) = e.spacing(n, i, st)
+        let d = dims[i - from]
+        x += before
+        c.shift(d, x, 0.0)
+        x += d.w + after
+        all.asc = std.f32.max(all.asc, d.asc)
+        all.desc = std.f32.max(all.desc, d.desc)
+        all.italic = if after == 0.0 { d.italic } else { 0.0f32 }
+    }
+    all.w = x
+    all.single = to - from == 1 && dims[0].single
+    c.done(all)
+}
+
+priv fn Context.frac(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St) -> Dim {
+    let node = e.nodes[n.to_u64()]
+    let s = scale(st.level)
+    let inner = St { level: if st.display { st.level } else { st.level + 1 }, display: false, cramped: st.cramped, variant: st.variant }
+    let all = c.empty()
+    let num = c.node(e, faces, extra, e.kid(n, 0), inner)
+    let den = c.node(e, faces, extra, e.kid(n, 1), cramp(inner))
+    let t = c.rule * s
+    if (node.flags & VALUE_SET) != 0 { t = if (node.flags & THICK_TIMES) != 0 { c.rule * s * node.value } else { node.value * s } }
+    let axis = c.axis * s
+    if (node.flags & BEVELLED) != 0 {
+        let lift = 0.3f32 * s
+        c.shift(num, 0.0, lift)
+        let slash = c.chars(faces, extra, "/", 0u8, s, 1.4)
+        c.shift(slash, num.w, 0.0 - 0.15 * s)
+        c.shift(den, num.w + slash.w, 0.0 - lift * 0.6)
+        all.w = num.w + slash.w + den.w
+        all.asc = std.f32.max(num.asc + lift, slash.asc - 0.15 * s)
+        all.desc = std.f32.max(den.desc + lift * 0.6, slash.desc + 0.15 * s)
+        return c.done(all)
+    }
+    let up = if st.display { 0.677f32 * s } else { 0.394f32 * s }
+    let down = if st.display { 0.686f32 * s } else { 0.345f32 * s }
+    if t > 0.0 {
+        let gap = if st.display { 3.0f32 * t } else { t }
+        up = std.f32.max(up, axis + t * 0.5 + gap + num.desc)
+        down = std.f32.max(down, den.asc + gap + t * 0.5 - axis)
+    } else {
+        let gap = if st.display { 7.0f32 * c.rule * s } else { 3.0f32 * c.rule * s }
+        let short = gap - ((up - num.desc) - (den.asc - down))
+        if short > 0.0 {
+            up += short * 0.5
+            down += short * 0.5
+        }
+    }
+    let pad = 0.1f32 * s
+    let w = std.f32.max(num.w, den.w) + 2.0 * pad
+    c.shift(num, (w - num.w) * 0.5, up)
+    c.shift(den, (w - den.w) * 0.5, 0.0 - down)
+    if t > 0.0 { c.rect(pad * 0.5, axis - t * 0.5, w - pad * 0.5, axis + t * 0.5) }
+    all.w = w
+    all.asc = up + num.asc
+    all.desc = down + den.desc
+    c.done(all)
+}
+
+/// How far superscripts rise and subscripts drop after `base`.
+priv fn Context.shifts(c: Context, base: Dim, sub: Option<Dim>, sup: Option<Dim>, st: St) -> (f32, f32) {
+    let s = scale(st.level)
+    let small = scale(st.level + 1)
+    let xh = c.xh * s
+    let u = if base.single { 0.0f32 } else { base.asc - 0.386 * small }
+    let v = if base.single { 0.0f32 } else { base.desc + 0.05 * small }
+    let rise = if st.display { 0.413f32 } else if st.cramped { 0.289f32 } else { 0.363f32 }
+    if sup is .Some(p) { u = std.f32.max(u, std.f32.max(rise * s, p.desc + xh * 0.25)) }
+    if sub is .Some(b) {
+        if sup is .Some(p) {
+            v = std.f32.max(v, 0.247 * s)
+            let gap = (u - p.desc) - (b.asc - v)
+            if gap < 4.0 * c.rule * s {
+                v = 4.0 * c.rule * s - (u - p.desc) + b.asc
+                let lift = 0.8 * xh - (u - p.desc)
+                if lift > 0.0 {
+                    u += lift
+                    v -= lift
+                }
+            }
+        } else { v = std.f32.max(v, std.f32.max(0.15 * s, b.asc - 0.8 * xh)) }
+    }
+    (u, v)
+}
+
+priv fn Context.scripts(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], base_n: u32, sub_n: Option<u32>, sup_n: Option<u32>, st: St) -> Dim {
+    let all = c.empty()
+    let base = c.node(e, faces, extra, base_n, st)
+    let sub: Option<Dim> = .None
+    let sup: Option<Dim> = .None
+    if sub_n is .Some(k) { sub = .Some(c.node(e, faces, extra, k, cramp(script(st)))) }
+    if sup_n is .Some(k) { sup = .Some(c.node(e, faces, extra, k, script(st))) }
+    let (u, v) = c.shifts(base, sub, sup, st)
+    let wide: f32 = 0.0
+    if sup is .Some(p) {
+        c.shift(p, base.w + base.italic, u)
+        wide = p.w + base.italic
+        all.asc = p.asc + u
+    }
+    if sub is .Some(b) {
+        c.shift(b, base.w, 0.0 - v)
+        wide = std.f32.max(wide, b.w)
+        all.desc = b.desc + v
+    }
+    all.w = base.w + wide + 0.05 * scale(st.level)
+    all.asc = std.f32.max(all.asc, base.asc)
+    all.desc = std.f32.max(all.desc, base.desc)
+    c.done(all)
+}
+
+/// An accent over or under a base `w` wide: bars become rules and arrows stretch.
+priv fn Context.accent(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St, w: f32) -> Dim {
+    let s = scale(st.level)
+    let node = e.nodes[n.to_u64()]
+    let ch = if node.tag == .Op { spacing_accent(one(e.text_of(n)) ?? 0) } else { 0u32 }
+    if ch != 0 && is_bar(ch) {
+        let d = c.empty()
+        let t = c.rule * s
+        c.rect(0.0, 0.0, w, t)
+        d.w = w
+        d.asc = t
+        d.desc = 0.0
+        return c.done(d)
+    }
+    if ch == 0 { return c.node(e, faces, extra, n, st) }
+    let one_char = std.bytes.Bytes.new()
+    push_utf8(mut one_char, ch)
+    let text = std.text.from_utf8_lossy(one_char.view_of())
+    let d = c.chars(faces, extra, text, 0u8, if is_arrow(ch) { s * 0.8 } else { s }, 1.0)
+    // A wide base stretches an arrow, hat or tilde to its width.
+    let grows = is_arrow(ch) || ch == 0x2C6 || ch == 0x2DC
+    if grows && d.w > 0.0 && w > d.w * 1.3 {
+        let sx = std.f32.min(w * 0.95 / d.w, if is_arrow(ch) { 40.0f32 } else { 3.0f32 })
+        for i in d.from..d.to { c.items[i].sx = sx }
+        d.w *= sx
+    }
+    d
+}
+
+priv fn Context.limits(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, under_n: Option<u32>, over_n: Option<u32>, st: St) -> Dim {
+    let node = e.nodes[n.to_u64()]
+    let base_n = e.kid(n, 0)
+    if e.core(base_n) is .Some(op) {
+        let flags = e.nodes[op.to_u64()].flags
+        let movable = if (flags & MOVABLE_SET) != 0 { (flags & MOVABLE_ON) != 0 } else { classify(e.text_of(op)) == .Large && !is_integral(one(e.text_of(op)) ?? 0) }
+        // An inline sum takes its limits as scripts, so the line stays low.
+        if movable && !st.display { return c.scripts(e, faces, extra, base_n, under_n, over_n, st) }
+    }
+    let all = c.empty()
+    let s = scale(st.level)
+    let base = c.node(e, faces, extra, base_n, st)
+    let w = base.w
+    let over: Option<Dim> = .None
+    let under: Option<Dim> = .None
+    let over_accent = (node.flags & ACCENT) != 0
+    let under_accent = (node.flags & ACCENT_UNDER) != 0
+    if over_n is .Some(k) {
+        let accent = over_accent || (e.nodes[k.to_u64()].tag == .Op && classify(e.text_of(k)) == .Ord)
+        over = .Some(if accent { c.accent(e, faces, extra, k, st, base.w) } else { c.node(e, faces, extra, k, script(st)) })
+        if over is .Some(d) { w = std.f32.max(w, d.w) }
+        over_accent = accent
+    }
+    if under_n is .Some(k) {
+        let accent = under_accent || (e.nodes[k.to_u64()].tag == .Op && classify(e.text_of(k)) == .Ord)
+        under = .Some(if accent { c.accent(e, faces, extra, k, st, base.w) } else { c.node(e, faces, extra, k, cramp(script(st))) })
+        if under is .Some(d) { w = std.f32.max(w, d.w) }
+        under_accent = accent
+    }
+    c.shift(base, (w - base.w) * 0.5, 0.0)
+    all.asc = base.asc
+    all.desc = base.desc
+    if over is .Some(d) {
+        let gap = if over_accent { 0.06f32 * s } else { 0.12f32 * s }
+        let y = base.asc + gap + d.desc
+        c.shift(d, (w - d.w) * 0.5, y)
+        all.asc = y + d.asc
+    }
+    if under is .Some(d) {
+        let gap = if under_accent { 0.06f32 * s } else { 0.12f32 * s }
+        let y = 0.0 - (base.desc + gap + d.asc)
+        c.shift(d, (w - d.w) * 0.5, y)
+        all.desc = d.desc - y
+    }
+    all.w = w
+    c.done(all)
+}
+
+/// A radical sign drawn to fit `inner`, with its bar; the content moves right of the sign.
+priv fn Context.radical(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], inner: Dim, index: Option<u32>, st: St) -> Dim {
+    let all = c.empty()
+    // The content was laid out first and belongs to the radical too.
+    all.from = inner.from
+    let s = scale(st.level)
+    let t = c.rule * s
+    let gap = t + (if st.display { c.xh * s } else { t }) * 0.25
+    let top = inner.asc + gap + t
+    let bottom = std.f32.max(inner.desc, 0.0) + t
+    let h = top + bottom
+    let sw = std.f32.min(0.45 * s + 0.08 * h, 1.0 * s)
+    let sign = c.empty()
+    let tick = 0.0 - bottom + std.f32.min(0.5 * h, 0.5 * s)
+    // The tick starts half a stroke in, so no ink falls left of the box.
+    c.stroke(t * 0.5, tick, 0.22 * sw, tick + 0.07 * s, t)
+    c.stroke(0.22 * sw, tick + 0.07 * s, 0.5 * sw, 0.0 - bottom, t * 2.4)
+    c.stroke(0.5 * sw, 0.0 - bottom, sw, top - t * 0.5, t)
+    c.rect(sw - t * 0.3, top - t, sw + 0.04 * s + inner.w + 0.08 * s, top)
+    sign = c.done(sign)
+    c.shift(inner, sw + 0.04 * s, 0.0)
+    let left: f32 = 0.0
+    all.asc = top
+    if index is .Some(k) {
+        let small = St { level: st.level + 2, display: false, cramped: false, variant: st.variant }
+        let d = c.node(e, faces, extra, k, small)
+        // The index sits above the tick, and the sign moves right when the index is wide.
+        let kern = 0.1f32 * s
+        left = std.f32.max(0.0, kern + d.w - 0.55 * sw)
+        let y = 0.0 - bottom + 0.6 * h + d.desc
+        c.shift(d, kern, y)
+        all.asc = std.f32.max(top, y + d.asc)
+    }
+    c.shift(sign, left, 0.0)
+    c.shift(inner, left, 0.0)
+    all.w = left + sw + 0.04 * s + inner.w + 0.08 * s
+    all.desc = bottom
+    c.done(all)
+}
+
+/// The word of a space-separated list at `i`, the last one repeating.
+priv fn word_at(list: view str, i: u64) -> view str {
+    let b: [u8] = list
+    let start: u64 = 0
+    let found: u64 = 0
+    let last_from: u64 = 0
+    let last_to: u64 = 0
+    let p: u64 = 0
+    while p < b.len {
+        while p < b.len && is_ws(b[p]) { p += 1 }
+        if p == b.len { break }
+        start = p
+        while p < b.len && !is_ws(b[p]) { p += 1 }
+        last_from = start
+        last_to = p
+        if found == i { return list[start..p] }
+        found += 1
+    }
+    list[last_from..last_to]
+}
+
+priv fn Context.table(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St) -> Dim {
+    let all = c.empty()
+    let s = scale(st.level)
+    let inner = St { level: st.level, display: false, cramped: st.cramped, variant: st.variant }
+    let rows = e.nodes[n.to_u64()].count.to_u64()
+    let cells: Vec<Dim> = []
+    let starts: Vec<u64> = []
+    let widths: Vec<f32> = []
+    let ascs: Vec<f32> = []
+    let descs: Vec<f32> = []
+    for r in 0..rows {
+        let row = e.kid(n, r)
+        let node = e.nodes[row.to_u64()]
+        starts.push(cells.len())
+        let a: f32 = 0.0
+        let d: f32 = 0.0
+        if node.tag == .Tr || node.tag == .LabeledTr {
+            // The label of a numbered row is not shown.
+            let first: u64 = if node.tag == .LabeledTr { 1 } else { 0 }
+            for k in first..node.count.to_u64() {
+                let cell = c.node(e, faces, extra, e.kid(row, k), inner)
+                let col = k - first
+                if col == widths.len() { widths.push(0.0) }
+                widths[col] = std.f32.max(widths[col], cell.w)
+                a = std.f32.max(a, cell.asc)
+                d = std.f32.max(d, cell.desc)
+                cells.push(cell)
+            }
+        } else {
+            let cell = c.node(e, faces, extra, row, inner)
+            if widths.is_empty() { widths.push(0.0) }
+            widths[0] = std.f32.max(widths[0], cell.w)
+            a = cell.asc
+            d = cell.desc
+            cells.push(cell)
+        }
+        ascs.push(a)
+        descs.push(d)
+    }
+    starts.push(cells.len())
+    let col_gap = 0.8f32 * s
+    // A little room inside the fences that usually surround a table.
+    let side = 0.12f32 * s
+    let row_gap = 0.45f32 * s
+    let height: f32 = 0.0
+    for r in 0..rows { height += ascs[r] + descs[r] }
+    if rows > 1 { height += row_gap * (rows - 1).to_f32() }
+    let top = c.axis * s + height * 0.5
+    let y = top
+    let align = e.text_of(n)
+    for r in 0..rows {
+        let base = y - ascs[r]
+        let x: f32 = 0.0
+        for k in starts[r]..starts[r + 1] {
+            let col = k - starts[r]
+            let cell = cells[k]
+            let how = word_at(align, col)
+            let off = if how == "left" { 0.0f32 } else if how == "right" { widths[col] - cell.w } else { (widths[col] - cell.w) * 0.5 }
+            c.shift(cell, side + x + off, base)
+            x += widths[col] + col_gap
+        }
+        y = base - descs[r] - row_gap
+    }
+    let w: f32 = 0.0
+    for wd in widths { w += wd }
+    if widths.len() > 1 { w += col_gap * (widths.len() - 1).to_f32() }
+    all.w = w + 2.0 * side
+    all.asc = top
+    all.desc = height - top
+    c.done(all)
+}
+
+priv fn Context.enclose(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St) -> Dim {
+    let all = c.empty()
+    let s = scale(st.level)
+    let t = c.rule * s
+    let pad = 0.15f32 * s
+    let inner = c.row(e, faces, extra, n, 0, e.nodes[n.to_u64()].count.to_u64(), st)
+    c.shift(inner, pad, 0.0)
+    let x1 = inner.w + 2.0 * pad
+    let y0 = 0.0 - inner.desc - pad
+    let y1 = inner.asc + pad
+    let notes = e.text_of(n)
+    let i: u64 = 0
+    loop {
+        let w = word_at(notes, i)
+        if w.is_empty() || (i > 0 && w == word_at(notes, i - 1) && word_at(notes, i + 1) == w) { break }
+        let boxed = w == "box" || w == "roundedbox" || w == "circle"
+        if boxed || w == "top" || w == "longdiv" || w == "actuarial" { c.rect(0.0, y1 - t, x1, y1) }
+        if boxed || w == "bottom" || w == "madruwb" { c.rect(0.0, y0, x1, y0 + t) }
+        if boxed || w == "left" || w == "longdiv" { c.rect(0.0, y0, t, y1) }
+        if boxed || w == "right" || w == "actuarial" || w == "madruwb" { c.rect(x1 - t, y0, x1, y1) }
+        if w == "horizontalstrike" { c.rect(0.0, c.axis * s - t * 0.5, x1, c.axis * s + t * 0.5) }
+        if w == "verticalstrike" { c.rect(x1 * 0.5 - t * 0.5, y0, x1 * 0.5 + t * 0.5, y1) }
+        if w == "updiagonalstrike" { c.stroke(0.0, y0, x1, y1, t) }
+        if w == "downdiagonalstrike" { c.stroke(0.0, y1, x1, y0, t) }
+        i += 1
+        if i > 16 { break }
+    }
+    all.w = x1
+    all.asc = y1
+    all.desc = 0.0 - y0
+    c.done(all)
+}
+
+priv fn Context.multi(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St) -> Dim {
+    let all = c.empty()
+    let count = e.nodes[n.to_u64()].count.to_u64()
+    let base = c.node(e, faces, extra, e.kid(n, 0), st)
+    let post: Vec<Dim> = []
+    let pre: Vec<Dim> = []
+    let before = true
+    let i: u64 = 1
+    while i < count {
+        let k = e.kid(n, i)
+        if e.nodes[k.to_u64()].tag == .Pre {
+            before = false
+            i += 1
+            continue
+        }
+        let d = c.node(e, faces, extra, k, if (post.len() + pre.len()) % 2 == 0 { cramp(script(st)) } else { script(st) })
+        if before { post.push(d) } else { pre.push(d) }
+        i += 1
+    }
+    // Pairs are sub then sup; the deepest sub and highest sup set the shifts for every pair.
+    let sub = c.empty()
+    let sup = c.empty()
+    for list in [post.view_of(), pre.view_of()] {
+        for j in 0..list.len {
+            let d = list[j]
+            if j % 2 == 0 { sub.asc = std.f32.max(sub.asc, d.asc); sub.desc = std.f32.max(sub.desc, d.desc) }
+            else { sup.asc = std.f32.max(sup.asc, d.asc); sup.desc = std.f32.max(sup.desc, d.desc) }
+        }
+    }
+    sub = c.done(sub)
+    sup = c.done(sup)
+    let (u, v) = c.shifts(base, .Some(sub), .Some(sup), st)
+    let x: f32 = 0.0
+    let j: u64 = 0
+    while j < pre.len() {
+        let w = std.f32.max(pre[j].w, if j + 1 < pre.len() { pre[j + 1].w } else { 0.0f32 })
+        c.shift(pre[j], x + w - pre[j].w, 0.0 - v)
+        if j + 1 < pre.len() { c.shift(pre[j + 1], x + w - pre[j + 1].w, u) }
+        x += w
+        j += 2
+    }
+    c.shift(base, x, 0.0)
+    x += base.w
+    j = 0
+    while j < post.len() {
+        let w = std.f32.max(post[j].w, if j + 1 < post.len() { post[j + 1].w } else { 0.0f32 })
+        c.shift(post[j], x, 0.0 - v)
+        if j + 1 < post.len() { c.shift(post[j + 1], x + base.italic, u) }
+        x += w
+        j += 2
+    }
+    all.w = x + 0.05 * scale(st.level)
+    all.asc = std.f32.max(base.asc, if post.len() + pre.len() > 1 { u + sup.asc } else { 0.0f32 })
+    all.desc = std.f32.max(base.desc, if post.len() + pre.len() > 0 { v + sub.desc } else { 0.0f32 })
+    c.done(all)
+}
+
+/// The style inside `n`: `mstyle` and `math` may set display style, script level and variant.
+priv fn style_of(node: Node, st: St) -> St {
+    let r = st
+    if (node.flags & DISPLAY_SET) != 0 { r.display = (node.flags & DISPLAY_ON) != 0 }
+    if (node.flags & LEVEL_SET) != 0 {
+        let level = if (node.flags & LEVEL_ADD) != 0 { st.level.to_f32() + node.value } else { node.value }
+        r.level = std.f32.clamp(level, 0.0, 7.0).to_u32()
+    }
+    if (node.flags & VARIANT) != 0 { r.variant = node.flags & VARIANT }
+    r
+}
+
+priv fn Context.node(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], n: u32, st: St) -> Dim {
+    let node = e.nodes[n.to_u64()]
+    let count = node.count.to_u64()
+    match node.tag {
+        .Ident | .Number | .Op | .Text => c.token(e, faces, extra, n, st),
+        .Space => {
+            let d = c.empty()
+            if (node.flags & VALUE_SET) != 0 { d.w = node.value * scale(st.level) }
+            c.done(d)
+        },
+        .Empty | .Pre => c.done(c.empty()),
+        .Frac => if count == 2 { c.frac(e, faces, extra, n, st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .Sqrt => {
+            let inner = c.row(e, faces, extra, n, 0, count, cramp(st))
+            c.radical(e, faces, extra, inner, .None, st)
+        },
+        .Root => {
+            if count != 2 { return c.row(e, faces, extra, n, 0, count, st) }
+            let inner = c.node(e, faces, extra, e.kid(n, 0), cramp(st))
+            c.radical(e, faces, extra, inner, .Some(e.kid(n, 1)), st)
+        },
+        .Sub => if count == 2 { c.scripts(e, faces, extra, e.kid(n, 0), .Some(e.kid(n, 1)), .None, st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .Sup => if count == 2 { c.scripts(e, faces, extra, e.kid(n, 0), .None, .Some(e.kid(n, 1)), st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .SubSup => if count == 3 { c.scripts(e, faces, extra, e.kid(n, 0), .Some(e.kid(n, 1)), .Some(e.kid(n, 2)), st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .Under => if count == 2 { c.limits(e, faces, extra, n, .Some(e.kid(n, 1)), .None, st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .Over => if count == 2 { c.limits(e, faces, extra, n, .None, .Some(e.kid(n, 1)), st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .UnderOver => if count == 3 { c.limits(e, faces, extra, n, .Some(e.kid(n, 1)), .Some(e.kid(n, 2)), st) } else { c.row(e, faces, extra, n, 0, count, st) },
+        .Table => c.table(e, faces, extra, n, st),
+        .Enclose => c.enclose(e, faces, extra, n, st),
+        .Multi => if count > 0 { c.multi(e, faces, extra, n, st) } else { c.done(c.empty()) },
+        .Phantom => {
+            let d = c.row(e, faces, extra, n, 0, count, st)
+            c.items.truncate(d.from)
+            d.to = d.from
+            d
+        },
+        .Semantics => if count > 0 { c.node(e, faces, extra, e.kid(n, 0), st) } else { c.done(c.empty()) },
+        .Unknown => {
+            let all = c.empty()
+            let x: f32 = 0.0
+            for i in 0..count {
+                let d = c.node(e, faces, extra, e.kid(n, i), st)
+                if i > 0 { x += 0.3 * scale(st.level) }
+                c.shift(d, x, 0.0)
+                x += d.w
+                all.asc = std.f32.max(all.asc, d.asc)
+                all.desc = std.f32.max(all.desc, d.desc)
+            }
+            all.w = x
+            c.done(all)
+        },
+        _ => c.row(e, faces, extra, n, 0, count, style_of(node, st)),
+    }
+}
+
+/// Lays out children `[from, to)` of the expression's top row, one piece of a line. `faces` are the regular,
+/// italic, bold and bold italic faces; `extra` faces give symbols they lack, numbered after them in `Item.face`.
+pub fn Context.lay_out(mut c: Context, e: Expr, faces: [shape.Font], extra: [shape.Font], from: u32, to: u32) -> Box {
+    c.init(faces, extra)
+    c.items.clear()
+    c.points.clear()
+    let st = style_of(e.nodes[0], St { level: 0, display: e.display, cramped: false, variant: 0 })
+    let row = e.top()
+    let d = c.row(e, faces, extra, row, from.to_u64(), std.num.min(to, e.nodes[row.to_u64()].count).to_u64(), style_of(e.nodes[row.to_u64()], st))
+    Box { width: std.f32.max(d.w, 0.0), ascent: std.f32.max(d.asc, 0.0), descent: std.f32.max(d.desc, 0.0), items: std.mem.take(mut c.items), points: std.mem.take(mut c.points) }
+}
