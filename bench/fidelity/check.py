@@ -389,7 +389,7 @@ def check_links(exp, obs):
             problems.append("its page lacks %s, so the link is another one" % src)
         if e["target_spine"] is None:
             # Broken or outside the book: the reader stays where it is.
-            if g["moved"] and not has(g["landed"], src):
+            if g["moved"] and (not src or not has(g["landed"], src)):
                 problems.append("moved to spine %s" % g["spine"])
         else:
             if not g["moved"]:
