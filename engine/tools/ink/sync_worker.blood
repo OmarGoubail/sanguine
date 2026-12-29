@@ -1,0 +1,54 @@
+namespace ink
+
+struct SyncState {
+    busy: bool = false, message: str = "", rows: Vec<SyncRow> = [], target: SyncRow = SyncRow { title: "" },
+    reopen: str = "", next_view: str = "",
+}
+
+enum SyncJob { Library(str,SyncRequest), Review(str) }
+
+shareable service SyncBus {
+    fn submit(root: str, req: SyncRequest) -> bool
+    fn take() -> Option<SyncReply>
+    fn submit_review(job: str) -> bool
+    fn take_review() -> Option<str>
+    fn next() -> Option<SyncJob>
+    fn finish(move reply: SyncReply)
+    fn finish_review(move reply: str)
+    fn stop()
+}
+
+// A single worker owns the network. Each screen has at most one outstanding
+// request and polls its own reply without blocking the reader.
+layer SyncChannels: SyncBus {
+    let jobs: std.sync.Channel<SyncJob> = std.sync.Channel.new(2)
+    defer sync_release_jobs(move jobs)
+    let replies: std.sync.Channel<SyncReply> = std.sync.Channel.new(1)
+    defer sync_release_replies(move replies)
+    let reviews: std.sync.Channel<str> = std.sync.Channel.new(1)
+    defer sync_release_reviews(move reviews)
+    fn submit(root: str, req: SyncRequest) -> bool { jobs.try_send(.Library(root.clone(),req.clone())) is .Ok(_) }
+    fn take() -> Option<SyncReply> { if replies.try_recv() is .Ok(r) { .Some(move r) } else { .None } }
+    fn submit_review(job: str) -> bool { jobs.try_send(.Review(job.clone())) is .Ok(_) }
+    fn take_review() -> Option<str> { if reviews.try_recv() is .Ok(r) { .Some(move r) } else { .None } }
+    fn next() -> Option<SyncJob> { .Some(jobs.recv() ?? return .None) }
+    fn finish(move reply: SyncReply) { let _ = replies.send(move reply) }
+    fn finish_review(move reply: str) { let _ = reviews.send(move reply) }
+    fn stop() { std.sync.Channel.close(jobs); std.sync.Channel.close(replies); std.sync.Channel.close(reviews) }
+}
+
+fn sync_release_jobs(move q: std.sync.Channel<SyncJob>) { std.sync.Channel.release(move q) }
+fn sync_release_replies(move q: std.sync.Channel<SyncReply>) { std.sync.Channel.release(move q) }
+fn sync_release_reviews(move q: std.sync.Channel<str>) { std.sync.Channel.release(move q) }
+
+fn sync_worker() needs { SyncBus, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    while SyncBus.next() is .Some(job) {
+        match job {
+            .Review(raw) => SyncBus.finish_review(review_worker(raw)),
+            .Library(root,req) => {
+                let reply = sync_run(root,req) catch { e => SyncReply { message: e.message.clone() } }
+                SyncBus.finish(move reply)
+            },
+        }
+    }
+}

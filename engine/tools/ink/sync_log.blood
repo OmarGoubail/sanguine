@@ -1,0 +1,174 @@
+namespace ink
+
+// Each head is scoped to one generation. Missing (revision zero) and an
+// explicit deletion (positive revision, null patch) have different meanings.
+@derive(std.Json)
+struct SyncHead {
+    @std.Json(alias: "Generation") generation: str = "", @std.Json(alias: "Edition") edition: str = "",
+    @std.Json(alias: "Revision") revision: u64 = 0, @std.Json(raw: true, alias: "Patch") patch: str = "null",
+}
+
+@derive(std.Json)
+struct SyncOperation {
+    operationID: str, deviceID: str, entityID: str, baseRevision: u64,
+    kind: str, action: str, edition: str, @std.Json(raw: true, omit_empty) patch: str = "",
+}
+
+@derive(std.Json)
+struct SyncBook {
+    @std.Json(alias: "ID") id: u64, @std.Json(alias: "UUID") uuid: str, @std.Json(alias: "Digest") digest: str,
+    @std.Json(alias: "Edition") edition: str, @std.Json(alias: "ProgressID") progressID: str,
+    @std.Json(alias: "Title") title: str, @std.Json(alias: "Authors") authors: Vec<str>,
+    @std.Json(alias: "Size") size: u64, @std.Json(alias: "Trashed") trashed: bool,
+}
+
+@derive(std.Json)
+struct SyncCollection {
+    @std.Json(alias: "ID") id: u64, @std.Json(alias: "Name") name: str, @std.Json(alias: "Books") books: Vec<u64>,
+    @std.Json(alias: "Revision") revision: u64, @std.Json(alias: "Trashed") trashed: bool,
+}
+
+@derive(std.Json)
+struct SyncLog {
+    @std.Json(alias: "LibraryID") library: str = "", @std.Json(alias: "Generation") generation: str = "",
+    @std.Json(alias: "Cursor") cursor: str = "", @std.Json(alias: "DeviceID") device: str = "", @std.Json(alias: "LegacyID") legacy: str = "",
+    books: Vec<SyncBook> = [], collections: Vec<SyncCollection> = [],
+    @std.Json(alias: "Heads") heads: Map<str,SyncHead> = Map.new(), @std.Json(alias: "Base") base: Map<str,SyncHead> = Map.new(),
+    @std.Json(alias: "Pending") pending: Map<str,SyncOperation> = Map.new(), @std.Json(alias: "Conflicts") conflicts: Map<str,bool> = Map.new(),
+}
+
+@derive(std.Json)
+struct SyncChange {
+    revision: u64, kind: str, entityID: str, edition: str = "", operationID: str = "", device: str = "",
+    status: str = "", conflictOnly: bool = false, deleted: bool, @std.Json(raw: true) data: str,
+}
+@derive(std.Json)
+struct SyncPage { libraryID: str, cursor: str, more: bool, items: Vec<SyncChange> }
+@derive(std.Json)
+struct SyncPlace { progress: str, percentage: f64 }
+@derive(std.Json)
+struct SyncChosen { chosen: SyncPlace }
+@derive(std.Json)
+struct SyncLocator { sanguine: u64, start: str, end: str }
+@derive(std.Json)
+struct SyncNote {
+    @std.Json(omit_empty) note: Option<str>, @std.Json(omit_empty) before: Option<str>, @std.Json(omit_empty) after: Option<str>,
+}
+@derive(std.Json)
+struct SyncHighlight {
+    quote: str, spine: u64, color: str = "yellow", locator: SyncLocator,
+    @std.Json(omit_empty) note: Option<str>, @std.Json(omit_empty) before: Option<str>, @std.Json(omit_empty) after: Option<str>,
+}
+
+fn sync_place(p: SyncPlace) -> str fails { SyncError } {
+    if p.progress == "" || p.progress.len() > 4096 || !p.percentage.is_finite() || p.percentage < 0.0 || p.percentage > 1.0 { fail sync_bad() }
+    std.json.encode(p)
+}
+
+fn sync_annotation(raw: str) -> str {
+    if raw == "null" { return "null" }
+    let h = std.json.decode<SyncHighlight>(raw) ?? return raw.clone()
+    std.json.encode(h)
+}
+
+fn sync_log(raw: str) -> SyncLog fails { SyncError } {
+    if raw == "{}" { return SyncLog {} }
+    let bad = sync_error("Cannot read the saved sync state. No changes sent.")
+    let obj = std.json.Value.parse(raw) ?? fail bad.clone()
+    let old = obj.get_view("Heads").is_some()
+    for key in ["heads", "base", "pending", "conflicts"] {
+        let name = if old { "${std.text.upper(key[0..1])}${key[1..key.len()]}" } else { key.clone() }
+        if obj.get_view(name).is_none() { fail bad.clone() }
+    }
+    let log = std.json.decode<SyncLog>(raw) ?? fail bad.clone()
+    if old {
+        // The reference desktop wrote upper-case keys and nullable arrays.
+        if obj.get_view("Books") is .Some(v) && !v.is_null() { log.books = std.json.decode<Vec<SyncBook>>(v.encode()) ?? fail bad.clone() }
+        if obj.get_view("Collections") is .Some(v) && !v.is_null() { log.collections = std.json.decode<Vec<SyncCollection>>(v.encode()) ?? fail bad.clone() }
+        for key in log.heads.keys_view().to_vec() {
+            let h = log.heads.get(key) ?? fail bad.clone()
+            h.patch = sync_normalize(key,h.patch)?
+            log.heads.insert(key.clone(),move h)
+        }
+        for key in log.base.keys_view().to_vec() {
+            let h = log.base.get(key) ?? fail bad.clone()
+            h.patch = sync_normalize(key,h.patch)?
+            log.base.insert(key.clone(),move h)
+        }
+    }
+    log
+}
+
+fn sync_normalize(key: str, raw: str) -> str fails { SyncError } {
+    if key.starts_with("progress:") { return sync_place(std.json.decode<SyncPlace>(raw) ?? fail sync_bad())? }
+    sync_annotation(raw)
+}
+
+fn sync_apply(mut log: SyncLog, v: SyncChange) fails { SyncError } {
+    if v.kind != "progress" && v.kind != "annotation" { return }
+    if !sync_uuid(v.entityID) || v.edition == "" || !v.data.starts_with("{") { fail sync_bad() }
+    let key = "${v.kind}:${std.text.ascii_lower_str(v.entityID)}"
+    let mine = if log.pending.get_view(key) is .Some(p) { p.operationID == v.operationID && p.deviceID == v.device && p.edition == v.edition } else { false }
+    if v.conflictOnly || v.status == "needsReview" {
+        if mine { log.conflicts.insert(key.clone(), true); let _ = log.pending.remove(key) }
+        return
+    }
+    let h = SyncHead { generation: log.generation.clone(), edition: v.edition.clone(), revision: v.revision }
+    if v.kind == "progress" {
+        if v.deleted { fail sync_bad() }
+        let data = std.json.decode<SyncChosen>(v.data) ?? fail sync_bad()
+        h.patch = sync_place(data.chosen)?
+    } else if v.deleted {
+        // The server sends the copy it deleted. Its restored version may
+        // lack a confirmed color or note that this reader still has.
+        if log.base.get_view(key) is .Some(b) && b.generation != log.generation && b.patch != "null" && b.patch != sync_annotation(v.data) {
+            log.conflicts.insert(key.clone(), true)
+        }
+    } else { h.patch = sync_annotation(v.data) }
+    log.heads.insert(key.clone(), h.clone())
+    if mine {
+        let .Some(sent) = log.pending.remove(key) else { fail sync_bad() }
+        h.patch = if sent.action == "delete" { "null" } else { sync_normalize(key,sent.patch)? }
+        log.base.insert(key.clone(), move h)
+    }
+}
+
+fn sync_pull(a: SyncAuth, mut log: SyncLog)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let last = 0u64
+    if log.cursor != "" {
+        let parts = log.cursor.split(":")
+        if parts.len() != 2 || parts[0] != log.generation || !sync_uuid(log.library) || !sync_uuid(parts[0]) { fail sync_bad() }
+        last = std.num.parse_u64(parts[1]) ?? fail sync_bad()
+    }
+    for i in 0..10000u64 {
+        let path = "/v1/changes?limit=100"
+        if log.cursor != "" { path.push("&after=${log.generation}%3A$last") }
+        let raw = try { sync_call(a,"GET",path,"")? } catch {
+            e => {
+                if e.status != 410 || i != 0 || log.cursor == "" { fail e }
+                log.cursor = ""
+                last = 0
+                log.heads = Map.new()
+                continue
+            },
+        }
+        let page = std.json.decode<SyncPage>(raw) ?? fail sync_bad()
+        let parts = page.cursor.split(":")
+        if parts.len() != 2 || !sync_uuid(parts[0]) || !sync_uuid(page.libraryID) || page.more && page.items.is_empty() { fail sync_bad() }
+        if log.library != "" && log.library != page.libraryID || log.cursor != "" && parts[0] != log.generation {
+            fail sync_error("A different library answered. Reading changes remain local.")
+        }
+        log.library = page.libraryID.clone()
+        log.generation = parts[0].clone()
+        for change in page.items {
+            if last == std.u64.MAX || change.revision != last+1 || change.kind == "" { fail sync_bad() }
+            last = change.revision
+            sync_apply(mut log,change)?
+        }
+        if parts[1] != "$last" { fail sync_bad() }
+        log.cursor = page.cursor.clone()
+        if !page.more { return }
+    }
+    fail sync_error("The change log is too large to sync in one pass.")
+}

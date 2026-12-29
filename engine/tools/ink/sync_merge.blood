@@ -1,0 +1,178 @@
+namespace ink
+
+// The saved book and mark records are the offline queue. Pending contains
+// only operations checkpointed for delivery, not a second copy of every turn.
+struct SyncItem { book: u64, record: u64, local: str = "null" }
+
+fn sync_new_id() -> str needs { std.sys.Random } fails { SyncError } {
+    let id = uuid()
+    if !sync_uuid(id) { fail sync_error("Cannot generate a private identifier.") }
+    id
+}
+
+fn sync_valid(h: SyncHighlight) -> bool {
+    let a = h.locator.start.split(":")
+    let b = h.locator.end.split(":")
+    if h.locator.sanguine != 1 || a.len() != 5 || b.len() != 5 || a[0] != "sanguine" || b[0] != "sanguine" || a[1] != "1" || b[1] != "1" ||
+        a[2] != "${h.spine}" || a[2] != b[2] || a[4] != b[4] || !sync_digest(a[4]) || h.quote == "" || h.quote.len() > 4096 { return false }
+    let lo = std.num.parse_u64(a[3]) ?? return false
+    let hi = std.num.parse_u64(b[3]) ?? return false
+    if a[3] != "$lo" || b[3] != "$hi" || hi <= lo || a[2].len() > 18 || b[3].len() > 18 { return false }
+    h.color == "yellow" || h.color == "green" || h.color == "blue" || h.color == "red" || h.color == "purple"
+}
+
+fn sync_items(db: Library, log: SyncLog) -> Map<str,SyncItem> fails { SyncError } {
+    let items: Map<str,SyncItem> = Map.new()
+    let catalog: Map<str,u64> = Map.new()
+    let editions: Map<str,SyncItem> = Map.new()
+    let by_digest: Map<str,SyncItem> = Map.new()
+    for i in 0..log.books.len() { catalog.insert(log.books[i].digest.clone(), i) }
+    for i in 0..db.books.len() {
+        let rec = db.books[i]
+        let .Some(n) = catalog.lookup(rec.digest) else { continue }
+        let b = log.books[n]
+        let item = SyncItem { book: n, record: i }
+        editions.insert(b.edition.clone(),item.clone())
+        by_digest.insert(b.digest.clone(),item.clone())
+        if rec.progress != "" { item.local = sync_place(SyncPlace { progress: rec.progress.clone(), percentage: rec.percentage })? }
+        items.insert("progress:${b.progressID}",move item)
+    }
+    for m in db.highlights {
+        let .Some(item) = by_digest.lookup(m.digest) else { continue }
+        let key = "annotation:${std.text.ascii_lower_str(m.id)}"
+        let extra = std.json.decode<SyncNote>(m.extra) ?? fail sync_error("Cannot read saved note.")
+        let h = SyncHighlight { quote: m.quote.clone(), spine: m.spine, color: m.color.clone(),
+            locator: SyncLocator { sanguine: 1, start: m.start.clone(), end: m.end.clone() }, note: extra.note, before: extra.before, after: extra.after }
+        if !sync_uuid(m.id) || items.contains(key) || !sync_valid(h) { fail sync_error("Invalid local highlight. No changes sent.") }
+        item.local = std.json.encode(h)
+        items.insert(key.clone(),move item)
+    }
+    // An absent local mark can be a new download, a removal, or a cancelled
+    // creation. Only the first has neither a previous base nor a pending ID.
+    let known: Map<str,str> = Map.new()
+    for key in log.base.keys_view() { if log.base.get_view(key) is .Some(h) { known.insert(key.clone(),h.edition.clone()) } }
+    for key in log.heads.keys_view() {
+        if log.heads.get_view(key) is .Some(h) {
+            if known.get_view(key) is .Some(old) && old != h.edition { fail sync_bad() }
+            known.insert(key.clone(),h.edition.clone())
+        }
+    }
+    for key in log.pending.keys_view() {
+        if log.pending.get_view(key) is .Some(p) {
+            if known.get_view(key) is .Some(old) && old != p.edition { fail sync_bad() }
+            known.insert(key.clone(),p.edition.clone())
+        }
+    }
+    for key in known.keys_view() {
+        let edition = known.get(key) ?? fail sync_bad()
+        if items.get_view(key) is .Some(item) {
+            if log.books[item.book].edition != edition { fail sync_bad() }
+        } else if key.starts_with("annotation:") && editions.lookup(edition) is .Some(item) { items.insert(key.clone(),move item) }
+    }
+    items
+}
+
+fn sync_mark_index(db: Library, id: str) -> Option<u64> {
+    for i in 0..db.highlights.len() { if std.text.ascii_lower_str(db.highlights[i].id) == id { return .Some(i) } }
+    .None
+}
+
+fn sync_adopt(mut db: Library, item: SyncItem, kind: str, id: str, patch: str) needs { std.sys.Clock } fails { SyncError } {
+    if kind == "progress" {
+        let place = if patch == "null" { SyncPlace { progress: "", percentage: 0.0 } } else { std.json.decode<SyncPlace>(patch) ?? fail sync_bad() }
+        db.books[item.record].progress = place.progress.clone()
+        db.books[item.record].percentage = place.percentage
+        return
+    }
+    let index = sync_mark_index(db,id)
+    if patch == "null" {
+        if index is .Some(i) { let _ = db.highlights.remove(i) ?? fail sync_bad() }
+        return
+    }
+    let h = std.json.decode<SyncHighlight>(patch) ?? fail sync_bad()
+    let stamp = now()
+    let m = Mark { digest: db.books[item.record].digest.clone(), id: id.clone(), quote: h.quote.clone(), spine: h.spine, color: h.color.clone(),
+        start: h.locator.start.clone(), end: h.locator.end.clone(), created: stamp.clone(), updated: stamp,
+        extra: std.json.encode(SyncNote { note: h.note, before: h.before, after: h.after }) }
+    if index is .Some(i) {
+        m.created = db.highlights[i].created.clone()
+        m.id = db.highlights[i].id.clone()
+        db.highlights[i] = move m
+    } else { db.highlights.push(move m) }
+}
+
+fn sync_vote(local: str, remote: SyncHead) -> str { sync_hash("$local:${std.json.encode(remote)}") }
+
+fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.sys.Clock, std.sys.Random } fails { SyncError } {
+    let items = sync_items(db,log)?
+    if req.op == "resolve" && !items.contains(req.id) { fail sync_error("This book is unavailable. Refresh the library.") }
+    for key in items.keys_view() {
+        if req.op == "resolve" && req.id != key { continue }
+        let item = items.get(key) ?? fail sync_bad()
+        let b = log.books[item.book]
+        if req.op == "download" && (req.id != "${b.id}" || log.pending.contains(key)) { continue }
+        db.books[item.record].serverID = b.id
+        let parts = key.split(":")
+        if parts.len() != 2 || !sync_uuid(parts[1]) { fail sync_bad() }
+        let kind = parts[0]
+        let id = parts[1].clone()
+        let base = log.base.get(key) ?? SyncHead {}
+        let remote = log.heads.get(key) ?? SyncHead {}
+        if kind == "annotation" && remote.patch != "null" {
+            let valid = try { sync_valid(std.json.decode<SyncHighlight>(remote.patch)?) } catch { _ => false }
+            if !valid {
+                if item.local != "null" || base.revision != 0 { fail sync_error("Unsupported highlight locator. Both versions were kept.") }
+                continue
+            }
+        }
+        let pending = log.pending.remove(key)
+        let local_changed = item.local != base.patch
+        let changed = remote.patch != base.patch
+        let same = remote.patch == item.local
+        let opened = kind == "progress" && req.opened == b.digest
+        let deleted = remote.revision != 0 && remote.patch == "null"
+        let rollback = base.revision > 0 && changed && !deleted && (base.generation != remote.generation || remote.revision < base.revision)
+        if req.op == "resolve" {
+            if req.extra != sync_vote(item.local,remote) { fail sync_error("This choice changed. Check the latest versions first.") }
+            local_changed = req.value == "local"
+        } else if !same && (log.conflicts.contains(key) || rollback || opened && changed || local_changed && (changed || deleted)) {
+            log.conflicts.insert(key.clone(), true)
+            continue
+        }
+        let _ = log.conflicts.remove(key)
+        if remote.revision == 0 { let _ = log.base.remove(key) } else { log.base.insert(key.clone(),remote.clone()) }
+        if same { continue }
+        if !local_changed { sync_adopt(mut db,item,kind,id,remote.patch)?; continue }
+        if kind == "progress" && item.local == "null" { continue }
+        // Tombstoned IDs cannot be reused. Only an explicit Keep local
+        // choice can make a new mark from the surviving copy.
+        if deleted {
+            let .Some(index) = sync_mark_index(db,id) else { fail sync_bad() }
+            id = sync_new_id()?
+            // The local note, read and export privacy flag belong to the
+            // surviving mark. They must follow its new ID, never the wire.
+            let old = db.highlights[index].id.clone()
+            let logs = journals(db.journals) ?? fail sync_error("Cannot read the journal. The highlight was not changed.")
+            if logs.remove(b.digest) is .Some(j) {
+                if j.private.remove(old) is .Some(v) { j.private.insert(id.clone(),v) }
+                if j.notes.remove(old) is .Some(v) { j.notes.insert(id.clone(),move v) }
+                if j.locations.remove(old) is .Some(v) { j.locations.insert(id.clone(),move v) }
+                if j.highlight_reads.remove(old) is .Some(v) { j.highlight_reads.insert(id.clone(),v) }
+                logs.insert(b.digest.clone(),move j)
+                db.journals = std.json.encode(logs)
+            }
+            db.highlights[index].id = id.clone()
+            remote = SyncHead {}
+        }
+        let remove = item.local == "null"
+        if pending is .Some(p) && p.deviceID == log.device && p.edition == b.edition && p.baseRevision == remote.revision && p.entityID == id {
+            if remove && p.action == "delete" || !remove && p.action == "upsert" && sync_normalize(key,p.patch)? == item.local {
+                log.pending.insert(key.clone(),p.clone())
+                continue
+            }
+        }
+        log.pending.insert("$kind:$id", SyncOperation { operationID: sync_new_id()?, deviceID: log.device.clone(), entityID: id,
+            baseRevision: remote.revision, kind: kind.clone(), action: if remove { "delete" } else { "upsert" }, edition: b.edition.clone(),
+            patch: if remove { "" } else { item.local.clone() } })
+    }
+}

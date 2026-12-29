@@ -1,0 +1,159 @@
+namespace ink
+
+@derive(std.Json)
+struct SyncBooks { items: Vec<SyncBook>, offset: u64, total: u64 }
+
+fn sync_catalog(a: SyncAuth, mut log: SyncLog)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let books: Vec<SyncBook> = []
+    let seen: Set<str> = Set.new()
+    let ids: Set<u64> = Set.new()
+    let total = 0u64
+    loop {
+        let raw = sync_call(a,"GET","/v1/books?limit=100&offset=${books.len()}","")?
+        let page = std.json.decode<SyncBooks>(raw) ?? fail sync_bad()
+        if page.offset != books.len() || page.total > 100000 || page.total < page.offset+page.items.len() ||
+            total != 0 && page.total != total || page.items.is_empty() && page.total != 0 { fail sync_bad() }
+        total = page.total
+        for item in page.items {
+            if item.id == 0 || !ids.insert(item.id) || !seen.insert(item.digest.clone()) || !seen.insert(item.progressID.clone()) ||
+                !sync_digest(item.digest) || !sync_uuid(item.progressID) || item.edition != "sanguine:${item.uuid}:EPUB:${item.digest}" || item.trashed || item.size == 0 { fail sync_bad() }
+            let b = item.clone()
+            b.title = sync_clean(item.title)
+            b.authors = []
+            for author in item.authors { if b.authors.len() == 8 { break }; b.authors.push(sync_clean(author)) }
+            books.push(move b)
+        }
+        if books.len() == total { break }
+    }
+    log.books = move books
+    log.collections = []
+    if a.role != "owner" { return }
+    let result = sync_response(a,"GET","/v1/collections","",8388608)?
+    if (result.0.header("x-sanguine-collection-generation") ?? "") != log.generation { fail sync_error("Library changed. Refresh before editing collections.") }
+    let groups = result.0.json<Vec<SyncCollection>>() ?? fail sync_bad()
+    let known: Set<u64> = Set.new()
+    for group in groups {
+        if group.id == 0 || !known.insert(group.id) || group.trashed || group.revision == 0 { fail sync_bad() }
+        for id in group.books { if !ids.contains(id) { fail sync_bad() } }
+        log.collections.push(SyncCollection { name: sync_clean(group.name), ..group.clone() })
+    }
+}
+
+fn sync_collection(a: SyncAuth, mut log: SyncLog, req: SyncRequest)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    sync_require_owner(a)?
+    if !sync_uuid(log.generation) || !a.origin.starts_with("http://127.0.0.1:") { fail sync_error("Only the local library owner can edit collections.") }
+    let path = "/v1/libraries/${log.generation}/collections"
+    if req.op == "collection" {
+        let body = sync_call(a,"POST",path,"{\"name\":${std.json.encode(req.value)}}")?
+        let created = std.json.decode<SyncCollection>(body) ?? fail sync_bad()
+        if created.id == 0 || created.trashed || created.revision == 0 { fail sync_bad() }
+        created.name = sync_clean(created.name)
+        log.collections.push(move created)
+        return
+    }
+    for i in 0..log.collections.len() {
+        let id = log.collections[i].id
+        if req.id != "$id" { continue }
+        for b in log.books {
+            if b.digest != req.digest { continue }
+            let add = req.op == "addBook"
+            let body = sync_call(a,if add { "PUT" } else { "DELETE" },"$path/$id/books/${b.id}","")?
+            let next = std.json.decode<SyncCollection>(body) ?? fail sync_bad()
+            if next.id != id || next.trashed || next.revision < log.collections[i].revision || next.books.contains(b.id) != add { fail sync_bad() }
+            next.name = sync_clean(next.name)
+            log.collections[i] = move next
+            return
+        }
+    }
+    fail sync_error("Select a current collection and book.")
+}
+
+fn sync_download(root: str, a: SyncAuth, mut db: Library, log: SyncLog, req: SyncRequest)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    for b in log.books {
+        if "${b.id}" != req.id || req.digest != b.digest { continue }
+        if !sync_digest(b.digest) || b.size == 0 || b.size > 1073741824 { fail sync_error("Invalid book size or digest.") }
+        let result = sync_response(a,"GET","/v1/books/${b.id}/epub","",b.size+1)?
+        let bytes = result.0.bytes()
+        if bytes.len != b.size || sync_hash(bytes) != b.digest { fail sync_error("Download incomplete or fingerprint changed. Sync and try again.") }
+        let path = "$root/.download-${sync_new_id()?}.epub"
+        store_write_private(path,bytes) ?? fail sync_error("Cannot save download.")
+        defer { let _ = try std.sys.Fs.remove(path) }
+        let digest = store_admit(root,mut db,path,b.digest) ?? fail sync_error("The download is not a readable EPUB.")
+        if digest != b.digest { fail sync_bad() }
+        for i in 0..db.books.len() { if db.books[i].digest == digest { db.books[i].serverID = b.id; return } }
+        fail sync_bad()
+    }
+    fail sync_error("Refresh the book list first.")
+}
+
+fn sync_describe(key: str, patch: str) -> str fails { SyncError } {
+    if key.starts_with("progress:") {
+        if patch == "null" { return "Start of book" }
+        let p = std.json.decode<SyncPlace>(patch) ?? fail sync_bad()
+        let pct = (p.percentage*1000.0+0.5).to_u64()
+        return "${pct/10}.${pct%10}% · ${sync_clean(p.progress)}"
+    }
+    if patch == "null" { return "Absent" }
+    let h = std.json.decode<SyncHighlight>(patch) ?? fail sync_bad()
+    let note = h.note ?? ""
+    sync_clean(if note == "" { "${h.color} · ${h.quote}" } else { "${h.color} · $note · ${h.quote}" })
+}
+
+fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncReply fails { SyncError } {
+    let out = SyncReply { message: message.clone() }
+    let items = sync_items(db,log)?
+    let choices = log.conflicts.keys_view().to_vec()
+    choices.sort()
+    for key in choices {
+        let .Some(item) = items.get_view(key) else { continue }
+        let h = log.heads.get(key) ?? SyncHead {}
+        for side in ["local","server"] {
+            let patch = if side == "local" { item.local.clone() } else { h.patch.clone() }
+            out.rows.push(SyncRow { title: "Keep $side · ${log.books[item.book].title}", detail: sync_describe(key,patch)?,
+                action: SyncRequest { op: "resolve", id: key.clone(), value: side.clone(), digest: log.books[item.book].digest.clone(), extra: sync_vote(item.local,h) } })
+        }
+    }
+    if !choices.is_empty() { out.message.push(" ${choices.len()} choices waiting.") }
+    let waiting = log.pending.len()
+    for key in items.keys_view() {
+        let e = items.get(key) ?? fail sync_bad()
+        if e.local == "null" && key.starts_with("progress:") { continue }
+        if !log.conflicts.contains(key) && !log.pending.contains(key) && e.local != (log.base.get(key) ?? SyncHead {}).patch { waiting += 1 }
+    }
+    if waiting > 0 { out.message.push(" $waiting changes waiting.") }
+    let filter: Vec<u64> = []
+    for c in log.collections {
+        if req.id != "" {
+            if req.id == "${c.id}" { filter = c.books.clone(); out.message = c.name.clone() }
+            continue
+        }
+        let row = SyncRow { title: c.name.clone(), detail: "${c.books.len()} books", action: SyncRequest { op: "status", id: "${c.id}" } }
+        if req.digest != "" {
+            for b in log.books {
+                if b.digest != req.digest { continue }
+                let member = c.books.contains(b.id)
+                row.action.digest = b.digest.clone()
+                row.action.op = if member { "removeBook" } else { "addBook" }
+                row.detail = if member { "Remove book" } else { "Add book" }
+            }
+        }
+        out.rows.push(move row)
+    }
+    let present: Set<str> = Set.new()
+    for b in log.books {
+        let _ = present.insert(b.digest.clone())
+        if req.id != "" && !filter.contains(b.id) { continue }
+        let here = items.contains("progress:${b.progressID}")
+        let label = if here { "Downloaded" } else { "Download" }
+        let authors = std.text.join(b.authors, ", ")
+        out.rows.push(SyncRow { title: b.title.clone(), detail: if authors == "" { label } else { "$label · $authors" },
+            action: SyncRequest { op: if here { "open" } else { "download" }, id: "${b.id}", digest: b.digest.clone() } })
+    }
+    let missing = 0u64
+    for b in db.books { if b.serverID > 0 && !present.contains(b.digest) { missing += 1 } }
+    if missing > 0 { out.message.push(" Books missing from the server: $missing. Their reading data stays local.") }
+    out
+}

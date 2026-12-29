@@ -1,0 +1,226 @@
+namespace ink
+
+@derive(std.Json)
+struct SyncPair {
+    auth: SyncAuth, from_link: bool, device_code: str = "", user_code: str = "",
+    expires: i64 = 0, next: i64 = 0, interval: i64 = 5,
+}
+
+@derive(std.Json)
+struct SyncCode { device_code: str, user_code: str, expires_in: i64, interval: i64 }
+@derive(std.Json)
+struct SyncSite { origins: Vec<str>, name: str = "", pin: str = "" }
+@derive(std.Json)
+struct SyncIdentity { device_id: str, name: str, role: str, scopes: Vec<str>, library: SyncSite }
+@derive(std.Json)
+struct SyncToken { access_token: str, sanguine: SyncIdentity }
+
+fn sync_code(value: str) -> str fails { SyncError } {
+    let code = std.text.upper(value.replace("-", "").replace(" ", ""))
+    let invalid = sync_error("Enter the eight letters shown on the other device.")
+    if code.len() != 8 { fail invalid }
+    for i in 0..8u64 {
+        if code.byte(i) >= 128 || !"BCDFGHJKLMNPQRSTVWXZ".contains(code[i..i+1]) { fail invalid }
+    }
+    code
+}
+
+fn sync_waiting(p: SyncPair) -> SyncReply {
+    let cancel = SyncRow { title: "Cancel pairing", action: SyncRequest { op: "cancelPair" } }
+    if p.device_code == "" {
+        return SyncReply { message: "Compare the entire key with the library operator first.", rows: [
+            SyncRow { title: "Trust this key", detail: p.auth.pin.clone(), action: SyncRequest { op: "trust", id: p.auth.pin.clone() } }, cancel] }
+    }
+    SyncReply { message: "Pairing code: ${p.user_code}", rows: [
+        SyncRow { title: "Check approval", detail: p.auth.origin.clone(), action: SyncRequest { op: "poll" } }, cancel] }
+}
+
+fn sync_private_origin(origin: str) -> bool {
+    let url = http.parse_url(origin) ?? return false
+    let host = url.host
+    if host == "localhost" || host.ends_with(".local") || host == "[::1]" { return true }
+    let ip = std.sys.IpAddr.parse_bytes(host) ?? return false
+    if ip is .V4(v) {
+        let n = v.addr
+        return n >> 24 == 127 || n >> 24 == 10 || n >> 20 == 0xac1 || n >> 16 == 0xc0a8
+    }
+    false
+}
+
+fn sync_unlink(path: str) needs { std.sys.Fs } fails { SyncError } {
+    std.sys.Fs.remove(path) ?? fail sync_error("Could not remove the private access file.")
+}
+
+fn sync_pair(dir: str, req: SyncRequest) -> SyncReply
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let file = "$dir/pairing.json"
+    let seconds = std.sys.Clock.wall().ns / 1000000000
+    let p = if req.op == "pair" {
+        let auth = sync_address(req.value)?
+        auth.name = sync_clean(req.extra)
+        SyncPair { from_link: auth.pin != "", auth }
+    } else {
+        let saved = std.json.decode<SyncPair>(sync_read(file)?) ?? fail sync_error("Start pairing first.")
+        if req.op == "cancelPair" || saved.expires <= seconds {
+            sync_unlink(file)?
+            return SyncReply { message: "Pairing ended." }
+        }
+        if req.op == "status" { return sync_waiting(saved) }
+        if (req.op == "trust") != (saved.device_code == "") || (req.op == "trust" && (saved.auth.pin == "" || req.id != saved.auth.pin)) { fail sync_pin_error() }
+        saved
+    }
+    if req.op == "pair" || req.op == "trust" {
+        let body = "{\"client_id\":\"sanguine-desktop\",\"device_name\":${std.json.encode(p.auth.name)},\"device_model\":\"Desktop\"}"
+        let response = try { sync_call(p.auth, "POST", "/oauth/device_authorization", body)? } catch {
+            e => {
+                if e.peer == "" || p.auth.pin != "" || !sync_private_origin(p.auth.origin) { fail e }
+                p.auth.pin = sync_pin(e.peer)?
+                p.expires = seconds + 600
+                sync_write(file, std.json.encode(p))?
+                return sync_waiting(p)
+            },
+        }
+        let start = std.json.decode<SyncCode>(response) ?? fail sync_bad()
+        let _ = sync_code(start.user_code)?
+        if start.device_code == "" || start.expires_in <= 0 { fail sync_bad() }
+        p.device_code = start.device_code.clone()
+        p.user_code = start.user_code.clone()
+        p.interval = std.num.clamp(start.interval, 1i64, 600i64)
+        p.expires = seconds + std.num.min(600i64, start.expires_in)
+        sync_write(file, std.json.encode(p))?
+        return sync_waiting(p)
+    }
+    if req.op == "setup" {
+        let setup = sync_code(req.value)?
+        let user = sync_code(p.user_code)?
+        let _ = sync_call(p.auth, "POST", "/v1/setup", "{\"setup_code\":\"$setup\",\"user_code\":\"$user\"}")?
+        return sync_waiting(p)
+    }
+    if seconds < p.next { return sync_waiting(p) }
+    p.next = seconds + p.interval
+    sync_write(file, std.json.encode(p))?
+    let body = "{\"client_id\":\"sanguine-desktop\",\"device_code\":${std.json.encode(p.device_code)},\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+    let r = try { sync_response(p.auth, "POST", "/oauth/token", body, 1048576)? } catch {
+        e => match e.code {
+            "authorization_pending" => return sync_waiting(p),
+            "slow_down" => {
+                p.interval += 5
+                p.next = seconds + p.interval
+                sync_write(file, std.json.encode(p))?
+                return sync_waiting(p)
+            },
+            "expired_token" | "access_denied" | "invalid_grant" => {
+                sync_unlink(file)?
+                return SyncReply { message: "Pairing expired or was denied." }
+            },
+            _ => fail e,
+        },
+    }
+    let t = r.0.json<SyncToken>() ?? fail sync_bad()
+    let info = t.sanguine
+    if !sync_uuid(info.device_id) || !t.access_token.starts_with("sgd_${info.device_id}_") || (info.role != "owner" && info.role != "reader") || !info.scopes.contains("books") { fail sync_bad() }
+    let pin = if info.library.pin == "" { "" } else { sync_pin(info.library.pin)? }
+    if pin != "" && pin != r.1 || p.auth.pin != "" && pin != p.auth.pin { fail sync_pin_error() }
+    if p.from_link {
+        let found = false
+        for origin in info.library.origins { if (sync_origin(origin) ?? "") == p.auth.origin { found = true } }
+        if !found { fail sync_address_error() }
+    }
+    let auth = SyncAuth { origin: p.auth.origin.clone(), pin, token: t.access_token.clone(), role: info.role.clone(),
+        scopes: info.scopes.clone(), device_id: info.device_id.clone(), name: sync_clean(info.name), library: sync_clean(info.library.name), paired_at: now() }
+    sync_write("$dir/paired-before", "true")?
+    sync_write("$dir/device.json", std.json.encode(auth))?
+    sync_unlink(file)?
+    SyncReply { message: "Paired as ${auth.name} (${auth.role}).", rows: [SyncRow { title: "Sync now", detail: auth.origin.clone(), action: SyncRequest { op: "sync" } }] }
+}
+
+@derive(std.Json)
+struct SyncApplicant { id: str, name: str, user_code: str, via: str, model: str, ip: str, client_id: str }
+@derive(std.Json)
+struct SyncDevice { id: str, name: str, role: str, scopes: Vec<str>, model: str, last_seen_at: str }
+@derive(std.Json)
+struct SyncDevices { devices: Vec<SyncDevice> }
+@derive(std.Json)
+struct SyncAgent { id: str, name: str, expires: str, editions: u64, operations: Vec<str>, revoked: bool, connected: bool }
+@derive(std.Json)
+struct SyncAgents { agents: Vec<SyncAgent> }
+
+fn sync_decision(p: SyncApplicant, req: SyncRequest) -> str fails { SyncError } {
+    if req.id != p.id { fail sync_error("Look up this pairing request again.") }
+    if req.op == "deny" { return "{}" }
+    if p.via == "public" && !req.held { fail sync_error("Confirm you hold the requesting device.") }
+    let scopes = if req.extra == "books" { "[\"books\"]" } else { "[\"books\",\"sync\"]" }
+    "{\"name\":${std.json.encode(p.name)},\"held\":${std.json.encode(req.held)},\"scopes\":$scopes}"
+}
+
+fn sync_admin(a: SyncAuth, req: SyncRequest) -> SyncReply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    sync_require_owner(a)?
+    let rows: Vec<SyncRow> = []
+    match req.op {
+        "lookup" | "approve" | "deny" => {
+            let code = sync_code(req.value)?
+            let p = std.json.decode<SyncApplicant>(sync_call(a,"GET","/v1/pairings?code=$code","")?) ?? fail sync_bad()
+            if !sync_uuid(p.id) || sync_code(p.user_code)? != code { fail sync_bad() }
+            if req.op == "lookup" {
+                let detail = sync_clean("${p.name} · ${p.model} · ${p.client_id} · ${p.ip} · ${p.via}")
+                let title = if p.via == "public" { "I hold this device. Approve books and sync" } else { "Approve books and sync" }
+                rows.push(SyncRow { title, detail: detail.clone(), action: SyncRequest { op: "approve", id: p.id.clone(), value: code.clone(), extra: "books,sync" } })
+                rows.push(SyncRow { title: "Deny", detail, action: SyncRequest { op: "deny", id: p.id.clone(), value: code } })
+                return SyncReply { message: "Check the device and code: ${p.user_code}", rows }
+            }
+            let _ = sync_call(a,"POST","/v1/pairings/${p.id}/${req.op}",sync_decision(p,req)?)?
+            SyncReply { message: "Pairing decision saved." }
+        },
+        "devices" => {
+            let data = std.json.decode<SyncDevices>(sync_call(a,"GET","/v1/devices","")?) ?? fail sync_bad()
+            for d in data.devices {
+                if !sync_uuid(d.id) { fail sync_bad() }
+                let name = sync_clean(d.name)
+                if d.id == a.device_id { name.push(" (this device)") }
+                let detail = sync_clean("${d.model} · ${d.role} · ${std.text.join(d.scopes, ", ")} · ${d.last_seen_at}")
+                rows.push(SyncRow { title: name, detail, action: SyncRequest { op: "deviceDetail", id: d.id.clone() } })
+            }
+            SyncReply { message: if rows.is_empty() { "No devices paired." } else { "Paired devices" }, rows }
+        },
+        "rename" | "revoke" | "revokeGrant" => {
+            if !sync_uuid(req.id) { fail sync_error("Select a device or grant first.") }
+            let path = "/v1/devices/${req.id}"
+            if req.op == "rename" {
+                let _ = sync_call(a,"PATCH",path,"{\"name\":${std.json.encode(req.value)}}")?
+            } else {
+                if req.op == "revokeGrant" {
+                    path = "/v1/agents/${req.id}"
+                    if req.value == "discard" { path.push("?discardDrafts=1") }
+                } else if req.id == a.device_id { fail sync_error("Use Disconnect to remove this device.") }
+                let _ = sync_call(a,"DELETE",path,"")?
+            }
+            SyncReply { message: "Access updated." }
+        },
+        "agents" => {
+            let data = std.json.decode<SyncAgents>(sync_call(a,"GET","/v1/agents","")?) ?? fail sync_bad()
+            for g in data.agents {
+                if !sync_uuid(g.id) { fail sync_bad() }
+                let status = if g.revoked { "Revoked" } else if g.connected { "Connected" } else { "Waiting" }
+                let detail = sync_clean("$status · ${g.editions} books · ${std.text.join(g.operations, ", ")} · ${g.expires}")
+                rows.push(SyncRow { title: sync_clean(g.name), detail, action: SyncRequest { op: "agentDetail", id: g.id.clone() } })
+            }
+            SyncReply { message: if rows.is_empty() { "No agents have access." } else { "Agent access" }, rows }
+        },
+        "grant" => {
+            let editions = req.digest.split(",")
+            for d in editions { if !sync_digest(d) { fail sync_error("Select books to share first.") } }
+            let ops = req.extra.split(",")
+            for op in ops {
+                if op != "books.details" && op != "books.contents" && op != "jackets.draft" && op != "paths.draft" { fail sync_error("Select the operations to allow.") }
+            }
+            let expiry = if req.id == "" { 86400u64 } else { std.num.parse_u64(req.id) ?? fail sync_bad() }
+            let body = "{\"name\":${std.json.encode(req.value)},\"operations\":${std.json.encode(ops)},\"editions\":${std.json.encode(editions)},\"expires_in\":$expiry}"
+            let v = std.json.Value.parse(sync_call(a,"POST","/v1/agents",body)?) ?? fail sync_bad()
+            let code = sync_field(v,"code")
+            let _ = sync_code(code)?
+            SyncReply { message: "One-time agent code: $code (10 minutes)" }
+        },
+        _ => fail sync_error("Unknown library action."),
+    }
+}

@@ -1,0 +1,106 @@
+namespace ink
+
+fn sync_save(root: str, mut db: Library, log: SyncLog) needs { std.sys.Fs } fails { SyncError } {
+    db.sync = std.json.encode(log)
+    store_save(root,mut db) catch { e => fail sync_error(e.message) }
+}
+
+fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let db = store_load(root) catch { e => fail sync_error(e.message) }
+    let log = sync_log(db.sync)?
+    let device = a.device_id.clone()
+    if device == "" {
+        if log.legacy == "" { log.legacy = "desktop-${sync_new_id()?}" }
+        device = log.legacy.clone()
+    }
+    let can_sync = a.scopes.contains("sync")
+    if req.op == "status" {
+        let label = "${a.name} · ${a.role}"
+        if device != log.device {
+            return SyncReply { message: label, rows: [SyncRow { title: "Refresh library", detail: a.origin.clone(), action: SyncRequest { op: "sync" } }] }
+        }
+        return sync_rows(db,log,req,label)?
+    }
+    if req.op != "sync" && device != log.device { fail sync_error("Refresh the library with this device first.") }
+    let message = match req.op {
+        "sync" => {
+            if can_sync { sync_pull(a,mut log)? }
+            sync_catalog(a,mut log)?
+            log.device = device.clone()
+            if can_sync { "Library refreshed." } else { "Books only. Positions and highlights stay local." }
+        },
+        "download" => {
+            sync_download(root,a,mut db,log,req)?
+            "Book verified and downloaded."
+        },
+        "resolve" => {
+            if !can_sync || !log.conflicts.contains(req.id) || (req.value != "local" && req.value != "server") {
+                fail sync_error("Select a current conflict and which version to keep.")
+            }
+            "Choice saved. Sync to send local changes."
+        },
+        _ => {
+            sync_collection(a,mut log,req)?
+            sync_save(root,mut db,log)?
+            return sync_rows(db,log,SyncRequest {},"Collection saved.")?
+        },
+    }
+    if can_sync { sync_merge(mut db,mut log,req)? }
+    // The same atomic save checks for intervening reader edits and records the
+    // operation IDs. A lost POST reply is recoverable from the next pull.
+    sync_save(root,mut db,log)?
+    if req.op == "sync" && can_sync && log.pending.len() > 0 {
+        let sent: Set<str> = Set.new()
+        let editions: Set<str> = Set.new()
+        for b in log.books { let _ = editions.insert(b.edition.clone()) }
+        let keys = log.pending.keys_view().to_vec()
+        keys.sort()
+        for key in keys {
+            let p = log.pending.get(key) ?? fail sync_bad()
+            if !editions.contains(p.edition) || p.deviceID != device || log.conflicts.contains(key) { continue }
+            let raw = sync_call(a,"POST","/v1/libraries/${log.generation}/operations",std.json.encode(p))?
+            let r = std.json.decode<SyncChange>(raw) ?? fail sync_bad()
+            if r.operationID != p.operationID || r.revision == 0 || r.device != device || r.entityID != p.entityID || r.kind != p.kind { fail sync_bad() }
+            let _ = sent.insert(p.operationID.clone())
+        }
+        sync_pull(a,mut log)?
+        sync_merge(mut db,mut log,req)?
+        sync_save(root,mut db,log)?
+        for key in log.pending.keys_view() {
+            if log.pending.get_view(key) is .Some(p) && sent.contains(p.operationID) { fail sync_error("The library has not confirmed all changes. Sync again.") }
+        }
+    }
+    sync_rows(db,log,SyncRequest {},message)?
+}
+
+fn sync_run(root: str, req: SyncRequest) -> SyncReply
+    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let dir = "$root/blood-access"
+    store_private_dir(dir) ?? fail sync_error("The access folder must be private.")
+    match req.op {
+        "pair" | "trust" | "poll" | "setup" | "cancelPair" => return sync_pair(dir,req)?,
+        "status" | "devices" => { if sync_exists("$dir/pairing.json")? { return sync_pair(dir,SyncRequest { op: "status" })? } },
+        _ => (),
+    }
+    let a = sync_credentials(root)?
+    if a.token == "" {
+        if req.op == "status" || req.op == "devices" { return SyncReply { message: "Local library. Pair a device to sync." } }
+        fail sync_error("Pair a device first.")
+    }
+    match req.op {
+        "disconnect" | "forget" => {
+            if a.device_id == "" { fail sync_error("Remove the legacy server configuration to disconnect.") }
+            sync_write("$dir/paired-before","true")?
+            if req.op == "disconnect" {
+                let body = "{\"token\":${std.json.encode(a.token)},\"token_type_hint\":\"access_token\",\"client_id\":\"sanguine-desktop\"}"
+                a.token = ""
+                let _ = sync_call(a,"POST","/oauth/revoke",body)?
+            }
+            sync_unlink("$dir/device.json")?
+            SyncReply { message: "Disconnected locally. Reading changes remain on this device." }
+        },
+        "sync" | "status" | "download" | "resolve" | "collection" | "addBook" | "removeBook" => sync_library(root,a,req)?,
+        _ => sync_admin(a,req)?,
+    }
+}

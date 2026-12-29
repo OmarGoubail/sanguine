@@ -1,0 +1,196 @@
+namespace ink
+
+// Set SANGUINE_TEST_SERVER and SANGUINE_TEST_EPUB to absolute paths to the
+// Wave 3 executable and controlled hiawatha.epub. No inherited server config.
+priv fn sync_test_start(cmd: std.sys.Command, port: u16) -> std.sys.IoChild
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, SyncError } {
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    errdefer child.abort()
+    for i in 0..100u64 {
+        if child.try_wait()?.is_some() { break }
+        if (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port),.None)) is .Ok(fd) {
+            std.sys.Net.close(move fd)?
+            return move child
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+    }
+    fail sync_error("Test server did not start.")
+}
+
+priv fn sync_test_pair(owner: str, other: str, url: str) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let p = sync_run(other,SyncRequest { op: "pair", value: url.clone(), extra: "Other reader" })?
+    let code = p.message.replace("Pairing code: ","")
+    let lookup = sync_run(owner,SyncRequest { op: "lookup", value: code })?
+    let _ = sync_run(owner,lookup.rows[0].action)?
+    let _ = sync_run(other,p.rows[0].action)?
+    sync_credentials(other)?.device_id
+}
+
+@timeout(ms: 45000)
+test "sync Wave 3 pairs readers, restores a backup and protects newer local edits" {
+    provide { std.sys.Host } {
+        let bin = std.sys.Env.var("SANGUINE_TEST_SERVER") ?? return
+        assert bin.starts_with("/") && (std.sys.Env.var("SANGUINE_SERVER_CONFIG") ?? "") == ""
+        let epub = std.sys.Env.var("SANGUINE_TEST_EPUB") ?? ""
+        assert epub.starts_with("/")
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let owner = "$dir/owner"
+        let other = "$dir/other"
+        store_private_dir(owner)?
+        store_private_dir(other)?
+        let port = {
+            let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {})?
+            defer { std.sys.Net.close(move socket) ?? () }
+            std.sys.Net.local_port(socket)?
+        }
+        let url = "http://127.0.0.1:$port"
+        let token = sync_new_id()?
+        store_private_dir("$owner/blood-access")?
+        sync_write("$owner/token",token)?
+        sync_write("$owner/blood-access/server.json","{\"url\":\"$url\",\"tokenFile\":${std.json.encode("$owner/token")}}")?
+        let cmd = std.sys.command(bin)
+        cmd.timeout_ns = 30000000000
+        cmd.env = .Some(["SANGUINE_DATA=$dir/data","SANGUINE_TOKEN=$token","SANGUINE_ADDR=127.0.0.1","SANGUINE_PORT=$port"])
+        cmd.args = ["import",epub.clone()]
+        let _ = std.sys.Process.run(cmd)?
+        let refresh = SyncRequest { op: "sync" }
+        cmd.args = ["serve"]
+        {
+            let child = sync_test_start(cmd,port)?
+            defer child.abort()
+            let list = sync_run(owner,refresh)?
+            assert list.rows.len() == 1
+            let corrupt = sync_log(store_load(owner)?.sync)?
+            corrupt.books[0].digest = sync_hash("wrong bytes")
+            let empty = Library {}
+            let wrong = SyncRequest { digest: corrupt.books[0].digest.clone(), ..list.rows[0].action.clone() }
+            assert (try sync_download(owner,sync_owner(owner)?,mut empty,corrupt,wrong)) is .Err(_)
+            assert empty.books.is_empty() && !std.sys.Fs.exists("$owner/books")?
+            let _ = sync_run(owner,list.rows[0].action)?
+            let db = store_load(owner)?
+            let digest = db.books[0].digest.clone()
+            store_verify(owner,digest)?
+            let _ = sync_run(owner,SyncRequest { op: "collection", value: "On the train" })?
+            let _ = sync_run(owner,SyncRequest { op: "addBook", id: "1", digest: digest.clone() })?
+            let shelf = SyncRequest { op: "status", id: "1" }
+            assert sync_run(owner,shelf)?.rows.len() == 1
+            let _ = sync_run(owner,SyncRequest { op: "removeBook", id: "1", digest: digest.clone() })?
+            assert sync_run(owner,shelf)?.rows.is_empty()
+            let _ = sync_run(owner,SyncRequest { op: "grant", value: "Test agent", digest: digest.clone(), extra: "books.details" })?
+            let agents = sync_run(owner,SyncRequest { op: "agents" })?
+            let _ = sync_run(owner,SyncRequest { op: "revokeGrant", id: agents.rows[0].action.id.clone() })?
+            db = store_load(owner)?
+            db.highlights.push(Mark { digest: digest.clone(), id: sync_new_id()?, quote: "A passage", spine: 1,
+                start: "sanguine:1:1:7:$digest", end: "sanguine:1:1:18:$digest" })
+            store_save(owner,mut db)?
+            // Simulate losing the first POST reply after commit, before the
+            // reader checkpoints. A later failed removal must not be sent.
+            let auth = sync_owner(owner)?
+            let log = sync_log(db.sync)?
+            sync_merge(mut db,mut log,refresh)?
+            sync_save(owner,mut db,log)?
+            let op = log.pending.get("annotation:${db.highlights[0].id}") ?? fail sync_bad()
+            let _ = sync_call(auth,"POST","/v1/libraries/${log.generation}/operations",std.json.encode(op))?
+            let _ = sync_run(owner,refresh)?
+            let ack = sync_log(store_load(owner)?.sync)?
+            assert ack.pending.is_empty() && ack.heads.len() == 1 && ack.conflicts.is_empty()
+            db.highlights = []
+            assert (try store_save(owner,mut db)) is .Err(_)
+            let _ = sync_run(owner,refresh)?
+            assert store_load(owner)?.highlights.len() == 1
+        }
+        cmd.args = ["backup","$dir/backup"]
+        let _ = std.sys.Process.run(cmd)?
+        cmd.args = ["serve"]
+        let unchanged = store_load(owner)?
+        let note = unchanged.clone()
+        {
+            let child = sync_test_start(cmd,port)?
+            defer child.abort()
+            note.highlights[0].extra = r#"{"note":"after backup"}"#
+            store_save(owner,mut note)?
+            let _ = sync_run(owner,refresh)?
+            note = store_load(owner)?
+            let id = sync_test_pair(owner,other,url)?
+            assert sync_uuid(id) && (try sync_run(other,SyncRequest { op: "devices" })) is .Err(_)
+            let _ = sync_run(owner,SyncRequest { op: "rename", id: id.clone(), value: "Travel" })?
+            let list = sync_run(other,refresh)?
+            let _ = sync_run(other,list.rows[0].action)?
+            let a = note.clone()
+            let b = store_load(other)?
+            assert b.highlights[0].extra.contains("after backup")
+            a.books[0].progress = "page 15"; a.books[0].percentage = 0.15
+            b.books[0].progress = "page 25"; b.books[0].percentage = 0.25
+            a.highlights[0].color = "blue"; b.highlights[0].color = "green"
+            store_save(owner,mut a)?; store_save(other,mut b)?
+            let _ = sync_run(owner,refresh)?
+            let conflicts = sync_run(other,refresh)?
+            assert conflicts.rows.len() == 5
+            b = store_load(other)?
+            assert b.books[0].progress == "page 25"
+            b.books[0].progress = "page 26"
+            store_save(other,mut b)?
+            assert (try sync_run(other,conflicts.rows[3].action)) is .Err(_)
+            let choices = sync_run(other,SyncRequest { op: "status" })?
+            for row in choices.rows { if row.action.value == "local" { let _ = sync_run(other,row.action)? } }
+            b = store_load(other)?
+            let mark = b.highlights[0].clone()
+            b.highlights.push(Mark { id: sync_new_id()?, color: "purple", ..mark })
+            store_save(other,mut b)?
+            let _ = sync_run(other,refresh)?
+            let _ = sync_run(owner,refresh)?
+            a = store_load(owner)?
+            assert a.books[0].progress == "page 26" && a.highlights[0].color == "green" && a.highlights.len() == 2
+        }
+        cmd.args = ["restore","$dir/backup","$dir/restored"]
+        let _ = std.sys.Process.run(cmd)?
+        cmd.env = .Some(["SANGUINE_DATA=$dir/restored","SANGUINE_TOKEN=$token","SANGUINE_ADDR=127.0.0.1","SANGUINE_PORT=$port"])
+        cmd.args = ["serve"]
+        let child = sync_test_start(cmd,port)?
+        defer child.abort()
+        assert (try sync_run(other,refresh)) is .Err(SyncError { status: 401, .. })
+        let _ = sync_test_pair(owner,other,url)?
+        let choices = sync_run(other,refresh)?
+        assert choices.rows.len() == 7 && store_load(other)?.books[0].progress == "page 26" && store_load(other)?.highlights.len() == 2
+        for row in choices.rows { if row.action.value == "server" { let _ = sync_run(other,row.action)? } }
+        let b = store_load(other)?
+        assert b.books[0].progress == "" && b.highlights[0].color == "yellow" && b.highlights.len() == 1
+        b.highlights = []
+        store_save(other,mut b)?
+        let _ = sync_run(other,refresh)?
+        let latest = store_load(owner)?
+        let original = latest.highlights[0].id.clone()
+        for copy in [unchanged,note,latest] {
+            let db = copy.clone()
+            db.revision = store_load(owner)?.revision
+            let book = db.books[0].digest.clone()
+            db.journals = "{\"$book\":{\"Private\":{\"$original\":true},\"Notes\":{\"$original\":\"journal only\"}}}"
+            store_save(owner,mut db)?
+            let rows = sync_run(owner,refresh)?.rows
+            db = store_load(owner)?
+            if copy.highlights[0].extra == "{}" { assert db.highlights.is_empty() }
+            else {
+                assert db.highlights.len() == copy.highlights.len()
+                for row in rows {
+                    if row.action.id == "annotation:$original" && row.action.value == "local" {
+                        assert row.detail.contains("after backup")
+                        let _ = sync_run(owner,row.action)?
+                    }
+                }
+                let kept = store_load(owner)?
+                let id = kept.highlights[0].id.clone()
+                let journal = journals(kept.journals)?.get(book) ?? fail sync_bad()
+                assert id != original && (journal.private.get(id) ?? false) && (journal.notes.get(id) ?? "") == "journal only"
+                assert !kept.sync.contains("journal only")
+            }
+        }
+        let _ = sync_run(owner,refresh)?
+        let _ = sync_run(other,refresh)?
+        assert store_load(other)?.highlights[0].color == "green"
+        let _ = sync_run(other,SyncRequest { op: "disconnect" })?
+        assert sync_credentials(other)?.token == ""
+    }
+}

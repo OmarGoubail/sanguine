@@ -1,0 +1,131 @@
+namespace ink
+
+@timeout(ms: 8000)
+test "sync keeps local turns writable while the library withholds a reply" {
+    provide { std.sys.Host, std.tasks.PoolTasks, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {})?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        let root = tmp.path()
+        let digest = sync_hash("offline reader")
+        let s = State { root: root.clone(), db: Library { books: [Book { digest: digest.clone() }] } }
+        store_save(root,mut s.db)?
+        store_private_dir("$root/blood-access")?
+        sync_write("$root/token",sync_new_id()?)?
+        sync_write("$root/blood-access/server.json","{\"url\":\"http://127.0.0.1:$port\",\"tokenFile\":${std.json.encode("$root/token")}}")?
+        scope {
+            let worker = fork { provide { std.sys.Env.Empty } { sync_worker() } }
+            defer std.tasks.Task.cancel(move worker)
+            defer SyncBus.stop()
+            sync_action(mut s,"sync","")?
+            let socket = std.sys.Net.accept(listener)?
+            defer { std.sys.Net.close(move socket) ?? () }
+            assert !sync_poll(mut s)? && s.sync.busy
+            s.db.books[0].progress = "next page"
+            store_save(root,mut s.db)?
+            assert store_load(root)?.books[0].progress == "next page"
+            std.sys.Net.send(socket,b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")?
+            for i in 0..100u64 {
+                if sync_poll(mut s)? { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+            }
+            assert !s.sync.busy && s.sync.message.contains("503") && s.db.books[0].progress == "next page"
+        }
+    }
+}
+
+test "sync pairing validates the exact origin, pin, request and public confirmation" {
+    for address in ["http://127.example.org", "http://127.0.0.256", "http://user@localhost", "http://[::ffff:127.0.0.1]",
+        "http://localhost.evil", "sanguine://setup?v=1", "http://100.64.0.1", "https://example.org/path", "https://example.org?token=secret"] {
+        assert (try sync_address(address)) is .Err(_)
+    }
+    for address in ["http://127.17.0.1", "http://[::1]:8000", "http://localhost"] { assert (try sync_address(address)) is .Ok(_) }
+    let pin = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    let link = "sanguine://library?v=1&o=https%3A%2F%2Fshelf.local&pin=$pin"
+    let site = sync_address(link)?
+    assert site.origin == "https://shelf.local" && site.pin == pin
+    assert (try sync_address("$link&pin=$pin")) is .Err(_)
+    assert (try sync_address("$link!")) is .Err(_)
+    assert sync_private_origin("https://192.168.1.4") && !sync_private_origin("https://172.32.1.1")
+    let p = SyncApplicant { id: "request", name: "Phone", user_code: "BCDF-GHJK", via: "public", model: "", ip: "", client_id: "" }
+    let req = SyncRequest { op: "approve", id: "request" }
+    assert (try sync_decision(p,req)) is .Err(_)
+    req.held = true
+    assert sync_decision(p,req)?.contains(r#""scopes":["books","sync"]"#)
+    req.id = "different"
+    assert (try sync_decision(p,req)) is .Err(_)
+}
+
+test "sync reads previous paired credentials privately and never falls back to legacy owner" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let dir = "$root/blood-access"
+        store_private_dir(dir)?
+        sync_write("$dir/server.json","{\"url\":\"http://localhost\",\"tokenFile\":${std.json.encode("$root/token")}}")?
+        sync_write("$root/token","legacy")?
+        let id = sync_new_id()?
+        sync_write("$dir/device.json","{\"origins\":[\"https://shelf.local\"],\"deviceID\":\"$id\",\"token\":\"sgd_${id}_test\",\"scopes\":[\"books\"],\"role\":\"reader\"}")?
+        provide { std.sys.Env.Empty } {
+            assert sync_credentials(root)?.origin == "https://shelf.local"
+            assert (try sync_owner(root)) is .Err(_)
+            let _ = sync_run(root,SyncRequest { op: "forget" })?
+            assert sync_credentials(root)?.token == ""
+            sync_write("$dir/device.json","{}")?
+            assert (try sync_credentials(root)) is .Err(_)
+        }
+    }
+}
+
+test "sync retries the saved operation, honors later turns and guards the open book" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let id = sync_new_id()?
+        let digest = sync_hash("sample edition")
+        let key = "progress:$id"
+        let log = SyncLog { device: sync_new_id()?, generation: sync_new_id()?, books: [SyncBook {
+            id: 1, title: "Fixture", authors: [], size: 1, uuid: sync_new_id()?, progressID: id.clone(),
+            digest: digest.clone(), edition: "sample", trashed: false }] }
+        let db = Library { books: [Book { digest: digest.clone(), progress: "start", percentage: 0.0 }] }
+        let req = SyncRequest { op: "sync" }
+        sync_merge(mut db,mut log,req)?
+        sync_save(root,mut db,log)?
+        let sent = log.pending.get(key) ?? fail sync_bad()
+        assert std.json.decode<SyncPlace>(sent.patch)?.percentage == 0.0
+        db = store_load(root)?
+        log = sync_log(db.sync)?
+        sync_merge(mut db,mut log,req)?
+        assert std.json.encode(sent) == std.json.encode(log.pending.get(key) ?? fail sync_bad())
+        let late = db.clone()
+        db.books[0].progress = "later"
+        store_save(root,mut db)?
+        // A receipt arrives after the app saved a newer position. Its worker
+        // cannot replace that save, and replay must send only the latest turn.
+        let receipt = SyncChange { revision: 1, kind: "progress", device: sent.deviceID.clone(), entityID: id.clone(),
+            edition: "sample", operationID: sent.operationID.clone(), deleted: false, data: "{\"chosen\":${sent.patch}}" }
+        sync_apply(mut log,receipt)?
+        assert (try sync_save(root,mut late,log)) is .Err(_)
+        db = store_load(root)?
+        log = sync_log(db.sync)?
+        sync_apply(mut log,receipt)?
+        sync_merge(mut db,mut log,req)?
+        let next = log.pending.get(key) ?? fail sync_bad()
+        assert next.operationID != sent.operationID && next.baseRevision == 1 && std.json.decode<SyncPlace>(next.patch)?.progress == "later"
+        sync_apply(mut log,SyncChange { revision: 2, operationID: next.operationID.clone(), data: "{\"chosen\":${next.patch}}", ..receipt.clone() })?
+        sync_apply(mut log,SyncChange { revision: 3, device: "peer", data: r#"{"chosen":{"progress":"remote","percentage":0.77}}"#, ..receipt.clone() })?
+        sync_merge(mut db,mut log,SyncRequest { op: "sync", opened: digest.clone() })?
+        assert db.books[0].progress == "later" && log.conflicts.contains(key) && log.pending.is_empty()
+        let choices = sync_rows(db,log,req,"")?
+        assert choices.rows[1].detail == "77.0% · remote"
+        sync_merge(mut db,mut log,choices.rows[1].action)?
+        assert db.books[0].progress == "remote" && log.conflicts.is_empty()
+        assert (try sync_log(r#"{"heads":{},"base":{},"conflicts":{}}"#)) is .Err(_)
+        let old = sync_log(r#"{"Heads":{},"Base":{},"Pending":{},"Conflicts":{},"Books":null,"Collections":null,"DeviceID":"old"}"#)?
+        assert old.device == "old" && old.books.is_empty()
+    }
+}

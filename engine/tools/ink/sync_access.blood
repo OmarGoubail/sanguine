@@ -1,0 +1,209 @@
+namespace ink
+
+@derive(Show)
+pub struct SyncError { status: u16 = 0, message: str, peer: str = "", code: str = "" }
+
+fn sync_error(message: str) -> SyncError { SyncError { message: message.clone() } }
+fn sync_bad() -> SyncError { sync_error("The library returned invalid data.") }
+fn sync_address_error() -> SyncError { sync_error("Use HTTPS, a library link or HTTP on loopback.") }
+fn sync_pin_error() -> SyncError { sync_error("The library key does not match. Check the library link.") }
+
+@derive(std.Json)
+pub struct SyncAuth {
+    origin: str = "", pin: str = "", token: str = "", name: str = "", role: str = "",
+    @std.Json(alias: "deviceID") device_id: str = "", scopes: Vec<str> = [],
+    @std.Json(alias: "libraryName") library: str = "", @std.Json(alias: "pairedAt") paired_at: str = "",
+    @std.Json(omit_empty) origins: Vec<str> = [],
+}
+
+struct SyncRequest {
+    op: str = "", id: str = "", value: str = "", digest: str = "", extra: str = "",
+    held: bool = false, opened: str = "",
+}
+
+struct SyncRow { title: str, detail: str = "", action: SyncRequest = SyncRequest {} }
+struct SyncReply { message: str, rows: Vec<SyncRow> = [] }
+
+fn sync_uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36u64 {
+        let c = std.text.ascii_lower(s.byte(i))
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+fn sync_digest(s: str) -> bool {
+    if s.len() != 64 { return false }
+    let bytes: [u8] = s
+    for c in bytes { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false } }
+    true
+}
+
+fn sync_hash(data: [u8]) -> str {
+    let h = std.crypto.sha256(data)
+    std.enc.hex_str(h[0..32])
+}
+
+fn sync_clean(s: str) -> str {
+    let out = ""
+    let start = 0u64
+    for c in s.chars() {
+        let end = start + (if c < 128 { 1u64 } else if c < 2048 { 2u64 } else if c < 65536 { 3u64 } else { 4u64 })
+        if c >= 32 && !(c >= 127 && c <= 159) && !(c >= 0x202a && c <= 0x202e) && !(c >= 0x2066 && c <= 0x2069) && c != 0x200e && c != 0x200f && c != 0x061c {
+            out.push(s[start..end])
+        }
+        start = end
+        if out.len() >= 512 { break }
+    }
+    out.trim().clone()
+}
+
+fn sync_field(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+fn sync_origin(input: str) -> str fails { SyncError } {
+    let raw = std.text.ascii_lower_str(input.trim())
+    if !raw.contains("://") { raw = "https://$raw" }
+    if raw.ends_with("/") { raw = raw[0..raw.len()-1].clone() }
+    let u = http.parse_url(raw) ?? fail sync_address_error()
+    if raw.contains("#") || raw.contains("?") || raw.contains("@") || raw.contains("\\") || u.target != "/" { fail sync_address_error() }
+    if u.scheme is .Http {
+        if u.host == "localhost" { return "http://127.0.0.1:${u.port}" }
+        if u.host == "[::1]" { return raw }
+        let ip = std.sys.IpAddr.parse_bytes(u.host) ?? fail sync_address_error()
+        if !(ip.text().starts_with("127.") && ip.text() == u.host) { fail sync_address_error() }
+    }
+    raw
+}
+
+fn sync_pin(text: str) -> str fails { SyncError } {
+    let s = if text.starts_with("sha256:") || text.starts_with("sha256/") { text[7..text.len()].clone() } else { text.clone() }
+    s = s.replace("+", "-").replace("/", "_")
+    if s.ends_with("=") { s = s[0..s.len()-1].clone() }
+    let b = std.enc.base64_decode_vec(s, .UrlNoPad) ?? fail sync_pin_error()
+    if b.len() != 32 || std.enc.base64_str(b.view_of(), .UrlNoPad) != s { fail sync_pin_error() }
+    "sha256:$s"
+}
+
+fn sync_address(text: str) -> SyncAuth fails { SyncError } {
+    let s = text.trim()
+    if !std.text.ascii_lower_str(s).starts_with("sanguine:") { return SyncAuth { origin: sync_origin(s)? } }
+    let parts = s.split("?")
+    if parts.len() != 2 || (parts[0] != "sanguine://library" && parts[0] != "sanguine://pair") || s.contains("#") { fail sync_address_error() }
+    let args: Map<str,str> = Map.new()
+    for pair in parts[1].split("&") {
+        let i = pair.find("=") ?? fail sync_address_error()
+        let k = pair[0..i].clone()
+        if args.contains(k) { fail sync_address_error() }
+        let v = ""
+        std.enc.push_percent_decode_form(mut v, pair[i+1..pair.len()]) ?? fail sync_address_error()
+        args.insert(move k, move v)
+    }
+    let origin = sync_origin(args.get("o") ?? "")?
+    if (args.get("v") ?? "") != "1" || !origin.starts_with("https://") { fail sync_address_error() }
+    SyncAuth { origin, pin: sync_pin(args.get("pin") ?? "")? }
+}
+
+fn sync_read(path: str) -> str needs { std.sys.Fs } fails { SyncError } {
+    let bytes = store_read_private(path, 65536) ?? fail sync_error("Cannot read private access file. Check its permissions.")
+    std.text.from_utf8_slice(bytes.view_of()) ?? fail sync_bad()
+}
+
+fn sync_write(path: str, data: str) needs { std.sys.Fs } fails { SyncError } {
+    store_write_private(path, data) ?? fail sync_error("Could not save access. Check the private folder.")
+}
+
+fn sync_exists(path: str) -> bool needs { std.sys.Fs } fails { SyncError } {
+    try { let _ = std.sys.Fs.lstat(path)?; true } catch {
+        std.sys.IoError { kind: .NotFound, .. } => false,
+        _ => fail sync_error("Cannot inspect the private access folder."),
+    }
+}
+
+fn sync_credentials(root: str) -> SyncAuth needs { std.sys.Fs, std.sys.Env } fails { SyncError } {
+    let dir = "$root/blood-access"
+    store_private_dir(dir) ?? fail sync_error("The access folder must be private.")
+    if sync_exists("$dir/device.json")? {
+        let a = std.json.decode<SyncAuth>(sync_read("$dir/device.json")?) ?? fail sync_error("Cannot read device access. Pair again.")
+        if a.origin == "" && !a.origins.is_empty() { a.origin = a.origins[0].clone() }
+        if !sync_uuid(a.device_id) || !a.token.starts_with("sgd_${a.device_id}_") || (a.role != "owner" && a.role != "reader") || !a.scopes.contains("books") { fail sync_bad() }
+        a.origin = sync_origin(a.origin)?
+        if a.pin != "" { a.pin = sync_pin(a.pin)? }
+        return a
+    }
+    // Missing or broken paired credentials must never restore legacy owner access.
+    if sync_exists("$dir/paired-before")? { return SyncAuth {} }
+    let file = std.sys.Env.var("SANGUINE_SERVER_CONFIG") ?? ""
+    if file == "" { file = "$dir/server.json" }
+    if !sync_exists(file)? { return SyncAuth {} }
+    let cfg = std.json.Value.parse(std.sys.Fs.read_text(file) ?? fail sync_bad()) ?? fail sync_bad()
+    let path = sync_field(cfg, "tokenFile")
+    if !path.starts_with("/") { fail sync_bad() }
+    let token = sync_read(path)?.trim().clone()
+    if token == "" || token.contains(" ") || token.contains("\t") || token.contains("\r") || token.contains("\n") { fail sync_bad() }
+    SyncAuth { origin: sync_origin(sync_field(cfg,"url"))?, token, role: "owner", name: "Legacy owner", scopes: ["books","sync"] }
+}
+
+fn sync_require_owner(auth: SyncAuth) fails { SyncError } {
+    if auth.role != "owner" || auth.token == "" { fail SyncError { status: 403, message: "Only a library owner can do this." } }
+}
+
+pub fn sync_owner(root: str) -> SyncAuth needs { std.sys.Fs, std.sys.Env } fails { SyncError } {
+    let a = sync_credentials(root)?
+    sync_require_owner(a)?
+    a
+}
+
+fn sync_response(a: SyncAuth, method: str, path: str, body: str, limit: u64) -> (http.ClientResponse, str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    if !path.starts_with("/") || path.starts_with("//") || sync_origin(a.origin)? != a.origin || a.pin != "" && !a.origin.starts_with("https://") { fail sync_address_error() }
+    let verb: http.Method = match method {
+        "GET" => .Get, "POST" => .Post, "PATCH" => .Patch, "PUT" => .Put, "DELETE" => .Delete, _ => fail sync_bad(),
+    }
+    let req = http.ClientRequest.new(verb, "${a.origin}$path")
+    req.max_response_bytes = limit
+    req.timeout = http.ClientTimeout { headers_ms: 20000, total_ms: if limit > 8388608 { 600000u64 } else { 20000u64 } }
+    if a.token != "" { req = req.with_bearer(a.token) ?? fail sync_error("Invalid device token.") }
+    if body != "" { req = req.with_json_body(body) }
+    let result = transport_call(a.origin, a.pin, req)?
+    if a.pin != "" && result.1 != a.pin { fail sync_pin_error() }
+    if !result.0.is_ok() {
+        let status = result.0.status
+        let v = std.json.Value.parse_bytes(result.0.bytes()) ?? std.json.Value.Null
+        let code = sync_field(v, "error")
+        if code == "" { code = sync_field(v, "code") }
+        let message = match code {
+            "last_owner" => "Add another owner before removing the last one.",
+            "setup_required" => "Start owner setup at the library server first.",
+            "invalid_code" => "Check the setup code on the server.",
+            "local_only" => "Only the local library owner can do this.",
+            "held_required" => "Confirm you hold the requesting device.",
+            _ => match status {
+                401 => "The library no longer accepts this device. Pair again.",
+                403 => "This device does not have permission.",
+                404 => "The library could not find that item.",
+                409 | 410 | 412 => "The library changed. Refresh and try again.",
+                429 => "Too many requests. Wait and try again.",
+                _ => "The library refused the request (HTTP $status).",
+            },
+        }
+        fail SyncError { status, message, code }
+    }
+    result
+}
+
+fn sync_call(a: SyncAuth, method: str, path: str, body: str) -> str
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let r = sync_response(a, method, path, body, 8388608)?
+    r.0.text() ?? fail sync_bad()
+}
+
+pub fn sync_owner_call(auth: SyncAuth, method: str, path: str, body: str) -> str
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    sync_require_owner(auth)?
+    sync_call(auth, method, path, body)?
+}
