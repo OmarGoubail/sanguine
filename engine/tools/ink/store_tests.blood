@@ -165,14 +165,14 @@ test "store admits a dropped EPUB once, verifies the edition, decodes the cover 
         store_write_private("$root/file.epub", bytes)?
         let source = "$root/A + B.EPUB"
         std.sys.Fs.symlink("$root/file.epub", source)?
-        let paths = drop_paths("# Books\r\nfile://localhost$root/A%20+%20B.EPUB\r\nfile://$root/file.epub\n")?
-        assert paths.len() == 2 && paths[0] == source && paths[1] == "$root/file.epub"
         for uri in ["file://remote$root/file.epub", "file://user@localhost$root/file.epub", "file:relative.epub", "file://$root/%00.epub", "file://$root/%zz.epub", "https://example.org/a.epub"] {
-            assert (try drop_paths(uri)) is .Err(_)
+            let rejected = store_drop(root, mut db, uri)?
+            assert rejected.digest.is_empty() && !rejected.notice.is_empty()
         }
         assert (try store_admit(root, mut db, source, STORE_EDITION)) is .Err(_)
         assert db.books.is_empty() && !std.sys.Fs.exists("$root/books")?
-        assert store_import(root, mut db, source)? == digest
+        let drop = store_drop(root, mut db, "# Books\r\nfile://localhost$root/A%20+%20B.EPUB\r\nfile://$root/file.epub\n")?
+        assert drop.digest == digest && drop.notice.is_empty() && db.books.len() == 1
         assert db.books[0].title == "A & B · III" && db.books[0].author == "Y, Z"
         let copy = store_path(root, digest)
         assert (std.sys.Fs.stat(copy)?.mode & 511) == 292 && db.books[0].size == bytes.len()
@@ -189,6 +189,39 @@ test "store admits a dropped EPUB once, verifies the edition, decodes the cover 
         store_verify(root, digest)?
         store_save(root, mut db)?
         assert store_load(root)?.books[0].digest == digest
+    }
+}
+
+test "store keeps both good books in a mixed drop across restart and reports failed saves" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let db = store_load(root)?
+        for name in ["first", "last"] {
+            let book = zip.Archive.new()
+            book.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>", .Stored)?
+            book.put("book.opf", "<package><manifest><item id='p' href='p.xhtml'/></manifest><spine><itemref idref='p'/></spine></package>", .Stored)?
+            book.put("p.xhtml", "<body>$name</body>", .Stored)?
+            store_write_private("$root/$name.epub", book.to_bytes())?
+        }
+        store_write_private("$root/bad.epub", "broken")?
+        let raw = "file://$root/first.epub\nhttps://example.org/remote.epub\nfile://$root/bad.epub\nfile://$root/last.epub\n#"
+        let padding = std.text.repeat("x", 65536 - raw.len)
+        let bounded = "$raw$padding"
+        assert (try store_drop(root, mut db, "${bounded}x")) is .Err(_)
+        assert db.books.is_empty() && !std.sys.Fs.exists("$root/books")?
+        let result = store_drop(root, mut db, bounded)?
+        assert result.notice == "Skipped 2 items. Drop local EPUB files only."
+        assert db.books.len() == 2 && result.digest == db.books[1].digest
+        provide { StoreNoRename } { assert (try store_save(root, mut db)) is .Err(_) }
+        assert store_load(root)?.books.is_empty()
+        store_save(root, mut db)?
+        let saved = store_load(root)?
+        assert saved.books.len() == 2 && saved.books[0].title == "first" && saved.books[1].title == "last"
+        for b in saved.books { store_verify(root, b.digest)? }
+        let trailing = store_drop(root, mut db, "file://$root/first.epub\nfile://remote$root/last.epub")?
+        assert trailing.digest == saved.books[0].digest && trailing.notice == "Skipped 1 item. Drop local EPUB files only."
     }
 }
 

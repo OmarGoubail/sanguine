@@ -14,24 +14,38 @@ priv fn store_source(path: str, local: bool) -> std.os.Fd needs { std.sys.Fs } f
     move fd
 }
 
-fn drop_paths(raw: str) -> Vec<str> needs { std.sys.Fs } fails { InkError } {
+struct DropResult { digest: str = "", notice: str = "" }
+
+// A bad item must not cancel imports on either side. Dispatch saves the resulting
+// library separately so a failed commit is never reported as a skipped item.
+fn store_drop(root: str, mut db: Library, raw: str) -> DropResult needs { std.sys.Fs, std.sys.Clock } fails { InkError } {
+    if raw.len > 65536 { fail InkError { message: "Drop fewer files at once." } }
+    let result = DropResult {}
+    let skipped: u64 = 0
     let bad = InkError { message: "Drop local EPUB files only" }
-    if raw.len > 65536 { fail bad.clone() }
-    let paths: Vec<str> = []
     for line in std.text.lines(raw) {
         if line.is_empty() || line.starts_with("#") { continue }
-        let tail = line.strip_prefix("file:") ?? fail bad.clone()
-        let encoded = if tail.starts_with("//localhost/") { tail.strip_prefix("//localhost") ?? fail bad.clone() }
-            else if tail.starts_with("///") { tail.strip_prefix("//") ?? fail bad.clone() }
-            else { tail.clone() }
-        if !encoded.starts_with("/") || encoded.starts_with("//") || encoded.contains("?") || encoded.contains("#") { fail bad.clone() }
-        let path = ""
-        std.url.decode_segment(encoded, mut path) ?? fail bad.clone()
-        if path.starts_with("//") || path.contains("\n") || path.contains("\r") { fail bad.clone() }
-        std.sys.Fs.close_quiet(store_source(path, true)?)
-        paths.push(move path)
+        try {
+            let tail = line.strip_prefix("file:") ?? fail bad.clone()
+            let encoded = if tail.starts_with("//localhost/") { tail.strip_prefix("//localhost") ?? fail bad.clone() }
+                else if tail.starts_with("///") { tail.strip_prefix("//") ?? fail bad.clone() }
+                else { tail.clone() }
+            if !encoded.starts_with("/") || encoded.starts_with("//") || encoded.contains("?") || encoded.contains("#") { fail bad.clone() }
+            let path = ""
+            std.url.decode_segment(encoded, mut path) ?? fail bad.clone()
+            if path.starts_with("//") || path.contains("\n") || path.contains("\r") { fail bad.clone() }
+            result.digest = store_import(root, mut db, path)?
+        } catch { InkError { message } => {
+            skipped += 1
+            if skipped == 1 { result.notice = message }
+        } }
     }
-    paths
+    if skipped > 0 {
+        let noun = if skipped == 1 { "item" } else { "items" }
+        result.notice = "Skipped $skipped $noun. ${result.notice}"
+        if !result.notice.ends_with(".") { result.notice.push(".") }
+    }
+    result
 }
 
 // Hash exactly what we write. The size and descriptor stamp must still match
