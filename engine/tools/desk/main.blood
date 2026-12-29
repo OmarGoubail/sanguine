@@ -204,14 +204,14 @@ priv fn Lines.next(mut l: Lines) -> Got needs { std.sys.Stdio } fails { std.sys.
         let b: [u8] = l.buf.view_of()
         for i in l.scanned..have {
             if b[i] != '\n' { continue }
-            let line = b[l.from..i].to_vec()
+            let start = l.from
             l.from = i + 1
             l.scanned = i + 1
-            if l.skipping {
+            if l.skipping || i - start > MAX_LINE {
                 l.skipping = false
                 return .Long
             }
-            return .Line { bytes: move line }
+            return .Line { bytes: b[start..i].to_vec() }
         }
         l.scanned = have
         if have - l.from > MAX_LINE { l.skipping = true }

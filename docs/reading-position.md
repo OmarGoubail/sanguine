@@ -1,6 +1,6 @@
 # Resume the same passage
 
-Proposal for Sanguine clients, version 1. No server or file format change is required to try it. The shipped engine has no checked resume API yet.
+Sanguine clients use version 1. The [desktop reader process](../engine/tools/desk/README.md) calls `Book.resume` to check a saved position.
 
 **Resume only when the same edition contains the saved point in the same chapter text.** Keep an unresolved position intact. Never guess from a percentage.
 
