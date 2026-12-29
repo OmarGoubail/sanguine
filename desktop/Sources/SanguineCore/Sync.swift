@@ -119,6 +119,15 @@ public struct SyncState: Codable, Equatable, Sendable {
     public var conflicts: [String: PositionConflict] = [:]
     /// Operation IDs whose review records already became conflicts, so a replay does not raise them again.
     public var reviewed: [String] = []
+    /// Annotation heads from the change log, including other readers' formats, by entity ID.
+    public var annotations: [String: AnnotationHead] = [:]
+    /// The server revision each local highlight reflects. Sent as `baseRevision`.
+    public var annBase: [String: Int] = [:]
+    public var annQueued: [String: QueuedAnnotation] = [:]
+    public var annInflight: [String: PendingAnnotation] = [:]
+    public var annConflicts: [String: AnnotationConflict] = [:]
+    /// Entities whose head moved since the app last looked.
+    public var annChanged: [String] = []
     public var lastSync: Date?
 
     public struct QueuedChoice: Codable, Equatable, Sendable {
@@ -128,7 +137,8 @@ public struct SyncState: Codable, Equatable, Sendable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case deviceID, cursor, books, heads, inflight, queued, conflicts, reviewed, lastSync }
+    enum CodingKeys: String, CodingKey { case deviceID, cursor, books, heads, inflight, queued, conflicts, reviewed, lastSync,
+                                                annotations, annBase, annQueued, annInflight, annConflicts, annChanged }
 
     /// Missing keys take their defaults, so older state files still load.
     public init(from decoder: Decoder) throws {
@@ -142,6 +152,12 @@ public struct SyncState: Codable, Equatable, Sendable {
         conflicts = try c.decodeIfPresent([String: PositionConflict].self, forKey: .conflicts) ?? [:]
         reviewed = try c.decodeIfPresent([String].self, forKey: .reviewed) ?? []
         lastSync = try c.decodeIfPresent(Date.self, forKey: .lastSync)
+        annotations = try c.decodeIfPresent([String: AnnotationHead].self, forKey: .annotations) ?? [:]
+        annBase = try c.decodeIfPresent([String: Int].self, forKey: .annBase) ?? [:]
+        annQueued = try c.decodeIfPresent([String: QueuedAnnotation].self, forKey: .annQueued) ?? [:]
+        annInflight = try c.decodeIfPresent([String: PendingAnnotation].self, forKey: .annInflight) ?? [:]
+        annConflicts = try c.decodeIfPresent([String: AnnotationConflict].self, forKey: .annConflicts) ?? [:]
+        annChanged = try c.decodeIfPresent([String].self, forKey: .annChanged) ?? []
     }
 
     mutating func noteReviewed(_ id: String) {
@@ -163,6 +179,9 @@ public enum SyncError: Error, CustomStringConvertible {
         case .malformed(let why): return "Unreadable server reply: \(why)"
         }
     }
+
+    /// Codes worth retrying with the same operation ID: rate limits and server failures.
+    public static func transient(_ code: Int) -> Bool { code == 429 || code >= 500 }
 }
 
 /// HTTP client for the Sanguine library server, following docs/reading-position.md.
@@ -201,7 +220,7 @@ public final class SyncClient: @unchecked Sendable {
 
     // MARK: Requests
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> (Int, Data) {
+    public func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> (Int, Data) {
         var comps = URLComponents(url: config.url.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
         var req = URLRequest(url: comps.url!)
@@ -219,7 +238,7 @@ public final class SyncClient: @unchecked Sendable {
         }
     }
 
-    private static func message(_ data: Data) -> String {
+    public static func message(_ data: Data) -> String {
         ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["message"] as? String) ?? ""
     }
 
@@ -327,6 +346,9 @@ public final class SyncClient: @unchecked Sendable {
                 }
             }
             return nil
+        case "annotation":
+            applyAnnotation(c, entity: entity.lowercased(), revision: revision, to: &s)
+            return nil
         case "progress":
             let conflictOnly = c["conflictOnly"] as? Bool ?? false
             if conflictOnly {
@@ -387,6 +409,7 @@ public final class SyncClient: @unchecked Sendable {
 
     /// Sends in-flight choices again, then queued ones. Stops at the first network failure.
     public func push() async throws {
+        try await pushAnnotations()
         let snap = snapshot()
         for pid in Set(snap.inflight.keys).union(snap.queued.keys).sorted() {
             guard let book = snapshot().books.values.first(where: { $0.progressID == pid }) else { continue }
@@ -436,6 +459,7 @@ public final class SyncClient: @unchecked Sendable {
             return
         }
         if code == 0 { throw SyncError.offline("no reply") }
+        if SyncError.transient(code) { throw SyncError.offline("server \(code)") }
         // The server refused this exact request: drop it so it does not block later choices, keep the local position.
         try mutateState { s in s.inflight[pid] = nil }
         throw SyncError.http(code, Self.message(data))

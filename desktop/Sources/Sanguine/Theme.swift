@@ -33,6 +33,17 @@ struct InkTheme: Identifiable, Equatable {
     ]
 
     static func named(_ n: String) -> InkTheme { all.first { $0.name == n } ?? all[0] }
+
+    /// The server's highlight colors, drawn as translucent marks over any theme.
+    static func highlight(_ name: String) -> Color {
+        switch name {
+        case "green": return Color(red: 0.36, green: 0.75, blue: 0.45)
+        case "blue": return Color(red: 0.30, green: 0.62, blue: 0.92)
+        case "red": return Color(red: 0.90, green: 0.33, blue: 0.36)
+        case "purple": return Color(red: 0.66, green: 0.42, blue: 0.85)
+        default: return Color(red: 0.98, green: 0.80, blue: 0.20)
+        }
+    }
 }
 
 /// Colors views read from the environment, resolved from the theme and appearance options.

@@ -49,6 +49,23 @@ enum Script {
                         model.reader?.click(at: CGPoint(x: x, y: y), onRight: a.count > 3 && a[3] == "1", fraction: 0.5)
                     }
                 case "sync": await model.syncNow(catalog: true)
+                // select X1 Y1 X2 Y2 R: drag in page points; R=1 on the right page
+                case "select":
+                    let n = line.split(separator: " ").dropFirst().compactMap { Double($0) }
+                    if n.count >= 4 { model.reader?.drag(from: CGPoint(x: n[0], y: n[1]), to: CGPoint(x: n[2], y: n[3]), onRight: n.count > 4 && n[4] == 1) }
+                case "highlight": model.reader?.saveSelection(color: a.count > 1 ? a[1] : "yellow")
+                case "click":
+                    let n = line.split(separator: " ").dropFirst().compactMap { Double($0) }
+                    if n.count >= 3 { model.reader?.click(at: CGPoint(x: n[0], y: n[1]), onRight: n.count > 3 && n[3] == 1, fraction: n[2]) }
+                case "follownote": model.reader?.followNote()
+                case "return": model.reader?.returnToPassage()
+                case "contents": model.reader?.panel = "contents"; model.reader?.loadContents()
+                case "highlights": model.reader?.panel = "highlights"
+                case "jumpto": if let r = model.reader, let i = Int(a[1]), let it = r.contents?.first(where: { $0.index == i }) { r.jump(it) }
+                case "openhl": if let r = model.reader, let i = Int(a[1]) { let hs = model.highlights(r.record.digest); if i < hs.count { r.open(hs[i]) } }
+                case "removehl": if let r = model.reader, let i = Int(a[1]) { let hs = model.highlights(r.record.digest); if i < hs.count { model.removeHighlight(r.record.digest, hs[i].id) } }
+                case "recolorhl": if let r = model.reader, let i = Int(a[1]) { let hs = model.highlights(r.record.digest); if i < hs.count { r.recolor(hs[i], a[2]) } }
+                case "resolvehl": if let r = model.reader, let id = model.highlightConflicts(r.record).first { model.resolveHighlight(r.record, id: id, keepMine: a.count > 1 && a[1] == "mine") }
                 case "choose": if let rec = model.choosing { model.resolve(rec, keepMine: a.count > 1 && a[1] == "mine") }
                 case "wait": try? await Task.sleep(nanoseconds: UInt64((Double(a[1]) ?? 1) * 1e9))
                 case "snap": snap(to: a[1])
@@ -91,7 +108,13 @@ enum Script {
             o["percentage"] = r.left?.percentage ?? -1
             o["note"] = r.note?.text ?? ""
             o["unresolved"] = r.unresolved ?? ""
+            o["conflicts"] = model.highlightConflicts(r.record)
             o["failure"] = r.failure ?? ""
+            o["returnTo"] = r.returnTo ?? ""
+            o["contents"] = r.contents?.count ?? -1
+            o["cells"] = r.left?.cells.count ?? -1
+            if let sel = r.selection { o["selection"] = "\(sel.lo)..<\(sel.hi) right=\(sel.onRight)" }
+            o["highlights"] = model.highlights(r.record.digest).map { "\($0.color) \($0.start.split(separator: ":").dropFirst(2).prefix(2).joined(separator: ":"))-\($0.end.split(separator: ":")[3]) \($0.quote.prefix(40))" }
             if let g = r.geometry { o["page"] = "\(Int(g.pageWidth))x\(Int(g.pageHeight))@\(g.scale) twoUp=\(g.twoUp)" }
             if let l = r.left { o["leftHash"] = String(SHA256.hash(data: l.pixels).map { String(format: "%02x", $0) }.joined().prefix(16)); o["leftText"] = String(l.text.prefix(60)) }
         }

@@ -20,6 +20,15 @@ public final class Spread {
         try fillRight()
     }
 
+    /// A checked open at a saved point that keeps the current spread when the engine refuses it.
+    public func reopen(_ s: PageSettings, progress: String, twoUp: Bool) throws {
+        let old = (left, right, settings, self.twoUp)
+        do { try open(s, progress: progress, twoUp: twoUp) } catch {
+            (left, right, settings, self.twoUp) = old
+            throw error
+        }
+    }
+
     /// Moves one spread forward. False at the end of the book.
     @discardableResult
     public func next() throws -> Bool {
@@ -75,13 +84,48 @@ public final class Spread {
         try fillRight()
     }
 
-    /// The note at a point of the left (`onRight` false) or right page, without moving either.
-    public func note(x: Double, y: Double, onRight: Bool) throws -> String {
-        if onRight || right == nil { return try engine.note(x: x, y: y) }
+    /// Runs `body` with the engine's cursor on the left (`onRight` false) or right page, then puts it back on
+    /// the right page. The engine always rests on the right page of a two-page spread.
+    private func onPage<T>(_ onRight: Bool, _ body: () throws -> T) throws -> T {
+        if onRight || right == nil { return try body() }
         _ = try engine.back()
         defer { right = (try? engine.next()) ?? right }
-        return try engine.note(x: x, y: y)
+        return try body()
     }
+
+    /// The note at a point of the left or right page, without moving either.
+    public func note(x: Double, y: Double, onRight: Bool) throws -> NoteHit {
+        try onPage(onRight) { try engine.note(x: x, y: y) }
+    }
+
+    /// The exact text of a selection on one page.
+    public func quote(start: Int, end: Int, onRight: Bool) throws -> String {
+        try onPage(onRight) { try engine.quote(start: start, end: end) }
+    }
+
+    /// Follows the link at a point; the destination becomes the left page. A refusal leaves the spread as it was.
+    public func follow(x: Double, y: Double, onRight: Bool) throws {
+        if !onRight, right != nil {
+            _ = try engine.back()
+            do { left = try engine.follow(x: x, y: y) } catch {
+                right = (try? engine.next()) ?? right
+                throw error
+            }
+        } else {
+            left = try engine.follow(x: x, y: y)
+        }
+        right = nil
+        try fillRight()
+    }
+
+    /// Opens a contents entry as the left page.
+    public func jump(spine: Int, fragment: String) throws {
+        left = try engine.jump(spine: spine, fragment: fragment)
+        right = nil
+        try fillRight()
+    }
+
+    public func contents() throws -> [ContentsItem] { try engine.contents() }
 
     private func fillRight() throws {
         guard twoUp, let l = left else { return }

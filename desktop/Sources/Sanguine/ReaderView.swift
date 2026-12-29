@@ -19,8 +19,13 @@ struct ReaderView: View {
                     bottomStrip
                 }
                 if model.chrome { chromeBar }
+                if let sel = model.selection { selectionMenu(sel, in: geo.size) }
+                if let h = model.picked { highlightMenu(h, in: geo.size) }
+                if model.returnTo != nil && model.note == nil { returnBar }
                 if let n = model.note { noteCard(n, in: geo.size) }
                 if model.panel == "appearance" { AppearancePanel(model: model).transition(.move(edge: .trailing)) }
+                if model.panel == "contents" { ContentsPanel(model: model).transition(.move(edge: .trailing)) }
+                if model.panel == "highlights" { HighlightsPanel(model: model).transition(.move(edge: .trailing)) }
                 if let msg = model.unresolved { banner(msg, actions: [("Start from the beginning", { model.restart(at: "") }), ("Library", { app.closeReader() })]) }
                 if let r = model.remote { banner("Another device chose \(Int(((r.percentage ?? 0) * 100).rounded()))%\(r.device.map { " on \($0)" } ?? "").", actions: [("Go there", { model.acceptRemote() }), ("Stay here", { model.dismissRemote() })]) }
                 if let f = model.failure { banner(f, actions: [("Try again", { model.restart(at: model.left?.progress ?? (model.record.progress ?? "")) }), ("Library", { app.closeReader() })]) }
@@ -40,7 +45,7 @@ struct ReaderView: View {
             Spacer()
             Text(model.record.title).font(Fonts.mono(12, bold: true)).textCase(.uppercase).tracking(1).lineLimit(1)
             Spacer()
-            Text(model.loading ? "Opening…" : "← →  + −  T").font(Fonts.mono(11)).foregroundStyle(pal.muted)
+            Text(model.loading ? "Opening…" : "← →  + −  T  C  H").font(Fonts.mono(11)).foregroundStyle(pal.muted)
         }
         .padding(.horizontal, PageGeometry.side)
         .frame(height: PageGeometry.topStrip)
@@ -71,19 +76,122 @@ struct ReaderView: View {
     }
 
     private func page(_ image: CGImage?, _ g: PageGeometry, onRight: Bool) -> some View {
-        ZStack {
+        ZStack(alignment: .topLeading) {
             if let image {
                 Image(decorative: image, scale: g.scale).resizable().interpolation(.high)
             }
+            overlay(onRight: onRight)
         }
         .frame(width: g.pageWidth, height: g.pageHeight)
         .contentShape(Rectangle())
-        .gesture(SpatialTapGesture().onEnded { e in
+        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+            if hypot(v.translation.width, v.translation.height) > 5 {
+                model.drag(from: v.startLocation, to: v.location, onRight: onRight)
+            }
+        }.onEnded { v in
+            if hypot(v.translation.width, v.translation.height) > 5 { return }
             let total = g.twoUp ? g.pageWidth * 2 + PageGeometry.gap : g.pageWidth
-            let x = (onRight ? g.pageWidth + PageGeometry.gap : 0) + e.location.x
-            model.click(at: e.location, onRight: onRight, fraction: Double(x / total))
+            let x = (onRight ? g.pageWidth + PageGeometry.gap : 0) + v.location.x
+            model.click(at: v.location, onRight: onRight, fraction: Double(x / total))
         })
         .accessibilityLabel(onRight ? (model.right?.text ?? "") : (model.left?.text ?? ""))
+    }
+
+    /// Highlights and the live selection, drawn over the engine's page from its cell rectangles.
+    private func overlay(onRight: Bool) -> some View {
+        let _ = app.highlightsVersion
+        let marks: [(CGRect, Color)] = model.highlights(onRight: onRight).flatMap { h -> [(CGRect, Color)] in
+            guard let a = h.startPoint, let b = h.endPoint else { return [] }
+            return model.rects(lo: a.offset, hi: b.offset, onRight: onRight).map { ($0, InkTheme.highlight(h.color)) }
+        }
+        let sel: [CGRect] = model.selection.flatMap { $0.onRight == onRight ? model.rects(lo: $0.lo, hi: $0.hi, onRight: onRight) : nil } ?? []
+        let ink = pal.accent
+        return Canvas { ctx, _ in
+            for (r, c) in marks { ctx.fill(Path(r.insetBy(dx: -1, dy: 0)), with: .color(c.opacity(pal.isDark ? 0.45 : 0.38))) }
+            for r in sel { ctx.fill(Path(r.insetBy(dx: -1, dy: 0)), with: .color(ink.opacity(0.28))) }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Where a rectangle of a page sits in the window.
+    private func pageOrigin(onRight: Bool, in size: CGSize) -> CGPoint {
+        let g = model.geometry ?? PageGeometry(pageWidth: 400, pageHeight: 600, twoUp: false, scale: 2)
+        let spreadW = g.twoUp ? g.pageWidth * 2 + PageGeometry.gap : g.pageWidth
+        return CGPoint(x: (size.width - spreadW) / 2 + (onRight ? g.pageWidth + PageGeometry.gap : 0),
+                       y: PageGeometry.topStrip + (size.height - PageGeometry.topStrip - PageGeometry.bottomStrip - g.pageHeight) / 2)
+    }
+
+    /// A floating bar above the first line of a range, or below it near the top of the page.
+    private func floatingBar<C: View>(lo: Int, hi: Int, onRight: Bool, in size: CGSize, @ViewBuilder _ content: () -> C) -> some View {
+        let rects = model.rects(lo: lo, hi: hi, onRight: onRight)
+        let o = pageOrigin(onRight: onRight, in: size)
+        let first = rects.first ?? CGRect(x: 40, y: 80, width: 10, height: 10)
+        let last = rects.last ?? first
+        let above = first.minY > 70
+        let y = above ? o.y + first.minY - 58 : o.y + last.maxY + 10
+        let x = min(max(o.x + first.minX - 20, 12), size.width - 380)
+        return HStack(spacing: 10) { content() }
+            .padding(.horizontal, 12).frame(height: 46)
+            .background(pal.paper)
+            .clipShape(RoundedRectangle(cornerRadius: pal.radius))
+            .overlay(RoundedRectangle(cornerRadius: pal.radius).stroke(pal.ink, lineWidth: pal.rule))
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+            .fixedSize()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .offset(x: x, y: y)
+            .transition(.opacity)
+    }
+
+    private func swatches(_ current: String?, _ pick: @escaping (String) -> Void) -> some View {
+        ForEach(Highlight.colors, id: \.self) { c in
+            Button { pick(c) } label: {
+                Circle().fill(InkTheme.highlight(c)).frame(width: 22, height: 22)
+                    .overlay(Circle().stroke(pal.ink, lineWidth: c == current ? 2.5 : 1))
+            }
+            .buttonStyle(.plain).accessibilityLabel("\(c) highlight")
+        }
+    }
+
+    private func selectionMenu(_ sel: ReaderModel.Selection, in size: CGSize) -> some View {
+        floatingBar(lo: sel.lo, hi: sel.hi, onRight: sel.onRight, in: size) {
+            Text("Highlight").font(Fonts.mono(11, bold: true)).textCase(.uppercase).foregroundStyle(pal.accent)
+            swatches(nil) { model.saveSelection(color: $0) }
+            Rectangle().fill(pal.ink).frame(width: 1, height: 24)
+            Button("Copy") { model.copySelection() }.buttonStyle(.plain).font(Fonts.ui(13, bold: true))
+            Button { model.selection = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
+                .buttonStyle(.plain).accessibilityLabel("Cancel selection")
+        }
+    }
+
+    private func highlightMenu(_ h: Highlight, in size: CGSize) -> some View {
+        let onRight = !model.highlights(onRight: false).contains { $0.id == h.id }
+        return floatingBar(lo: h.startPoint?.offset ?? 0, hi: h.endPoint?.offset ?? 0, onRight: onRight, in: size) {
+            swatches(h.color) { model.recolor(h, $0) }
+            Rectangle().fill(pal.ink).frame(width: 1, height: 24)
+            Button("Remove") { model.removePicked() }.buttonStyle(.plain).font(Fonts.ui(13, bold: true)).foregroundStyle(pal.accent)
+            Button { model.picked = nil } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
+                .buttonStyle(.plain).accessibilityLabel("Close")
+        }
+    }
+
+    private var returnBar: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 14) {
+                Button { model.returnToPassage() } label: {
+                    HStack(spacing: 8) { Image(systemName: "arrow.uturn.backward"); Text("Return to passage") }
+                        .font(Fonts.ui(14, bold: true))
+                }
+                .buttonStyle(.plain)
+                Rectangle().fill(pal.paper.opacity(0.5)).frame(width: 1, height: 20)
+                Button { model.dismissReturn() } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
+                    .buttonStyle(.plain).accessibilityLabel("Stay here")
+            }
+            .padding(.horizontal, 18).frame(height: 44)
+            .foregroundStyle(pal.paper)
+            .background(pal.accent, in: RoundedRectangle(cornerRadius: pal.radius))
+            .padding(.bottom, PageGeometry.bottomStrip + 12)
+        }
     }
 
     private var chromeBar: some View {
@@ -92,6 +200,8 @@ struct ReaderView: View {
             Spacer()
             Text(model.record.author).font(Fonts.ui(13)).foregroundStyle(pal.muted)
             Spacer()
+            chromeTab("contents", "list.bullet.indent", "Contents")
+            chromeTab("highlights", "highlighter", "Highlights")
             Button { model.panel = model.panel == "appearance" ? nil : "appearance" } label: {
                 Text("Aa").font(Fonts.serif(18, bold: true)).frame(width: 60, height: 52)
             }
@@ -103,6 +213,18 @@ struct ReaderView: View {
         .frame(height: 52)
         .background(pal.paper)
         .overlay(alignment: .bottom) { Rectangle().fill(pal.ink).frame(height: pal.rule) }
+    }
+
+    private func chromeTab(_ key: String, _ icon: String, _ label: String) -> some View {
+        let on = model.panel == key
+        return Button { model.panel = on ? nil : key; if key == "contents" { model.loadContents() } } label: {
+            HStack(spacing: 8) { Image(systemName: icon); Text(label).font(Fonts.ui(13, bold: true)) }
+                .padding(.horizontal, 16).frame(height: 52)
+        }
+        .buttonStyle(.plain)
+        .background(on ? pal.accent : .clear)
+        .foregroundStyle(on ? pal.paper : pal.ink)
+        .overlay(alignment: .leading) { Rectangle().fill(pal.ink).frame(width: 1) }
     }
 
     private func noteCard(_ n: NoteCard, in size: CGSize) -> some View {
@@ -118,6 +240,13 @@ struct ReaderView: View {
             HStack {
                 Text("Note").font(Fonts.mono(12, bold: true)).textCase(.uppercase).tracking(1).foregroundStyle(pal.accent)
                 Spacer()
+                if n.link {
+                    Button { model.followNote() } label: {
+                        HStack(spacing: 6) { Image(systemName: "arrow.turn.down.right"); Text("Go to note") }
+                            .font(Fonts.ui(13, bold: true)).padding(.horizontal, 10).frame(height: 36)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button { model.note = nil } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).frame(width: 36, height: 36) }
                     .buttonStyle(.plain).accessibilityLabel("Close note")
             }

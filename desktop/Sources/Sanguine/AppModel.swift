@@ -69,6 +69,9 @@ final class AppModel: ObservableObject {
     }
 
     let store: LibraryStore?
+    let highlightStore: HighlightStore?
+    /// Bumped when highlights change, so views redraw overlays and lists.
+    @Published private(set) var highlightsVersion = 0
     let client: SyncClient?
     let deskURL: URL
     let fontPrefix: String
@@ -91,6 +94,7 @@ final class AppModel: ObservableObject {
         var store: LibraryStore?
         do { store = try LibraryStore() } catch { problem = "The library folder cannot be opened: \(error.localizedDescription)" }
         self.store = store
+        highlightStore = store.map { HighlightStore(libraryRoot: $0.root) }
         var client: SyncClient?
         if let store {
             do {
@@ -258,6 +262,82 @@ final class AppModel: ObservableObject {
         open(r, progressOverride: r.progress ?? "")
     }
 
+    // MARK: Highlights
+
+    func highlights(_ digest: String) -> [Highlight] {
+        _ = highlightsVersion
+        return highlightStore?.sorted(digest) ?? []
+    }
+
+    func saveHighlight(_ digest: String, _ h: Highlight) {
+        guard let hs = highlightStore else { return }
+        do { try hs.put(digest, h) } catch { notice = Notice(title: "Highlight not saved", message: "\(error)"); return }
+        highlightsVersion += 1
+        if let client, let rec = store?.record(digest), let s = server(for: rec) {
+            try? client.queueAnnotation(id: h.id, edition: s.edition, action: "upsert", patch: h.patch)
+            sync = client.snapshot()
+            scheduleSync()
+        }
+    }
+
+    func removeHighlight(_ digest: String, _ id: String) {
+        guard let hs = highlightStore else { return }
+        try? hs.remove(digest, id)
+        highlightsVersion += 1
+        if let client, let rec = store?.record(digest), let s = server(for: rec) {
+            try? client.queueAnnotation(id: id, edition: s.edition, action: "delete", patch: nil)
+            sync = client.snapshot()
+            scheduleSync()
+        }
+    }
+
+    /// Annotations on this edition in another reader's format, such as a Calibre CFI. Shown, never changed.
+    func foreignAnnotations(_ rec: BookRecord) -> [(id: String, quote: String)] {
+        guard let s = server(for: rec), let snap = sync else { return [] }
+        return snap.annotations.compactMap { id, head in
+            guard head.edition == s.edition, !head.deleted else { return nil }
+            let obj = head.object
+            if Highlight.fromServer(id: id, data: obj) != nil { return nil }
+            return (id, EPUBMetadata.clean(obj["quote"] as? String ?? "", limit: 400))
+        }.sorted { $0.quote < $1.quote }
+    }
+
+    /// Highlights whose change the server kept for review, by ID.
+    func highlightConflicts(_ rec: BookRecord) -> [String] {
+        guard let s = server(for: rec), let snap = sync else { return [] }
+        return snap.annConflicts.filter { $0.value.edition == s.edition }.map(\.key).sorted()
+    }
+
+    func resolveHighlight(_ rec: BookRecord, id: String, keepMine: Bool) {
+        guard let client else { return }
+        try? client.resolveAnnotation(id: id, keepMine: keepMine)
+        sync = client.snapshot()
+        applyServerAnnotations()
+        scheduleSync()
+    }
+
+    /// Brings local highlights up to date with server changes that this Mac has no pending edit for.
+    private func applyServerAnnotations() {
+        guard let client, let hs = highlightStore, let ids = try? client.drainAnnotationChanges(), !ids.isEmpty else { return }
+        let snap = client.snapshot()
+        var changed = false
+        for id in ids {
+            guard !client.annotationBusy(id), let head = snap.annotations[id],
+                  let book = snap.books.values.first(where: { $0.edition == head.edition }) else { continue }
+            let digest = book.digest
+            if head.deleted {
+                if hs.get(digest, id) != nil { try? hs.remove(digest, id); changed = true }
+            } else if var h = Highlight.fromServer(id: id, data: head.object) {
+                if let old = hs.get(digest, id) { h.created = old.created; if old.sameContent(h) { continue } }
+                try? hs.put(digest, h)
+                changed = true
+            }
+            // Another reader's annotation stays in sync.json only.
+        }
+        if changed { highlightsVersion += 1 }
+        sync = client.snapshot()
+    }
+
     // MARK: Sync
 
     private var pendingSync: Task<Void, Never>?
@@ -282,14 +362,18 @@ final class AppModel: ObservableObject {
                 let moved = try await client.pull()
                 sync = client.snapshot()
                 linkLocalCopies()
+                applyServerAnnotations()
                 try await client.push()
                 sync = client.snapshot()
+                applyServerAnnotations()
                 adoptServerPositions(moved)
                 syncStatus = "Synced " + Self.time.string(from: Date())
             } catch {
                 debug("sync: \(error)")
+                applyServerAnnotations()
                 sync = client.snapshot()
                 let waiting = (sync?.inflight.count ?? 0) + (sync?.queued.count ?? 0)
+                    + (sync?.annInflight.count ?? 0) + (sync?.annQueued.count ?? 0)
                 syncStatus = (error is SyncError && "\(error)".hasPrefix("Offline") ? "Offline" : "Sync failed") + (waiting > 0 ? " · \(waiting) waiting" : "")
                 if case SyncError.http = error { notice = Notice(title: "Sync", message: "\(error)") }
             }
@@ -312,6 +396,11 @@ final class AppModel: ObservableObject {
             r.serverID = s.id
             store.update(r)
             try? client.link(s, localProgress: r.progress, percentage: r.percentage)
+            // Highlights made before the server knew this copy go up once.
+            let snap = client.snapshot()
+            for h in highlightStore?.all(b.digest) ?? [] where snap.annBase[h.id] == nil && !client.annotationBusy(h.id) {
+                try? client.queueAnnotation(id: h.id, edition: s.edition, action: "upsert", patch: h.patch)
+            }
         }
         books = store.books
         sync = client.snapshot()

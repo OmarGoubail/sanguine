@@ -24,6 +24,37 @@ public struct EnginePage: Sendable {
     public let percentage: Double
     public let text: String
     public let spine: Int
+    /// Selectable clusters in reading order of the reply. Empty when the engine sends none.
+    public let cells: [Cell]
+
+    /// The chapter fingerprint in `progress`, or "" for another format.
+    public var chapterHash: String { Position.parse(progress)?.hash ?? "" }
+}
+
+/// One selectable cluster: chapter text bytes `start..<end`, a rectangle in page pixels, and its line.
+public struct Cell: Equatable, Sendable {
+    public let start: Int
+    public let end: Int
+    public let x: Double, y: Double, w: Double, h: Double
+    public let row: Int
+}
+
+/// One heading of the table of contents. `spine` is -1 for a heading without a target.
+public struct ContentsItem: Equatable, Sendable, Identifiable {
+    public let index: Int
+    public let label: String
+    public let depth: Int
+    public let spine: Int
+    public let fragment: String
+    public var id: Int { index }
+    public var enabled: Bool { spine >= 0 }
+}
+
+/// What lies under a point: the note text, empty when none, and whether an internal link is there.
+public struct NoteHit: Equatable, Sendable {
+    public let text: String
+    public let link: Bool
+    public init(text: String, link: Bool) { self.text = text; self.link = link }
 }
 
 public enum EngineError: Error, CustomStringConvertible {
@@ -116,10 +147,37 @@ public final class DeskEngine {
     }
 
     /// The note linked at a point on the current page, or "" when none. Does not move the page.
-    public func note(x: Double, y: Double) throws -> String {
+    public func note(x: Double, y: Double) throws -> NoteHit {
         let reply = try request(["op": "note", "x": x, "y": y])
         guard let text = reply["note"] as? String else { throw EngineError.malformed("note reply without note") }
-        return text
+        return NoteHit(text: String(text.prefix(8000)), link: (reply["link"] as? Bool) ?? !text.isEmpty)
+    }
+
+    /// The table of contents. Labels come from the book and are cleaned for display.
+    public func contents() throws -> [ContentsItem] {
+        let reply = try request(["op": "contents"])
+        guard let items = reply["items"] as? [[String: Any]] else { throw EngineError.malformed("contents without items") }
+        var out: [ContentsItem] = []
+        for (i, it) in items.prefix(5000).enumerated() {
+            guard let spine = it["spine"] as? Int, let depth = it["depth"] as? Int else { continue }
+            out.append(ContentsItem(index: i, label: EPUBMetadata.clean(it["label"] as? String ?? "", limit: 160),
+                                    depth: min(max(depth, 0), 8), spine: spine, fragment: it["fragment"] as? String ?? ""))
+        }
+        return out
+    }
+
+    public func jump(spine: Int, fragment: String) throws -> EnginePage {
+        try page(["op": "jump", "spine": spine, "fragment": fragment])
+    }
+
+    /// Follows the internal link at a point of the current page.
+    public func follow(x: Double, y: Double) throws -> EnginePage { try page(["op": "follow", "x": x, "y": y]) }
+
+    /// The exact chapter text `start..<end` on the current page.
+    public func quote(start: Int, end: Int) throws -> String {
+        let reply = try request(["op": "quote", "start": start, "end": end])
+        guard let q = reply["quote"] as? String else { throw EngineError.malformed("quote reply without quote") }
+        return q
     }
 
     private func page(_ body: [String: Any]) throws -> EnginePage {
@@ -133,8 +191,17 @@ public final class DeskEngine {
         else { throw EngineError.malformed("page reply is missing a field") }
         guard pixels.count == w * h else { throw EngineError.malformed("\(pixels.count) pixels for \(w) × \(h)") }
         guard Position.isStorable(progress) else { throw EngineError.malformed("progress is not storable text") }
+        var cells: [Cell] = []
+        if let raw = r["cells"] as? [[Any]] {
+            cells.reserveCapacity(raw.count)
+            for c in raw.prefix(100_000) where c.count >= 7 {
+                let n = c.map { ($0 as? NSNumber)?.doubleValue ?? .nan }
+                guard n.allSatisfy({ $0.isFinite }), n[0] >= 0, n[1] > n[0] else { continue }
+                cells.append(Cell(start: Int(n[0]), end: Int(n[1]), x: n[2], y: n[3], w: n[4], h: n[5], row: Int(n[6])))
+            }
+        }
         return EnginePage(width: w, height: h, pixels: pixels, progress: progress,
-                          percentage: min(max(pct.isFinite ? pct : 0, 0), 1), text: text, spine: spine)
+                          percentage: min(max(pct.isFinite ? pct : 0, 0), 1), text: text, spine: spine, cells: cells)
     }
 
     private func request(_ body: [String: Any]) throws -> [String: Any] {
@@ -186,5 +253,24 @@ public enum Position {
     /// Printable ASCII up to the server's 4096-byte limit.
     public static func isStorable(_ p: String) -> Bool {
         p.utf8.count <= 4096 && p.utf8.allSatisfy { $0 >= 0x20 && $0 < 0x7F }
+    }
+
+    /// The fields of a `sanguine:1:SPINE:OFFSET:HASH` string, checked as docs/reading-position.md requires.
+    public struct Point: Equatable, Sendable { public let spine: Int; public let offset: Int; public let hash: String }
+
+    public static func parse(_ p: String) -> Point? {
+        guard p.utf8.count <= 117 else { return nil }
+        let f = p.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard f.count == 5, f[0] == "sanguine", f[1] == "1",
+              let spine = canonical(f[2]), let offset = canonical(f[3]),
+              f[4].utf8.count == 64, f[4].utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }) else { return nil }
+        return Point(spine: spine, offset: offset, hash: f[4])
+    }
+
+    public static func make(spine: Int, offset: Int, hash: String) -> String { "sanguine:1:\(spine):\(offset):\(hash)" }
+
+    private static func canonical(_ s: String) -> Int? {
+        guard !s.isEmpty, s.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), s == "0" || !s.hasPrefix("0"), s.count <= 18 else { return nil }
+        return Int(s)
     }
 }

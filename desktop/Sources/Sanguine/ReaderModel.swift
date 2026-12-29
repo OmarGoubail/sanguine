@@ -31,6 +31,8 @@ struct PageGeometry: Equatable {
 
 struct NoteCard: Equatable {
     let text: String
+    /// An internal link is under the point, so "Go to note" can follow it.
+    let link: Bool
     /// The clicked point in the page's coordinates, in points.
     let point: CGPoint
     let onRight: Bool
@@ -53,6 +55,22 @@ final class ReaderModel: ObservableObject {
     @Published private(set) var unresolved: String?
     @Published private(set) var remote: ProgressHead?
     @Published private(set) var loading = true
+    /// A drag selection on one page, as chapter text offsets `lo..<hi`.
+    @Published var selection: Selection?
+    /// A clicked highlight whose menu is showing.
+    @Published var picked: Highlight?
+    @Published private(set) var contents: [ContentsItem]?
+    @Published private(set) var contentsError: String?
+    /// The left-page progress before a link was followed. The return bar reopens it.
+    @Published private(set) var returnTo: String?
+
+    struct Selection: Equatable {
+        let onRight: Bool
+        let anchor: Int
+        let focus: Int
+        let lo: Int
+        let hi: Int
+    }
 
     private let file: URL
     private var startProgress: String
@@ -98,6 +116,8 @@ final class ReaderModel: ObservableObject {
         guard let g = geometry else { return }
         let s = g.settings(typeSize: app.typeSize)
         note = nil
+        selection = nil
+        picked = nil
         if !opened {
             opened = true
             start(s, twoUp: g.twoUp, progress: startProgress)
@@ -167,7 +187,7 @@ final class ReaderModel: ObservableObject {
 
     /// Runs one engine operation after any earlier ones. The engine queue is serial, so turns, resizes and note
     /// lookups happen in the order the reader asked for them.
-    private func run(_ name: String, save: Bool = false, _ op: @escaping (Spread) throws -> Bool) {
+    private func run(_ name: String, save: Bool = false, _ op: @escaping (Spread) throws -> Bool, done: ((Bool) -> Void)? = nil) {
         guard let sp = spread else { debug("engine: \(name) before open"); return }
         let gen = generation
         queue.async { [weak self] in
@@ -178,8 +198,15 @@ final class ReaderModel: ObservableObject {
             debug("engine: \(name) moved=\(moved) \(failure.map { "\($0)" } ?? "ok") in \(Int(Date().timeIntervalSince(t) * 1000)) ms")
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
-                if let failure { self.failure = "\(failure)"; return }
+                if let failure {
+                    // A refusal leaves the engine's page as it was; only a stopped engine is a failure.
+                    if let e = failure as? EngineError, e.isRefusal, let done { self.show(sp); done(false); return }
+                    self.failure = "\(failure)"
+                    done?(false)
+                    return
+                }
                 self.show(sp)
+                done?(true)
                 if save, moved, let l = sp.left {
                     self.unresolved = nil
                     self.app.record(self.record.digest, progress: l.progress, percentage: l.percentage)
@@ -191,18 +218,20 @@ final class ReaderModel: ObservableObject {
 
     private var edgeMessage = ""
 
-    private func run(_ name: String, _ op: @escaping (Spread) throws -> Void) {
-        run(name, save: false) { sp in try op(sp); return true }
+    private func run(_ name: String, _ op: @escaping (Spread) throws -> Void, done: ((Bool) -> Void)? = nil) {
+        run(name, save: false, { sp in try op(sp); return true }, done: done)
     }
 
     func next() {
         if note != nil { note = nil; return }
+        selection = nil; picked = nil
         edgeMessage = "End of the book"
         run("next", save: true) { try $0.next() }
     }
 
     func back() {
         if note != nil { note = nil; return }
+        selection = nil; picked = nil
         edgeMessage = "Start of the book"
         run("back", save: true) { try $0.back() }
     }
@@ -216,20 +245,26 @@ final class ReaderModel: ObservableObject {
         relayout()
     }
 
-    /// A click on a page: a linked note opens over the page; otherwise the thirds turn or show controls.
+    /// A click on a page: a note opens over the page, an internal link is followed, a highlight shows its menu;
+    /// otherwise the thirds turn or show controls.
     func click(at p: CGPoint, onRight: Bool, fraction: Double) {
+        if selection != nil || picked != nil { selection = nil; picked = nil; return }
         if note != nil { note = nil; return }
         if panel != nil { panel = nil; return }
         guard let sp = spread, let g = geometry else { return }
         let x = Double(p.x * g.scale), y = Double(p.y * g.scale)
         let gen = generation
         queue.async { [weak self] in
-            let text = (try? sp.note(x: x, y: y, onRight: onRight)) ?? ""
-            debug("engine: note at \(Int(x)),\(Int(y)) \(text.isEmpty ? "none" : "found")")
+            let hit = (try? sp.note(x: x, y: y, onRight: onRight)) ?? NoteHit(text: "", link: false)
+            debug("engine: note at \(Int(x)),\(Int(y)) text=\(!hit.text.isEmpty) link=\(hit.link)")
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
-                if !text.isEmpty {
-                    self.note = NoteCard(text: text, point: p, onRight: onRight)
+                if !hit.text.isEmpty {
+                    self.note = NoteCard(text: hit.text, link: hit.link, point: p, onRight: onRight)
+                } else if hit.link {
+                    self.follow(at: p, onRight: onRight)
+                } else if let h = self.highlight(at: p, onRight: onRight) {
+                    self.picked = h
                 } else if fraction < 0.33 {
                     self.back()
                 } else if fraction > 0.67 {
@@ -238,6 +273,194 @@ final class ReaderModel: ObservableObject {
                     self.chrome.toggle()
                 }
             }
+        }
+    }
+
+    // MARK: Links and contents
+
+    /// Follows the internal link at a point. The current left page becomes the place to return to.
+    func follow(at p: CGPoint, onRight: Bool) {
+        guard let g = geometry, let from = left?.progress else { return }
+        let x = Double(p.x * g.scale), y = Double(p.y * g.scale)
+        note = nil
+        selection = nil
+        let back = returnTo ?? from
+        run("follow") { sp in try sp.follow(x: x, y: y, onRight: onRight) } done: { [weak self] ok in
+            if ok { self?.returnTo = back } else { self?.app.showToast("This link leads nowhere in the book") }
+        }
+    }
+
+    func followNote() {
+        guard let n = note else { return }
+        follow(at: n.point, onRight: n.onRight)
+    }
+
+    /// Opens the passage the reader came from, exactly as it was.
+    func returnToPassage() {
+        guard let p = returnTo else { return }
+        reopen(at: p, save: false) { [weak self] ok in if ok { self?.returnTo = nil } }
+    }
+
+    func dismissReturn() { returnTo = nil }
+
+    func loadContents() {
+        guard contents == nil else { return }
+        guard let sp = spread else { return }
+        let gen = generation
+        queue.async { [weak self] in
+            var items: [ContentsItem]?
+            var err: String?
+            do { items = try sp.contents() } catch { err = "\(error)" }
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation else { return }
+                self.contents = items
+                self.contentsError = err
+            }
+        }
+    }
+
+    /// The contents entry the left page belongs to: the last enabled heading at or before its spine entry.
+    var currentContentsIndex: Int? {
+        guard let spine = left?.spine, let items = contents else { return nil }
+        return items.last { $0.enabled && $0.spine <= spine }?.index
+    }
+
+    /// Opens a contents entry. This is a deliberate move, so it is saved.
+    func jump(_ item: ContentsItem) {
+        guard item.enabled else { return }
+        panel = nil
+        returnTo = nil
+        run("jump \(item.spine)", save: true) { sp in try sp.jump(spine: item.spine, fragment: item.fragment); return true }
+    }
+
+    /// A checked open at a saved point, as a highlight or the return bar needs. A refusal keeps the page.
+    func reopen(at progress: String, save: Bool, then: ((Bool) -> Void)? = nil) {
+        guard let g = geometry else { return }
+        let s = g.settings(typeSize: app.typeSize)
+        note = nil
+        selection = nil
+        picked = nil
+        run("open saved", save: save) { sp in try sp.reopen(s, progress: progress, twoUp: g.twoUp); return true } done: { ok in
+            then?(ok)
+        }
+    }
+
+    // MARK: Selection and highlights
+
+    /// The cells of a page in reading order.
+    func cells(onRight: Bool) -> [Cell] { (onRight ? right : left)?.cells ?? [] }
+
+    func page(onRight: Bool) -> EnginePage? { onRight ? right : left }
+
+    /// The cell nearest a point in page points, by line and then across it.
+    private func cellIndex(at p: CGPoint, in cells: [Cell]) -> Int? {
+        guard let g = geometry, !cells.isEmpty else { return nil }
+        let x = Double(p.x * g.scale), y = Double(p.y * g.scale)
+        var best: (Int, Double, Double)?
+        for (i, c) in cells.enumerated() {
+            let dy = y < c.y ? c.y - y : (y > c.y + c.h ? y - c.y - c.h : 0)
+            let dx = x < c.x ? c.x - x : (x > c.x + c.w ? x - c.x - c.w : 0)
+            if best == nil || dy < best!.1 || (dy == best!.1 && dx < best!.2) { best = (i, dy, dx) }
+        }
+        return best?.0
+    }
+
+    func drag(from a: CGPoint, to b: CGPoint, onRight: Bool) {
+        note = nil
+        picked = nil
+        let list = cells(onRight: onRight)
+        guard let i = cellIndex(at: a, in: list), let j = cellIndex(at: b, in: list) else { return }
+        let lo = min(list[i].start, list[j].start), hi = max(list[i].end, list[j].end)
+        selection = Selection(onRight: onRight, anchor: i, focus: j, lo: lo, hi: hi)
+    }
+
+    /// Rectangles in page points, one per line, covering cells within `lo..<hi`.
+    func rects(lo: Int, hi: Int, onRight: Bool) -> [CGRect] {
+        guard let g = geometry else { return [] }
+        var rows: [Int: CGRect] = [:]
+        for c in cells(onRight: onRight) where c.start >= lo && c.end <= hi {
+            let r = CGRect(x: c.x / g.scale, y: c.y / g.scale, width: c.w / g.scale, height: c.h / g.scale)
+            rows[c.row] = rows[c.row].map { $0.union(r) } ?? r
+        }
+        return rows.keys.sorted().map { rows[$0]! }
+    }
+
+    /// Highlights that fall on a page: same spine entry and the same chapter text.
+    func highlights(onRight: Bool) -> [Highlight] {
+        guard let p = page(onRight: onRight), !p.chapterHash.isEmpty else { return [] }
+        return app.highlights(record.digest).filter { $0.spine == p.spine && $0.startPoint?.hash == p.chapterHash }
+    }
+
+    func highlight(at p: CGPoint, onRight: Bool) -> Highlight? {
+        guard let g = geometry else { return nil }
+        let x = Double(p.x * g.scale), y = Double(p.y * g.scale)
+        guard let c = cells(onRight: onRight).first(where: { x >= $0.x && x <= $0.x + $0.w && y >= $0.y && y <= $0.y + $0.h }) else { return nil }
+        return highlights(onRight: onRight).first { h in
+            guard let a = h.startPoint, let b = h.endPoint else { return false }
+            return c.start >= a.offset && c.end <= b.offset
+        }
+    }
+
+    /// Saves the selection as a highlight. The engine supplies the exact quote.
+    func saveSelection(color: String) {
+        guard let sel = selection, let sp = spread, let p = page(onRight: sel.onRight), !p.chapterHash.isEmpty else { return }
+        let digest = record.digest, spine = p.spine, hash = p.chapterHash
+        let gen = generation
+        queue.async { [weak self] in
+            let result = Result { try sp.quote(start: sel.lo, end: sel.hi, onRight: sel.onRight) }
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation else { return }
+                switch result {
+                case .failure(let e): self.app.showToast("Cannot highlight: \(e)")
+                case .success(let quote):
+                    guard quote.utf8.count <= Highlight.maxQuoteBytes else {
+                        self.app.showToast("Highlights hold at most 4096 bytes of text")
+                        return
+                    }
+                    let h = Highlight(id: UUID().uuidString.lowercased(),
+                                      start: Position.make(spine: spine, offset: sel.lo, hash: hash),
+                                      end: Position.make(spine: spine, offset: sel.hi, hash: hash),
+                                      quote: quote, spine: spine, color: color, created: Date(), updated: Date(), extra: nil)
+                    guard h.isValid else { self.app.showToast("Cannot highlight this selection"); return }
+                    self.app.saveHighlight(digest, h)
+                    self.selection = nil
+                }
+            }
+        }
+    }
+
+    func copySelection() {
+        guard let sel = selection, let sp = spread else { return }
+        queue.async { () -> Void in
+            guard let q = try? sp.quote(start: sel.lo, end: sel.hi, onRight: sel.onRight) else { return }
+            DispatchQueue.main.async {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(q, forType: .string)
+            }
+        }
+        selection = nil
+    }
+
+    func recolor(_ h: Highlight, _ color: String) {
+        var n = h
+        n.color = color
+        n.updated = Date()
+        app.saveHighlight(record.digest, n)
+        picked = nil
+    }
+
+    func removePicked() {
+        guard let h = picked else { return }
+        app.removeHighlight(record.digest, h.id)
+        picked = nil
+    }
+
+    /// Opens the passage of a highlight with a checked open, and saves it as the reading position.
+    func open(_ h: Highlight) {
+        panel = nil
+        returnTo = nil
+        reopen(at: h.start, save: true) { [weak self] ok in
+            if !ok { self?.app.showToast("This highlight's passage cannot be found in this copy") }
         }
     }
 
@@ -253,9 +476,14 @@ final class ReaderModel: ObservableObject {
         retint()
     }
 
-    /// Esc: note, then panel, then controls, then the library.
+    /// Esc: selection, note, panel, controls, a followed link, then the library.
     func escape() {
-        if note != nil { note = nil } else if panel != nil { panel = nil } else if chrome { chrome = false } else { app.closeReader() }
+        if selection != nil || picked != nil { selection = nil; picked = nil }
+        else if note != nil { note = nil }
+        else if panel != nil { panel = nil }
+        else if chrome { chrome = false }
+        else if returnTo != nil { returnToPassage() }
+        else { app.closeReader() }
     }
 
     var percentLabel: String {

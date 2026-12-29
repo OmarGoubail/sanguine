@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationWillTerminate(_ notification: Notification) { model.closeReader() }
 
-    /// Ink's desktop keys: ← → Space PageUp PageDown Esc + − T M.
+    /// Ink's desktop keys: ← → Space PageUp PageDown Esc + − T M C H.
     @MainActor
     private func handle(_ e: NSEvent) -> Bool {
         if e.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
@@ -106,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "-": r.changeSize(-1); return true
         case "t": r.panel = r.panel == nil ? "appearance" : nil; return true
         case "m": r.chrome.toggle(); return true
+        case "c": r.panel = r.panel == "contents" ? nil : "contents"; r.loadContents(); return true
+        case "h": r.panel = r.panel == "highlights" ? nil : "highlights"; return true
         default: return false
         }
     }
