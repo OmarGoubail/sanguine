@@ -22,8 +22,8 @@ views.before(back,picker);
 for(const [id,title,tip] of [
  ['devices','Devices','Pair a reader with a phone. Try revoking access.'],
  ['agents','Agents','Limit access. Preview a jacket before you keep it.'],
- ['paths','Paths','Explore a reading path. Choose a branch.'],
- ['journal','Journal','Write a private review or export your notes.']
+ ['paths','Paths','Sample path · Explore the tree.'],
+ ['journal','Journal','Sample journal · Changes last until you reload.']
 ]){
  tips[id]=tip;
  const link=document.createElement('a');link.href='#'+id;link.textContent=title;views.lastElementChild.before(link);
@@ -59,7 +59,10 @@ Object.assign(current.style,{width:Math.floor(x*scale)+'px',height:Math.floor(y*
 Object.assign(current.firstChild.style,{width:x+'px',height:y+'px',transform:`scale(${scale})`})}
 function render(reset=false){let id=location.hash.slice(1);if(!Object.hasOwn(tips,id))id=innerWidth<850?'phone':'desktop';current=document.getElementById(id);actual=false;
 document.querySelectorAll('section').forEach(s=>s.hidden=s!==current);document.querySelectorAll('nav a').forEach(a=>{if(a.hash==='#'+id)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
-change.hidden=id!=='eink';change.textContent=wide?'Use portrait':'Try wide';document.querySelector('#note strong').textContent=tips[id];document.querySelector('#note span').textContent=id==='guide'?'The app only shows a subset.':'Sample data. Each device runs separately. Hardware and sync are simulated.';
+change.hidden=id!=='eink';change.textContent=wide?'Use portrait':'Try wide';
+document.querySelector('#note strong').textContent=tips[id];
+document.querySelector('#note span').textContent=id==='guide'?'The app only shows a subset.':
+  id==='paths'||id==='journal'?'':'Sample data. Each device runs separately. Hardware and sync are simulated.';
 const request=pending?.ink===id?pending:null;
 if(trail.at(-1)===id)trail.pop();
 else if(pending?.ink===id)trail.push(picker.value);

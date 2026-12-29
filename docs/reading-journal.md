@@ -7,10 +7,12 @@ The working prototype is [journal.html](../prototypes/studio/journal.html). It r
 | Journal part | Where the reader meets it | Required |
 | --- | --- | --- |
 | Chapter thought | One quiet line between chapters: "End of Chapter II · + Thought" | No. The line never opens by itself. A setting removes it. |
-| Finish a book | Finish… in the reader bar, or Finish or stop… in the journal | Status only. Dates are filled in. Everything else has Skip details. |
+| Finish a book | Finish in the reader bar, or Finish this book in the journal | Status only. Ink fills in the dates. Add a rating or review is optional. |
 | Highlights and notes | Made in the reader; listed in the journal by location | No |
 | Previous reads | Read again keeps each earlier read with its own entries | No |
 | Export | Export in the journal, per book or for selected books | Reader chooses books, format, fields and private entries |
+
+The list groups books by reading status. A line from the journal helps the reader recognize each book. Desktop shows the selected book beside the list. On a phone, tap a title to read the entries.
 
 ## Entry points
 
@@ -110,11 +112,11 @@ A batch starts with `# Reading journal` and a line such as `5 books, exported fr
 ## Decisions
 
 1. **The chapter-end prompt is a line, not a dialog.** It sits in the page flow between chapters. Turning the page passes it. Not now closes it with no record. Saved thoughts appear above the line on later visits.
-2. **Only the status is required to finish.** Skip details records the status and end date. Rating, liked, disliked and review stay empty until the reader edits the read.
+2. **Only the status is required to finish.** Mark as finished records the status and end date. Open Add a rating or review now or later.
 3. **Finishing is honest about progress.** The sheet says "You are at Chapter II" and offers Stopped and Paused next to Finished.
 4. **A reread is a new read.** Read again starts read 2. Read 1 keeps its dates, rating, review and entries. Exports list it under Previous reads.
 5. **Privacy is per entry.** A review, thought or highlight can be private. Export leaves private entries out unless the reader ticks Include private entries.
-6. **The preview is the fallback.** The preview is the exact file text in a selectable, read-only field. Select all, Copy and Download sit under it. Tests compare downloaded bytes with the preview.
+6. **The preview is the fallback.** Choose what to include opens the field list. The preview shows the exact file text. If Download or Copy fails, use Select the text.
 7. **No integrations.** There is no Goodreads, Obsidian or other service. Markdown and plain text work in any editor or notes app.
 8. **Batch export makes one file.** Browsers block several downloads from one click. One file also keeps a backup in one place.
 
@@ -154,8 +156,8 @@ A scripted suite drove the prototype in Chromium (agent-browser). All 54 checks 
 | Field choices | Rating, Previous reads, Notes, and Status and dates each switch off. Notes depend on Highlights. With everything off, only the title, author and export line remain. |
 | Escaping | `# not a heading`, `> nor a quote`, `- nor a list`, `1. nor this`, `*stars*`, `<b>`, `[link](x)`. CR removed. Blank runs collapsed. CommonMark (markdown-it) renders each as literal text. |
 | Chapter thoughts | `#chapter` shows the closed line. Not now adds nothing. An explicit Moby-Dick chapter opens the focused composer and saves to Chapter 3 · The Spouter-Inn, read 2. Chapter III of War and Peace shows no Chapter II prose. A Karamazov chapter keeps the label `Book VI · Chapter 1`. |
-| Finish and edit | Defaults: Finished, today, no rating. Skip details saves only status and date. An end date before the start date blocks Save. Edit saves rating 4 and a review. Stopped relabels the end date. A reread shows the earlier read. A finished book opens Edit read. Read again keeps read 1. |
-| Export sheet | A named book preselects only that book. No book selects all five. Preview equals the export text. The format switch renames the file. None disables Download. Select all selects the whole preview. |
+| Finish and edit | Defaults: Finished, today, no rating. Mark as finished works with the review fields closed. An end date before the start date blocks Save. Edit saves rating 4 and a review. Stopped relabels the end date. A reread shows the earlier read. A finished book opens the editor. Read again keeps read 1. |
+| Export sheet | A named book preselects only that book. No book selects all five. Preview equals the export text. The format switch renames the file. None disables Download. Select the text selects the whole preview. |
 | Downloads | Markdown (961 B), plain text (976 B) and batch with private entries (3,068 B) downloaded. Each file matched the preview byte for byte as UTF-8. |
 | Embedding | A Journal tab visit and `{goal:'journal'}` show no back button. A reader message shows Back to reader, which sent `{ink:'back'}`. In a `sandbox="allow-scripts"` frame, the composer opened and Download selected the preview text, because the browser blocked the file without an error. |
 

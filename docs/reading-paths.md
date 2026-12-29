@@ -41,11 +41,11 @@ Sanguine's own field guide already defers reading goals and streaks (`prototypes
 
 Use the last option. The tree prototype (`prototypes/studio/paths.html`) follows it:
 
-1. "Next up" sits at the top. It is the first verified, accepted, unfinished item whose prerequisites have learning marks. The reader can pin another item.
-2. The outline shows branches as lanes and "read one of" choices as brackets. A prerequisite shows as "After: X (reason)". It is never a lock.
-3. Each reading item shows three separate signals: reading coverage, learning mark and check state.
-4. An assistant proposal appears as a draft. Its items are hatched and tagged DRAFT. Changes to an accepted tree show as added, removed and changed. The reader accepts per item or accepts the whole draft as a new revision.
-5. Catch me up moves "today" forward. It marks nothing done.
+1. The goal is the heading. The current book and one primary action, "Continue reading", follow it.
+2. "See the path" opens the outline. Switch to Map to see the branches and alternatives.
+3. Each row shows one status. Open the step to see reading coverage, learning mark and location check separately.
+4. Review an assistant draft separately. Accept individual changes or the whole draft. The current path stays in place until then.
+5. Path settings holds history, agent access and pace. Catch me up moves "today" forward. It marks nothing done.
 
 ## Three signals, three owners
 

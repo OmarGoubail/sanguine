@@ -27,6 +27,7 @@ p{margin:.4em 0 .8em}
 .lede{font-size:1.06rem}
 .small{font-size:.86rem;color:var(--muted)}
 .topsearch{display:flex;gap:6px;margin:12px 0 4px}
+.topsearch input,.search input{min-width:0}
 .topsearch input{flex:1;font-size:16px;padding:12px 14px;border:2px solid var(--ink);border-radius:var(--radius);background:var(--card);color:var(--ink)}
 .topsearch button{font-size:.95rem;padding:0 16px;border-radius:var(--radius);border:2px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer}
 nav.toc{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
@@ -131,9 +132,17 @@ input[type=search],button{appearance:none}
 <tr><td>First phone</td><td>Scan a setup code on the server screen. Without a camera, compare the server key before entering the short code.</td><td>Setup expires after 15 minutes. Use the server console to recover a lost owner phone.</td></tr>
 <tr><td>Connect a reader</td><td>Scan its QR code with the owner phone. If discovery fails, the phone can send the library address over local Wi-Fi.</td><td>Compare codes. Approve books and sync by default. Import stays off. Each reader gets a separate key.</td></tr>
 <tr><td>Ask an agent</td><td>Choose the books, task and expiry. Review drafts for SVG jackets or reading paths. Defer collection changes.</td><td>Keep the original cover. Exclude private writing and reading progress. No agent runs during page turns.</td></tr>
-<tr><td>Study</td><td>Show one next reading. Expand the tree for alternatives, prerequisites and optional chapters.</td><td>Changing the path never marks a book finished. Keep personal notes separate.</td></tr>
-<tr><td>Reflect</td><td>Offer a small chapter action and a private review. Preview Markdown or plain text before saving.</td><td>Never stop a turn, require a rating or send writing to another service.</td></tr>
+<tr><td>Study</td><td>Lead with one next reading. Keep the tree easy to find. Show history, the key and management tools on request.</td><td>Changing the path never marks a book finished. Keep personal notes separate.</td></tr>
+<tr><td>Reflect</td><td>Lead with the book and your words. Keep ratings, dates and export options secondary.</td><td>Never stop a turn, require a rating or send writing to another service.</td></tr>
 </tbody></table></div>
+<h3>What should I look at first?</h3>
+<p>Give each screen one clear subject. Use <a href="https://v3.shadcn.com/docs/components/typography" target="_blank" rel="noopener">shadcn’s type roles</a> and <a href="https://ui.shadcn.com/docs/components/typography" target="_blank" rel="noopener">spacing principles</a> with Ink’s own typefaces.</p>
+<ol class="recs">
+<li><b>Title.</b> Give the active path or book the most weight and room.</li>
+<li><b>Reading or thought.</b> Use readable body text. Reserve the filled accent for one primary action.</li>
+<li><b>Context.</b> Use quieter text for progress, chapter and date. Keep related lines close together.</li>
+<li><b>On request.</b> Show history, access and export choices when needed. Always show privacy warnings before confirmation.</li>
+</ol>
 <h3>Speed targets, not measurements</h3>
 <p>Measure through the final screen refresh. Compare cold and warm runs separately. Check the 95th percentile on each device.</p>
 <div class="tablewrap"><table><thead><tr><th>Action</th><th>Desktop</th><th>Phone</th><th>E-reader</th></tr></thead><tbody>

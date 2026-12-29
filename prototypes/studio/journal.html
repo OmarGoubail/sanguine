@@ -3,155 +3,152 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Sanguine · Ink journal</title>
 <style>
-/* Ink theme: white paper, black ink, square corners, bold rules. Matches phone.html with Theme Ink, Corners Sharp, Rules Bold. */
-*{box-sizing:border-box}
+/* Ink: white paper, black ink, square corners, bold rules.
+   Type roles are shared with paths.html: display, title, lead, read, label, meta. Rhythm: --flow between blocks, 2× before a section, 8px inside a group. */
+*,*::before,*::after{box-sizing:border-box;border-radius:0!important}
 html,body{margin:0;height:100%}
-body{--paper:#fff;--ink:#101010;--red:var(--ink);--rule-w:3px;--rule:var(--rule-w) solid var(--ink);--hair:1px solid var(--ink);--radius:0;
- --muted:color-mix(in srgb,var(--ink) 68%,var(--paper));--soft:color-mix(in srgb,var(--ink) 8%,var(--paper));--press:color-mix(in srgb,var(--ink) 20%,var(--paper));
- --mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif;
- background:var(--paper);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-button,input,select,textarea{font:inherit;color:inherit}
-button{background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
-button:disabled{cursor:default;opacity:.45}
+body{--paper:#fff;--ink:#101010;--muted:color-mix(in srgb,var(--ink) 66%,var(--paper));--soft:color-mix(in srgb,var(--ink) 7%,var(--paper));
+ --rule:3px solid var(--ink);--hair:1px solid var(--ink);--line:1px solid color-mix(in srgb,var(--ink) 18%,var(--paper));
+ --mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+ --f-display:700 30px/1.1 var(--serif);--f-title:700 20px/1.25 var(--serif);--f-lead:17px/1.5 var(--sans);--f-body:15px/1.5 var(--sans);
+ --f-read:17px/1.55 var(--serif);--f-label:700 11px/1.3 var(--mono);--f-meta:12px/1.4 var(--mono);--flow:16px;
+ background:var(--paper);color:var(--ink);font:var(--f-body)}
+button,input,textarea{font:inherit;color:inherit;margin:0}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;-webkit-tap-highlight-color:transparent}
+button:disabled{cursor:default;opacity:.4}
 :focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter;display:block;flex:none}
+/* type roles */
+.t-display{font:var(--f-display);letter-spacing:-.02em;margin:0}
+.t-title{font:var(--f-title);letter-spacing:-.01em;margin:0}
+.t-lead{font:var(--f-lead);color:var(--muted);margin:0}
+.t-read{font:var(--f-read)}
+.t-label{font:var(--f-label);letter-spacing:.08em;text-transform:uppercase;margin:0}
+.t-meta{font:var(--f-meta);color:var(--muted)}
+.pre{white-space:pre-wrap}
+/* frame */
 #app{height:100%;display:flex;flex-direction:column}
-.mast{display:flex;align-items:center;height:56px;border-bottom:var(--rule);flex:none}
-.mast>button{height:100%;min-width:52px;display:grid;place-items:center;padding:0 10px}
-.mast>button+*,.mast>*+button{border-left:var(--hair)}
-.mast .ttl{flex:1;min-width:0;padding:0 12px;display:flex;flex-direction:column;justify-content:center;height:100%}
-.mast .ttl b{font:700 19px/1.1 var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mast .ttl small{font:11px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mast .txt{font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;gap:6px;display:flex;align-items:center}
+.mast{display:flex;align-items:stretch;height:56px;border-bottom:var(--rule);flex:none}
+.mast>button{min-width:52px;display:grid;place-items:center;padding:0 12px}
+.mast>button:first-child{border-right:var(--hair)}
+.mast>button:last-child:not(:first-child){border-left:var(--hair);display:flex;gap:6px;font:var(--f-label);letter-spacing:.08em;text-transform:uppercase}
+.mast .ttl{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:0 16px}
+.mast .ttl b{font:var(--f-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-.label{font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase}
-.meta{font:12px var(--mono);color:var(--muted)}
-.solid{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 16px;background:var(--ink);color:var(--paper);font-weight:650;border:2px solid var(--ink)}
-.outline{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 14px;border:2px solid var(--ink);font-weight:600}
-.link{text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px;font-weight:600;display:inline-flex;align-items:center}
-.tag{font:600 11px var(--mono);padding:3px 6px;border:var(--hair);white-space:nowrap;display:inline-block}
-.tag.on{background:var(--ink);color:var(--paper)}
-.lock{font:600 10px var(--mono);letter-spacing:.6px;text-transform:uppercase;display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border:1px dashed var(--ink)}
+/* actions: one solid per screen, the rest are links */
+.solid{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;background:var(--ink);color:var(--paper);font-weight:700;font-size:16px;border:2px solid var(--ink)}
+.solid.wide{width:100%}
+.outline{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 16px;border:2px solid var(--ink);font-weight:600}
+.link{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0 2px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.link .ic{width:16px;height:16px}
+.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sec{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;border-bottom:var(--rule);margin-top:calc(var(--flow)*2)}
+.lock{display:inline-flex;align-items:center;gap:3px}
 .lock .ic{width:12px;height:12px}
-/* reader */
-.page{max-width:620px;margin:0 auto;padding:10px 22px 40px;font:18px/1.55 var(--serif)}
-.page p{margin:0;text-indent:1.4em;hyphens:auto}
-.page .rhead{font:11px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:1px;display:flex;justify-content:space-between;padding:4px 0 14px}
-.page h2{font:700 1.1em/1.2 var(--serif);text-align:center;margin:28px 0 14px;letter-spacing:.5px}
-.page .part{font:12px var(--mono);text-align:center;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-top:22px}
-.page .next p{color:var(--muted)}
-.page .gap{font:12px var(--mono);color:var(--muted);text-align:center;margin:0 0 14px}
-/* chapter end: one quiet line, never a dialog */
-.cend{margin:26px 0 6px;font:13px/1.3 system-ui,sans-serif;border-top:var(--hair);border-bottom:var(--hair)}
-.cend .line{display:flex;align-items:center;min-height:46px;gap:8px}
-.cend .line>span{flex:1;font:12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
-.cend .line>button{min-height:44px;padding:0 10px;font-weight:600;display:flex;align-items:center;gap:6px}
-.cend .line>button .ic{width:18px;height:18px}
-.cend .saved{font:15px/1.45 var(--serif);padding:0 0 12px 12px;border-left:3px solid var(--ink);margin:0 0 12px}
-.cend .saved .meta{display:block;margin-top:4px}
-.compose{padding:4px 0 12px}
-.compose textarea,.field textarea,.field input[type=text],.field input[type=date]{width:100%;border:2px solid var(--ink);background:var(--paper);padding:10px 12px;font:16px/1.4 var(--serif);border-radius:0}
-.field input[type=date]{font:15px var(--mono)}
-.compose textarea{min-height:96px;resize:vertical}
-.row2{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
-.row2 .grow{flex:1}
-.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;font-weight:600}
-.check input{width:20px;height:20px;accent-color:var(--ink);margin:0}
-.check small{font-weight:400;color:var(--muted)}
-.rbar{flex:none;border-top:var(--rule);display:flex;height:56px}
-.rbar button{flex:1;display:grid;place-content:center;justify-items:center;gap:2px;font:600 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;border-left:var(--hair)}
-.rbar button:first-child{border:0}
-/* journal */
-.wrap{max-width:1180px;margin:0 auto}
+/* journal list */
 .home{display:grid;grid-template-columns:1fr}
-.books{padding:0 16px 20px}
-.sec{display:flex;align-items:center;justify-content:space-between;min-height:44px;font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;border-bottom:var(--rule);margin-top:14px}
-.sec small{font:12px var(--mono);letter-spacing:0;text-transform:none;color:var(--muted)}
-.bk{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;border-bottom:var(--hair);text-align:left;padding:8px 0}
-.bk .grow{flex:1;min-width:0}
-.bk b{display:block;font:700 18px/1.15 var(--serif)}
-.bk .who{font-size:13px;color:var(--muted)}
-.bk[aria-current=true]{background:var(--soft);box-shadow:inset 4px 0 0 var(--ink);padding-left:10px}
-.intro{padding:14px 0 0;font-size:14px;color:var(--muted);max-width:60ch}
-.intro b{color:var(--ink)}
-.detail{padding:0 16px 40px;min-width:0}
-.bhead{padding:16px 0 10px}
-.bhead h1{margin:0;font:700 30px/1.05 var(--serif);letter-spacing:-.8px}
-.bhead .who{margin-top:4px;color:var(--muted)}
-.bhead .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.readcard{border:2px solid var(--ink);padding:12px 14px;margin-top:12px}
-.readcard .top{display:flex;align-items:flex-start;gap:10px}
-.readcard .top .grow{flex:1;min-width:0}
-.readcard h3{margin:0;font:700 17px/1.2 var(--serif)}
-.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:10px 0 0;font-size:14px}
-.facts dt{font:600 11px/1.8 var(--mono);letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
-.facts dd{margin:0}
-.review{font:16px/1.5 var(--serif);margin:10px 0 0;white-space:pre-wrap}
-.none{color:var(--muted);font-style:italic}
-.ent{border-bottom:var(--hair);padding:12px 0;display:flex;gap:10px}
-.ent .grow{flex:1;min-width:0}
-.ent .loc{font:12px var(--mono);color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.ent q{display:block;font:16px/1.45 var(--serif);border-left:4px solid var(--ink);padding-left:10px;margin:6px 0;quotes:none}
-.ent .txt{font:16px/1.45 var(--serif);margin-top:4px;white-space:pre-wrap}
-.ent .note{font-size:14px;margin-top:4px;white-space:pre-wrap}
-.ent .note b{font:600 11px var(--mono);letter-spacing:.8px;text-transform:uppercase}
-.ent>button{align-self:flex-start;min-height:44px;min-width:44px;display:grid;place-items:center}
-details.prev{border:var(--hair);margin-top:10px}
-details.prev>summary{min-height:48px;display:flex;align-items:center;gap:10px;padding:0 12px;cursor:pointer;list-style:none;font-weight:650}
+.list{padding:var(--flow) 18px 32px}
+.list>.t-lead{max-width:34ch}
+.row{display:flex;align-items:center;gap:12px;width:100%;padding:14px 0;border-bottom:var(--line)}
+.row .grow{flex:1;min-width:0;display:grid;gap:3px}
+.row b{font:700 18px/1.2 var(--serif)}
+.row .snip{font:italic 15px/1.45 var(--serif);color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.row .ic{width:18px;height:18px;color:var(--muted)}
+.row[aria-current=true]{box-shadow:inset 4px 0 0 var(--ink);padding-left:12px;background:var(--soft)}
+.foot{display:flex;gap:20px;margin-top:calc(var(--flow)*2);flex-wrap:wrap}
+/* book */
+.detail{padding:var(--flow) 18px 48px;min-width:0}
+.bhead{display:flex;gap:8px;align-items:flex-start}
+.bhead .grow{flex:1;min-width:0;display:grid;gap:4px}
+.bhead .more{min-width:48px;min-height:48px;display:grid;place-items:center;border:var(--hair);margin-top:-4px}
+.detail>.act{margin-top:var(--flow);min-height:44px;border-width:1px;font-weight:600}
+.blk .sec+*{margin-top:12px}
+.stars{margin:0;font:700 15px var(--mono);letter-spacing:2px}
+.stars .t-meta{letter-spacing:0;font-weight:400;margin-left:6px}
+.review{margin:8px 0 0}
+.ld{margin:8px 0 0;display:flex;gap:10px}
+.ld .t-label{min-width:66px;padding-top:3px;color:var(--muted)}
+.ent{display:grid;gap:6px;width:100%;padding:14px 0;border-bottom:var(--line)}
+.ent:hover{background:var(--soft)}
+.ent .q{border-left:3px solid var(--ink);padding-left:12px}
+.ent .note{font-size:15px}
+.empty{margin:12px 0 0}
+details.prev{border-bottom:var(--line)}
+details.prev>summary{min-height:52px;display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}
 details.prev>summary::-webkit-details-marker{display:none}
-details.prev>summary:before{content:'+';font:700 18px var(--mono);width:14px}
-details.prev[open]>summary:before{content:'–'}
-details.prev .in{padding:0 12px 12px}
-details.prev .readcard{border:0;border-top:var(--hair);padding:12px 0 0}
-.settings{padding:4px 16px 24px}
+details.prev>summary:after{content:'+';margin-left:auto;font:700 18px var(--mono)}
+details.prev[open]>summary:after{content:'–'}
+details.prev>summary b{font:700 17px var(--serif)}
+details.prev .in{padding:0 0 var(--flow) 14px;border-left:3px solid var(--soft)}
+details.prev .sec{margin-top:var(--flow);border-bottom:var(--hair);min-height:34px}
+/* reader mock */
+.page{max-width:620px;margin:0 auto;padding:20px 22px 48px;font:18px/1.55 var(--serif)}
+.page p{margin:0;text-indent:1.4em;hyphens:auto}
+.page .rhead{display:flex;justify-content:space-between;padding-bottom:14px}
+.page h2{font:700 1.1em/1.2 var(--serif);text-align:center;margin:10px 0 14px}
+.page .part{text-align:center;margin-top:28px}
+.page .next p{color:var(--muted)}
+.page .gap{text-align:center;margin:0 0 14px;text-indent:0}
+.cend{margin:28px 0 8px;border-top:var(--hair);border-bottom:var(--hair);font:var(--f-body)}
+.cend>.line{min-height:46px}
+.cend>.line>button{min-height:44px;display:flex;align-items:center;gap:6px;font-weight:700}
+.cend>.line>button .ic{width:18px;height:18px}
+.saved{display:block;width:100%;text-align:left;padding:12px 0 12px 14px;border-left:3px solid var(--ink);margin-top:12px}
+.saved .t-meta{display:block;margin-top:4px}
+.compose{padding:0 0 12px}
+textarea,input[type=text],input[type=date]{width:100%;border:2px solid var(--ink);background:var(--paper);padding:10px 12px;font:var(--f-read)}
+input[type=date]{font:15px var(--mono)}
+textarea{min-height:104px;resize:vertical}
+.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.check input{width:20px;height:20px;accent-color:var(--ink);margin:0}
+.rbar{flex:none;border-top:var(--rule);display:flex;height:56px}
+.rbar button{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;font:var(--f-label);letter-spacing:.08em;text-transform:uppercase}
+.rbar button+button{border-left:var(--hair)}
 /* sheets */
 .scrim{position:fixed;inset:0;background:#0005;z-index:8}
 .sheet{position:fixed;left:0;right:0;bottom:0;max-height:92%;display:flex;flex-direction:column;background:var(--paper);border-top:var(--rule);z-index:9}
-.sheet .sh{display:flex;align-items:center;min-height:56px;padding:0 4px 0 16px;border-bottom:var(--hair);flex:none;gap:8px}
+.sheet .sh{display:flex;align-items:center;min-height:60px;padding:0 4px 0 18px;border-bottom:var(--hair);flex:none}
+.sheet .sh h2{flex:1}
 .sheet .sh h2:focus{outline:none}
-.sheet .sh h2{flex:1;margin:0;font:700 21px/1.1 var(--serif)}
-.sheet .sh h2 small{display:block;font:11px var(--mono);color:var(--muted);margin-top:3px;font-weight:400}
-.sheet .sh>button{min-width:48px;min-height:48px;display:grid;place-items:center}
-.sheet .sb{flex:1;min-height:0;overflow:auto;padding:4px 16px 16px;overscroll-behavior:contain}
-.sheet .sf{flex:none;border-top:var(--rule);padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sheet .sh>button{min-width:52px;min-height:52px;display:grid;place-items:center}
+.sheet .sb{flex:1;min-height:0;overflow:auto;padding:6px 18px 20px;overscroll-behavior:contain}
+.sheet .sf{flex:none;border-top:var(--rule);padding:10px 12px;display:flex;gap:8px}
+.sheet .sf:empty{display:none}
 .sheet .sf .solid{flex:1}
-.field{margin-top:14px}
-.field>label:not(.check),.field>.lbl{display:flex;justify-content:space-between;align-items:baseline;font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;margin-bottom:6px}
-.field>label:not(.check) small,.field>.lbl small{font:11px var(--mono);letter-spacing:0;text-transform:none;color:var(--muted)}
-.field textarea{min-height:110px;resize:vertical}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field{margin-top:var(--flow)}
+.field>.t-label,.field>label.t-label{display:block;margin-bottom:8px}
+.dates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .seg{display:flex;border:2px solid var(--ink)}
-.seg button{flex:1;min-height:44px;padding:0 6px;border-left:var(--hair);font-weight:600;font-size:14px}
-.seg button:first-child{border:0}
+.seg button{flex:1;min-height:44px;padding:0 6px;font-weight:600;font-size:15px;text-align:center}
+.seg button+button{border-left:var(--hair)}
 .seg [aria-pressed=true]{background:var(--ink);color:var(--paper)}
-.stars button{font:700 18px var(--mono)}
-.hint{font-size:13px;color:var(--muted);margin:6px 0 0}
-.hint b{color:var(--ink)}
-.prevnote{border:1px dashed var(--ink);padding:10px 12px;margin-top:12px;font-size:14px}
-/* export */
-.xgrid{display:grid;grid-template-columns:1fr;gap:0 24px}
-.xpick{display:flex;flex-direction:column}
-.xpick .check{border-bottom:1px solid var(--soft)}
-.xpick .check .grow{flex:1}
-.xprev{display:flex;flex-direction:column;min-height:0}
-.xprev .bar{display:flex;align-items:center;gap:8px;justify-content:space-between;border:2px solid var(--ink);border-bottom:0;padding:6px 10px;font:12px var(--mono)}
-.xprev .bar b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-textarea.out{width:100%;min-height:320px;border:2px solid var(--ink);border-radius:0;padding:12px;font:13px/1.5 var(--mono);white-space:pre-wrap;resize:vertical;background:var(--paper);tab-size:2}
-.omit{font:12px var(--mono);margin-top:8px;padding:6px 8px;background:var(--soft)}
-.fallback{font-size:13px;margin-top:6px}
-#toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);max-width:min(92vw,480px);background:var(--ink);color:var(--paper);padding:10px 14px;font-size:14px;z-index:20;display:none}
+.err{margin:6px 0 0;font-weight:700}
+.err:empty{display:none}
+.opt{margin-top:var(--flow);padding-top:4px;border-top:var(--line)}
+.menu button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;border-bottom:var(--line);font-size:17px;font-weight:600}
+.checks{margin-top:4px}
+.checks .check{display:flex;border-bottom:var(--line)}
+.xgrid{display:grid;grid-template-columns:1fr}
+.xprev{margin-top:calc(var(--flow)*1.5)}
+.xprev .bar{display:flex;justify-content:space-between;gap:8px;border:2px solid var(--ink);border-bottom:0;padding:6px 10px;margin-top:8px}
+.xprev .bar b{font:700 12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+textarea.out{min-height:0;height:240px;padding:12px;font:13px/1.5 var(--mono);white-space:pre-wrap;tab-size:2}
+.xprev>p{margin:4px 0 0}
+#toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);width:max-content;max-width:min(92vw,460px);background:var(--ink);color:var(--paper);padding:10px 14px;font-size:14px;z-index:20;display:none}
 #toast.on{display:block}
 @media (min-width:900px){
- .home{grid-template-columns:340px 1fr;align-items:start}
- .home .books{border-right:var(--hair);min-height:calc(100vh - 56px)}
- .detail{padding:0 28px 40px}
- .sheet{left:auto;top:0;width:520px;max-height:none;border-top:0;border-left:var(--rule)}
- .sheet.wide{width:min(1100px,92vw)}
- .sheet.wide .xgrid{grid-template-columns:330px 1fr}
- .sheet.wide .xprev{position:sticky;top:8px}
- .sheet.wide textarea.out{min-height:0;height:calc(100vh - 330px)}
- .page{font-size:20px;padding-top:24px}
+ body{--f-display:700 34px/1.08 var(--serif)}
+ .home{grid-template-columns:320px minmax(0,1fr);align-items:start}
+ .home .list{border-right:var(--hair);min-height:calc(100vh - 56px);padding:20px 24px 32px}
+ .detail{padding:28px 40px 60px;max-width:760px}
+ .sheet{left:auto;top:0;width:480px;max-height:none;border-top:0;border-left:var(--rule)}
+ .sheet.wide{width:min(1060px,92vw)}
+ .sheet.wide .xgrid{grid-template-columns:300px minmax(0,1fr);gap:0 32px}
+ .sheet.wide .xprev{margin-top:var(--flow)}
+ .sheet.wide textarea.out{height:calc(100vh - 250px)}
+ .sheet .sf .solid.wide,.sheet .sf .solid{flex:none;min-width:220px;margin-left:auto}
+ .page{font-size:20px;padding-top:28px}
 }
 @media print{.mast,.rbar,.sheet,.scrim{display:none}}
 </style>
@@ -284,12 +281,16 @@ function renderTxt(books,batch){
  return out.join('\n').replace(/\n{4,}/g,'\n\n\n').trimEnd()+'\n';
 }
 
+
 // ---------- interface ----------
-const IC={back:'<path d="M15 5l-7 7 7 7"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',plus:'<path d="M12 5v14M5 12h14"/>',book:'<path d="M5 4h9a4 4 0 014 4v12H9a4 4 0 01-4-4z"/><path d="M9 8h5"/>',lock:'<rect x="5" y="11" width="14" height="9"/><path d="M8 11V8a4 4 0 018 0v3"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',down:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',copy:'<rect x="8" y="8" width="12" height="12"/><path d="M4 16V4h12"/>',toc:'<path d="M4 6h16M4 12h16M4 18h10"/>',flag:'<path d="M6 21V4h11l-2 4 2 4H6"/>',sel:'<path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><path d="M8 9h8M8 12h8M8 15h5"/>'};
+const IC={back:'<path d="M15 5l-7 7 7 7"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',plus:'<path d="M12 5v14M5 12h14"/>',book:'<path d="M5 4h9a4 4 0 014 4v12H9a4 4 0 01-4-4z"/><path d="M9 8h5"/>',lock:'<rect x="5" y="11" width="14" height="9"/><path d="M8 11V8a4 4 0 018 0v3"/>',down:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',flag:'<path d="M6 21V4h11l-2 4 2 4H6"/>',more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',chev:'<path d="M9 5l7 7-7 7"/>'};
 const ic=(n,l)=>`<svg class="ic" viewBox="0 0 24 24" ${l?`role="img" aria-label="${l}"`:'aria-hidden="true"'}>${IC[n]}</svg>`;
 const $=s=>document.querySelector(s);
 const embedded=window.parent!==window;
 const wide=()=>matchMedia('(min-width:900px)').matches;
+const open=r=>r.status==='reading'||r.status==='paused';
+const hasReview=r=>!!(r.rating||r.review||r.liked||r.disliked);
+const lockTag=`<span class="lock t-meta">${ic('lock')}Private</span>`;
 let S;
 function fresh(){S={books:structuredClone(SEED),view:'journal',book:'warpeace',chap:null,stack:[],sheet:null,draft:null,compose:null,chapterLine:true,x:null,fromReader:false}}
 
@@ -304,8 +305,9 @@ function back(){
 }
 // "Back to reader" only when an embedding reader asked for this page; a direct visit or the Journal tab has no reader to return to.
 const toReader=()=>!S.stack.length&&S.fromReader&&embedded;
-const canBack=()=>S.stack.length||toReader()||S.view!=='journal';
+const canBack=()=>S.stack.length||toReader()||S.view==='reader'||(S.view==='book'&&!wide());
 const backBtn=()=>canBack()?`<button data-act="back" aria-label="${toReader()?'Back to reader':'Back'}">${ic('back')}</button>`:'';
+const mast=(title,right='')=>`<header class="mast">${backBtn()}<div class="ttl"><b>${title}</b></div>${right}</header>`;
 
 // reader mock: the end of one chapter, with the journal line between chapters
 // A chapter the sample text does not hold gets the journal line alone, never another chapter's prose.
@@ -317,126 +319,145 @@ function chapterFor(id,label){
 }
 function vReader(){
  const b=S.books[S.book],c=S.chap||chapterFor(S.book),t=TEXT[S.book];
- if(!c.sample)return `<header class="mast">${backBtn()}<div class="ttl"><b>${esc(b.title)}</b><small>${esc(c.chap)}</small></div><button class="txt" data-act="open-book" data-id="${b.id}">${ic('book')}<span>Journal</span></button></header>
- <main class="main"><article class="page" aria-label="${esc(b.title)}"><div class="rhead"><span>${esc(c.chap)}</span><span>End of chapter</span></div>
-  <p class="gap">The page text stays in your reader.</p>${chapterEnd(b,c)}</article></main>`;
- return `<header class="mast">${backBtn()}<div class="ttl"><b>${esc(b.title)}</b><small>${esc(t.part)} · ${esc(t.chap)}</small></div><button class="txt" data-act="open-book" data-id="${b.id}">${ic('book')}<span>Journal</span></button></header>
- <main class="main"><article class="page" aria-label="Reading ${esc(b.title)}">
-  <div class="rhead"><span>${esc(t.part)} · ${esc(t.chap)}</span><span>End of chapter</span></div>
-  <p class="gap">· · ·</p>
+ const head=mast(esc(b.title),`<button data-act="open-book" data-id="${b.id}">${ic('book')}<span>Journal</span></button>`);
+ const bar=`<nav class="rbar" aria-label="Reader"><button data-act="open-book" data-id="${b.id}">${ic('book')}Journal</button><button data-act="finish" data-id="${b.id}">${ic('flag')}Finish…</button></nav>`;
+ if(!c.sample)return `${head}<main class="main"><article class="page" aria-label="${esc(b.title)}"><div class="rhead t-meta"><span>${esc(c.chap)}</span></div>
+  <p class="gap t-meta">The page text stays in your reader.</p>${chapterEnd(b,c)}</article></main>${bar}`;
+ return `${head}<main class="main"><article class="page" aria-label="Reading ${esc(b.title)}">
+  <div class="rhead t-meta"><span>${esc(t.part)} · ${esc(t.chap)}</span></div>
   ${t.p.map(p=>`<p>${esc(p)}</p>`).join('')}
   ${chapterEnd(b,c)}
-  <div class="next"><div class="part">${esc(t.next.part)}</div><h2>${esc(t.next.chap)}</h2>${t.next.p?`<p>${esc(t.next.p)}</p>`:'<p class="gap">This sample ends here.</p>'}</div>
- </article></main>
- <nav class="rbar" aria-label="Reader"><button data-act="soon">${ic('toc')}Contents</button><button data-act="open-book" data-id="${b.id}">${ic('book')}Journal</button><button data-act="finish" data-id="${b.id}">${ic('flag')}Finish…</button></nav>`;
+  <div class="next"><div class="part t-label" style="color:var(--muted)">${esc(t.next.part)}</div><h2>${esc(t.next.chap)}</h2>${t.next.p?`<p>${esc(t.next.p)}</p>`:'<p class="gap t-meta">This sample ends here.</p>'}</div>
+ </article></main>${bar}`;
 }
 function chapterEnd(b,t){ // t: {part,chap}
- if(!S.chapterLine)return '<p class="gap" style="margin-top:26px">End of '+esc(t.chap)+'</p>';
+ if(!S.chapterLine)return `<p class="gap t-meta" style="margin-top:28px">End of ${esc(t.chap)}</p>`;
  const r=cur(b),th=b.entries.filter(e=>e.read===r.n&&e.type==='thought'&&e.part===t.part&&e.chap===t.chap);
- if(S.compose)return `<section class="cend" aria-label="Thought about ${esc(t.chap)}"><div class="line"><span>End of ${esc(t.chap)}</span></div>
+ const saved=th.map(e=>`<button class="saved t-read" data-act="entry" data-id="${e.id}">${esc(e.text)}<span class="t-meta">${fmtDate(e.date)}${e.private?' · private':''} · tap to edit</span></button>`).join('');
+ if(S.compose)return `<section class="cend" aria-label="Thought about ${esc(t.chap)}">${saved}<div class="line"><span class="t-label" style="color:var(--muted)">End of ${esc(t.chap)}</span></div>
   <div class="compose"><label class="vh" for="thought">Your thought about ${esc(t.chap)}</label>
-  <textarea id="thought" data-c="text" placeholder="A thought about this chapter. Optional.">${esc(S.compose.text)}</textarea>
-  <div class="row2"><label class="check grow"><input type="checkbox" data-c="private" ${S.compose.private?'checked':''}>Private <small>· left out of exports</small></label>
-  <button class="outline" data-act="compose-cancel">Not now</button><button class="solid" data-act="compose-save">Save</button></div></div></section>`;
- return `<section class="cend" aria-label="End of ${esc(t.chap)}">${th.map(e=>`<div class="saved">${esc(e.text)}<span class="meta">${fmtDate(e.date)}${e.private?' · private':''} · <button class="link" style="min-height:32px" data-act="entry" data-id="${e.id}">Edit</button></span></div>`).join('')}
-  <div class="line"><span>End of ${esc(t.chap)}</span><button data-act="compose">${ic('plus')}${th.length?'Another thought':'Thought'}</button></div></section>`;
+  <textarea id="thought" data-c="text" placeholder="What stayed with you?">${esc(S.compose.text)}</textarea>
+  <div class="line" style="margin-top:8px"><label class="check t-meta"><input type="checkbox" data-c="private" ${S.compose.private?'checked':''}>Private</label>
+  <span style="display:flex;gap:14px;align-items:center"><button class="link" data-act="compose-cancel">Not now</button><button class="solid" data-act="compose-save">Save</button></span></div></div></section>`;
+ return `<section class="cend" aria-label="End of ${esc(t.chap)}">${saved}<div class="line"><span class="t-label" style="color:var(--muted)">End of ${esc(t.chap)}</span><button data-act="compose">${ic('plus')}${th.length?'Another thought':'Thought'}</button></div></section>`;
 }
 
-// journal: book list and one book's record
-function counts(b){const r=cur(b),e=b.entries.filter(x=>x.read===r.n),t=e.filter(x=>x.type==='thought').length,h=e.length-t;return [t&&`${t} thought${t>1?'s':''}`,h&&`${h} highlight${h>1?'s':''}`].filter(Boolean).join(' · ')||'No entries'}
-function vJournal(){
- const W=wide(),list=S.view==='journal'||W,detail=S.view==='book'||W,b=S.books[S.book];
- const title=S.view==='book'&&!W?`<b>${esc(b.title)}</b><small>Your journal · private</small>`:`<b>Journal</b><small>Private to you · ${ORDER.length} books</small>`;
- const xIds=S.view==='book'&&!W?[b.id]:ORDER;
- return `<header class="mast">${backBtn()}<div class="ttl">${title}</div><button class="txt" data-act="export" data-ids="${xIds.join(',')}">${ic('down')}<span>Export</span></button></header>
- <main class="main"><div class="wrap home">${list?vList(W):''}${detail?vDetail(b):''}</div></main>`;
+// journal list: reading first, with the last thing you wrote
+function latest(b){const r=cur(b),e=b.entries.filter(x=>x.read===r.n).sort((a,c)=>c.date.localeCompare(a.date))[0];return e?(e.type==='thought'?e.text:e.note||e.quote):''}
+function bookRow(id,W){
+ const b=S.books[id],r=cur(b),snip=open(r)&&latest(b);
+ const meta=open(r)?`${esc(b.author)}${b.reads.length>1?` · read ${r.n}`:''}`:`${STATUS[r.status]} ${fmtDate(r.ended)}${r.rating?` · ${r.rating} of 5`:''}`;
+ return `<button class="row" data-act="pick" data-id="${id}" ${W&&S.book===id?'aria-current="true"':''}><span class="grow"><b>${esc(b.title)}</b><span class="t-meta">${meta}</span>${snip?`<span class="snip">${esc(snip)}</span>`:''}</span>${ic('chev')}</button>`;
 }
 function vList(W){
- return `<section class="books" aria-label="Books">
-  <p class="intro"><b>Only you can see this journal.</b> It keeps your reads, chapter thoughts, highlights and notes. Nothing is posted anywhere.</p>
-  <div class="sec"><span>Books</span><small>${ORDER.length}</small></div>
-  ${ORDER.map(id=>{const b=S.books[id],r=cur(b);return `<button class="bk" data-act="pick" data-id="${id}" ${W&&S.book===id?'aria-current="true"':''}><span class="grow"><b>${esc(b.title)}</b><span class="who">${esc(b.author)}</span><span class="meta" style="display:block">${b.reads.length>1?`Read ${r.n} · `:''}${counts(b)}</span></span><span class="tag ${r.status==='reading'?'on':''}">${STATUS[r.status]}</span></button>`}).join('')}
-  <div class="sec"><span>Settings</span></div>
-  <label class="check"><input type="checkbox" data-act="line" ${S.chapterLine?'checked':''}>Quiet line at chapter ends</label>
-  <p class="hint">It sits between chapters and never opens by itself. Turn it off to read with no journal prompts.</p>
+ const now=ORDER.filter(id=>open(cur(S.books[id]))),done=ORDER.filter(id=>!now.includes(id));
+ return `<section class="list" aria-label="Books">
+  <p class="t-lead">Private. Only you can see it.</p>
+  ${now.length?`<div class="sec"><h2 class="t-label">Reading</h2></div>${now.map(id=>bookRow(id,W)).join('')}`:''}
+  ${done.length?`<div class="sec"><h2 class="t-label">Finished and stopped</h2></div>${done.map(id=>bookRow(id,W)).join('')}`:''}
+  <div class="foot"><button class="link" data-act="export" data-ids="${ORDER.join(',')}">Export journal</button><button class="link" data-act="settings">Settings</button></div>
  </section>`;
 }
-function readCard(b,r,isNow){
- const facts=[['Status',STATUS[r.status]],['Started',fmtDate(r.started)]];
- if(r.ended&&ENDED[r.status])facts.push([ENDED[r.status],fmtDate(r.ended)]);
- facts.push(['Rating',r.rating?`${'■'.repeat(r.rating)}${'□'.repeat(5-r.rating)} ${r.rating} of 5`:'<span class="none">No rating</span>']);
- if(r.liked)facts.push(['Liked',esc(r.liked)]);if(r.disliked)facts.push(['Disliked',esc(r.disliked)]);
- const empty=!r.rating&&!r.liked&&!r.disliked&&!r.review&&r.status!=='reading';
- return `<div class="readcard"><div class="top"><div class="grow"><h3>${isNow?(b.reads.length>1?`Read ${r.n} · this read`:'This read'):`Read ${r.n}`}</h3></div><button class="outline" style="min-height:40px" data-act="edit-read" data-id="${b.id}" data-n="${r.n}">${ic('edit')}Edit</button></div>
-  <dl class="facts">${facts.map(([k,v])=>`<dt>${k}</dt><dd>${k==='Rating'||k==='Liked'||k==='Disliked'?v:esc(v)}</dd>`).join('')}</dl>
-  ${r.review?`<p class="review">${esc(r.review)}</p>${r.reviewPrivate?`<p><span class="lock">${ic('lock')}Private review</span></p>`:''}`:''}
-  ${empty?'<p class="hint">No rating or review. Both are optional; add them any time with Edit.</p>':''}</div>`;
+function vJournal(){
+ const W=wide(),list=S.view==='journal'||W,detail=S.view==='book'||W;
+ return `${mast('Journal')}<main class="main"><div class="home">${list?vList(W):''}${detail?vDetail(S.books[S.book]):''}</div></main>`;
+}
+
+// one book: the book, then what you wrote; everything else waits behind More.
+// The book page has no solid button: reading notes must not feel like a push to finish or review.
+function primary(b){
+ const r=cur(b);
+ if(open(r))return `<button class="outline act" data-act="finish" data-id="${b.id}">${ic('flag')}Finish this book</button>`;
+ if(!hasReview(r))return `<button class="outline act" data-act="edit-read" data-id="${b.id}" data-n="${r.n}">Add a rating or review</button>`;
+ return '';
+}
+function statusLine(b,r){return [STATUS[r.status],b.reads.length>1&&`read ${r.n}`,open(r)?`since ${fmtDate(r.started)}`:`${fmtDate(r.started)} to ${fmtDate(r.ended)}`].filter(Boolean).join(' · ')}
+function reviewBlock(b,r){
+ if(!hasReview(r))return '';
+ return `<section class="blk"><div class="sec"><h2 class="t-label">Your review</h2><button class="link t-meta" style="color:var(--ink)" data-act="edit-read" data-id="${b.id}" data-n="${r.n}">Edit</button></div>
+  ${r.rating?`<p class="stars" aria-label="${r.rating} of 5">${'■'.repeat(r.rating)}${'□'.repeat(5-r.rating)}<span class="t-meta">${r.rating} of 5</span></p>`:''}
+  ${r.review?`<p class="review t-read pre">${esc(r.review)}</p>${r.reviewPrivate?lockTag:''}`:''}
+  ${r.liked?`<p class="ld"><span class="t-label">Liked</span><span>${esc(r.liked)}</span></p>`:''}
+  ${r.disliked?`<p class="ld"><span class="t-label">Disliked</span><span>${esc(r.disliked)}</span></p>`:''}</section>`;
 }
 function entryRow(e){
- const lock=e.private?`<span class="lock">${ic('lock')}Private</span>`:'';
- const body=e.type==='thought'?`<div class="txt">${esc(e.text)}</div>`:`<q>${esc(e.quote)}</q>${e.note?`<div class="note"><b>Note</b> ${esc(e.note)}</div>`:''}`;
- return `<div class="ent"><div class="grow"><div class="loc"><span>${esc(loc(e))}${e.para?` · ¶ ${e.para}`:''} · ${fmtDate(e.date)}</span>${lock}</div>${body}</div><button data-act="entry" data-id="${e.id}" aria-label="Edit ${e.type==='thought'?'thought':'highlight'} at ${esc(loc(e))}">${ic('edit')}</button></div>`;
+ const where=`${esc(loc(e))}${e.para?` · ¶ ${e.para}`:''}`;
+ return `<button class="ent" data-act="entry" data-id="${e.id}" aria-label="Edit ${e.type==='thought'?'thought':'highlight'} at ${where}">
+  <span class="t-meta">${where} · ${fmtDate(e.date)}${e.private?` · ${lockTag}`:''}</span>
+  ${e.type==='thought'?`<span class="t-read pre">${esc(e.text)}</span>`:`<span class="t-read q">${esc(e.quote)}</span>${e.note?`<span class="note pre">${esc(e.note)}</span>`:''}`}</button>`;
 }
-function entries(b,n,past){
- const e=sortEntries(b.entries.filter(x=>x.read===n)),t=e.filter(x=>x.type==='thought'),h=e.filter(x=>x.type!=='thought');
- return `<div class="sec"><span>Chapter thoughts</span><small>${t.length}</small></div>${t.length?t.map(entryRow).join(''):`<p class="hint">${past?'None.':'None yet. Add one from the quiet line at the end of a chapter.'}</p>`}
-  <div class="sec"><span>Highlights and notes</span><small>${h.length}</small></div>${h.length?h.map(entryRow).join(''):`<p class="hint">${past?'None.':'None yet.'}</p>`}`;
+function writing(b,n,past){
+ const e=sortEntries(b.entries.filter(x=>x.read===n));
+ return `<section class="blk"><div class="sec"><h2 class="t-label">${past?'Notes from this read':'What you wrote'}</h2>${e.length?'<span class="t-meta">Tap to edit</span>':''}</div>
+  ${e.length?e.map(entryRow).join(''):`<p class="t-meta empty">${past?'No notes.':'Nothing yet. Add a thought at the end of a chapter, or highlight a passage.'}</p>`}</section>`;
 }
 function vDetail(b){
- const r=cur(b),open=r.status==='reading'||r.status==='paused',prev=b.reads.slice(0,-1).reverse();
- return `<section class="detail" aria-label="${esc(b.title)}"><div class="bhead"><h1>${esc(b.title)}</h1><div class="who">${esc(b.author)}</div>
-  <div class="acts">${b.readable?`<button class="outline" data-act="read" data-id="${b.id}">${ic('book')}Open book</button>`:''}
-  ${open?`<button class="solid" data-act="finish" data-id="${b.id}">${ic('flag')}Finish or stop…</button>`:`<button class="outline" data-act="again" data-id="${b.id}">Read again</button>`}
-  <button class="outline" data-act="export" data-ids="${b.id}">${ic('down')}Export</button></div></div>
-  ${readCard(b,r,true)}${entries(b,r.n)}
-  ${prev.length?`<div class="sec"><span>Previous reads</span><small>${prev.length}</small></div>${prev.map(p=>`<details class="prev"><summary>Read ${p.n} · ${fmtDate(p.started)}${p.ended?' to '+fmtDate(p.ended):''}${p.rating?` · ${p.rating} of 5`:''}</summary><div class="in">${readCard(b,p,false)}${entries(b,p.n,true)}</div></details>`).join('')}`:''}
+ const r=cur(b),prev=b.reads.slice(0,-1).reverse();
+ return `<section class="detail" aria-label="${esc(b.title)}">
+  <header class="bhead"><div class="grow"><h1 class="t-display">${esc(b.title)}</h1><p class="t-lead">${esc(b.author)}</p><p class="t-meta" style="margin:0">${statusLine(b,r)}</p></div>
+   <button class="more" data-act="more" data-id="${b.id}" aria-label="More for ${esc(b.title)}">${ic('more')}</button></header>
+  ${primary(b)}${reviewBlock(b,r)}${writing(b,r.n)}
+  ${prev.length?`<div class="sec"><h2 class="t-label">Earlier reads</h2></div>${prev.map(p=>`<details class="prev"><summary><b>Read ${p.n}</b><span class="t-meta">${fmtDate(p.started)} to ${fmtDate(p.ended)}${p.rating?` · ${p.rating} of 5`:''}</span></summary>
+   <div class="in">${reviewBlock(b,p)||`<p class="t-meta">No review. <button class="link" data-act="edit-read" data-id="${b.id}" data-n="${p.n}">Add one</button></p>`}${writing(b,p.n,true)}</div></details>`).join('')}`:''}
  </section>`;
 }
 
 // sheets
-function sheet(cls,title,sub,body,foot){return `<div class="scrim" data-act="close"></div><div class="sheet ${cls}" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh"><h2 id="sh-t" tabindex="-1">${title}<small>${sub}</small></h2><button data-act="close" aria-label="Close">${ic('close')}</button></div><div class="sb">${body}</div><div class="sf">${foot}</div></div>`}
-const seg=(name,opts,val,label)=>`<div class="seg ${name==='rating'?'stars':''}" role="group" aria-label="${label}">${opts.map(([v,t,a])=>`<button data-seg="${name}" data-v="${v}" aria-pressed="${String(val)===String(v)}" ${a?`aria-label="${a}"`:''}>${t}</button>`).join('')}</div>`;
+function sheet(cls,title,body,foot=''){return `<div class="scrim" data-act="close"></div><div class="sheet ${cls}" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh"><h2 id="sh-t" class="t-title" tabindex="-1">${title}</h2><button data-act="close" aria-label="Close">${ic('close')}</button></div><div class="sb">${body}</div><div class="sf">${foot}</div></div>`}
+const seg=(name,opts,val,label)=>`<div class="seg" role="group" aria-label="${label}">${opts.map(([v,t,a])=>`<button data-seg="${name}" data-v="${v}" aria-pressed="${String(val)===String(v)}" ${a?`aria-label="${a}"`:''}>${t}</button>`).join('')}</div>`;
+function moreSheet(){
+ const b=S.books[S.book],r=cur(b);
+ const items=[b.readable&&['read','Open the book'],['edit-read','Edit status, dates and review'],!open(r)&&['again','Read it again'],['export','Export this book']].filter(Boolean);
+ return sheet('',esc(b.title),`<div class="menu">${items.map(([a,t])=>`<button data-act="${a}" data-id="${b.id}" data-n="${r.n}" data-ids="${b.id}">${t}${ic('chev')}</button>`).join('')}</div>`);
+}
+function settingsSheet(){
+ return sheet('','Journal settings',`<label class="check" style="font-weight:600"><input type="checkbox" data-act="line" ${S.chapterLine?'checked':''}>Quiet line at chapter ends</label>
+  <p class="t-meta" style="margin:4px 0 0">It sits between chapters and never opens by itself. Turn it off to read with no journal prompts.</p>`);
+}
 function openFinish(id,mode,n){
  const b=S.books[id],r=n?b.reads.find(x=>x.n===+n):cur(b),d=structuredClone(r);
  if(mode==='finish'){d.status='finished';if(!d.ended)d.ended=TODAY}
- S.sheet='finish';S.draft={...d,id,mode};render();
+ S.sheet='finish';S.draft={...d,id,mode,more:mode==='edit',dates:mode==='edit'};render();
 }
+const badDates=d=>d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started;
 function finishSheet(){
  const d=S.draft,b=S.books[d.id],t=S.book===d.id&&S.chap||null,fin=d.mode==='finish';
- const before=fin&&b.reads.length>1?b.reads.slice(0,-1).at(-1):null;
- const bad=d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started;
+ const before=fin&&b.reads.length>1?b.reads.at(-2):null;
  const opts=[['finished','Finished'],['stopped','Stopped'],['paused','Paused']];if(!fin)opts.push(['reading','Reading']);
- const body=`${fin&&t?`<p class="hint">You are at <b>${esc(t.chap)}</b>. Choose <b>Stopped</b> or <b>Paused</b> if you are not done.</p>`:''}
-  ${before?`<div class="prevnote">You read this before: <b>Read ${before.n}</b>, ${fmtDate(before.started)} to ${fmtDate(before.ended)}${before.rating?`, ${before.rating} of 5`:''}. That read stays as it is.</div>`:''}
-  <div class="field"><div class="lbl">Status</div>${seg('status',opts,d.status,'Status')}</div>
-  <div class="field two"><div><label for="f-start" class="lbl label" style="display:block;margin-bottom:6px">Started</label><input id="f-start" type="date" data-d="started" value="${d.started}" max="${TODAY}"></div>
-   ${d.status!=='reading'?`<div><label for="f-end" class="lbl label" style="display:block;margin-bottom:6px">${ENDED[d.status]}</label><input id="f-end" type="date" data-d="ended" value="${d.ended}" max="${TODAY}"></div>`:''}</div>
-  <p class="hint" id="date-err" role="alert" style="color:var(--ink)">${bad?'<b>The end date is before the start date.</b>':''}</p>
-  <div class="field"><div class="lbl">Rating <small>Optional</small></div>${seg('rating',[[0,'None','No rating'],[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']],d.rating,'Rating out of 5')}</div>
-  <div class="field"><label for="f-liked">Liked <small>Optional</small></label><input id="f-liked" type="text" data-d="liked" value="${esc(d.liked)}" placeholder="What worked for you"></div>
-  <div class="field"><label for="f-disliked">Disliked <small>Optional</small></label><input id="f-disliked" type="text" data-d="disliked" value="${esc(d.disliked)}" placeholder="What did not"></div>
-  <div class="field"><label for="f-review">Review <small>Optional</small></label><textarea id="f-review" data-d="review" placeholder="A few lines for future you.">${esc(d.review)}</textarea>
-  <label class="check"><input type="checkbox" data-d="reviewPrivate" ${d.reviewPrivate?'checked':''}>Private review <small>· left out of exports</small></label></div>
-  <p class="hint">You can change all of this later from the journal.</p>`;
- const foot=fin?`<button class="outline" data-act="skip">Skip details</button><button class="solid" data-act="save-read">Save</button>`:`<button class="outline" data-act="close">Cancel</button><button class="solid" data-act="save-read">Save</button>`;
- return sheet('',fin?`Finish ${esc(b.title)}`:`Edit read ${d.n}`,fin?`Read ${d.n} · only the status is required`:esc(b.title),body,foot);
+ const span=d.status==='reading'?`since ${fmtDate(d.started)}`:`${fmtDate(d.started)} to ${fmtDate(d.ended)}`;
+ const dates=d.dates||badDates(d)?`<div class="dates"><div><label for="f-start" class="t-label" style="display:block;margin-bottom:8px">Started</label><input id="f-start" type="date" data-d="started" value="${d.started}" max="${TODAY}"></div>
+   ${d.status!=='reading'?`<div><label for="f-end" class="t-label" style="display:block;margin-bottom:8px">${ENDED[d.status]}</label><input id="f-end" type="date" data-d="ended" value="${d.ended}" max="${TODAY}"></div>`:''}</div>`
+  :`<div class="line"><span><span class="t-label" style="color:var(--muted)">Dates</span>&nbsp; ${span}</span><button class="link" data-act="f-dates">Change</button></div>`;
+ const more=d.more?`<div class="opt"><div class="field"><div class="t-label">Rating</div>${seg('rating',[[0,'None','No rating'],[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']],d.rating,'Rating out of 5')}</div>
+  <div class="field"><label for="f-review" class="t-label">Review</label><textarea id="f-review" data-d="review" placeholder="A few lines for future you.">${esc(d.review)}</textarea>
+  <label class="check t-meta"><input type="checkbox" data-d="reviewPrivate" ${d.reviewPrivate?'checked':''}>Private review</label></div>
+  <div class="field"><label for="f-liked" class="t-label">Liked</label><input id="f-liked" type="text" data-d="liked" value="${esc(d.liked)}"></div>
+  <div class="field"><label for="f-disliked" class="t-label">Disliked</label><input id="f-disliked" type="text" data-d="disliked" value="${esc(d.disliked)}"></div></div>`
+  :`<div class="field"><button class="link" data-act="f-more">${ic('plus')}Add a rating or review</button><span class="t-meta"> · optional</span></div>`;
+ const body=`${fin&&t?`<p class="t-meta" style="margin:10px 0 0">You are at ${esc(t.chap)}. Not done? Choose Stopped or Paused.</p>`:''}
+  <div class="field">${seg('status',opts,d.status,'Status')}</div>
+  <div class="field">${dates}<p class="err" id="date-err" role="alert">${badDates(d)?'The end date is before the start date.':''}</p></div>
+  ${more}
+  ${before?`<p class="t-meta" style="margin-top:var(--flow)">Read ${before.n} (${before.ended.slice(0,4)}${before.rating?`, ${before.rating} of 5`:''}) stays as it is.</p>`:''}`;
+ const label=fin?{finished:'Mark as finished',stopped:'Mark as stopped',paused:'Mark as paused'}[d.status]:'Save';
+ return sheet('',fin?`Finish ${esc(b.title)}`:`${esc(b.title)} · read ${d.n}`,body,`<button class="solid wide" data-act="save-read">${label}</button>`);
 }
-function saveRead(skip){
+function saveRead(){
  const d=S.draft,b=S.books[d.id],r=b.reads.find(x=>x.n===d.n);
- if(d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started){toast('The end date is before the start date.');$('#f-end')?.focus();return}
- if(skip)Object.assign(r,{status:d.status,ended:d.ended||TODAY});
- else Object.assign(r,{status:d.status,started:d.started,ended:d.status==='reading'?'':(d.ended||TODAY),rating:d.rating,liked:d.liked.trim(),disliked:d.disliked.trim(),review:clean(d.review),reviewPrivate:d.reviewPrivate});
- const mode=d.mode;S.sheet=null;S.draft=null;
- if(mode==='finish'){nav('book',d.id);toast(skip?`Marked ${STATUS[r.status]}. Add a rating or review any time.`:'Saved to your journal. Only you can see it.')}
- else{render();toast('Read updated.')}
+ if(badDates(d)){S.draft.dates=true;render();toast('The end date is before the start date.');$('#f-end')?.focus();return}
+ Object.assign(r,{status:d.status,started:d.started,ended:d.status==='reading'?'':(d.ended||TODAY),rating:d.rating,liked:d.liked.trim(),disliked:d.disliked.trim(),review:clean(d.review),reviewPrivate:d.reviewPrivate});
+ const fin=d.mode==='finish';S.sheet=null;S.draft=null;
+ if(fin){nav('book',d.id);toast(hasReview(r)?'Saved. Only you can see it.':`Marked ${STATUS[r.status].toLowerCase()}. Add a rating or review any time.`)}
+ else{render();toast('Saved.')}
 }
 function openEntry(id){const b=S.books[S.book],e=b.entries.find(x=>x.id===id);S.sheet='entry';S.draft={...e};render()}
 function entrySheet(){
  const d=S.draft,th=d.type==='thought';
- const body=`<p class="meta">${esc(loc(d))}${d.para?` · ¶ ${d.para}`:''} · ${fmtDate(d.date)}</p>${th?'':`<div class="ent" style="border:0"><div class="grow"><q>${esc(d.quote)}</q></div></div>`}
-  <div class="field"><label for="f-text">${th?'Thought':'Note'} <small>${th?'Empty removes it':'Optional'}</small></label><textarea id="f-text" data-d="${th?'text':'note'}">${esc(th?d.text:d.note)}</textarea></div>
-  <label class="check"><input type="checkbox" data-d="private" ${d.private?'checked':''}>Private <small>· left out of exports</small></label>`;
- return sheet('',th?'Edit thought':'Edit highlight',th?'Chapter thought':'Highlight and note',body,`<button class="outline" data-act="close">Cancel</button><button class="solid" data-act="save-entry">Save</button>`);
+ const body=`<p class="t-meta" style="margin:10px 0 0">${esc(loc(d))}${d.para?` · ¶ ${d.para}`:''} · ${fmtDate(d.date)}</p>
+  ${th?'':`<p class="t-read" style="border-left:3px solid var(--ink);padding-left:12px;margin:12px 0 0">${esc(d.quote)}</p>`}
+  <div class="field"><label for="f-text" class="t-label">${th?'Thought':'Note'}</label><textarea id="f-text" data-d="${th?'text':'note'}" placeholder="${th?'Empty removes it':'Optional'}">${esc(th?d.text:d.note)}</textarea>
+  <label class="check t-meta"><input type="checkbox" data-d="private" ${d.private?'checked':''}>Private · left out of exports</label></div>`;
+ return sheet('',th?'Your thought':'Your highlight',body,`<button class="solid wide" data-act="save-entry">Save</button>`);
 }
 function saveEntry(){
  const d=S.draft,b=S.books[S.book],i=b.entries.findIndex(x=>x.id===d.id);
@@ -444,36 +465,40 @@ function saveEntry(){
  else{b.entries[i]={...d,text:d.text&&clean(d.text),note:d.note!==undefined?clean(d.note):d.note};toast('Saved.')}
  S.sheet=null;S.draft=null;render();
 }
-function openExport(ids){S.sheet='export';S.x={ids:ORDER.filter(id=>ids.includes(id)),fmt:'md',fields:Object.fromEntries(FIELDS.map(f=>[f[0],true])),priv:false};render()}
+// export: what, in which format, and the file itself; field choices wait behind a link
+function openExport(ids){S.sheet='export';S.x={ids:ORDER.filter(id=>ids.includes(id)),fmt:'md',fields:Object.fromEntries(FIELDS.map(f=>[f[0],true])),priv:false,showBooks:false,showFields:false};render()}
 function exportSheet(){
- const x=S.x,privN=ORDER.reduce((n,id)=>{const b=S.books[id];return n+b.entries.filter(e=>e.private).length+b.reads.filter(r=>r.reviewPrivate&&r.review).length},0);
- const body=`<div class="xgrid"><div class="xpick">
-  <div class="sec"><span>Books</span><span><button class="link" data-act="x-all">All</button><button class="link" data-act="x-none">None</button></span></div>
-  ${ORDER.map(id=>{const b=S.books[id];return `<label class="check"><input type="checkbox" data-xbook="${id}" ${x.ids.includes(id)?'checked':''}><span class="grow">${esc(b.title)} <small>· ${STATUS[cur(b).status]}</small></span></label>`}).join('')}
-  <div class="sec"><span>Format</span></div>${seg('fmt',[['md','Markdown'],['txt','Plain text']],x.fmt,'File format')}
-  <p class="hint">Both open in any text editor. Markdown also renders headings in note apps.</p>
-  <div class="sec"><span>Include</span></div>
-  ${FIELDS.map(([k,t])=>`<label class="check"><input type="checkbox" data-xf="${k}" ${x.fields[k]?'checked':''}>${t}</label>`).join('')}
-  <div class="sec"><span>Private entries</span></div>
-  <label class="check"><input type="checkbox" data-xpriv ${x.priv?'checked':''}>Include private entries <small>· ${privN} in journal</small></label>
-  </div><div class="xprev"><div class="sec"><span>Preview</span><small id="x-size"></small></div>
-  <div class="bar"><b id="x-name"></b><span id="x-kind"></span></div>
+ const x=S.x;
+ const books=x.showBooks?`<div class="checks"><div class="line"><span></span><span><button class="link" data-act="x-all">All</button>&nbsp;&nbsp;<button class="link" data-act="x-none">None</button></span></div>
+  ${ORDER.map(id=>`<label class="check"><input type="checkbox" data-xbook="${id}" ${x.ids.includes(id)?'checked':''}>${esc(S.books[id].title)}</label>`).join('')}</div>`:'';
+ const fields=x.showFields?`<div class="checks">${FIELDS.map(([k,t])=>`<label class="check"><input type="checkbox" data-xf="${k}" ${x.fields[k]?'checked':''}>${t}</label>`).join('')}</div>`:'';
+ const body=`<div class="xgrid"><div>
+  <div class="field"><div class="line"><span><span class="t-label" style="color:var(--muted)">Books</span>&nbsp; <span id="x-books"></span></span><button class="link" data-act="x-books" aria-expanded="${x.showBooks}">${x.showBooks?'Done':'Change'}</button></div>${books}</div>
+  <div class="field">${seg('fmt',[['md','Markdown'],['txt','Plain text']],x.fmt,'File format')}</div>
+  <div class="field" id="x-priv"></div>
+  <div class="field"><button class="link" data-act="x-fields" aria-expanded="${x.showFields}">${x.showFields?'Done choosing':'Choose what to include'}</button>${fields}</div>
+ </div><div class="xprev">
+  <div class="line"><span class="t-label">Preview</span><span class="t-meta" id="x-size"></span></div>
+  <div class="bar"><b id="x-name"></b></div>
   <label class="vh" for="out">Export text</label><textarea id="out" class="out" readonly spellcheck="false"></textarea>
-  <div class="omit" id="x-omit" hidden></div>
-  <p class="fallback">No file appeared? <b>Select all</b> and copy the text. It is the same as the file.</p></div></div>`;
- return sheet('wide','Export journal','Plain files you keep. No account or service.',body,`<button class="outline" data-act="x-select">${ic('sel')}Select all</button><button class="outline" data-act="x-copy" id="x-copy">${ic('copy')}Copy</button><button class="solid" data-act="x-download" id="x-dl">${ic('down')}Download</button>`);
+  <p class="t-meta">No file? <button class="link" data-act="x-select" style="min-height:32px">Select the text</button> and copy it. It is the same as the file.</p>
+ </div></div>`;
+ return sheet('wide','Export',body,`<button class="outline" data-act="x-copy" id="x-copy">Copy</button><button class="solid" data-act="x-download" id="x-dl">${ic('down')}<span>Download</span></button>`);
 }
 function updateExport(){
- const x=S.x,none=!x.ids.length,ta=$('#out');
- document.querySelector('[data-xf=notes]').disabled=!x.fields.highlights;
+ const x=S.x,none=!x.ids.length,ta=$('#out'),notes=document.querySelector('[data-xf=notes]');
+ if(notes)notes.disabled=!x.fields.highlights;
  document.querySelectorAll('[data-seg=fmt]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===x.fmt));
+ const t=x.ids.map(id=>S.books[id].title);
+ $('#x-books').textContent=none?'None chosen':t.length===ORDER.length?`All ${t.length}`:t.length<=2?t.join(', '):`${t.length} books`;
  $('#x-dl').disabled=none;$('#x-copy').disabled=none;
- if(none){ta.value='Choose at least one book.';$('#x-name').textContent='No file';$('#x-size').textContent='';$('#x-omit').hidden=true;return}
- const d=exportDoc(x),bytes=new TextEncoder().encode(d.text).length;
- ta.value=d.text;$('#x-name').textContent=d.name;$('#x-kind').textContent=x.fmt==='md'?'Markdown':'Plain text';
- $('#x-size').textContent=`${d.books} book${d.books>1?'s':''} · ${d.text.split('\n').length-1} lines · ${bytes<1024?bytes+' B':(bytes/1024).toFixed(1)+' KB'}`;
+ if(none){ta.value='Choose at least one book.';$('#x-name').textContent='No file';$('#x-size').textContent='';$('#x-priv').innerHTML='';return}
+ const d=exportDoc(x),bytes=new TextEncoder().encode(d.text).length,left=x.priv?exportDoc({...x,priv:false}).omitted:d.omitted;
+ ta.value=d.text;$('#x-name').textContent=d.name;
+ $('#x-size').textContent=`${d.text.split('\n').length-1} lines · ${bytes<1024?bytes+' B':(bytes/1024).toFixed(1)+' KB'}`;
  $('#x-dl').lastChild.textContent=`Download .${x.fmt}`;
- const o=$('#x-omit');o.hidden=!d.omitted;o.textContent=`${d.omitted} private entr${d.omitted>1?'ies':'y'} left out. The file does not mention them.`;
+ $('#x-priv').innerHTML=!left?'':x.priv?`<div class="line"><span id="x-omit">Private entries included.</span><button class="link" data-act="x-priv">Leave out</button></div>`
+  :`<div class="line"><span id="x-omit">${left} private entr${left>1?'ies':'y'} left out.</span><button class="link" data-act="x-priv">Include</button></div>`;
 }
 function selectOut(){const ta=$('#out');ta.focus();ta.setSelectionRange(0,ta.value.length);return ta}
 function download(){
@@ -481,21 +506,22 @@ function download(){
  try{const url=URL.createObjectURL(new Blob([d.text],{type:d.type})),a=document.createElement('a');a.href=url;a.download=d.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
   // A sandboxed embed (opaque origin) usually cannot download, and the browser does not say so. Offer the text at once.
   if(embedded&&self.origin==='null'){selectOut().scrollIntoView({block:'nearest'});toast(`If ${d.name} did not download, the text is selected: copy it.`)}
-  else toast(`Saving ${d.name}. If no file appears, use Select all and copy.`)}
+  else toast(`Saving ${d.name}.`)}
  catch{selectOut();toast('This browser blocked the download. The text is selected: copy it.')}
 }
 async function copyOut(){
  const ta=$('#out');
- try{await navigator.clipboard.writeText(ta.value);toast('Copied to the clipboard.')}
- catch{selectOut();let ok=false;try{ok=document.execCommand('copy')}catch{}toast(ok?'Copied to the clipboard.':'Copy is blocked here. The text is selected: press Ctrl+C or ⌘C.')}
+ try{await navigator.clipboard.writeText(ta.value);toast('Copied.')}
+ catch{selectOut();let ok=false;try{ok=document.execCommand('copy')}catch{}toast(ok?'Copied.':'Copy is blocked here. The text is selected: press Ctrl+C or ⌘C.')}
 }
 function closeSheet(){S.sheet=null;S.draft=null;render()}
+const SHEETS={finish:finishSheet,entry:entrySheet,export:exportSheet,more:moreSheet,settings:settingsSheet};
 
 function render(){
- const W=wide();render.w=W;
+ render.w=wide();
  $('#app').innerHTML=S.view==='reader'?vReader():vJournal();
  const sb=$('.sheet .sb'),top=sb?sb.scrollTop:0,same=render.sheet===S.sheet;
- $('#layer').innerHTML=S.sheet==='finish'?finishSheet():S.sheet==='entry'?entrySheet():S.sheet==='export'?exportSheet():'';
+ $('#layer').innerHTML=S.sheet?SHEETS[S.sheet]():'';
  $('#app').inert=!!S.sheet;
  if(S.sheet==='export')updateExport();
  const nsb=$('.sheet .sb');if(nsb&&same)nsb.scrollTop=top;
@@ -517,7 +543,7 @@ function goal(g,o={}){
  S.chap=chapterFor(id,o.chapter);
  S.view=(k==='chapter'||k==='finish')&&S.chap?'reader':k==='journal'?'journal':'book';
  if(k==='chapter'&&o.chapter)S.compose={text:'',private:false};
- if(k==='finish'){const r=cur(S.books[id]);return openFinish(id,r.status==='reading'||r.status==='paused'?'finish':'edit'),true}
+ if(k==='finish'){const r=cur(S.books[id]);return openFinish(id,open(r)?'finish':'edit'),true}
  if(k==='export'){if(!named)S.view='journal';return openExport(named?[id]:moby?['moby']:ORDER),true}
  render();return true;
 }
@@ -536,33 +562,37 @@ document.addEventListener('click',e=>{
   case 'read':{const prev=S.chap;nav('reader',id);S.stack.at(-1).chap=prev;S.chap=chapterFor(id);render();break}
   case 'finish':openFinish(id,'finish');break;
   case 'edit-read':openFinish(id,'edit',t.dataset.n);break;
-  case 'save-read':saveRead(false);break;
-  case 'skip':saveRead(true);break;
-  case 'again':{const b=S.books[id],n=b.reads.length+1;b.reads.push({n,status:'reading',started:TODAY,ended:'',rating:0,liked:'',disliked:'',review:'',reviewPrivate:false});render();toast(`Read ${n} started. Earlier reads stay as they are.`);break}
+  case 'save-read':saveRead();break;
+  case 'f-dates':S.draft.dates=true;render();$('#f-start')?.focus();break;
+  case 'f-more':S.draft.more=true;render();$('[data-seg=rating][aria-pressed=true]')?.focus();break;
+  case 'again':{const b=S.books[id],n=b.reads.length+1;b.reads.push({n,status:'reading',started:TODAY,ended:'',rating:0,liked:'',disliked:'',review:'',reviewPrivate:false});S.sheet=null;render();toast(`Read ${n} started. Earlier reads stay as they are.`);break}
+  case 'more':S.book=id;S.sheet='more';render();break;
+  case 'settings':S.sheet='settings';render();break;
   case 'entry':openEntry(id);break;
   case 'save-entry':saveEntry();break;
   case 'compose':S.compose={text:'',private:false};render();break;
   case 'compose-cancel':S.compose=null;render();break;
-  case 'compose-save':{const b=S.books[S.book],t=S.chap||chapterFor(S.book),c=S.compose;S.compose=null;
-   if(c.text.trim()){b.entries.push({id:'n'+Date.now(),read:cur(b).n,type:'thought',part:t.part,chap:t.chap,date:TODAY,text:clean(c.text),private:c.private});toast('Saved to your journal. Only you can see it.')}
+  case 'compose-save':{const b=S.books[S.book],ch=S.chap||chapterFor(S.book),c=S.compose;S.compose=null;
+   if(c.text.trim()){b.entries.push({id:'n'+Date.now(),read:cur(b).n,type:'thought',part:ch.part,chap:ch.chap,date:TODAY,text:clean(c.text),private:c.private});toast('Saved to your journal.')}
    render();break}
   case 'line':S.chapterLine=t.checked;break;
   case 'export':openExport(t.dataset.ids.split(','));break;
+  case 'x-books':S.x.showBooks=!S.x.showBooks;render();break;
+  case 'x-fields':S.x.showFields=!S.x.showFields;render();break;
+  case 'x-priv':S.x.priv=!S.x.priv;updateExport();break;
   case 'x-all':S.x.ids=ORDER.slice();document.querySelectorAll('[data-xbook]').forEach(c=>c.checked=true);updateExport();break;
   case 'x-none':S.x.ids=[];document.querySelectorAll('[data-xbook]').forEach(c=>c.checked=false);updateExport();break;
   case 'x-select':selectOut();toast('Text selected. Copy it with Ctrl+C or ⌘C.');break;
   case 'x-copy':copyOut();break;
   case 'x-download':download();break;
-  case 'soon':toast('Contents lives in the reader study.');break;
  }
 });
 document.addEventListener('input',e=>{
  const t=e.target,v=t.type==='checkbox'?t.checked:t.value;
- if(t.dataset.d!==undefined){S.draft[t.dataset.d]=v;if(t.type==='date'){const d=S.draft,bad=d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started;$('#date-err').innerHTML=bad?'<b>The end date is before the start date.</b>':''}}
+ if(t.dataset.d!==undefined){S.draft[t.dataset.d]=v;if(t.type==='date')$('#date-err').textContent=badDates(S.draft)?'The end date is before the start date.':''}
  else if(t.dataset.c!==undefined)S.compose[t.dataset.c]=v;
  else if(t.dataset.xbook){S.x.ids=ORDER.filter(id=>id===t.dataset.xbook?t.checked:S.x.ids.includes(id));updateExport()}
  else if(t.dataset.xf){S.x.fields[t.dataset.xf]=t.checked;updateExport()}
- else if(t.dataset.xpriv!==undefined){S.x.priv=t.checked;updateExport()}
 });
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if(S.compose&&!S.sheet){S.compose=null;render()}else if(S.sheet)closeSheet()}
@@ -573,6 +603,5 @@ window.addEventListener('message',e=>{const d=e.data;if(d&&typeof d.goal==='stri
 addEventListener('resize',()=>{if(wide()!==render.w)render()});
 window.journal={exportDoc,goal,state:()=>S,reset:()=>{fresh();render()}};
 fresh();if(!goal(location.hash))render();
-
 </script>
 </body></html>
