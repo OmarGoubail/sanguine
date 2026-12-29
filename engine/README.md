@@ -56,6 +56,8 @@ blood build render.main -o build/render
 ./build/render BOOK.epub assets/fonts/Literata 1236 1648 44 96 build/page- 30
 # The table of contents: depth, spine index, fragment and label, after the bytes read.
 ./build/render BOOK.epub toc
+# A persistent reader for a desktop app: JSON lines in, JSON lines out. tools/desk/README.md gives the protocol.
+blood build desk.main -o build/desk
 
 # Against Kobalt's engine. BLAZE_SRC is a Blaze tree with a CMake build in out/.
 bench/blaze.sh BLAZE_SRC build/blaze

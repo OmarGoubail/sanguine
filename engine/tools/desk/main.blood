@@ -1,0 +1,300 @@
+namespace desk
+
+// A persistent reader for a desktop app. One JSON request a line on standard input, one JSON reply a line on
+// standard output, until standard input ends. The protocol is in tools/desk/README.md.
+
+@derive(std.Json)
+priv struct Request {
+    op: str,
+    width: Option<u64> = .None,
+    height: Option<u64> = .None,
+    size: Option<f64> = .None,
+    margin: Option<f64> = .None,
+    progress: Option<str> = .None,
+    x: Option<f64> = .None,
+    y: Option<f64> = .None,
+}
+
+/// A request the reader cannot carry out. The open book keeps its page and position.
+priv struct Refused { reason: str }
+
+/// The open book: its reader, the position the reader chose, and the page buffer that every reply reuses.
+/// `at` moves only on a turn. A resize lays the page out again around it, so repeated resizes cannot drift.
+priv struct Session { book: sanguine.Book, reader: sanguine.Reader, settings: sanguine.Settings, at: sanguine.Location, pixels: Vec<u8> }
+
+/// Largest page side in pixels, so that one page stays below 64 MiB.
+priv const MAX_SIDE: u64 = 8192
+
+/// Longest request line in bytes. Requests are short; a progress string is at most 117 bytes.
+priv const MAX_LINE: u64 = 65536
+
+/// The page settings of an `open` or `resize` request.
+priv fn settings(q: Request) -> sanguine.Settings fails { Refused } {
+    let .Some(w) = q.width else { fail Refused { reason: "${q.op} needs width" } }
+    let .Some(h) = q.height else { fail Refused { reason: "${q.op} needs height" } }
+    let .Some(size) = q.size else { fail Refused { reason: "${q.op} needs size" } }
+    let .Some(margin) = q.margin else { fail Refused { reason: "${q.op} needs margin" } }
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE { fail Refused { reason: "width and height must be 1 to $MAX_SIDE pixels" } }
+    // NaN fails every comparison, so these also refuse it.
+    if !(size >= 4.0 && size <= 400.0) { fail Refused { reason: "size must be 4 to 400 pixels" } }
+    if !(margin >= 0.0) { fail Refused { reason: "margin must not be negative" } }
+    let room = std.num.min(w, h).to_f64() - 2.0 * margin
+    if !(room >= 2.0 * size) { fail Refused { reason: "the margins leave no room for two lines of this size" } }
+    sanguine.Settings { width: w.to_u32(), height: h.to_u32(), size: size.to_f32(), margin: margin.to_f32() }
+}
+
+/// The reader's family, `PREFIX-Regular.ttf` and the three other styles, as tools/render loads it.
+priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, sanguine.BadBook } {
+    let data: Vec<Vec<u8>> = []
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
+    let fonts = sanguine.Fonts.load(move data)?
+    fonts.publisher = (std.sys.Env.var("SANGUINE_PUBLISHER_FONTS") ?? "1") != "0"
+    let more = std.sys.Env.var("SANGUINE_FALLBACK_FONTS") ?? ""
+    if !more.is_empty() {
+        for path in more.split(":") { if !path.is_empty() { fonts.add_fallback(std.sys.Fs.read(path)?)? } }
+    }
+    if std.sys.Env.var("SANGUINE_MATH_FONT") is .Some(math) { fonts.add_math_face(std.sys.Fs.read(math)?)? }
+    fonts
+}
+
+/// Opens the book at a saved progress string, or at its first page when the string is empty. A saved point opens
+/// only where this edition still shows it. Never guesses another place: the app decides what to do instead.
+priv fn start(q: Request, prefix: str) -> Session needs { std.sys.Fs, std.sys.Env, sanguine.Entries } fails { Refused, std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let s = settings(q)?
+    let text = q.progress ?? ""
+    let saved = if text.is_empty() { sanguine.Saved.Foreign } else {
+        sanguine.Saved.decode(text) catch { sanguine.BadProgress { reason } => fail Refused { reason: "progress: $reason" } }
+    }
+    if !text.is_empty() && saved is .Foreign { fail Refused { reason: "progress is not a sanguine:1 position" } }
+    let book = sanguine.Book.open()?
+    let fonts = family(prefix)?
+    let pixels: Vec<u8> = []
+    if saved is .Point { at, digest } {
+        let reader = book.resume(move fonts, s, at, digest) catch {
+            sanguine.Unresolved { reason } => fail Refused { reason: "cannot resume: $reason" },
+            _ => ?,
+        }
+        return Session { book: move book, reader: move reader, settings: s, at, pixels: move pixels }
+    }
+    let reader = book.read_at(move fonts, s, sanguine.Location { spine: 0, offset: 0 })?
+    // An empty first spine entry leads to the first that shows something.
+    reader.draw(mut pixels)
+    if pixels.is_empty() && !reader.turn(book, false)? { fail Refused { reason: "the book shows nothing" } }
+    let at = reader.bookmark()
+    Session { book: move book, reader: move reader, settings: s, at, pixels: move pixels }
+}
+
+/// Turns one page. At either end of the book the page stays.
+priv fn turn(mut d: Session, backwards: bool) needs { sanguine.Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    if d.reader.turn(d.book, backwards)? { d.at = d.reader.bookmark() }
+}
+
+/// Lays the page out again for new settings, with the chosen position at the top.
+priv fn resize(mut d: Session, q: Request) needs { sanguine.Entries } fails { Refused, std.sys.IoError } {
+    let s = settings(q)?
+    d.reader.resize(s, d.at.offset, s.margin)
+    d.settings = s
+    let _ = d.reader.load_pictures()?
+}
+
+/// The text of the note that the link under (`x`, `y`) leads to, or empty. Neither the page nor the position moves.
+priv fn note(d: Session, q: Request) -> str needs { sanguine.Entries } fails { Refused, zip.Error, std.sys.IoError, xml.Error } {
+    let .Some(x) = q.x else { fail Refused { reason: "note needs x" } }
+    let .Some(y) = q.y else { fail Refused { reason: "note needs y" } }
+    let .Some(link) = d.reader.link_at(x.to_f32(), y.to_f32()) else { return "" }
+    let .Some(n) = d.reader.note(d.book, link)? else { return "" }
+    note_text(n.chapter)
+}
+
+/// A note's paragraphs, one a line. A seam inside a paragraph keeps the text between its two parts.
+priv fn note_text(c: sanguine.Chapter) -> str {
+    let text: [u8] = c.text
+    let out = std.bytes.Bytes.new()
+    for i in 0..c.blocks.len() {
+        let b = c.blocks[i]
+        let from = c.runs[b.from].start
+        let to = c.runs[b.to - 1].end
+        if i > 0 {
+            let before = c.blocks[i - 1]
+            let end = c.runs[before.to - 1].end
+            if before.seam == .None { out.push_byte('\n') } else if end < from { out.push_bytes(text[end..from]) }
+        }
+        if b.picture > 0 { continue }
+        if to > from { out.push_bytes(text[from..to]) }
+    }
+    std.text.from_utf8_lossy(out.view_of()).trim().clone()
+}
+
+/// The page reply: the page drawn as 8-bit gray, row by row, 0 ink and 255 paper, and the position it holds.
+priv fn page(mut d: Session) -> std.bytes.Bytes {
+    let s = d.settings
+    d.reader.draw(mut d.pixels)
+    if d.pixels.is_empty() { d.pixels.resize_u8(s.width.to_u64() * s.height.to_u64(), 255u8) }
+    let digest = d.reader.fingerprint()
+    let bytes = d.reader.text_bytes()
+    let within = if bytes > 0 { d.at.offset.to_f64() / bytes.to_f64() } else { 0.0f64 }
+    let share = std.num.clamp((d.at.spine.to_f64() + within) / d.book.spine.len().to_f64(), 0.0f64, 1.0f64)
+    let out = std.bytes.Bytes.with_capacity(d.pixels.len() * 4 / 3 + 4096)
+    out.push_str("{\"ok\":true,\"width\":${s.width},\"height\":${s.height},\"pixels\":\"")
+    out.push_str(std.enc.base64_str(d.pixels.view_of(), .Standard))
+    out.push_str("\",\"progress\":")
+    std.json.push_str_with(mut out, d.at.progress(digest), std.json.PutStrOptions {})
+    out.push_str(",\"percentage\":${share},\"text\":")
+    std.json.push_str_with(mut out, d.reader.page_text(), std.json.PutStrOptions {})
+    out.push_str(",\"spine\":${d.at.spine}}\n")
+    out
+}
+
+priv fn error(reason: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"ok\":false,\"error\":")
+    std.json.push_str_with(mut out, reason, std.json.PutStrOptions {})
+    out.push_str("}\n")
+    out
+}
+
+/// The reply to one request line. `open` holds the open book, if any. A failed request leaves it as it was.
+priv fn answer(line: [u8], mut open: Vec<Session>, prefix: str) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Env, sanguine.Entries } {
+    try {
+        let q = std.json.decode_bytes<Request>(line)?
+        if q.op == "open" {
+            let d = start(q, prefix)?
+            open.clear()
+            open.push(move d)
+            return page(mut open[0])
+        }
+        if q.op != "next" && q.op != "back" && q.op != "resize" && q.op != "note" { fail Refused { reason: "unknown op \"${q.op}\"" } }
+        if open.is_empty() { fail Refused { reason: "no book is open" } }
+        if q.op == "note" {
+            let text = note(open[0], q)?
+            let out = std.bytes.Bytes.new()
+            out.push_str("{\"ok\":true,\"note\":")
+            std.json.push_str_with(mut out, text, std.json.PutStrOptions {})
+            out.push_str("}\n")
+            return out
+        }
+        if q.op == "resize" { resize(mut open[0], q)? } else { turn(mut open[0], q.op == "back")? }
+        page(mut open[0])
+    } catch {
+        Refused { reason } => error(reason),
+        std.json.Bad { at, field, expected, .. } => error(if field is .Some(f) { "request field \"$f\" is missing or not $expected" } else { "request is not valid JSON: expected $expected at byte $at" }),
+        sanguine.BadBook { reason } => error(reason),
+        std.sys.IoError { path, .. } => error("cannot read $path"),
+        zip.Error.CrcMismatch => error("a file in the book fails its checksum"),
+        zip.Error.Missing => error("a file the book names is missing"),
+        zip.Error.Unsupported { .. } => error("the book's archive uses an unsupported feature"),
+        xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.WrongState { .. } => error("a file in the book is not well-formed XML"),
+        xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } => error("a file in the book exceeds the parser's limits"),
+        _ => error("the book's archive is damaged or too large"),
+    }
+}
+
+/// One request line from standard input.
+priv enum Got { Line { bytes: Vec<u8> }, Long, End }
+
+/// Standard input split into lines. A line longer than MAX_LINE is dropped as it arrives, so it costs no memory, and
+/// reading goes on with the line after it.
+priv struct Lines { buf: std.bytes.Bytes, from: u64, scanned: u64, skipping: bool }
+
+priv fn Lines.new() -> Lines { Lines { buf: std.bytes.Bytes.new(), from: 0, scanned: 0, skipping: false } }
+
+priv fn Lines.next(mut l: Lines) -> Got needs { std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        let have = l.buf.len()
+        let b: [u8] = l.buf.view_of()
+        for i in l.scanned..have {
+            if b[i] != '\n' { continue }
+            let line = b[l.from..i].to_vec()
+            l.from = i + 1
+            l.scanned = i + 1
+            if l.skipping {
+                l.skipping = false
+                return .Long
+            }
+            return .Line { bytes: move line }
+        }
+        l.scanned = have
+        if have - l.from > MAX_LINE { l.skipping = true }
+        // Keep only the unfinished line, and nothing of a line being dropped.
+        if l.skipping || l.from > 0 {
+            let rest = std.bytes.Bytes.new()
+            if !l.skipping { rest.push_bytes(l.buf.view_of()[l.from..have]) }
+            l.buf = move rest
+            l.from = 0
+            l.scanned = l.buf.len()
+        }
+        if std.sys.Stdio.read_in(mut l.buf)? == 0 {
+            if l.skipping {
+                l.skipping = false
+                return .Long
+            }
+            if l.buf.len() == 0 { return .End }
+            let line = l.buf.view_of().to_vec()
+            l.buf.clear()
+            l.scanned = 0
+            return .Line { bytes: move line }
+        }
+    }
+}
+
+/// Answers requests until standard input ends.
+priv fn serve(mut lines: Lines, prefix: str) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError } {
+    let open: Vec<Session> = []
+    loop {
+        match lines.next()? {
+            .End => return,
+            .Long => std.sys.Stdio.write_out(error("request is longer than $MAX_LINE bytes").view_of())?,
+            .Line { bytes } => {
+                if std.bytes.of_str(std.text.from_utf8_lossy(bytes.view_of()).trim()).is_empty() { continue }
+                std.sys.Stdio.write_out(answer(bytes.view_of(), mut open, prefix).view_of())?
+            },
+        }
+    }
+}
+
+/// Answers every request with `reason`, for a book that cannot be opened at all.
+priv fn refuse(mut lines: Lines, reason: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        match lines.next()? {
+            .End => return,
+            .Line { bytes } => { if std.bytes.of_str(std.text.from_utf8_lossy(bytes.view_of()).trim()).is_empty() { continue } },
+            .Long => {},
+        }
+        std.sys.Stdio.write_out(error(reason).view_of())?
+    }
+}
+
+/// Why the archive at `path` does not open, or empty when it does.
+priv fn probe(path: str) -> str needs { std.sys.Fs } {
+    try {
+        provide { bookfile.Open(path) } { () }
+        ""
+    } catch {
+        std.sys.IoError { .. } => "cannot read the book file",
+        bookfile.Refused { reason } => reason,
+        _ => "the book is not a readable EPUB archive",
+    }
+}
+
+/// desk EPUB FONT_PREFIX
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let a = std.os.args()
+        if a.len() != 2 {
+            std.sys.Stdio.eprintln("usage: desk EPUB FONT_PREFIX")
+            return 2
+        }
+        try {
+            let lines = Lines.new()
+            let problem = probe(a[0])
+            if !problem.is_empty() {
+                refuse(mut lines, problem)?
+                return 1
+            }
+            provide { bookfile.Open(a[0]) } { serve(mut lines, a[1])? }
+            0
+        } catch {
+            _ => 1
+        }
+    }
+}
