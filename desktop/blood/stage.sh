@@ -24,12 +24,11 @@ Workspace {
 EOF
 cp -R "$root/engine/pkg/." ui/pkg/
 cp -R "$root/engine/tools/desk" ui/tools/
-cp "$root"/engine/tools/ink/*.blood ui/tools/ink/
+cp "$root"/desktop/blood/ink/*.blood ui/tools/ink/
 awk '/LockedDep \{/ {block=$0; next} block {block=block "\n" $0; if (/^    }/) {if (block ~ /name: "(image|zip|xml|brotli)"/) print block; block=""}; next} {print}' "$root/engine/package.lock" > ui/package.lock
 ln -s "$root/engine/assets" ui/assets
 ln -s "$root/prototypes" prototypes
 ln -s "$root/desktop" desktop
-sed -E -e '/name: "(ui|ui.tokens|http|tls|tls.io|schedule|verify)"/s/, source: .Blood//g' -e 's/, allow_callbacks: \["blood_ui_live_relayout_cb"\]//' "$root/engine/tools/ink/package.blood" > ui/tools/ink/package.blood
 (cd ui && patch -p1 < "$root/desktop/blood/tls.patch")
 if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/

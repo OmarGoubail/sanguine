@@ -9,7 +9,7 @@ Run `desktop/blood/build.sh OUT_DIR` from the checkout root. Use an empty output
 
 Both builds need Blood 0.0.23, Bash, curl, tar, patch and shasum. The first build needs network access. The script verifies the Blood sources and the Linux wgpu-native download. Set `BLOOD_SOURCE` to the absolute path of a Blood Git clone with the locked revision to skip the source download. Set `WGPU_ZIP` to the absolute path of the Linux x86-64 v29.0.1.1 release zip to reuse it.
 
-`engine/tools/ink` implements the app in Blood. It calls the `desk` EPUB engine directly. Blood UI uses Metal on macOS and Vulkan on Linux. Only the temporary build copy receives the native file drop hooks and the Blood HTTPS patch for server key checks. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
+`desktop/blood/ink` implements the app in Blood. It calls the `desk` EPUB engine directly. Blood UI uses Metal on macOS and Vulkan on Linux. Only the temporary build copy receives the native file drop hooks and the Blood HTTPS patch for server key checks. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
 
 ## Build and check a disposable copy
 
@@ -25,7 +25,7 @@ desktop/blood/check.sh "$bin" "$out/captures"
 env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" prototypes/assets/books/moby.epub
 ```
 
-To test against a temporary loopback server, use a fresh build directory. On Linux, set `WGPU_ZIP` first. Run the tests in the same private Blood workspace as the app. The optional HTTPS fixtures need Python 3 and OpenSSL 3.
+The [engine checks](../engine/README.md) run in `engine` and cover `tools/*` without desktop dependencies. Check the desktop in a fresh build directory. `stage.sh` copies the desktop into `ui/tools/ink` with its private Blood UI and TLS dependencies. On Linux, set `WGPU_ZIP` first. The tests use a temporary loopback server. The optional HTTPS fixtures need Python 3 and OpenSSL 3.
 
 ```sh
 root=$PWD
@@ -36,6 +36,7 @@ out=$(mktemp -d)
   if [ "$(uname)" = Linux ]; then unzip -q "$WGPU_ZIP" -d wgpu; fi
   "$root/desktop/blood/stage.sh" || exit 1
   cd ui || exit 1
+  blood check tools/ink || exit 1
   unset SANGUINE_SERVER_CONFIG
   export SANGUINE_TEST_SERVER="$out/test-server" SANGUINE_TEST_EPUB="$root/engine/bench/controlled/hiawatha.epub"
   export LD_LIBRARY_PATH="$PWD/tools/ink/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
