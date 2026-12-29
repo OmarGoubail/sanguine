@@ -23,9 +23,25 @@ fn pairing_view(mut v: ui.View<Msg>, t: Ink, s: State, card: PairingCard) {
             if scan && !wide { v.image("qr",size,s.qr) }
             label(mut v,"manual",if scan { "Or ask the library owner to enter this code." } else { "Ask the library owner to enter this code." },t.text)
             v.text("pair-code",card.code,v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(32.0,ui.FACE_MONO) }))
-            let available = s.width-310-(if wide { s.qr_size.to_u64()+28 } else { 0u64 })
-            let lines = card.origin.len()/std.num.max(available/9,1u64)
-            v.text_box("origin",card.origin,.Fill,.Fixed(20.0 + lines.to_f32()*18.0),v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0,ui.FACE_REGULAR) }))
+            // CoreText breaks after https:// where Blood measures one word. Give
+            // each line its own height so the server suffix always stays visible.
+            v.col("origin",ui.Box {}) { mut v =>
+                let font = ui.Font.sized(13.0,ui.FACE_MONO)
+                let style = v.style(ui.Style { color: .Some(t.muted), font })
+                let available = s.width.to_f32()-310.0-(if wide { s.qr_size+28.0 } else { 0.0 })
+                let limit = std.num.max(16u64,(std.num.max(available,0.0)/std.num.max(8.0,v.measure_text("m",font))).to_u64())
+                let line = ""
+                for c: u32 in card.origin.chars() {
+                    if line.len() >= limit {
+                        let cut = (line.rfind(".") ?? 0) + 1
+                        if cut < limit/2 { cut = line.len() }
+                        v.label_styled(line[0..cut],style)
+                        line = line[cut..].clone()
+                    }
+                    line.push_char(std.text.Char(c))
+                }
+                v.label_styled(line,style)
+            }
             label(mut v,"verify","Check that the codes match before approval.",t.text)
             v.row("actions",ui.Box { gap: 8.0 }) { mut v =>
                 for i in 0..s.m.rows.len() { button(mut v,t,s.m.rows[i][0],s.m.rows[i][1],i == 0) }
