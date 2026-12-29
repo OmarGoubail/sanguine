@@ -1,5 +1,51 @@
 # Sanguine desktop
 
+Run `desktop/blood/build.sh OUT_DIR` from the checkout root. Use an empty output directory. The script never installs the app.
+
+| Target | Build requirements | Run from OUT_DIR | Transfer package |
+| --- | --- | --- | --- |
+| Linux x86-64 | C compiler, unzip, Vulkan driver, Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development headers | `Sanguine/Sanguine` | `Sanguine-linux.tar.gz` |
+| macOS 14+ | Xcode command line tools and Metal | `Sanguine.app/Contents/MacOS/Sanguine` | `Sanguine-mac.zip` |
+
+Both builds need Blood 0.0.23, Go 1.23 or later with cgo, Bash, curl, tar and shasum. The first build needs network access. The script verifies the Blood sources and the Linux wgpu-native download. Set `BLOOD_SOURCE` to an absolute path to a Blood Git clone with the locked revision to skip the source download. Set `WGPU_ZIP` to an absolute path to the Linux x86-64 v29.0.1.1 release zip to reuse it. Only the temporary build copy receives the native file drop hooks.
+
+`engine/tools/ink` draws the window with Blood UI. It uses Metal on macOS and Vulkan on Linux. The application links the `desk` EPUB engine and the Go library in `desktop/blood` directly. The Go library owns the reading handles, private files, journal and sync requests. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
+
+## Build and check a disposable copy
+
+Run these commands in the extracted source directory. Keep the working path free of spaces for the capture script. The script uses temporary homes and the supplied EPUBs. It checks the real UI at both 1× and 2×. Linux needs a Vulkan driver even without a display. Mesa lavapipe works.
+
+```sh
+out=$(mktemp -d)
+desktop/blood/build.sh "$out"
+bin="$out/Sanguine/Sanguine"
+if [ "$(uname)" = Darwin ]; then bin="$out/Sanguine.app/Contents/MacOS/Sanguine"; fi
+desktop/blood/check.sh "$bin" "$out/captures"
+# Optional interactive launch. Use a fresh home, with no linked library.
+env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" prototypes/assets/books/moby.epub
+```
+
+To check the Go client and reader against the real engine and a temporary loopback server:
+
+```sh
+out=$(mktemp -d)
+(cd engine && blood build desk --emit staticlib --rt-prefix deskrt -o "$out/libdesk.a")
+(cd server && blood build sanguine_server.main -o "$out/test-server")
+(cd desktop/blood && CGO_LDFLAGS="$out/libdesk.a -lm" SANGUINE_TEST_SERVER="$out/test-server" go test -race -count=1 ./...)
+```
+
+## Use the Blood reader
+
+Open local EPUBs from the command line, drop them on the window, or choose **Add EPUB**. Linux uses Zenity for the optional file picker. You can always enter a path. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
+
+Journal → Reading log → Export books starts with one book and excludes private entries. Select additional books to include them. A blank path copies the export. A new path saves it. The reader will not replace an existing file.
+
+The Blood reader uses a separate `Sanguine Blood` folder in the user configuration directory. It stores books by SHA-256 and replaces `desktop.json` atomically. The reading state and local sync state share one file. `SANGUINE_HOME` overrides the folder and requires mode 700. Never point both apps at the same folder. To test migration, use a private copy of `books`, `library.json`, `settings.json`, `highlights`, `journal` and `stats.json`. The reader imports these files when `desktop.json` does not exist. It does not migrate Swift sync queues. Finish outstanding sync operations in the old app before migration. Pair separately in Devices.
+
+## Swift reference and shared iOS code
+
+The rest of this guide describes the previous macOS target and its data formats. The Blood build does not use Swift or launch a helper process.
+
 A native macOS reader for Sanguine. Swift with SwiftUI and AppKit, macOS 14 or later. The Blood engine draws every page. The app talks to it through the `desk` process described in [engine/tools/desk/README.md](../engine/tools/desk/README.md).
 
 | Piece | Does |

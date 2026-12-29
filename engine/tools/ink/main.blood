@@ -1,0 +1,145 @@
+namespace ink
+
+extern service Native {
+    fn action(command: [u8], value: [u8], extra: [u8]) -> u64 = "ink_action"
+    fn read(mut out: [u8]) -> u64 = "ink_read"
+    fn pixels(index: u64, mut out: [u8]) -> u64 = "ink_pixels"
+    fn cover(digest: [u8], mut out: [u8]) -> u64 = "ink_cover"
+}
+
+@derive(std.Json)
+struct Model {
+    screen: str, panel: str, input: str, extra: str, notice: str, clipboard: str,
+    palette: Vec<u32>, fine: bool, round: bool, font: str, sort: str,
+    sidebar: bool, header: bool, reader: bool, title: str, tab: str, chapter: str,
+    progress: u64, back: str, note: str, selection: str, picked: bool,
+    pw: u64, ph: u64, texts: Vec<str>, exact: bool,
+    rows: Vec<Vec<str>>, books: Vec<Vec<str>>, controls: Vec<Vec<str>>,
+    hint: str, hint2: str, submit: str,
+    active: Option<str> = .None,
+    page: Option<str> = .None,
+    summary: Option<str> = .None,
+    week: Option<Vec<Vec<str>>> = .None,
+    coverRevision: u64, original: Option<str> = .None, jacket: Option<str> = .None,
+}
+
+enum Msg { Act(str), Edit(str), Extra(str), Down(i32, i32), Up(u64, i32, i32) }
+struct State {
+    covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false,
+    m: Model, images: Vec<ui.ImageId> = [], pending: Vec<str> = [],
+    x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780,
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Act(c) => s.pending.push(move c)
+        .Edit(value) => s.m.input = move value
+        .Extra(value) => s.m.extra = move value
+        .Down(x,y) => { s.x = x; s.y = y }
+        .Up(i,x,y) => s.pending.push("pointer $i ${s.x} ${s.y} $x $y")
+    }
+    move cmds
+}
+
+fn read_model(n: u64) -> Option<Model> needs { Native, std.sys.Stdio } {
+    if n == 0 { return .None }
+    let data: Vec<u8> = []
+    data.resize_u8(n, 0)
+    if Native.read(mut data.view_of_mut()) != n { return .None }
+    try { .Some(std.json.decode_bytes<Model>(data.view_of())?) } catch {
+        err => { std.sys.Stdio.eprintln("Cannot decode library view: $err"); .None }
+    }
+}
+
+fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio } {
+    let vp = w.slab.v.vp()
+    if vp.w.to_u64() != s.width || vp.h.to_u64() != s.height {
+        s.width = vp.w.to_u64(); s.height = vp.h.to_u64()
+        s.pending.push("resize ${s.width} ${s.height}")
+    }
+    if s.pending.is_empty() { s.pending.push("tick") }
+    for c in s.pending {
+        let n = Native.action(c, s.m.input, s.m.extra)
+        if n == 0 && c == "tick" { continue }
+        let .Some(m) = read_model(n) else { return false }
+        s.m = move m
+        if c == "tab Search" && s.m.sidebar { s.focus_search = true }
+        let compare = s.m.panel == "Jacket preview"
+        if !s.m.reader && (s.m.screen == "Reading" || s.m.screen == "Covers" || compare) {
+            let count = if compare { 2u64 } else { s.m.books.len() }
+            for i in 0..count {
+                if i >= 24 { break }
+                if i >= s.covers.len() { s.covers.push(ui.ImageId.none()); s.jackets.push("") }
+                let digest = if !compare { s.m.books[i][2] } else if i == 0 { s.m.original ?? "" } else { s.m.jacket ?? "" }
+                let key = "$digest:${s.m.coverRevision}:${s.m.palette[0]}:${s.m.palette[1]}:${s.m.palette[2]}"
+                if key == s.jackets[i] { continue }
+                s.jackets[i] = move key
+                let rgba: Vec<u8> = []
+                rgba.resize_u8(290 * 408 * 4, 0)
+                if Native.cover(digest, mut rgba.view_of_mut()) != 0 {
+                    s.covers[i] = sh.replace_image(s.covers[i], rgba.view_of(), 290, 408)
+                } else {
+                    if !s.covers[i].is_none() { sh.release_image(s.covers[i]) }
+                    s.covers[i] = ui.ImageId.none()
+                }
+            }
+        }
+        let _ = sh.set_title(if s.m.reader { "${s.m.title} · Sanguine" } else { "Sanguine · Library" })
+        if s.m.clipboard != "" { let _ = sh.clipboard_write(s.m.clipboard) }
+        for i in 0..s.m.texts.len() {
+            let pixels: Vec<u8> = []
+            pixels.resize_u8(s.m.pw * s.m.ph * 4, 0)
+            if Native.pixels(i, mut pixels.view_of_mut()) != pixels.len() { return false }
+            if s.images.len() <= i { s.images.push(ui.ImageId.none()) }
+            s.images[i] = sh.replace_image(s.images[i], pixels.view_of(), s.m.pw, s.m.ph)
+            if s.images[i].is_none() { return false }
+        }
+        w.invalidate()
+    }
+    s.pending.clear()
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Native } {
+        let script = std.os.env("SANGUINE_SCRIPT") ?? ""
+        let headless = script != ""
+        if headless && (std.os.env("SANGUINE_HOME") ?? "") == "" { return 1 }
+        let mode = if !headless { ui.SurfaceMode.Standard {} } else if (std.os.env("SANGUINE_SCALE") ?? "") == "1" { ui.SurfaceMode.Headless { scale: .Scale1x } } else { ui.SurfaceMode.Headless {} }
+        let sh = ui.Window.open(1120.0, 780.0, "Sanguine", ui.tokens.Theme.Light, mode)
+        if !sh.is_open() { return 2 }
+        defer sh.close()
+        let _ = sh.set_min_size(680.0, 480.0)
+        let .Some(m) = read_model(Native.action("init", "", "")) else { return 3 }
+        defer { let _ = Native.action("close", "", "") }
+        let _ = sh.font(ui.FACE_USER, "${m.font}-Bold.ttf", 2u8)
+        let s = State { m: move m }
+        for path in std.os.args() { s.pending.push("import $path") }
+        if s.pending.is_empty() { s.pending.push("init") }
+        let w = ui.Scene.open<Msg>(256, 1120.0, 780.0)
+        let ev = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let lines = if headless { std.text.lines(std.sys.Fs.read_text(script) ?? "") } else { Vec.new<str>() }
+        let i = 0u64
+        loop {
+            if !update(mut s, mut sh, mut w) { return 4 }
+            let kind = w.step_host_with(s, mut sh, draw)
+            if s.focus_search {
+                s.focus_search = false
+                let id = ui.key("root").child("body").child("sidebar").child("search").child("input")
+                w.input_with(mut s, .Focus { id }, draw, on)
+            }
+            if !(kind is .Idle) || sh.has_pending_submit() {
+                if headless { let _ = sh.present_offscreen(mut w, kind, w.wants_frame()) }
+                else { let _ = sh.present(mut w, kind, w.wants_frame()) }
+            }
+            if headless {
+                if i == lines.len() { return if i > 0 { 0 } else { 5 } }
+                if !replay(lines[i], mut w, mut s, sh) { return 6 }
+                i += 1
+            } else {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
+                if !sh.poll_inputs_with(24, mut into, mut w, mut s, ui.OutlineText {}, draw, on) { return 0 }
+            }
+        }
+    }
+}

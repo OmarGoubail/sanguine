@@ -1,0 +1,120 @@
+namespace ink
+
+@derive(Copy)
+struct Ink { paper: ui.Color, text: ui.Color, accent: ui.Color, soft: ui.Color, muted: ui.Color, rule: f32, radius: f32 }
+
+fn color(n: u32) -> ui.Color {
+    ui.Color.srgb((n >> 16).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8(), 1.0)
+}
+
+fn title(mut v: ui.View<Msg>, key: str, value: str, pt: f32, ink: ui.Color) {
+    v.text_box(key, value, .Fill, .Fixed(pt * 1.55), v.style(ui.Style { font: ui.Font.sized(pt, ui.FACE_USER), color: .Some(ink) }))
+}
+
+fn label(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
+    v.text(key, value, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(ink) }))
+}
+
+fn button(mut v: ui.View<Msg>, t: Ink, caption: str, command: str, active: bool) {
+    let style = v.style(ui.Style {
+        bg: .Some(if active { t.text } else { t.paper }), hover_bg: .Some(if active { t.accent } else { t.soft }),
+        color: .Some(if active { t.paper } else { t.text }), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD),
+        radius: t.radius, pad: ui.Insets.xy(9.0, 5.0),
+    })
+    v.button_styled(command, caption, style, .Act(command.clone()))
+}
+
+fn line(mut v: ui.View<Msg>, t: Ink, key: str, vertical: bool) {
+    let size = ui.Sizing.Fixed(t.rule)
+    v.rect(key, ui.Box { w: if vertical { size } else { .Fill }, h: if vertical { .Fill } else { size }, style: v.style(ui.Style { bg: .Some(t.text) }) })
+}
+
+fn field(mut v: ui.View<Msg>, t: Ink, m: Model, hint: str, second: bool) {
+    let style = v.style(ui.Style { bg: .Some(t.paper), color: .Some(t.text), border: .Some(t.muted), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(9.0, 3.0) })
+    if second { v.field("extra", hint, m.extra, ui.FieldSpec { style }, |move x| .Extra(move x)) }
+    else { v.field("input", hint, m.input, ui.FieldSpec { style }, |move x| .Edit(move x)) }
+}
+
+fn entries(mut v: ui.View<Msg>, t: Ink, m: Model) {
+    for i in 0..m.rows.len() {
+        let row = m.rows[i]
+        let current = m.active is .Some(id) && id == row[1]
+        v.col_ix(i, ui.Box { gap: 4.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: if current { .Some(t.soft) } else { .None }, hover_bg: .Some(t.soft), radius: t.radius, clip_children: true }) }) { mut v =>
+            let action = row[1] == "export md" || row[1] == "export text"
+            let caption = if !action { row[0] } else if m.input == "" { "Copy ${row[0]}" } else { "Save ${row[0]}" }
+            v.text_box("title", caption, .Fill, .Fixed(if row[0].len > 32 { 48.0 } else { 20.0 }), v.style(ui.Style { color: .Some(if row[0] == m.chapter || action { t.accent } else { t.text }), font: ui.Font.sized(14.0, if action { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }) }))
+            if row[2] != "" { v.text_box("detail", row[2], .Fill, .Fixed(if m.panel == "Confirm" { 36.0 + (row[2].len / 32).to_f32() * 18.0 } else if m.panel != "" && row[2].len < 32 { 17.0 } else { 36.0 }), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })) }
+        }
+        if row[1] != "" { v.on_click(.Act(row[1].clone())) }
+    }
+}
+
+fn panel(mut v: ui.View<Msg>, t: Ink, m: Model) {
+    v.col("panel", ui.Box { w: .Fixed(357.0), h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(t.paper), overlay: true }) }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            title(mut v, "heading", m.panel, 23.0, t.accent)
+            button(mut v, t, "Close", "escape", false)
+        }
+        if m.hint != "" && m.panel != "Appearance" { label(mut v, "hint", m.hint, t.muted); field(mut v, t, m, m.hint, false) }
+        if m.hint2 != "" { label(mut v, "hint2", m.hint2, t.muted); field(mut v, t, m, m.hint2, true) }
+        v.scroll(m.panel, ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+            controls(mut v,t,m)
+            if m.panel != "Appearance" { entries(mut v, t, m) }
+        }
+        if m.panel == "Appearance" {
+            line(mut v, t, "divider", false)
+            v.row("actions", ui.Box { justify: .End, gap: 6.0 }) { mut v =>
+                button(mut v, t, "Cancel", "cancel", false)
+                button(mut v, t, "Done", "done", true)
+            }
+        }
+    }
+}
+
+fn controls(mut v: ui.View<Msg>, t: Ink, m: Model) {
+    for i in 0..m.controls.len() {
+        let c = m.controls[i]
+        v.row("control$i", ui.Box { gap: 3.0, align: .Center }) { mut v =>
+            if c.len() > 2 && c[2] == "spacing Tight" { label(mut v, "spacing", "Spacing", t.muted) }
+            if c.len() > 2 && c[2] == "margins Small" { label(mut v, "margins", "Margins", t.muted) }
+            if c.len() == 1 || c.len() == 5 && c[2] == "size -" || c[0] == "Flip" || c[0] == "Scroll" { label(mut v, "scope", c[0], t.accent) }
+            let j = 1u64
+            while j + 1 < c.len() { button(mut v, t, c[j], c[j+1], c[j] == c[0]); j += 2 }
+        }
+    }
+}
+
+fn keys(mut v: ui.View<Msg>, m: Model) {
+    v.key(.Escape, ui.Mods {}, .Act("escape"))
+    v.key(.Char(108), ui.Mods { cmd: true }, .Act("library"))
+    v.key(.Char(111), ui.Mods { cmd: true }, .Act("panel Import"))
+    v.key(.Char(114), ui.Mods { cmd: true }, .Act("sync"))
+    v.key(.Char(100), ui.Mods { cmd: true, shift: true }, .Act("view Devices"))
+    if m.submit != "" { v.key(.Enter, ui.Mods {}, .Act(m.submit.clone())) }
+    if m.panel == "Appearance" {
+        v.key(.Char(43), ui.Mods { shift: true }, .Act("size +"))
+        v.key(.Char(43), ui.Mods {}, .Act("size +"))
+        v.key(.Char(61), ui.Mods {}, .Act("size +"))
+        v.key(.Char(45), ui.Mods {}, .Act("size -"))
+    }
+    if !m.reader || m.panel != "" { return }
+    v.key(.Char(102), ui.Mods { cmd: true }, .Act("tab Search"))
+    v.key(.Right, ui.Mods {}, .Act("next")); v.key(.PageDown, ui.Mods {}, .Act("next"))
+    v.key(.Space, ui.Mods {}, .Act("next")); v.key(.Left, ui.Mods {}, .Act("back"))
+    v.key(.PageUp, ui.Mods {}, .Act("back")); v.key(.Backspace, ui.Mods {}, .Act("return"))
+    v.key(.Char(43), ui.Mods { shift: true }, .Act("size +"))
+    let chars = "=+-012ftch/sqmj"
+    let acts = ["size +","size +","size -","columns Auto","columns One","columns Two","flow","appearance","tab Contents","tab Highlights","tab Search","sidebar","quiet","header","panel Thought"]
+    for i in 0..chars.len { v.key(.Char(chars.byte(i).to_u32()), ui.Mods {}, .Act(acts[i].clone())) }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let m = s.m
+    let p = color(m.palette[0]); let ink = color(m.palette[1])
+    let t = Ink { paper: p, text: ink, accent: color(m.palette[2]), soft: p.mix_srgb(ink, 0.09), muted: p.mix_srgb(ink, 0.7), rule: if m.fine { 1.0 } else { 3.0 }, radius: if m.round { 6.0 } else { 0.0 } }
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p) }) }) { mut v =>
+        keys(mut v, m)
+        if m.reader { reader(mut v, t, s) } else { library(mut v, t, s) }
+        if m.notice != "" { v.row("notice", ui.Box { pad: ui.Insets.xy(16.0, 7.0), style: v.style(ui.Style { bg: .Some(t.accent) }) }) { mut v => label(mut v, "message", m.notice, p) } }
+    }
+}

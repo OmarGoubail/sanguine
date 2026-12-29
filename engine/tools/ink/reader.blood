@@ -1,0 +1,91 @@
+namespace ink
+
+fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    if m.header {
+        v.row("header", ui.Box { h: .Fixed(46.0), pad: ui.Insets.xy(10.0, 0.0), gap: 4.0, align: .Center }) { mut v =>
+            button(mut v, t, "‹ Library", "library", false)
+            button(mut v, t, "Sidebar", "sidebar", m.sidebar)
+            v.space()
+            v.text("book", m.title, v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_USER), color: .Some(t.text) }))
+            v.space()
+            button(mut v, t, "Thought", "panel Thought", false)
+            button(mut v, t, "Aa", "appearance", m.panel == "Appearance")
+            button(mut v, t, "Quiet", "quiet", false)
+        }
+        line(mut v, t, "top", false)
+    }
+    v.row("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if m.sidebar {
+            v.col("sidebar", ui.Box { w: .Fixed(279.0), h: .Fill }) { mut v =>
+                v.row("tabs", ui.Box { h: .Fixed(43.0), justify: .Center, align: .Center }) { mut v =>
+                    for tab in ["Contents", "Highlights", "Search"] { button(mut v, t, tab, "tab $tab", m.tab == tab) }
+                }
+                line(mut v, t, "rule", false)
+                if m.tab == "Search" {
+                    v.col("search", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                        field(mut v, t, m, m.hint, false)
+                        v.row("actions", ui.Box { gap: 4.0 }) { mut v =>
+                            button(mut v, t, "Find", "find", true)
+                            button(mut v, t, "Exact", "exact", m.exact)
+                        }
+                    }
+                }
+                v.scroll(m.tab, ui.Box { h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
+                    entries(mut v, t, m)
+                    if m.rows.len() == 0 { label(mut v, "empty", "No ${m.tab.lower()} entries", t.muted) }
+                }
+            }
+            line(mut v, t, "spine", true)
+        }
+        v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if m.selection != "" {
+                v.row("selection", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { overlay: true, bg: .Some(t.soft) }) }) { mut v =>
+                    for c in ["yellow", "green", "blue", "red", "purple"] { button(mut v, t, c, "color $c", false) }
+                    button(mut v, t, "Copy", "copy", false)
+                    if m.picked { button(mut v, t, "Remove", "color remove", false) }
+                    button(mut v, t, "×", "escape", false)
+                }
+            } else if m.note != "" {
+                v.col("note", ui.Box { pad: ui.Insets.all(14.0), style: v.style(ui.Style { overlay: true, bg: .Some(t.soft) }) }) { mut v =>
+                    v.text_box("text", m.note, .Fill, .Fixed(90.0), v.style(ui.Style { color: .Some(t.text) }))
+                    v.row("actions", ui.Box {}) { mut v => button(mut v,t,"Go to note","follow",true); button(mut v,t,"Close","escape",false) }
+                }
+            }
+            v.row("pages", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                for i in 0..m.texts.len() {
+                    v.image("page$i", ui.Size { w: m.pw.to_f32() / 2.0, h: m.ph.to_f32() / 2.0 }, s.images[i])
+                    v.describe(0u8, m.texts[i])
+                    v.on_input(|move e| match e.kind {
+                        .Down { .. } => .Send(.Down(e.x.to_i32(), e.y.to_i32())),
+                        .Up { .. } => .Send(.Up(i, e.x.to_i32(), e.y.to_i32())),
+                        .Wheel { dy, .. } => .Send(.Act("wheel ${dy.to_i32()}")),
+                        _ => .Pass,
+                    })
+                }
+            }
+            if m.panel == "Appearance" {
+                v.row("preview",ui.Box { h: .Fill, justify: .End }) { mut v =>
+                    line(mut v,t,"right",true); panel(mut v,t,m)
+                }
+            }
+        }
+        if m.panel != "" && m.panel != "Appearance" { line(mut v,t,"right",true); panel(mut v,t,m) }
+    }
+    if m.header {
+        line(mut v,t,"bottom",false)
+        v.row("footer", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(12.0,0.0), align: .Center, gap: 12.0 }) { mut v =>
+            button(mut v,t,"‹","back",false)
+            label(mut v,"chapter",m.chapter,t.text)
+            if m.back != "" && m.note == "" { button(mut v,t,"Return to ${m.back}","return",true); button(mut v,t,"×","stay",false) }
+            let pc = m.progress.to_f32()
+            let tracks = [ui.GridTrack.Fr { n: pc }, ui.GridTrack.Fr { n: 100.0 - pc }]
+            v.grid("meter", ui.Box { h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.soft) }) }, tracks) { mut v =>
+                v.rect("fill", ui.Box { h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.accent) }) })
+            }
+            if m.page is .Some(page) && s.width > 920 { label(mut v,"page",page,t.muted) }
+            label(mut v,"percent","${m.progress}%",t.accent)
+            button(mut v,t,"›","next",false)
+        }
+    }
+}

@@ -1,0 +1,41 @@
+namespace ink
+
+// The same scene, hit testing, key bindings, fields and renderer as the live window.
+fn replay(line: str, mut w: ui.Scene<Msg>, mut s: State, sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Stdio } {
+    let a = std.text.split_whitespace(line)
+    if a.len() == 0 { return true }
+    if a.len() < 2 { return false }
+    let op = a[0]
+    if op == "capture" {
+        std.sys.Stdio.eprintln("${a[1]}: ${s.m.screen} ${s.m.title} ${s.m.chapter} ${s.m.progress}%")
+        return sh.screenshot(a[1])
+    }
+    if op == "copied" { return s.m.clipboard == line[7..] && s.m.selection == "" }
+    if op == "chapter" { return s.m.chapter == line[8..] }
+    if op == "field" { return s.m.input == line[6..] }
+    if op == "size" { return s.m.controls.len() > 1 && s.m.controls[1][0] == "${a[1]} pt" }
+    if op == "notice" { return s.m.notice == line[7..] }
+    if op == "panel" { return s.m.panel == line[6..] }
+    if op == "screen" { return !s.m.reader && s.m.screen == line[7..] }
+    if op == "text" { w.input_with(mut s, .Commit { text: line[5..].clone() }, draw, on); return true }
+    if op == "key" || op == "cmd" {
+        let k: ui.KeyIn = match a[1] {
+            "Right" => .Right, "Left" => .Left, "Space" => .Space, "Escape" => .Escape,
+            "Return" => .Enter, "Backspace" => .Backspace, "Tab" => .Tab,
+            _ => .Char { ch: a[1].byte(0).to_u32() },
+        }
+        w.input_with(mut s, .Key { key: k, mods: ui.Mods { cmd: op == "cmd" } }, draw, on)
+        return true
+    }
+    if a.len() < 3 { return false }
+    let x = (std.num.parse_f64(a[1]) ?? 0.0).to_f32()
+    let y = (std.num.parse_f64(a[2]) ?? 0.0).to_f32()
+    if op == "wheel" && a.len() == 4 {
+        w.input_with(mut s, .Wheel { x, y, dy: (std.num.parse_f64(a[3]) ?? 0.0).to_f32() }, draw, on)
+        return true
+    }
+    if op == "click" || op == "down" { w.input_with(mut s, .Down { x, y }, draw, on) }
+    if op == "click" || op == "up" { w.input_with(mut s, .Up { x, y }, draw, on) }
+    if op == "move" { w.input_with(mut s, .Move { x, y }, draw, on) }
+    op == "click" || op == "down" || op == "up" || op == "move"
+}

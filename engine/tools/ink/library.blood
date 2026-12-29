@@ -1,0 +1,134 @@
+namespace ink
+
+fn jacket(mut v: ui.View<Msg>, t: Ink, s: State, i: u64) {
+    let b = s.m.books[i]
+    if i < s.covers.len() && i < 24 && !s.covers[i].is_none() {
+        v.image("cover", ui.Size { w: 145.0, h: 204.0 }, s.covers[i])
+    } else {
+        v.col("cover",ui.Box { w: .Fixed(145.0), h: .Fixed(204.0), gap: 12.0, pad: ui.Insets.all(14.0), style: v.style(ui.Style { bg: .Some(if i % 2 == 0 { t.accent } else { t.text }) }) }) { mut v =>
+            v.text_box("jacket",b[0],.Fill,.Fixed(110.0),v.style(ui.Style { font: ui.Font.sized(20.0,ui.FACE_USER), color: .Some(t.paper) }))
+            v.text_box("by",b[1],.Fill,.Fixed(48.0),v.style(ui.Style { color: .Some(t.paper) }))
+        }
+    }
+}
+
+fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let shelf = m.screen == "Reading" || m.screen == "Covers" || m.screen == "Index"
+    v.row("library", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("rail", ui.Box { w: .Fixed(205.0), h: .Fill, gap: 6.0, pad: ui.Insets.xy(16.0, 18.0) }) { mut v =>
+            title(mut v,"brand","Sanguine",26.0,t.accent)
+            label(mut v,"section","LIBRARY",t.muted)
+            for name in ["Reading","Covers","Index","Journal","Statistics","Server","Devices","Agents","Jackets","Paths"] {
+                button(mut v,t,name,"view $name",m.screen == name)
+            }
+            line(mut v,t,"divider",false)
+            button(mut v,t,"+ Add EPUB","panel Import",false)
+            button(mut v,t,"Appearance","appearance",false)
+            button(mut v,t,"Sync now","sync",false)
+        }
+        line(mut v,t,"border",true)
+        v.col("main", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(30.0, 18.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                title(mut v,"heading",m.screen,30.0,t.accent)
+                if m.panel == "" && shelf {
+                    v.col("filter", ui.Box { w: .Fixed(205.0) }) { mut v => field(mut v,t,m,"Title or author",false) }
+                    button(mut v,t,"Find","filter",false)
+                }
+            }
+            line(mut v,t,"top",false)
+            if !shelf {
+                if m.panel == "" {
+                    v.scroll(m.screen,ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+                        controls(mut v,t,m)
+                        if m.week is .Some(days) {
+                            title(mut v,"week",m.summary ?? "",24.0,t.text)
+                            v.row("chart",ui.Box { h: .Fixed(161.0), gap: 8.0, align: .End, pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(t.soft) }) }) { mut v =>
+                                for i in 0..days.len() {
+                                    let d = days[i]
+                                    v.col_ix(i,ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                                        label(mut v,"value",d[1],t.text)
+                                        v.rect("bar",ui.Box { h: .Fixed((std.num.parse_f64(d[2]) ?? 2.0).to_f32()), w: .Fixed(28.0),style: v.style(ui.Style { bg: .Some(if d[1] == "0s" { t.muted } else { t.accent }) }) })
+                                        label(mut v,"day",d[0],t.muted)
+                                    }
+                                }
+                            }
+                        }
+                        entries(mut v,t,m)
+                        if m.rows.len() == 0 { label(mut v,"empty","Open a book to start a reading log.",t.muted) }
+                    }
+                } else {
+                    if m.panel == "Jacket preview" {
+                        title(mut v,"book",m.title,20.0,t.text)
+                        v.scroll("compare",ui.Box { h: .Fill }) { mut v =>
+                            v.row("art",ui.Box { gap: 16.0 }) { mut v =>
+                                for i in 0..2 {
+                                    v.col_ix(i,ui.Box { gap: 8.0 }) { mut v =>
+                                        label(mut v,"role",if i == 0 { "Original" } else { "New jacket" },t.accent)
+                                        if i < s.covers.len() && !s.covers[i].is_none() {
+                                            v.image("cover", ui.Size { w: 145.0, h: 204.0 }, s.covers[i])
+                                        } else { label(mut v,"empty","Unavailable",t.muted) }
+                                    }
+                                }
+                            }
+                        }
+                    } else if m.summary is .Some(text) {
+                        v.scroll(m.panel,ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                            let lines = std.text.lines(text)
+                            for i in 0..lines.len() {
+                                let words = lines[i]
+                                if m.panel == "Export" {
+                                    let width = if s.width > 740 { (s.width - 630) / 9 } else { 12u64 }
+                                    v.text_box("text$i",words,.Fill,.Fixed(20.0 + (words.len / width).to_f32() * 19.0),v.style(ui.Style { color: .Some(t.text),font: ui.Font.sized(14.0,ui.FACE_MONO) }))
+                                } else if i == 0 { title(mut v,"edition",words,21.0,t.accent) }
+                                else if words == "" { v.rect("sep$i",ui.Box { h: .Fixed(8.0) }) }
+                                else { v.text_box("line$i",words,.Fill,.Fixed(25.0 + (words.len / 42).to_f32() * 24.0),v.style(ui.Style { color: .Some(t.text),font: ui.Font.sized(16.0,ui.FACE_REGULAR) })) }
+                            }
+                        }
+                    } else { title(mut v,"editing",m.panel,22.0,t.text) }
+                }
+            } else {
+            v.row("sort", ui.Box { gap: 6.0 }) { mut v =>
+                for sort in ["Recent","Title","Author","Progress"] { button(mut v,t,sort,"sort $sort",m.sort == sort) }
+            }
+            v.scroll("list", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+                if m.books.len() == 0 {
+                    title(mut v,"empty","No books yet",24.0,t.text)
+                    button(mut v,t,"Add an EPUB","panel Import",true)
+                }
+                if m.screen == "Covers" {
+                    let unit = ui.GridTrack.Fr { n: 1.0 }
+                    let tracks: Vec<ui.GridTrack> = [unit]
+                    if s.width >= 980 || m.panel == "" { tracks.push(unit) }
+                    if s.width >= 1000 && m.panel == "" { tracks.push(unit); tracks.push(unit) }
+                    v.grid("covers",ui.Box { gap: 14.0 },tracks.view_of()) { mut v =>
+                        for i in 0..m.books.len() {
+                            let b = m.books[i]
+                            v.col_ix(i,ui.Box { gap: 6.0, h: .Fixed(294.0), style: v.style(ui.Style { hover_bg: .Some(t.soft), clip_children: true }) }) { mut v =>
+                                jacket(mut v,t,s,i)
+                                v.text_box("name",b[0],.Fill,.Fixed(46.0),v.style(ui.Style { font: ui.Font.sized(14.0,ui.FACE_USER), color: .Some(t.text) }))
+                                label(mut v,"by",b[1],t.muted)
+                            }
+                            v.on_click(.Act("open ${b[2]}"))
+                        }
+                    }
+                } else { for i in 0..m.books.len() {
+                    let b = m.books[i]
+                    if m.screen == "Reading" && i < 2 { label(mut v,"group$i",if i == 0 { "CONTINUE READING" } else { "OTHER BOOKS" },t.muted) }
+                    v.row_ix(i, ui.Box { gap: 22.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.soft) }) }) { mut v =>
+                        if m.screen != "Index" { jacket(mut v,t,s,i) }
+                        v.col("meta",ui.Box { gap: 8.0 }) { mut v =>
+                            title(mut v,"title",b[0],if i == 0 { 28.0 } else { 21.0 },t.text)
+                            label(mut v,"author",b[1],t.muted)
+                            label(mut v,"status",b[3],t.accent)
+                            button(mut v,t,if b[3].contains("%") { "Resume" } else { "Open" },"open ${b[2]}",true)
+                        }
+                    }
+                    v.on_click(.Act("open ${b[2]}"))
+                } }
+            }
+            }
+        }
+        if m.panel != "" { line(mut v,t,"right",true); panel(mut v,t,m) }
+    }
+}
