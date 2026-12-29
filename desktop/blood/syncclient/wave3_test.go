@@ -167,6 +167,12 @@ func TestWave3(t *testing.T) {
 	owner.setMarks(highlight("yellow"))
 	owner.must("sync")
 	tool("backup", backup)
+	unchanged := reader{t, owner.root, copyState(t, owner.state)}
+	owner.marks()[0].(object)["extra"].(object)["note"] = "written after backup"
+	owner.must("sync")
+	noteOnly := reader{t, owner.root, copyState(t, owner.state)}
+	owner.marks()[0].(object)["extra"].(object)["note"] = "keep this note"
+	owner.must("sync")
 	id := pairReader()
 	owner.must("rename", "id", id, "value", "Travel")
 	other.must("sync")
@@ -229,11 +235,26 @@ func TestWave3(t *testing.T) {
 	}
 	other.setMarks()
 	other.must("sync")
-	// The owner kept its original credential. It sees an actual tombstone
-	// in the restored log, alongside two records absent from the backup.
+	// Replay the same deletion against three confirmed snapshots: the
+	// backed-up version, a note-only edit, and a color-only edit.
+	if rows := unchanged.must("sync")["rows"].([]object); len(unchanged.marks()) != 0 || len(rows) != 2 {
+		t.Fatal("unchanged highlight survived an explicit deletion")
+	}
+	choices = noteOnly.must("sync")["rows"].([]object)
+	if len(choices) != 4 || len(noteOnly.marks()) != 1 || !strings.Contains(text(choices[0]["detail"]), "written after backup") || choices[1]["value"] != "server" {
+		t.Fatal("restored deletion discarded a note-only edit")
+	}
+	noteOnly.must("resolve", "id", text(choices[1]["id"]), "value", "server", "extra", text(choices[1]["extra"]))
+	if len(noteOnly.marks()) != 0 {
+		t.Fatal("explicit server choice did not remove the edited note")
+	}
 	choices = owner.must("sync")["rows"].([]object)
-	if len(owner.marks()) != 1 || owner.marks()[0].(object)["color"] != "purple" || owner.book()["progress"] != point(260) {
-		t.Fatal("a tombstone and missing records were treated alike")
+	if len(choices) != 8 || len(owner.marks()) != 2 || owner.marks()[0].(object)["color"] != "green" || owner.book()["progress"] != point(260) {
+		t.Fatalf("restored deletion discarded newer work: %v", choices)
+	}
+	other.must("sync")
+	if len(other.marks()) != 0 {
+		t.Fatal("a deleted highlight returned before a local choice")
 	}
 	for _, v := range choices {
 		if v["action"] == "resolve" && v["value"] == "local" {
@@ -242,8 +263,16 @@ func TestWave3(t *testing.T) {
 	}
 	owner.must("sync")
 	other.must("sync")
-	if len(other.marks()) != 1 || other.marks()[0].(object)["color"] != "purple" || other.book()["progress"] != point(260) {
+	if len(other.marks()) != 2 || other.book()["progress"] != point(260) {
 		t.Fatal("missing work did not recover after local choices")
+	}
+	notes := map[string]any{}
+	for _, item := range other.marks() {
+		m := item.(object)
+		notes[text(m["color"])] = m["extra"].(object)["note"]
+	}
+	if notes["green"] != "keep this note" || notes["purple"] != "keep this note" {
+		t.Fatal("local choices did not recover both notes")
 	}
 	// A refused local removal must not turn into a server deletion.
 	worker := copyState(t, owner.state)
@@ -254,7 +283,7 @@ func TestWave3(t *testing.T) {
 		t.Fatalf("save error lost: %v", err)
 	}
 	other.must("sync")
-	if len(other.marks()) != 1 {
+	if len(other.marks()) != 2 {
 		t.Fatal("uncommitted removal reached the server")
 	}
 	owner.move(0)

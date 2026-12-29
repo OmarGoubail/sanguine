@@ -38,7 +38,7 @@ type entity struct {
 	record, mark, local object
 }
 
-func (s *snapshot) entities(state object) (map[string]*entity, error) {
+func (s *snapshot) entities(state object) (map[string]*entity, int, error) {
 	books := map[string]book{}
 	for _, b := range s.Books {
 		books[b.Digest] = b
@@ -47,13 +47,17 @@ func (s *snapshot) entities(state object) (map[string]*entity, error) {
 	items := map[string]*entity{}
 	marks, ok := state["highlights"].(object)
 	if !ok {
-		return nil, errors.New("Cannot read saved highlights.")
+		return nil, 0, errors.New("Cannot read saved highlights.")
 	}
+	missing := 0
 	records, _ := state["books"].([]any)
 	for _, item := range records {
 		rec, _ := item.(object)
 		b, linked := books[text(rec["digest"])]
 		if !linked {
+			if rec["serverID"] != nil {
+				missing++
+			}
 			continue
 		}
 		e := entity{book: b, record: rec}
@@ -61,14 +65,14 @@ func (s *snapshot) entities(state object) (map[string]*entity, error) {
 		if p := text(rec["progress"]); p != "" {
 			pct, _ := rec["percentage"].(float64)
 			if pct < 0 || pct > 1 || len(p) > 4096 {
-				return nil, errors.New("Invalid local position.")
+				return nil, 0, errors.New("Invalid local position.")
 			}
 			e.local = object{"progress": p, "percentage": pct}
 		}
 		items["progress:"+b.ProgressID] = &e
 		list, ok := marks[b.Digest].([]any)
 		if !ok && marks[b.Digest] != nil {
-			return nil, errors.New("Invalid saved highlight list.")
+			return nil, 0, errors.New("Invalid saved highlight list.")
 		}
 		for _, m := range list {
 			h, _ := m.(object)
@@ -80,7 +84,7 @@ func (s *snapshot) entities(state object) (map[string]*entity, error) {
 			patch["quote"], patch["spine"], patch["color"] = h["quote"], h["spine"], h["color"]
 			patch["locator"] = object{"sanguine": float64(1), "start": h["start"], "end": h["end"]}
 			if !uuid.MatchString(id) || items[key] != nil || !validHighlight(patch) {
-				return nil, errors.New("Invalid local highlight. No changes sent.")
+				return nil, 0, errors.New("Invalid local highlight. No changes sent.")
 			}
 			items[key] = &entity{b, rec, h, patch}
 		}
@@ -90,7 +94,7 @@ func (s *snapshot) entities(state object) (map[string]*entity, error) {
 	for _, index := range []map[string]head{s.Base, s.Heads} {
 		for key, h := range index {
 			if e := items[key]; e != nil && e.book.Edition != h.Edition {
-				return nil, badReply
+				return nil, 0, badReply
 			}
 			if e, ok := byEdition[h.Edition]; ok && items[key] == nil && strings.HasPrefix(key, "annotation:") {
 				items[key] = &e
@@ -104,7 +108,7 @@ func (s *snapshot) entities(state object) (map[string]*entity, error) {
 			items[key] = &e
 		}
 	}
-	return items, nil
+	return items, missing, nil
 }
 
 func (e *entity) adopt(state object, key string, p object) {
@@ -147,7 +151,7 @@ func vote(local object, remote head) string {
 }
 
 func (s *snapshot) merge(state object, req map[string]string) error {
-	items, err := s.entities(state)
+	items, _, err := s.entities(state)
 	if err != nil {
 		return err
 	}
@@ -241,9 +245,12 @@ func describe(p object) string {
 }
 
 func (s *snapshot) rows(state object, req map[string]string, message string) (object, error) {
-	items, err := s.entities(state)
+	items, missing, err := s.entities(state)
 	if err != nil {
 		return nil, err
+	}
+	if missing > 0 {
+		message += fmt.Sprintf(" Books missing from the server: %d. Their reading data stays local.", missing)
 	}
 	var rows []object
 	for _, key := range slices.Sorted(maps.Keys(s.Conflicts)) {

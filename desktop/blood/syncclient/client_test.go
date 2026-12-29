@@ -138,12 +138,17 @@ func TestSaveAndRetry(t *testing.T) {
 	b := book{ID: 1, UUID: newID(), Title: "Test", Digest: d, ProgressID: pid, Size: 4}
 	b.Edition = "sanguine:" + b.UUID + ":EPUB:" + d
 	var attempts atomic.Int32
+	var missing atomic.Bool
 	var log []change
 	var retry []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		out := json.NewEncoder(w)
 		switch q.URL.Path {
 		case "/v1/books":
+			if missing.Load() {
+				out.Encode(object{"total": 0, "offset": 0, "items": []book{}})
+				return
+			}
 			out.Encode(object{"total": 1, "offset": 0, "items": []book{b}})
 		case "/v1/books/1/epub":
 			fmt.Fprint(w, "evil")
@@ -253,5 +258,14 @@ func TestSaveAndRetry(t *testing.T) {
 	r.must("sync")
 	if r.book()["progress"] != point(505) || attempts.Load() != 6 {
 		t.Fatal("later turn lost after restart")
+	}
+	missing.Store(true)
+	r.move(606)
+	r.setMarks(highlight("green"))
+	for _, op := range []string{"sync", "status"} {
+		msg := text(r.must(op)["message"])
+		if !strings.Contains(msg, "missing from the server") || r.book()["progress"] != point(606) || len(r.marks()) != 1 || attempts.Load() != 6 {
+			t.Fatalf("missing book or its local edits went unnoticed: %s", msg)
+		}
 	}
 }

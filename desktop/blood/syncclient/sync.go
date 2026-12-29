@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,10 +75,19 @@ func (s *snapshot) apply(v change) error {
 			return badReply
 		}
 		h.Patch = object{"progress": place, "percentage": pct}
-	} else if v.Deleted {
-		h.Patch = nil
-	} else if v.Data["color"] == nil {
-		h.Patch["color"] = "yellow"
+	} else {
+		if h.Patch["color"] == nil {
+			h.Patch["color"] = "yellow"
+		}
+		if v.Deleted {
+			// A tombstone carries the version the other reader deleted.
+			// After restore that reader may never have seen our last edit.
+			base := s.Base[key]
+			if base.Generation != s.Generation && base.Patch != nil && !reflect.DeepEqual(base.Patch, h.Patch) {
+				s.Conflicts[key] = true
+			}
+			h.Patch = nil
+		}
 	}
 	s.Heads[key] = h
 	if mine {
