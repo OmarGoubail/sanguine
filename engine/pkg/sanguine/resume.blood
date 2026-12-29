@@ -1,0 +1,80 @@
+namespace sanguine
+
+// Saved reading positions, as docs/reading-position.md defines them: `sanguine:1:SPINE:OFFSET:SHA256`. The offset is
+// a UTF-8 byte of Chapter.text, and the hash covers exactly those bytes, so a parser change that moves text inside an
+// unchanged EPUB cannot move a reader to another passage.
+
+/// The longest `sanguine:1` progress string, in ASCII bytes.
+pub const PROGRESS_BYTES: u64 = 117
+
+/// A decoded progress string.
+pub enum Saved {
+    /// A point in one edition, and the lowercase hex SHA-256 of the chapter text that its offset counts bytes of.
+    Point { at: Location, digest: str },
+    /// Another format, such as a KOReader path, or another Sanguine version. Keep it, but do not read it.
+    Foreign,
+}
+
+/// A `sanguine:1` string that breaks the format's rules.
+pub struct BadProgress { pub reason: str }
+
+/// A saved point that this edition, parser and reader cannot show. Keep the saved record and the current page.
+pub struct Unresolved { pub reason: str }
+
+/// Decodes a progress string without reading the book. Only `sanguine:1` is read; other strings are `Foreign`.
+pub fn Saved.decode(s: str) -> Saved fails { BadProgress } {
+    if !s.starts_with("sanguine:") { return .Foreign }
+    let fields = s.split(":")
+    if fields.len() < 2 || fields[1] != "1" { return .Foreign }
+    if s.len() > PROGRESS_BYTES { fail BadProgress { reason: "progress is longer than $PROGRESS_BYTES bytes" } }
+    if fields.len() != 5 { fail BadProgress { reason: "progress needs five fields" } }
+    let digest = fields[4]
+    if digest.len() != 64 || !std.enc.is_lower_hex(digest) { fail BadProgress { reason: "chapter hash is not 64 lowercase hex digits" } }
+    .Point { at: Location { spine: canonical(fields[2])?, offset: canonical(fields[3])? }, digest: digest.clone() }
+}
+
+/// An unsigned decimal `u64` with no sign, space or leading zero.
+priv fn canonical(s: str) -> u64 fails { BadProgress } {
+    let bytes: [u8] = s
+    if bytes.len == 0 { fail BadProgress { reason: "empty number" } }
+    for b in bytes {
+        if b < '0' || b > '9' { fail BadProgress { reason: "number $s is not unsigned decimal" } }
+    }
+    if bytes.len > 1 && bytes[0] == '0' { fail BadProgress { reason: "number $s has a leading zero" } }
+    std.num.parse_u64(s) catch { _ => fail BadProgress { reason: "number $s is too large" } }
+}
+
+/// The progress string of `at` in chapter text with fingerprint `digest`.
+pub fn Location.progress(at: Location, digest: str) -> str { "sanguine:1:${at.spine}:${at.offset}:$digest" }
+
+/// Lowercase hex SHA-256 of the normalized text of the chapter in view. It hashes each chapter it enters once.
+pub fn Reader.fingerprint(mut r: Reader) -> str {
+    if r.digest.is_empty() { r.digest = fingerprint(r.chapter.text) }
+    r.digest.clone()
+}
+
+priv fn fingerprint(text: str) -> str {
+    let bytes: [u8] = text
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+/// The length in bytes of the normalized text of the chapter in view.
+pub fn Reader.text_bytes(r: Reader) -> u64 { r.chapter.text.len() }
+
+/// Opens saved point `at` only where this edition still shows it: the spine entry exists, its normalized text is
+/// not empty and has fingerprint `digest`, the offset starts a UTF-8 character inside it, and the laid-out page
+/// holds that byte. Reads one chapter. The top line may start before `at`.
+pub fn Book.resume(book: Book, move fonts: Fonts, s: Settings, at: Location, digest: str) -> Reader needs { Entries } fails { Unresolved, zip.Error, std.sys.IoError, xml.Error } {
+    if at.spine >= book.spine.len() { fail Unresolved { reason: "spine entry ${at.spine} is outside the book, which has ${book.spine.len()}" } }
+    let sheets = Sheets.new()
+    let c = book.chapter_at(mut sheets, at.spine)?
+    if c.text.is_empty() { fail Unresolved { reason: "spine entry ${at.spine} has no text" } }
+    let found = fingerprint(c.text)
+    if found != digest { fail Unresolved { reason: "the text of spine entry ${at.spine} differs from the saved chapter" } }
+    if at.offset >= c.text.len() { fail Unresolved { reason: "byte ${at.offset} is past the chapter's ${c.text.len()} bytes" } }
+    if !c.text.is_char_boundary(at.offset) { fail Unresolved { reason: "byte ${at.offset} is inside a UTF-8 character" } }
+    let r = opened(move c, move sheets, move fonts, s, at)?
+    r.digest = found
+    if !r.contains(at.offset) { fail Unresolved { reason: "byte ${at.offset} does not show on a page" } }
+    r
+}

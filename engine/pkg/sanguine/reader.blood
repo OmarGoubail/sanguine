@@ -38,6 +38,8 @@ pub struct Reader {
     priv returns: Vec<Return>
     /// Total paragraphs shaped since opening, including any reshaped after eviction.
     pub shaped: u64
+    /// Lowercase hex SHA-256 of `chapter.text` once `fingerprint` has hashed it, or empty.
+    priv digest: str = ""
 }
 
 pub fn Reader.new(move chapter: Chapter, move fonts: Fonts, settings: Settings) -> Reader {
@@ -71,6 +73,11 @@ pub fn Book.read_at(book: Book, move fonts: Fonts, s: Settings, at: Location) ->
     if at.spine >= book.spine.len() { fail BadBook { reason: "bookmark outside book" } }
     let sheets = Sheets.new()
     let c = book.chapter_at(mut sheets, at.spine)?
+    opened(move c, move sheets, move fonts, s, at)?
+}
+
+/// A reader of chapter `c`, which spine entry `at.spine` holds, at byte `at.offset`, with its pictures loaded.
+priv fn opened(move c: Chapter, move sheets: Sheets, move fonts: Fonts, s: Settings, at: Location) -> Reader needs { Entries } fails { std.sys.IoError } {
     fonts.attach(mut c)
     let r = Reader.open_at(move c, move fonts, s, at.offset)
     r.sheets = move sheets
@@ -316,6 +323,7 @@ priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) needs { Entrie
     r.cache.leave_chapter(r.chapter.pictures)
     r.chapter = move c
     r.spine = spine
+    r.digest = ""
     r.floats = floated_blocks(r.chapter)
     r.clear_window()
     let _ = r.count.request()

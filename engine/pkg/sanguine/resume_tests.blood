@@ -1,0 +1,54 @@
+namespace sanguine
+
+// Hashes computed outside Blood: SHA-256 of the UTF-8 paragraph text, which is the whole normalized chapter text.
+priv const FIRST_HASH: str = "a9ae564fdc374ab1c1b3bc2644459f61624687d77b063e401beac500cc42f5d0"
+priv const SECOND_HASH: str = "866254e29051be71822223a16f4530ecb0afb947c6db571c30b126bbf4e82d13"
+
+priv fn refused(s: str) -> bool {
+    try { let _ = Saved.decode(s)?; false } catch { BadProgress { .. } => true }
+}
+
+test "progress strings decode only in their canonical sanguine:1 form" {
+    let hash = "704f0fb0dd187d67c6b8b2ef75a175bc9cce2fc9417d5f46d0b69998fcfbf98c"
+    let saved = Saved.decode("sanguine:1:1:206:$hash")?
+    assert saved is .Point { at, digest } && at == Location { spine: 1, offset: 206 } && digest == hash
+    let top = Saved.decode("sanguine:1:18446744073709551615:0:$hash")?
+    assert top is .Point { at, .. } && at.spine == std.u64.MAX
+    assert Location { spine: 3, offset: 0 }.progress(hash) == "sanguine:1:3:0:$hash"
+    for bad in ["sanguine:1:01:206:$hash", "sanguine:1:1:+206:$hash", "sanguine:1:1: 206:$hash", "sanguine:1:1::$hash",
+                "sanguine:1:18446744073709551616:0:$hash", "sanguine:1:1:206:${hash.upper()}",
+                "sanguine:1:1:206:${hash[0..63]}", "sanguine:1:1:206:$hash:", "sanguine:1:1:$hash"] {
+        assert refused(bad)
+    }
+    for other in ["sanguine:2:1:206:$hash", "sanguine:1x:1", "/body/DocFragment[2]/body/p[3].0", "epubcfi(/6/4!/4/2)", ""] {
+        assert Saved.decode(other)? is .Foreign
+    }
+}
+
+priv fn resumes(book: Book, at: Location, digest: str) -> bool needs { std.sys.Fs, Entries } fails { std.sys.IoError, BadBook, zip.Error, xml.Error } {
+    let s = Settings { width: 320, height: 240, margin: 16.0, size: 18.0 }
+    try { let _ = book.resume(literata()?, s, at, digest)?; true } catch { Unresolved { .. } => false, _ => ? }
+}
+
+test "a saved point resumes only on a character of the same chapter text that a page shows" {
+    let archive = zip.Archive.new()
+    archive.put("a.xhtml", "<html><body><p>A\u{e9}\u{4e2d} and more words</p></body></html>", .Deflated)?
+    archive.put("b.xhtml", "<html><body><p>Second chapter text.</p></body></html>", .Deflated)?
+    archive.put("c.xhtml", "<html><body></body></html>", .Deflated)?
+    provide { std.sys.Host, InMemory(archive) } {
+        let book = Book { spine: [0, 1, 2] }
+        let s = Settings { width: 320, height: 240, margin: 16.0, size: 18.0 }
+        // Byte 3 starts the CJK character; byte 2 is inside the e with an acute accent.
+        let r = book.resume(literata()?, s, Location { spine: 0, offset: 3 }, FIRST_HASH)?
+        assert r.contains(3) && r.bookmark().spine == 0 && r.fingerprint() == FIRST_HASH
+        assert !resumes(book, Location { spine: 0, offset: 2 }, FIRST_HASH)?
+        assert resumes(book, Location { spine: 0, offset: 0 }, FIRST_HASH)?
+        assert !resumes(book, Location { spine: 0, offset: 22 }, FIRST_HASH)?
+        assert !resumes(book, Location { spine: 0, offset: 3 }, SECOND_HASH)?
+        assert !resumes(book, Location { spine: 1, offset: 3 }, FIRST_HASH)?
+        assert !resumes(book, Location { spine: 3, offset: 0 }, FIRST_HASH)?
+        assert !resumes(book, Location { spine: 2, offset: 0 }, std.enc.hex_32(std.crypto.sha256([])))?
+        // The fingerprint follows the reader into the next chapter.
+        assert r.turn(book, false)? && r.bookmark().spine == 1 && r.fingerprint() == SECOND_HASH && r.text_bytes() == 20
+    }
+}
