@@ -2,7 +2,7 @@
 # Run in a private build directory. Use the workspace form of Blood's own
 # UI host: its ELF .deplibs directives need local-package assembly on Linux.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 revision=f3fc22cb0beab5bef698feaf274a7d472deb61af
 mkdir -p ui/tools/ink/lib
 if [[ ! -f ui/pkg/ui/package.blood ]]; then
@@ -24,17 +24,17 @@ Workspace {
 EOF
 cp -R "$root/engine/pkg/." ui/pkg/
 cp -R "$root/engine/tools/desk" ui/tools/
-cp "$root"/desktop/blood/ink/*.blood ui/tools/ink/
+cp "$root"/blood-desktop/ink/*.blood ui/tools/ink/
 awk '/LockedDep \{/ {block=$0; next} block {block=block "\n" $0; if (/^    }/) {if (block ~ /name: "(image|zip|xml|brotli)"/) print block; block=""}; next} {print}' "$root/engine/package.lock" > ui/package.lock
 ln -s "$root/engine/assets" ui/assets
 ln -s "$root/prototypes" prototypes
 ln -s "$root/desktop" desktop
-(cd ui && patch -p1 < "$root/desktop/blood/tls.patch")
+(cd ui && patch -p1 < "$root/blood-desktop/tls.patch")
 if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/
   cp wgpu/lib/libwgpu_native.so ui/tools/ink/lib/
   cd ui/pkg/ui/linux
-  cp "$root"/desktop/blood/host/drop_{x11,wayland,host}.h .
+  cp "$root"/blood-desktop/host/drop_{x11,wayland,host}.h .
   echo '#include "drop_host.h"' >> shell_linux.c
   awk '
     /^static void x11_set_identity/ {print "#include \"drop_x11.h\""; hooks++}
@@ -65,7 +65,7 @@ if [[ $(uname) == Linux ]]; then
   mv wayland.new wayland_linux.c
 else
   cd ui/pkg/ui/mac
-  cp "$root"/desktop/blood/host/drop_{mac,host}.h .
+  cp "$root"/blood-desktop/host/drop_{mac,host}.h .
   echo '#include "drop_host.h"' >> shell_mac.m
   # The reader has controls at the top left. Put the native traffic lights
   # above the content instead of drawing them over the Library button.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds a relocatable application in OUT, never installs or registers it.
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 case $(blood --version) in
   'blood 0.0.23 '*) ;;
   *) echo 'Use Blood 0.0.23.' >&2; exit 1 ;;
@@ -48,7 +48,7 @@ EOF
     ;;
   *) exit 1 ;;
 esac
-"$root/desktop/blood/stage.sh"
+"$root/blood-desktop/stage.sh"
 (cd ui && blood build ink.main -o "$bin/Sanguine")
 mkdir -p "$resources/fonts" "$resources/licenses"
 cp "$root"/engine/assets/fonts/*.ttf "$resources/fonts/"
@@ -60,6 +60,6 @@ if [[ $(uname) == Darwin ]]; then
   codesign --verify --strict "$out/Sanguine.app"
   ditto -c -k --keepParent "$out/Sanguine.app" "$out/Sanguine-mac.zip"
 else
-  cp "$root/desktop/blood/wgpu-native-MIT.txt" "$resources/licenses/"
+  cp "$root/blood-desktop/wgpu-native-MIT.txt" "$resources/licenses/"
   tar -czf "$out/Sanguine-linux.tar.gz" -C "$out" Sanguine
 fi

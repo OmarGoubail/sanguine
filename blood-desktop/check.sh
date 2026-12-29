@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?Supply the Sanguine executable}
 out=${2:?Supply a capture directory without spaces}
 mkdir -p "$out"
