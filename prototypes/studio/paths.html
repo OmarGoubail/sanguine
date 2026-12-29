@@ -81,33 +81,23 @@ aside.detail{display:none}
 .row[aria-current=true]{background:color-mix(in srgb,var(--red) 8%,var(--paper));box-shadow:inset 3px 0 0 var(--red)}
 .row.draft{background:color-mix(in srgb,var(--red) 6%,var(--paper));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--red) 35%,transparent)}
 .row.del .txt b{text-decoration:line-through;text-decoration-color:var(--red);text-decoration-thickness:2px}
-.lanes{position:relative;flex:none}
-.lanes .ln{position:absolute;top:0;bottom:0;width:1px;background:var(--ink);opacity:.28}
-.lanes .ln.on{width:3px;opacity:1;margin-left:-1px}
-.lanes svg{position:absolute;left:0;top:0;overflow:visible}
 .dot{position:absolute;top:21px;width:14px;height:14px;margin-left:-7px;border-radius:50%!important;border:2px solid var(--ink);background:var(--paper);z-index:1}
 .dot.learning{background:linear-gradient(90deg,var(--ink) 50%,var(--paper) 50%)}
 .dot.understood{background:var(--ink)}
 .dot.skipped{background:linear-gradient(135deg,var(--paper) 42%,var(--ink) 42% 58%,var(--paper) 58%)}
 .dot.add{box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--red)}
-.dot.sq{border-radius:0!important;background:var(--red);border-color:var(--red);width:10px;height:10px;margin-left:-5px;top:50%;margin-top:-5px}
 .gl{flex:none;display:block;overflow:visible}
-.row .gl{margin:9px 14px 0 6px}
-.row .txt{flex:1;min-width:0;padding:11px 0 12px}
+.topic{margin:28px 0 4px;display:flex;align-items:baseline;gap:10px}
+.topic .t-label{min-width:18px}
+.tree .row{border:0;padding-left:28px}
+.tree .row+.row .txt{border-top:1px solid color-mix(in srgb,var(--ink) 15%,transparent)}
+.tree .link{margin-left:28px;font-size:14px;font-weight:500;min-height:40px}
+.row .txt{flex:1;min-width:0;padding:11px 0 12px;overflow-wrap:anywhere}
 .row .txt b{display:block;font:700 17px/1.2 var(--serif)}
 .row .txt .rng{display:block;font-size:14px;margin-top:2px}
 .rowkick{display:block;color:var(--red);margin-bottom:3px}
 .row .st{flex:none;align-self:center;padding-left:12px;font:12px/1.3 var(--mono);color:var(--muted);text-align:right;max-width:120px}
 .row .st.bad{color:var(--red)}.row .st.done{color:var(--ink);font-weight:700}
-.row.bh{min-height:48px;border-bottom:0}
-.row.bh .txt{padding:18px 0 6px 6px}
-.row.bh .st{align-self:flex-end;padding-bottom:6px;max-width:none;white-space:nowrap}
-.row.fork{min-height:40px;border-bottom:0}
-.row.fork:hover,.row.bh:hover{background:none}
-.row.unpicked{opacity:.6}
-.row.orrow{min-height:44px}
-.row.orrow .txt{padding:4px 0 8px}
-.row.orrow .link{min-height:32px;font-size:14px;font-weight:500}
 .pick{flex:none;align-self:center;width:46px;height:46px;display:grid;place-items:center;margin-left:8px}
 .pick i{width:24px;height:24px;border:2px solid var(--ink);background:var(--paper);display:grid;place-items:center}
 .pick[aria-checked=true] i{background:var(--ink);color:var(--paper)}
@@ -115,17 +105,22 @@ aside.detail{display:none}
 .pick[aria-checked=true] i svg{opacity:1}
 @media(max-width:600px){.row .st{max-width:86px}.row .txt b{font-size:16px}}
 /* map */
-.mapwrap{overflow:auto;padding:12px 0}
-.map{display:block}
-.map .t1{font:700 12.5px var(--serif);fill:var(--ink)}
-.map .t2{font:10.5px var(--mono);fill:var(--muted)}
-.map .t3{font:700 10px var(--mono);fill:var(--red);letter-spacing:.8px}
-.map .bn{font:700 10px var(--mono);letter-spacing:1px;fill:var(--red)}
-.map .node{cursor:pointer}
-.map .hit{fill:transparent}
-.map .node:hover .hit{fill:var(--soft)}
-.map .node.sel .hit{fill:color-mix(in srgb,var(--red) 10%,var(--paper));stroke:var(--red);stroke-width:2}
-.map .node:focus{outline:none}.map .node:focus-visible .hit{stroke:#2a62d9;stroke-width:3}
+.map{margin-top:18px;container-type:inline-size}
+.roots{display:grid;gap:24px;margin:20px 0}
+@container(min-width:580px){.roots{grid-template-columns:repeat(auto-fit,minmax(270px,1fr))}}
+.map .row{border:var(--hair);padding:0 12px;background:var(--paper)}
+.map .row:hover{background:var(--soft)}
+.map .row[aria-current],.map .row.next{border-color:var(--red);box-shadow:inset 3px 0 var(--red)}
+.map .rng,.tree .rng{color:var(--muted)}
+.map .children{margin-left:12px}
+.map .branch{position:relative;min-width:0}
+.children>.branch{padding:16px 0 0 20px}
+.children>.branch::before,.children>.branch::after{content:'';position:absolute;left:0;border-color:var(--muted);pointer-events:none}
+.children>.branch::before{top:0;bottom:0;border-left:1px solid var(--muted)}
+.children>.branch:last-child::before{bottom:auto;height:44px}
+.children>.branch::after{top:44px;width:20px;border-top:1px solid var(--muted)}
+.map .end{border-top:var(--rule);padding-top:16px}
+.map .end p{margin:6px 0 12px}
 /* detail */
 .dhead{display:flex;align-items:center;height:52px;border-bottom:var(--rule);position:sticky;top:0;background:var(--paper);z-index:2}
 .dhead .t-label{flex:1;padding:0 20px}
@@ -315,8 +310,6 @@ function hours(m){return m>=60?(Math.round(m/6)/10)+' h':m+' min'}
 function remaining(p){return readingOrder(p).filter(it=>live(it)&&!['understood','skipped'].includes(it.mark)).reduce((t,it)=>t+(it.min||0)*(1-(coverage(it)||0)),0)}
 function draftCount(p){return Object.values(p.items).filter(it=>it.st&&it.kind!=='choice').length}
 function keptCount(p){return Object.values(p.items).filter(it=>it.st&&it.kind!=='choice'&&it.keep).length}
-function branchStats(p,br){const its=p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br&&live(it)).map(it=>it.kind==='choice'?p.items[it.pick]:it).filter(Boolean);
- const u=its.filter(it=>it.mark==='understood').length;return`${u} of ${its.length} understood`}
 
 // ---------- glyphs ----------
 // book outline = the edition; grey band = the chosen range, where it sits in the book; red fill = reading coverage
@@ -336,12 +329,6 @@ const dot=(m,add)=>`<i class="dot ${m||'none'}${add?' add':''}"></i>`;
 const meter=v=>`<span class="meter"><i style="width:${Math.round(v*100)}%"></i></span>`;
 
 // ---------- outline ----------
-const LX=i=>11+i*14;
-function lanes(p,br,kind=''){const nb=p.branches.length,w=LX(nb-1)+11;let h=`<span class="lanes" style="width:${w}px">`;
- if(kind==='root'||kind==='end'){const x0=LX(0);let d='';for(let i=0;i<nb;i++)d+=kind==='root'?`M${x0} 0V6C${x0} 26 ${LX(i)} 16 ${LX(i)} 40`:`M${LX(i)} 0C${LX(i)} 16 ${x0} 10 ${x0} 28`;
-  h+=`<svg width="${w}" height="40"><path d="${d}" fill="none" stroke="var(--ink)" stroke-width="1.5"/></svg>`}
- else for(let i=0;i<nb;i++)h+=`<i class="ln${i===br?' on':''}" style="left:${LX(i)}px"></i>`;
- return h+'</span>'}
 // one signal per row; the detail shows all three
 function status(p,it){const c=chk(it),cov=coverage(it);
  if(c==='nil')return['Not in library','bad'];if(c==='unres')return['Needs a chapter','bad'];if(c==='chg')return['Check again','bad'];
@@ -355,64 +342,40 @@ function rowKick(p,it){const nu=nextUp(p),t=[];if(it.st)t.push(stTag(it));
  return t.length?`<span class="t-label rowkick">${t.join(' · ')}</span>`:''}
 const tick='<svg viewBox="0 0 16 16"><path d="M2.5 8.5l3.5 3.5 7.5-8"/></svg>';
 function checkBtn(it){return`<button class="pick" data-keep="${it.id}" role="checkbox" aria-checked="${!!it.keep}" aria-label="${it.st==='del'?'Apply removal of':'Include'} ${esc(title(it))}"><i>${tick}</i></button>`}
-function itemRow(p,it,br,cls=''){const s=status(p,it);
- const sub=it.kind==='note'?'A note you write in Ink':it.st==='edit'&&it.desc?it.desc:rangeLabel(it);
- return`<div class="row${cls}${p.rev>0&&it.st?' draft':''}${it.st==='del'&&it.keep?' del':''}" data-sel="${it.id}" ${S.sel===it.id?'aria-current="true"':''}>${lanes(p,br)}${dot(it.mark,it.st==='add')}${glyph(it)}
- <button class="txt" data-sel="${it.id}">${rowKick(p,it)}<b>${esc(title(it))}</b><span class="rng">${esc(sub)}</span></button>${it.st?checkBtn(it):`<span class="st ${s[1]}">${esc(s[0])}</span>`}</div>`}
-function outline(p){let h=`<div class="tree">`;
- h+=`<div class="row fork">${lanes(p,-1,'root')}<span class="txt t-meta" style="padding:12px 0 0 8px">${p.branches.length} branches · read them in any order</span></div>`;
- p.branches.forEach((name,br)=>{const its=p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br);if(!its.length)return;
-  h+=`<div class="row bh">${lanes(p,br)}<i class="dot sq" style="left:${LX(br)}px"></i><span class="txt"><span class="t-label red">${esc(name)}</span> <span class="t-meta">· ${p.rev?branchStats(p,br):its.length+(its.length>1?' steps':' step')}</span></span></div>`;
-  for(const it of its){
-   if(it.kind!=='choice'){h+=itemRow(p,it,br);continue}
-   const opts=it.opts.map(o=>p.items[o]).filter(Boolean),picked=opts.filter(o=>o.id===it.pick),others=opts.filter(o=>o.id!==it.pick);
-   for(const o of picked)h+=itemRow(p,o,br);
-   if(others.length){if(S.showAlt[it.id])for(const o of others)h+=itemRow(p,o,br,' unpicked');
-    h+=`<div class="row orrow">${lanes(p,br)}<span style="width:36px;flex:none"></span><span class="txt"><button class="link" data-alt="${it.id}">${S.showAlt[it.id]?'Hide the alternative':`Or read: ${esc(others.map(title).join(', '))}`}</button></span></div>`}}});
- for(const it of p.seq.map(i=>p.items[i]).filter(it=>it&&it.br==='end'))h+=itemRow(p,it,-1,' end').replace(/<span class="lanes"[\s\S]*?<\/span>/,lanes(p,-1,'end')).replace('class="dot ','style="left:'+LX(0)+'px" class="dot ');
- return h+'</div>'}
-// put the learning dot on the row's own lane
-function placeDots(root){root.querySelectorAll('.row[data-sel]').forEach(r=>{const p=P(),it=p.items[r.dataset.sel];const d=r.querySelector(':scope>.dot');if(!d||!it||d.style.left)return;
- const br=it.in?p.items[it.in].br:it.br;d.style.left=(br==='end'?LX(0):LX(br))+'px'})}
 
-// ---------- map ----------
-function wrap(s,n,max){const words=s.split(' '),out=[];let cur='';for(const w of words){if((cur+' '+w).trim().length>n){out.push(cur);cur=w}else cur=(cur+' '+w).trim()}out.push(cur);
- if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/.{0,1}$/,'…')}return out.filter(Boolean)}
-function map(p){const nb=p.branches.length,avail=Math.max(340,Math.min(760,$('#main').clientWidth||700)-48),colW=Math.max(150,Math.min(250,Math.floor(avail/nb))),W=colW*nb,slot=104,top=126;
- const cols=p.branches.map((_,br)=>p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br));const depth=Math.max(1,...cols.map(c=>c.length));
- const endY=top+depth*slot+34,H=endY+110,pos={};let svg='',edges='',gx=W/2;
- cols.forEach((its,br)=>{const lx=br*colW+16;its.forEach((it,k)=>{pos[it.id]={x:lx,y:top+k*slot+20};if(it.kind==='choice')it.opts.forEach(o=>pos[o]=pos[it.id])})});
- // trunk and branches
- edges+=`<path d="M${gx} 58V76" stroke="var(--ink)" stroke-width="3"/>`;
- cols.forEach((its,br)=>{const lx=br*colW+16;if(!its.length)return;const last=pos[its[its.length-1].id].y;
-  edges+=`<path d="M${gx} 76H${lx}V${endY-16}H${gx}V${endY}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linejoin="miter"/>`;
-  const nm=p.branches[br].toUpperCase(),mx=Math.floor((colW-24)/7.2);svg+=`<text class="bn" x="${lx+12}" y="98">${esc(nm.length>mx?nm.slice(0,mx-1)+'…':nm)}</text>`});
- // cross-branch "after" links
- for(const it of Object.values(p.items)){const t=pos[it.id];if(!t||it.br==='end'||it.in)continue;for(const a of it.after||[]){const s=pos[a];if(!s||s.x===t.x)continue;
-  // orthogonal route: out of the gap under the source row, along the clear gutter left of the target lane
-  const gy=s.y+slot-28,gx2=t.x-12;edges+=`<path d="M${s.x} ${gy}H${gx2}V${t.y}H${t.x-9}" fill="none" stroke="var(--ink)" stroke-width="1.4" stroke-dasharray="4 3"/><path d="M${t.x-7} ${t.y}l-6-3.5v7z" fill="var(--ink)"/>`}}
- // goal
- svg+=`<g class="node" tabindex="0" role="button" aria-label="Goal"><rect x="${Math.max(4,gx-170)}" y="6" width="${Math.min(340,W-8)}" height="52" fill="var(--ink)"/>`+
-  (gl=>gl.map((l,i)=>`<text class="t1" x="${gx}" y="${(gl.length>1?28:37)+i*17}" text-anchor="middle" style="fill:var(--paper)">${esc(l)}</text>`).join(''))(wrap(p.goal,Math.floor(Math.min(340,W-8)/7.6),2))+'</g>';
- const nu=nextUp(p);
- const node=(it,x,y,w)=>{const sh=it.kind==='choice'?p.items[it.pick]:it;if(!sh)return'';const c=chk(sh);const tl=Math.max(10,Math.floor((w-62)/6.8));
-  let g=`<g class="node${S.sel===it.id||S.sel===sh.id?' sel':''}" data-sel="${sh.id}" tabindex="0" role="button" aria-label="${esc(title(sh))}">`;
-  g+=`<rect x="${x+9}" y="${y-22}" width="${w-29}" height="${slot-12}" fill="var(--paper)"/><rect class="hit" x="${x-12}" y="${y-22}" width="${w-8}" height="${slot-8}"/>`;
-  if(it.st||sh.st)g+=`<rect x="${x-12}" y="${y-22}" width="${w-8}" height="${slot-8}" fill="none" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
-  if(it.kind==='choice')g+=`<g transform="translate(${x+17},${y-14})" opacity=".45">${glyph(p.items[it.opts.find(o=>o!==it.pick)]||sh,20,54).replace(/class="gl"[^>]*>/,'>').replace('<svg','<g').replace('</svg>','</g>')}</g>`;
-  g+=`<g transform="translate(${x+12},${y-18})">${glyph(sh,20,54).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</g>`;
-  g+=`<circle cx="${x}" cy="${y}" r="7" fill="${sh.mark==='understood'?'var(--ink)':'var(--paper)'}" stroke="${it.st==='add'||sh.st==='add'?'var(--red)':'var(--ink)'}" stroke-width="2"/>`;
-  if(sh.mark==='learning')g+=`<path d="M${x} ${y-6}a6 6 0 0 0 0 12z" fill="var(--ink)"/>`;
-  if(sh.mark==='skipped')g+=`<path d="M${x-5} ${y+5}L${x+5} ${y-5}" stroke="var(--ink)" stroke-width="2"/>`;
-  let ty=y-8;const tx=x+44;
-  const kick=it.kind==='choice'?'READ ONE OF':nu&&nu.id===sh.id?'NEXT UP':it.st==='add'?'+ DRAFT':it.st==='del'?'− REMOVE':'';
-  if(kick){g+=`<text class="t3" x="${tx}" y="${ty}">${kick}</text>`;ty+=14}
-  for(const l of wrap(title(sh),tl,2)){g+=`<text class="t1" x="${tx}" y="${ty}"${it.st==='del'&&it.keep?' text-decoration="line-through"':''}>${esc(l)}</text>`;ty+=15}
-  const sub=c==='ok'||c==='chg'?rangeLabel(sh):CHECK[c]||'';for(const l of wrap(sub,tl,2)){g+=`<text class="t2" x="${tx}" y="${ty}"${c&&c!=='ok'?' style="fill:var(--red)"':''}>${esc(l)}</text>`;ty+=13}
-  return g+'</g>'};
- cols.forEach((its,br)=>its.forEach(it=>{const q=pos[it.id];svg+=node(it,q.x,q.y,colW)}));
- for(const it of p.seq.map(i=>p.items[i]).filter(it=>it&&it.br==='end'))svg+=node(it,gx,endY+8,Math.min(260,colW+60));
- return`${W>avail+20?'<p class="meta" style="margin:8px 0 0">Scroll sideways to see every branch.</p>':''}<div class="mapwrap"><svg class="map" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Path map">${edges}${svg}</svg></div>`}
+function itemRow(p,it,mapped=false){
+ const s=status(p,it),sub=it.kind==='note'?'A note you write in Ink':it.st==='edit'&&it.desc?it.desc:chk(it)==='nil'?B[it.b].a:rangeLabel(it);
+ const classes=['row',it.st&&'draft',it.st==='del'&&it.keep&&'del',nextUp(p)?.id===it.id&&'next'].filter(Boolean).join(' ');
+ return `<div class="${classes}" data-sel="${it.id}" ${S.sel===it.id?'aria-current="true"':''}>
+ <button class="txt" data-sel="${it.id}">${rowKick(p,it)}<b>${esc(title(it))}</b><span class="rng">${esc(sub)}</span></button>
+ ${it.st?checkBtn(it):mapped?'':`<span class="st ${s[1]}">${esc(s[0])}</span>`}</div>`}
+function outline(p){
+ const steps=readingOrder(p);let h='<div class="tree">';
+ for(const [br,name] of p.branches.entries()){
+  const items=steps.filter(it=>(it.in?p.items[it.in]:it).br===br);if(!items.length)continue;
+  h+=`<h3 class="topic t-title"><span class="t-label red">${String(br+1).padStart(2,'0')}</span>${esc(name)}</h3>`;
+  for(const it of items){h+=itemRow(p,it);if(!it.in)continue;
+   const others=p.items[it.in].opts.filter(id=>id!==it.id&&p.items[id]).map(id=>p.items[id]);if(!others.length)continue;
+   const open=!!S.showAlt[it.in];
+   h+=`<button class="link" data-alt="${it.in}" aria-expanded="${open}">${open?'Hide the alternative':`Or read: ${esc(others.map(title).join(', '))}`}</button>`;
+   if(open)for(const alt of others)h+=itemRow(p,alt);
+  }
+ }
+ for(const it of steps.filter(it=>it.br==='end'))h+=`<h3 class="topic t-title">Bring it together</h3>`+itemRow(p,it);
+ return h+'</div>'}
+
+// Connect readings by prerequisite, even when they belong to different topics.
+function map(p){
+ const steps=readingOrder(p),readings=steps.filter(it=>it.br!=='end');
+ function branch(it){
+  const children=readings.filter(child=>prereqs(p,child).includes(it.in||it.id));
+  return `<div class="branch">${itemRow(p,it,true)}${children.length?`<div class="children">${children.map(branch).join('')}</div>`:''}</div>`}
+ const roots=readings.filter(it=>!prereqs(p,it).length);
+ let h=`<div class="map">${roots.length<readings.length?'<p>Follow a line down to see what to read next.</p>':''}<div class="roots">${roots.map(branch).join('')}</div>`;
+ for(const it of steps.filter(it=>it.br==='end')){
+  const sources=prereqs(p,it).map(id=>p.items[id]).filter(Boolean).map(x=>x.kind==='choice'?p.items[x.pick]:x);
+  h+=`<div class="end"><span class="t-label red">Bring it together</span><p>${sources.length?'After '+esc(new Intl.ListFormat('en').format(sources.map(title)))+'.':''}</p>${itemRow(p,it,true)}</div>`}
+ return h+'</div>'}
 
 // ---------- views ----------
 const crumb=rest=>`<div class="t-label crumb"><button data-go="home">Paths</button>${rest?' › '+rest:''}</div>`;
@@ -484,7 +447,7 @@ function key(){const k=(sw,t)=>`<div><span class="sw">${sw}</span><span>${t}</sp
  <h4>Check: can Ink find it?</h4>${k(g({}),'<b>Verified.</b> Contents entry and opening words match your copy.')}${k(glyph({b:'ostrom'},16,44),'<b>Not in library.</b> Title and author only. No range, can’t start.')}
  ${k(glyph({b:'wp',check:'unres'},16,44),'<b>Needs a chapter.</b> The agent named a place your copy does not have.')}${k(g({check:'chg'}),'<b>Check again.</b> The text changed since the check.')}
  <h4>Learning mark: only you set it</h4>${MARKS.map(([m,t])=>k(dot(m),t)).join('')}${k(dot('none',1),'In a draft. Not in your path yet.')}
- <h4>Tree</h4>${k('<span style="display:block;width:3px;height:40px;background:var(--ink)"></span>','A branch. Read branches in any order.')}${k('<span class="t-label red">One of 2</span>','Read one of these. Picking one hides the others; nothing is deleted.')}</div>`}
+ <h4>Tree</h4>${k('└─','The lower reading builds on the one above it.')}${k('<span class="t-label red">One of 2</span>','Read one of these. Picking one hides the others; nothing is deleted.')}</div>`}
 const closeBtn=`<button class="closeDetail" data-act="close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`;
 const panel=(label,body)=>`<div class="dhead"><span class="t-label">${label}</span>${closeBtn}</div><div class="dbody">${body}</div>`;
 function manageHtml(p){const locked=p.drafts==='locked';
@@ -640,7 +603,7 @@ function render(){const main=$('#main'),det=$('#detail'),key=S.view+S.pid,same=r
  const p=P();$('#where').textContent=EMBED||S.view==='home'?'':S.view==='path'&&p?(p.rev?'Path':'Draft path'):'New path';
  $('#shell').classList.toggle('two',S.view==='path'&&!!S.sel);
  main.innerHTML=S.view==='path'&&p?pathView(p):S.view==='new'?newView():homeView();
- if(S.view==='path'&&p){placeDots(main);det.innerHTML=detailHtml();det.classList.toggle('open',!!S.sel)}else{det.innerHTML='';det.classList.remove('open')}
+ if(S.view==='path'&&p){det.innerHTML=detailHtml();det.classList.toggle('open',!!S.sel)}else{det.innerHTML='';det.classList.remove('open')}
  if(same)main.scrollTop=st;if(sameSel)det.scrollTop=dst;render.k=key;render.s=S.sel}
 function go(view,pid){S.view=view;if(pid)S.pid=pid;S.sel=null;S.picker=null;render();$('#main').scrollTop=0}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-keep],[data-open],[data-go],[data-path],[data-alt],[data-mode],[data-mark],[data-pick],[data-askc],[data-ex],[data-act],[data-sel]');if(!t)return;const d=t.dataset,p=P();
@@ -656,12 +619,10 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-keep],[dat
  if(d.ex){S.form.goal=d.ex;S.form.notice=null;if(S.view!=='new')go('new');else render();return}
  if(d.act){act(d.act,t);return}
  if(d.sel){S.sel=d.sel;S.picker=null;render();if(innerWidth<900)$('#detail').scrollTop=0}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.sel){S.sel=null;S.picker=null;render()}
- if((e.key==='Enter'||e.key===' ')&&e.target.matches('g[data-sel]')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.sel){S.sel=null;S.picker=null;render()}});
 document.addEventListener('input',e=>{if(e.target.id==='goalin'){S.form.goal=e.target.value;e.target.nextElementSibling.textContent=e.target.value.length+'/80'}
  if(e.target.id==='noteTxt')S.notes[S.pid]=e.target.value;
  if(e.target.id==='hpw')S.form.hpw=+e.target.value;if(e.target.id==='optCh')S.form.chapters=e.target.checked});
-let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(S.mode==='map'&&S.view==='path')render()},120)});
 // deep links for review: #econ, #econ/map, #econ/e3, #hist, #test, #new, #econ/key
 (function boot(){if(EMBED)$('.sim').hidden=true;const [a,b]=location.hash.slice(1).split('/');
  if(a==='new')S.view='new';

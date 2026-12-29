@@ -42,8 +42,8 @@ Sanguine's own field guide already defers reading goals and streaks (`prototypes
 Use the last option. The tree prototype (`prototypes/studio/paths.html`) follows it:
 
 1. The goal is the heading. The current book and one primary action, "Continue reading", follow it.
-2. "See the path" opens the outline. Switch to Map to see the branches and alternatives.
-3. Each row shows one status. Open the step to see reading coverage, learning mark and location check separately.
+2. "See the path" opens a table of contents grouped by topic. Each row shows one status. Open the step for details or reveal an alternative below it.
+3. Map connects each reading to the ones that build on it, even across topics. Independent starting points stack on phones. The final note names its sources instead of crossing branches with lines.
 4. Review an assistant draft separately. Accept individual changes or the whole draft. The current path stays in place until then.
 5. Path settings holds history, agent access and pace. Catch me up moves "today" forward. It marks nothing done.
 
