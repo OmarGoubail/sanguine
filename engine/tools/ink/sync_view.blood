@@ -64,7 +64,7 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
     }
     req.opened = s.r.digest.clone()
     if !SyncBus.submit(s.root,req) { fail InkError { message: "The library worker is busy. Try again." } }
-    s.sync = SyncState { busy: true, message: "Contacting library…" }
+    s.sync = SyncState { busy: true, message: if req.op == "devices" { "Checking device access…" } else { "Contacting library…" } }
     if req.op == "resolve" && req.value == "server" && req.id.starts_with("progress:") { s.sync.reopen = req.digest.clone() }
     s.m.notice = s.sync.message.clone()
     if op != "sync" && op != "view" { s.m.panel = ""; s.m.input = ""; s.m.extra = "" }
@@ -90,7 +90,7 @@ fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs } fails { InkErro
     true
 }
 
-fn sync_view(mut s: State) {
+fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let t = s.sync.target
     match s.m.panel {
         "Pair" => {
@@ -137,9 +137,16 @@ fn sync_view(mut s: State) {
         },
         _ => {
             s.m.controls = match s.m.screen {
-                "Devices" => [["","Pair","panel Pair","Approve","panel Approve","Refresh","network devices"],["","Disconnect…","network disconnect","Forget locally…","network forget"]],
+                "Devices" => [["","Pair","panel Pair","Approve","panel Approve","Refresh","network devices"]],
                 "Agents" => [["","Grant access","panel Share book","Refresh","network agents"]],
                 _ => [["","Sync now","sync","Catalog","network status"],["","New collection","panel New collection","Edit membership","panel Collections"]],
+            }
+            if s.m.screen == "Devices" {
+                // Pairing is local. The owner list can fail offline or be unavailable to readers.
+                if (sync_exists("${s.root}/blood-access/device.json") ?? false) && (try sync_credentials(s.root)) is .Ok(auth) && auth.device_id != "" {
+                    s.m.controls.push(["","Disconnect…","network disconnect","Forget locally…","network forget"])
+                }
+                if s.m.notice == s.sync.message { s.m.notice = "" }
             }
             if s.sync.message != "" { s.m.rows.push([s.sync.message.clone(),"",""]) }
             for i in 0..s.sync.rows.len() {

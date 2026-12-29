@@ -93,6 +93,7 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
                 let dropped = store_drop(s.root,mut s.db,arg)?
                 s.m.notice = dropped.notice
                 if dropped.digest == "" { return false }
+                if dropped.items > 1 { return true }
                 d = dropped.digest
             } else if op == "browse" || op == "import" {
                 let path = if op == "browse" { choose_file()? } else if arg == "" { s.m.input.trim() } else { arg.clone() }

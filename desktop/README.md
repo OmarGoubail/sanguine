@@ -5,7 +5,7 @@ Run `desktop/blood/build.sh OUT_DIR` from the checkout root. Use an empty output
 | Target | Build requirements | Run from OUT_DIR | Transfer package |
 | --- | --- | --- | --- |
 | Linux x86-64 | C compiler, unzip, Vulkan driver, Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development headers | `Sanguine/Sanguine` | `Sanguine-linux.tar.gz` |
-| macOS 14+ | Xcode command line tools and Metal | `Sanguine.app/Contents/MacOS/Sanguine` | `Sanguine-mac.zip` |
+| macOS 15.0+ | Xcode command line tools and Metal | `Sanguine.app/Contents/MacOS/Sanguine` | `Sanguine-mac.zip` |
 
 Both builds need Blood 0.0.23, Bash, curl, tar, patch and shasum. The first build needs network access. The script verifies the Blood sources and the Linux wgpu-native download. Set `BLOOD_SOURCE` to the absolute path of a Blood Git clone with the locked revision to skip the source download. Set `WGPU_ZIP` to the absolute path of the Linux x86-64 v29.0.1.1 release zip to reuse it.
 

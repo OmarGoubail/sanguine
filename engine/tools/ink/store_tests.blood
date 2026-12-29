@@ -212,7 +212,7 @@ test "store keeps both good books in a mixed drop across restart and reports fai
         assert (try store_drop(root, mut db, "${bounded}x")) is .Err(_)
         assert db.books.is_empty() && !std.sys.Fs.exists("$root/books")?
         let result = store_drop(root, mut db, bounded)?
-        assert result.notice == "Skipped 2 items. Drop local EPUB files only."
+        assert result.items == 4 && result.notice == "Skipped 2 items: bad.epub. Drop local EPUB files only."
         assert db.books.len() == 2 && result.digest == db.books[1].digest
         provide { StoreNoRename } { assert (try store_save(root, mut db)) is .Err(_) }
         assert store_load(root)?.books.is_empty()
@@ -222,6 +222,8 @@ test "store keeps both good books in a mixed drop across restart and reports fai
         for b in saved.books { store_verify(root, b.digest)? }
         let trailing = store_drop(root, mut db, "file://$root/first.epub\nfile://remote$root/last.epub")?
         assert trailing.digest == saved.books[0].digest && trailing.notice == "Skipped 1 item. Drop local EPUB files only."
+        let named = store_drop(root, mut db, "file://$root/A%20B.txt\nfile://$root/%E2%80%AEbad.epub\nfile://$root/third.pdf")?
+        assert named.notice == "Skipped 3 items: A B.txt, bad.epub. Choose a local EPUB file."
     }
 }
 

@@ -42,7 +42,9 @@ EOF
     resources="$contents/Resources"
     mkdir -p "$bin" "$contents/Resources"
     cp "$root/desktop/Resources/Sanguine.icns" "$contents/Resources/"
-    sed 's/app.sanguine.desktop/app.sanguine.blood/' "$root/desktop/Resources/Info.plist" > "$contents/Info.plist"
+    cp "$root/desktop/Resources/Info.plist" "$contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string app.sanguine.blood "$contents/Info.plist"
+    plutil -replace LSMinimumSystemVersion -string 15.0 "$contents/Info.plist"
     ;;
   *) exit 1 ;;
 esac

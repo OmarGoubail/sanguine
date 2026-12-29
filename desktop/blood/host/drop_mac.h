@@ -2,8 +2,7 @@ extern int ink_drop(void *, size_t);
 static BOOL ink_open_urls(NSArray<NSURL *> *urls) {
   NSMutableString *list = [NSMutableString string];
   for (NSURL *url in urls) {
-    if (url.isFileURL &&
-        [url.pathExtension.lowercaseString isEqualToString:@"epub"])
+    if (url.isFileURL)
       [list appendFormat:@"%@\r\n", url.absoluteString];
   }
   return list.length &&

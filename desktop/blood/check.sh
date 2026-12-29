@@ -7,6 +7,13 @@ mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 unset SANGUINE_SERVER_CONFIG
+# Native type metrics change the spacing of the library rail. Click each
+# button near its center in logical points on both display scales.
+if [[ $(uname) == Darwin ]]; then
+  covers=130 journal=193 statistics=224 devices=287
+else
+  covers=135 journal=202 statistics=239 devices=297
+fi
 for scale in 1 2; do
   export SANGUINE_SCALE=$scale SANGUINE_HOME="$work/$scale" SANGUINE_SCRIPT="$work/script"
   cat > "$work/script" <<EOF
@@ -57,18 +64,18 @@ notice Saved to Journal
 cmd l
 screen Reading
 capture $out/$scale-library.png
-click 54 135
+click 50 $covers
 screen Covers
 capture $out/$scale-covers.png
-click 58 202
+click 50 $journal
 screen Journal
 click 305 111
 panel Reading log
 capture $out/$scale-journal.png
-click 57 239
+click 57 $statistics
 screen Statistics
 capture $out/$scale-stats.png
-click 56 297
+click 56 $devices
 screen Devices
 click 257 108
 panel Pair
@@ -91,7 +98,7 @@ EOF
   "$app"
   cat > "$work/script" <<EOF
 cmd l
-click 58 202
+click 50 $journal
 screen Journal
 click 305 111
 panel Reading log
@@ -122,14 +129,19 @@ export SANGUINE_HOME="$work/drop"
 cat > "$work/script" <<EOF
 drop file://$root/prototypes/assets/books/moby.epub|https://example.invalid/bad.epub|file://$root/prototypes/assets/books/warpeace.epub
 notice Skipped 1 item. Drop local EPUB files only.
-title War and Peace
+screen Reading
 books 2
+capture $out/drop-library.png
+drop file://$root/prototypes/assets/books/warpeace.epub
+title War and Peace
 capture $out/drop-cover.png
 click 62 226
+chapter CHAPTER I
 capture $out/drop-before.png
-drop file://$root/README.md|file://$root/prototypes/assets/books/warpeace.epub
-notice Skipped 1 item. Choose a local EPUB file.
+drop file://$root/README.md|file://$root/prototypes/assets/books/moby.epub
+notice Skipped 1 item: README.md. Choose a local EPUB file.
 title War and Peace
+chapter CHAPTER I
 capture $out/drop-text.png
 EOF
 "$app"

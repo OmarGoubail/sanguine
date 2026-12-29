@@ -14,7 +14,7 @@ priv fn store_source(path: str, local: bool) -> std.os.Fd needs { std.sys.Fs } f
     move fd
 }
 
-struct DropResult { digest: str = "", notice: str = "" }
+struct DropResult { items: u64 = 0, digest: str = "", notice: str = "" }
 
 // A bad item must not cancel imports on either side. Dispatch saves the resulting
 // library separately so a failed commit is never reported as a skipped item.
@@ -22,27 +22,40 @@ fn store_drop(root: str, mut db: Library, raw: str) -> DropResult needs { std.sy
     if raw.len > 65536 { fail InkError { message: "Drop fewer files at once." } }
     let result = DropResult {}
     let skipped: u64 = 0
+    let names: Vec<str> = []
     let bad = InkError { message: "Drop local EPUB files only" }
     for line in std.text.lines(raw) {
         if line.is_empty() || line.starts_with("#") { continue }
+        result.items += 1
+        let path = ""
         try {
             let tail = line.strip_prefix("file:") ?? fail bad.clone()
             let encoded = if tail.starts_with("//localhost/") { tail.strip_prefix("//localhost") ?? fail bad.clone() }
                 else if tail.starts_with("///") { tail.strip_prefix("//") ?? fail bad.clone() }
                 else { tail.clone() }
             if !encoded.starts_with("/") || encoded.starts_with("//") || encoded.contains("?") || encoded.contains("#") { fail bad.clone() }
-            let path = ""
-            std.url.decode_segment(encoded, mut path) ?? fail bad.clone()
-            if path.starts_with("//") || path.contains("\n") || path.contains("\r") { fail bad.clone() }
+            let decoded = ""
+            std.url.decode_segment(encoded, mut decoded) ?? fail bad.clone()
+            if decoded.starts_with("//") || decoded.contains("\n") || decoded.contains("\r") { fail bad.clone() }
+            path = move decoded
             result.digest = store_import(root, mut db, path)?
         } catch { InkError { message } => {
             skipped += 1
             if skipped == 1 { result.notice = message }
+            if names.len() < 2 && (try std.text.rsplit_once(path,"/")) is .Ok(parts) {
+                let name = ""
+                for c: u32 in store_clean(parts.after).chars() {
+                    if name.len >= 32 { name.push("…"); break }
+                    name.push_char(std.text.Char(c))
+                }
+                if name != "" { names.push(move name) }
+            }
         } }
     }
     if skipped > 0 {
         let noun = if skipped == 1 { "item" } else { "items" }
-        result.notice = "Skipped $skipped $noun. ${result.notice}"
+        let label = if names.is_empty() { "" } else { ": ${std.text.join(names, ", ")}" }
+        result.notice = "Skipped $skipped $noun$label. ${result.notice}"
         if !result.notice.ends_with(".") { result.notice.push(".") }
     }
     result

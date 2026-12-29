@@ -72,10 +72,17 @@ test "sync reads previous paired credentials privately and never falls back to l
         provide { std.sys.Env.Empty } {
             assert sync_credentials(root)?.origin == "https://shelf.local"
             assert (try sync_owner(root)) is .Err(_)
+            let s = State { root: root.clone(), m: Model { screen: "Devices" } }
+            sync_view(mut s)
+            assert s.m.controls[1].contains("network forget") && s.m.controls[1].contains("network disconnect")
             let _ = sync_run(root,SyncRequest { op: "forget" })?
             assert sync_credentials(root)?.token == ""
+            sync_view(mut s)
+            assert s.m.controls.len() == 1 && s.m.controls[0].contains("panel Pair")
             sync_write("$dir/device.json","{}")?
             assert (try sync_credentials(root)) is .Err(_)
+            sync_view(mut s)
+            assert s.m.controls.len() == 1
         }
     }
 }
