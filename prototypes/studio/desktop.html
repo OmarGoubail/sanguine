@@ -101,7 +101,7 @@ body{background:#cfc9c3;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-s
 #lab{height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;background:#e7e3df;color:#3a3538;font-size:11.5px;border-bottom:1px solid #bdb6b0;white-space:nowrap;overflow-x:auto}
 #lab b{font:600 10.5px ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase;margin-right:6px}
 #lab .grp{display:flex;align-items:center;gap:2px;padding-left:8px;border-left:1px solid #c7c0ba}
-#lab button{font:inherit;background:none;border:0;padding:3px 7px;cursor:pointer;color:inherit;border-radius:3px}
+#lab button{font:inherit;background:none;border:0;padding:3px 7px;cursor:pointer;color:inherit;border-radius:0}
 #lab button:hover{background:#d6d0ca}
 #lab button.on{background:#3a3538;color:#fff}
 #app{--ui:13px;position:relative;height:calc(100% - 30px);margin:0 auto;background:var(--paper);color:var(--ink);overflow:hidden;font-size:var(--ui);box-shadow:0 0 0 1px #a9a29c}
@@ -111,7 +111,7 @@ body{background:#cfc9c3;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-s
 .serif{font-family:Lit,Georgia,serif}
 .muted{color:var(--muted)}
 button,input,select,textarea{font:inherit;color:inherit}
-button{background:none;border:0;padding:6px 10px;cursor:pointer;border-radius:var(--radius);min-height:30px}
+button{background:none;border:0;padding:6px 10px;cursor:pointer;border-radius:0;min-height:30px}
 button:hover{background:var(--soft)}
 button:disabled{opacity:.42;cursor:default;background:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -119,28 +119,28 @@ button.on,button[aria-pressed=true]{background:var(--accent);color:var(--paper)}
 .primary{background:var(--accent);color:var(--paper);font-weight:600}
 .primary:hover{background:var(--ink);color:var(--paper)}
 .ghost{border:1px solid var(--line)}
-kbd{font:600 10.5px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;padding:0 4px;border-radius:3px;color:var(--muted);background:var(--paper)}
+kbd{font:600 10.5px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;padding:0 4px;color:var(--muted);background:var(--paper)}
 .k{margin-left:6px}
 [hidden]{display:none!important}
 .rule{border-bottom:var(--rule) solid var(--ink)}
-input[type=search],input[type=text],textarea{background:var(--paper);border:1px solid var(--line);border-bottom:2px solid var(--ink);padding:6px 9px;border-radius:var(--radius);outline:none}
+input[type=search],input[type=text],textarea{background:var(--paper);border:1px solid var(--line);border-bottom:2px solid var(--ink);padding:6px 9px;border-radius:0;outline:none}
 input[type=search]:focus,textarea:focus{border-color:var(--accent)}
 .view{position:absolute;inset:0}
 
 /* segmented and steppers */
-.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:var(--radius);overflow:hidden}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:0;overflow:hidden}
 .seg button{border-radius:0;padding:4px 11px;min-height:28px}
 .seg button+button{border-left:1px solid var(--ink)}
 .seg button.on{background:var(--ink);color:var(--paper)}
 .seg button.on.blocked{background:repeating-linear-gradient(135deg,var(--ink) 0 5px,var(--muted) 5px 10px)}
-.step{display:inline-flex;align-items:center;border:1.5px solid var(--ink);border-radius:var(--radius)}
+.step{display:inline-flex;align-items:center;border:1.5px solid var(--ink);border-radius:0}
 .step button{width:34px;padding:2px;font-size:16px}
 .step output{min-width:38px;text-align:center;font-weight:600}
 .swatches{display:flex;gap:6px;flex-wrap:wrap}
-.sw{width:42px;height:42px;padding:0;border:1.5px solid var(--line);display:grid;place-items:center;font:600 14px Lit,serif;border-radius:var(--radius)}
+.sw{width:42px;height:42px;padding:0;border:1.5px solid var(--line);display:grid;place-items:center;font:600 14px Lit,serif;border-radius:0}
 .sw.on{outline:3px solid var(--accent);outline-offset:2px;border-color:var(--ink)}
-.dot{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px}
-.scope{font:600 9.5px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;padding:1px 5px;border:1px solid var(--line);color:var(--muted);white-space:nowrap;border-radius:var(--radius)}
+.dot{display:inline-block;width:14px;height:14px;border-radius:0;vertical-align:-2px}
+.scope{font:600 9.5px ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;padding:1px 5px;border:1px solid var(--line);color:var(--muted);white-space:nowrap;border-radius:0}
 .scope.book{border-color:var(--accent);color:var(--accent)}
 .diff{color:var(--accent);font-weight:700;margin-left:3px}
 
@@ -182,7 +182,7 @@ input[type=search]:focus,textarea:focus{border-color:var(--accent)}
 .book .a{color:var(--muted);font-size:12px}
 .book .s{margin-top:5px;font:600 10px/1.35 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .badge{display:inline-block;background:var(--accent);color:var(--paper);padding:1px 5px;font:700 10px/1.4 ui-monospace,monospace;letter-spacing:.06em;text-transform:uppercase}
-.cover{width:100%;aspect-ratio:2/3;display:block;border:1.5px solid var(--ink);border-radius:var(--radius);overflow:hidden;background:var(--paper)}
+.cover{width:100%;aspect-ratio:2/3;display:block;border:1.5px solid var(--ink);border-radius:0;overflow:hidden;background:var(--paper)}
 .cover svg{width:100%;height:100%;display:block}
 .cv-ink{fill:var(--ink)}.cv-paper{fill:var(--paper)}.cv-acc{fill:var(--accent)}.cv-mute{fill:var(--muted)}
 .cvs-ink{stroke:var(--ink)}.cvs-paper{stroke:var(--paper)}.cvs-acc{stroke:var(--accent)}
@@ -205,18 +205,18 @@ table.index{width:100%;border-collapse:collapse}
 
 /* ---------- sheets, menus, toasts ---------- */
 .scrim{position:absolute;inset:0;background:color-mix(in srgb,var(--ink) 28%,transparent);z-index:40;display:grid;place-items:center}
-.sheet{background:var(--paper);border:var(--rule) solid var(--ink);border-radius:var(--radius);padding:22px 24px;width:min(560px,92%);max-height:88%;overflow:auto;box-shadow:0 12px 40px #0004}
+.sheet{background:var(--paper);border:var(--rule) solid var(--ink);border-radius:0;padding:22px 24px;width:min(560px,92%);max-height:88%;overflow:auto;box-shadow:0 12px 40px #0004}
 .sheet h2{font:700 24px/1.15 Lit,serif;margin:0 0 6px;color:var(--accent)}
 .sheet .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
 .choices{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-.choice{border:1.5px solid var(--ink);padding:12px;border-radius:var(--radius);text-align:left;display:block;width:100%}
+.choice{border:1.5px solid var(--ink);padding:12px;border-radius:0;text-align:left;display:block;width:100%}
 .choice q{display:block;font:italic 15px/1.45 Lit,serif;margin-top:6px}
-.menu{position:absolute;z-index:45;background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius);min-width:200px;padding:4px 0;box-shadow:0 8px 24px #0003}
+.menu{position:absolute;z-index:45;background:var(--paper);border:1.5px solid var(--ink);border-radius:0;min-width:200px;padding:4px 0;box-shadow:0 8px 24px #0003}
 .menu button{display:flex;justify-content:space-between;width:100%;text-align:left;border-radius:0;padding:6px 14px}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 #app.aa-open #toasts{right:392px}
 #toasts{position:absolute;right:16px;bottom:84px;z-index:60;display:flex;flex-direction:column;gap:6px;align-items:flex-end;pointer-events:none}
-.toast{pointer-events:auto;background:var(--ink);color:var(--paper);padding:6px 6px 6px 14px;display:flex;align-items:center;gap:10px;border-radius:var(--radius);max-width:640px;box-shadow:0 6px 20px #0004}
+.toast{pointer-events:auto;background:var(--ink);color:var(--paper);padding:6px 6px 6px 14px;display:flex;align-items:center;gap:10px;border-radius:0;max-width:640px;box-shadow:0 6px 20px #0004}
 .toast button{color:var(--paper);font-weight:700;text-decoration:underline;min-height:26px;padding:3px 8px}
 .toast button:hover{background:color-mix(in srgb,var(--paper) 16%,transparent)}
 .keys{columns:2;column-gap:28px}
@@ -273,7 +273,7 @@ table.index{width:100%;border-collapse:collapse}
 #flow .opener svg{width:7.5em;color:var(--accent);display:block;margin-bottom:.6em}
 #flow p.fn{font-size:.82em;text-indent:0;margin:.8em 0;padding-left:1em;border-left:2px solid var(--line);color:var(--muted)}
 #flow ::selection{background:color-mix(in srgb,var(--accent) 26%,transparent)}
-#flow mark{background:color-mix(in srgb,var(--hl) 36%,transparent);color:inherit;cursor:pointer;border-radius:1px}
+#flow mark{background:color-mix(in srgb,var(--hl) 36%,transparent);color:inherit;cursor:pointer;border-radius:0}
 #app.dark #flow mark{background:color-mix(in srgb,var(--hl) 42%,transparent)}
 #flow mark.noted{text-decoration:underline dotted var(--ink) 1.5px;text-underline-offset:3px}
 #flow mark.hit{background:none;outline:2px solid var(--accent);outline-offset:1px}
@@ -294,12 +294,12 @@ table.index{width:100%;border-collapse:collapse}
 #track .tick{position:absolute;top:3px;width:1.5px;height:10px;background:var(--ink)}
 #track .me{position:absolute;top:0;width:3px;height:16px;background:var(--accent)}
 #track .ghost{position:absolute;top:0;width:1px;height:16px;background:var(--muted)}
-#tip{position:absolute;z-index:50;background:var(--ink);color:var(--paper);padding:6px 10px;max-width:320px;border-radius:var(--radius);pointer-events:none;font-size:12px}
+#tip{position:absolute;z-index:50;background:var(--ink);color:var(--paper);padding:6px 10px;max-width:320px;border-radius:0;pointer-events:none;font-size:12px}
 #tip q{display:block;font:italic 13px Lit,serif;opacity:.85}
-.float{position:absolute;z-index:35;background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--radius);box-shadow:0 8px 24px #0003}
+.float{position:absolute;z-index:35;background:var(--paper);border:1.5px solid var(--ink);border-radius:0;box-shadow:0 8px 24px #0003}
 .selbar{display:flex;align-items:center;gap:2px;padding:4px}
 .selbar .hc{width:26px;height:26px;min-height:26px;padding:0;display:grid;place-items:center}
-.selbar .hc span{width:16px;height:16px;border-radius:50%;display:block;border:1px solid #0003}
+.selbar .hc span{width:16px;height:16px;border-radius:0;display:block;border:1px solid #0003}
 .selbar .sep{width:1px;height:20px;background:var(--line);margin:0 4px}
 .notecard{width:340px;padding:12px 14px}
 .notecard p{font:16px/1.5 Lit,serif;margin:6px 0 10px}
@@ -349,7 +349,7 @@ table.index{width:100%;border-collapse:collapse}
 .srow.disabled .ctl{opacity:.45;pointer-events:none}
 .srow.here{box-shadow:inset 5px 0 var(--accent);padding-left:14px;background:var(--soft)}
 .srow.here::after{content:"HERE IT IS";position:absolute;right:0;top:-9px;background:var(--accent);color:var(--paper);font:700 10px ui-monospace,monospace;letter-spacing:.1em;padding:1px 6px}
-.ib{min-height:20px;width:20px;height:20px;padding:0;border:1px solid var(--line);border-radius:50%;font:600 11px Lit,serif;font-style:italic}
+.ib{min-height:20px;width:20px;height:20px;padding:0;border:1px solid var(--line);border-radius:0;font:600 11px Lit,serif;font-style:italic}
 .adv{margin-top:18px}
 .adv>summary{cursor:pointer;padding:6px 0;border-bottom:var(--rule) solid var(--ink)}
 .restore{margin-top:22px;padding:12px 14px;border:1.5px dashed var(--line)}
@@ -357,7 +357,7 @@ table.index{width:100%;border-collapse:collapse}
 .owners{margin:10px 0 6px;padding:10px 12px;border:1.5px solid var(--ink);border-left-width:5px;border-left-color:var(--accent)}
 .owners div{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}
 #spreview{border-left:var(--rule) solid var(--ink);padding:18px;overflow:auto;background:var(--soft)}
-.mini{border:var(--rule) solid var(--ink);border-radius:var(--radius);overflow:hidden;background:var(--paper);color:var(--ink)}
+.mini{border:var(--rule) solid var(--ink);border-radius:0;overflow:hidden;background:var(--paper);color:var(--ink)}
 .mini .mh{display:flex;justify-content:space-between;padding:6px 10px;border-bottom:var(--rule) solid var(--ink);font-size:11px}
 .mini .mp{padding:14px var(--mpad,18px);height:330px;overflow:hidden;font-family:var(--font);font-size:var(--size);line-height:var(--lead);text-align:var(--align);hyphens:var(--hy)}
 .mini .mp p{margin:0;text-indent:1.4em}
@@ -365,6 +365,22 @@ table.index{width:100%;border-collapse:collapse}
 .mini .mf{display:flex;justify-content:space-between;padding:5px 10px;border-top:var(--rule) solid var(--ink);font-size:11px}
 .legend{margin-top:12px;color:var(--muted);font-size:12px}
 .keytable div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dotted var(--line)}
+
+/* studio links: open a sibling screen; quiet, inline, never a prompt */
+a.studio{color:var(--accent);font-weight:600;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;cursor:pointer}
+a.studio:hover{color:var(--ink)}
+#lnav a.studio{display:flex;justify-content:space-between;padding:6px 18px;text-decoration:none;color:inherit;font-weight:400}
+#lnav a.studio:hover{background:var(--soft)}
+#flow .chapend{break-inside:avoid;margin:1.8em 0 0;padding-top:.55em;border-top:1px solid var(--line);font:13px/1.5 system-ui,-apple-system,sans-serif;color:var(--muted);text-align:left;display:flex;gap:10px;flex-wrap:wrap}
+#flow .chapend a.studio{font-weight:500}
+.rate{display:inline-flex;gap:3px;vertical-align:middle}
+.rate button{width:16px;height:16px;min-height:16px;padding:0;border:1.5px solid var(--ink)}
+.rate button.on{background:var(--accent);border-color:var(--accent)}
+.rate button:hover{background:var(--soft)}.rate button.on:hover{background:var(--ink)}
+.devlist{border-top:var(--rule) solid var(--ink)}
+.devlist div{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.linkrow{padding:12px 0;border-bottom:1px solid var(--line)}
+.linkrow .help{color:var(--muted);max-width:58ch;margin-top:2px}
 </style></head><body>
 <div id="lab" aria-label="Prototype controls"></div>
 <div id="app"><div id="library" class="view"></div><div id="reader" class="view" hidden></div><div id="settings" class="view" hidden></div><div id="tip" hidden></div><div id="toasts" aria-live="polite"></div></div>
@@ -392,11 +408,11 @@ const NARROW_WINDOW = 900;           // below this the sidebar opens over the pa
 const TYPE_KEYS = ['size', 'font', 'spacing', 'margins', 'align', 'columns', 'flow', 'hyphens'];
 const LABEL = { size: 'Text size', font: 'Font', spacing: 'Line spacing', margins: 'Margins', align: 'Alignment', columns: 'Columns', flow: 'Flow', hyphens: 'Hyphenation', theme: 'Theme', contrast: 'Contrast', rules: 'Rules', corners: 'Corners', uiSize: 'Interface text size' };
 const DEFAULTS = {
-  look: { theme: 'Blood', contrast: 'Standard', rules: 'Heavy', corners: 'Square', uiSize: 'Standard' },
+  look: { theme: 'Blood', contrast: 'Standard', rules: 'Heavy', uiSize: 'Standard' },
   type: { size: 19, font: 'Literata', spacing: 'Normal', margins: 'Normal', align: 'Left', columns: 'Auto', flow: 'Flip', hyphens: 'On' },
-  device: { sidebar: 'Shown', sideTab: 'Last used', quiet: 'Off', edges: 'On', wheel: 'Turns pages' },
+  device: { sidebar: 'Shown', sideTab: 'Last used', quiet: 'Off', thoughts: 'On', edges: 'On', wheel: 'Turns pages' },
   marking: { color: 'yellow', start: 'Show colours' },
-  library: { view: 'Covers', sort: 'Recent' }
+  library: { view: 'Covers', sort: 'Recent', ai: 'Off', jacketScope: 'This book' }
 };
 
 /* ---------- book text ---------- */
@@ -421,8 +437,8 @@ const BOOKS = [
   { id: 'dub', title: 'Dubliners', author: 'James Joyce', status: 'Reading', placeText: '“Araby”', lost: true, placeFrom: 'Phone', placeAt: NOW - 30 * H, added: 3, cols: ['Book club'] },
   { id: 'mid', title: 'Middlemarch', author: 'George Eliot', status: 'New', upNext: 1, added: 8, cols: ['Book club'] },
   { id: 'bleak', title: 'Bleak House', author: 'Charles Dickens', status: 'New', upNext: 2, added: 7, cols: [] },
-  { id: 'kar', title: 'The Brothers Karamazov', author: 'Fyodor Dostoevsky', status: 'Finished', added: 2, cols: ['Russians'], extraMarks: 12, changed: true },
-  { id: 'pp', title: 'Pride and Prejudice', author: 'Jane Austen', status: 'Finished', trash: true, added: 1, cols: [] }
+  { id: 'kar', title: 'The Brothers Karamazov', author: 'Fyodor Dostoevsky', status: 'Finished', rating: 4, added: 2, cols: ['Russians'], extraMarks: 12, changed: true },
+  { id: 'pp', title: 'Pride and Prejudice', author: 'Jane Austen', status: 'Finished', rating: 5, trash: true, added: 1, cols: [] }
 ];
 const byId = id => S.books.find(b => b.id === id);
 
@@ -458,7 +474,7 @@ function applyLook() {
   st.setProperty('--paper', paper); st.setProperty('--ink', ink); st.setProperty('--accent', acc || ink);
   st.setProperty('--muted', mix(ink, paper, .36)); st.setProperty('--line', mix(ink, paper, .72));
   st.setProperty('--soft', mix(ink, paper, .93)); st.setProperty('--rule', S.look.rules === 'Heavy' ? '3px' : '1px');
-  st.setProperty('--radius', S.look.corners === 'Rounded' ? '6px' : '0px');
+  st.setProperty('--radius', '0px');
   const dark = ['Ember', 'Night'].includes(S.look.theme);
   app.classList.toggle('dark', dark); app.classList.toggle('large', S.look.uiSize === 'Large');
   document.body.style.colorScheme = dark ? 'dark' : 'light';
@@ -492,6 +508,22 @@ function change(key, label, fn) {
   const snap = lastChange.snap;
   toast(`${esc(label[1])}: ${esc(lastChange.from)} → ${esc(label[2])}`, () => { restoreSnap(snap); lastChange = null; }, 'chg-' + key);
 }
+
+/* ---------- studio links: sibling screens. Embedded: tell the studio. Standalone: follow the link. ---------- */
+const EMBED = window.parent !== window;
+const studioLink = (msg, href, label, cls = '') => `<a class="studio ${cls}" href="${href}" data-ink='${JSON.stringify(msg).replace(/'/g,'&#39;')}'>${label}</a>`;
+const L = {
+  chapter: (book, chapter) => studioLink({ ink: 'journal', goal: 'chapter', book, chapter }, 'journal.html#chapter', 'Note this chapter'),
+  finish: (book, l) => studioLink({ ink: 'journal', goal: 'finish', book }, 'journal.html#finish', l || 'Finished the book'),
+  journal: l => studioLink({ ink: 'journal' }, 'journal.html', l || 'Journal'),
+  export: (l, book) => studioLink({ ink: 'journal', goal: 'export', book }, 'journal.html#export', l || 'Export highlights'),
+  jackets: l => studioLink({ ink: 'agents', goal: 'jackets' }, 'agents.html#jackets', l || 'Suggest jackets'),
+  pair: l => studioLink({ ink: 'devices', goal: 'pair' }, 'devices.html#pair', l || 'Pair a device'),
+  devices: l => studioLink({ ink: 'devices' }, 'devices.html', l || 'Devices'),
+  paths: l => studioLink({ ink: 'paths' }, 'paths.html', l || 'Reading paths')
+};
+const NAMES = { journal: 'Journal', agents: 'Assistant', devices: 'Devices', paths: 'Reading paths' };
+function rateHTML(b) { return `<span class="rate" role="radiogroup" aria-label="Your rating, private">${[1, 2, 3, 4, 5].map(n => `<button data-rate="${b.id}:${n}" role="radio" aria-checked="${b.rating === n}" class="${(b.rating || 0) >= n ? 'on' : ''}" title="${n} of 5 · only you see this"></button>`).join('')}</span>`; }
 
 /* ---------- covers ---------- */
 function wrapText(words, max) {
@@ -601,8 +633,10 @@ function renderLibrary() {
     ${nav('home', 'Home')}${live.length ? nav('all', 'All books', live.length) : ''}${marksN ? nav('highlights', 'Highlights', marksN) : ''}
     ${cols.length ? '<h4 class="caps muted">Collections</h4>' + cols.map(c => `<button data-coll="${esc(c)}" class="${S.libSection === 'all' && S.libFilter === c ? 'on' : ''}">${esc(c)}<span class="count">${live.filter(b => b.cols.includes(c)).length}</span></button>`).join('') : ''}
     ${trash.length ? nav('trash', 'Trash', trash.length) : ''}
+    ${live.length ? L.paths('Reading paths <span class="count">›</span>') : ''}
     <div class="spacer"></div><button data-act="add">Add books… <kbd>⌘O</kbd></button><button data-act="settings">Settings <kbd>⌘,</kbd></button><button data-act="keys">Keyboard <kbd>?</kbd></button></nav>
     <div id="lmain"><div id="ltop"><h1>${S.libSection === 'highlights' ? 'Highlights' : S.libSection === 'trash' ? 'Trash' : 'Library'}</h1>${syncText ? `<span id="syncline" class="caps">${syncText}</span>` : ''}<span class="grow"></span>
+      ${S.libSection === 'highlights' ? L.export('Export…') : ''}${S.libSection === 'all' && S.library.ai === 'On' && !['All', 'Reading', 'Up next', 'New', 'Finished'].includes(S.libFilter) ? L.jackets(`Suggest jackets for ${esc(S.libFilter)}`) : ''}
       ${S.empty ? '' : `<input id="lsearch" type="search" placeholder="Title or author" value="${esc(S.query)}" aria-label="Search the library (/)">`}</div>${main}</div>`;
   $('#lmain').scrollTop = keep;
 }
@@ -615,7 +649,7 @@ function allBooks() {
   const list = visibleBooks(), cols = [...new Set(S.books.filter(b => !b.trash).flatMap(b => b.cols))];
   const chips = ['All', 'Reading', 'Up next', 'New', 'Finished', ...cols].map(c => `<button data-filter="${esc(c)}" class="${S.libFilter === c ? 'on' : ''}">${esc(c)}</button>`).join('');
   const body = S.library.view === 'Covers' ? `<div class="shelf">${list.map(bookTile).join('')}</div>`
-    : `<table class="index"><thead><tr class="caps"><th>Title</th><th>Author</th><th>Status</th><th>Your place</th></tr></thead><tbody>${list.map(b => `<tr data-book="${b.id}" tabindex="0" class="book-row"><td>${esc(b.title)}</td><td>${esc(b.author)}</td><td class="caps">${b.status}</td><td>${placeLine(b)}</td></tr>`).join('')}</tbody></table>`;
+    : `<table class="index"><thead><tr class="caps"><th>Title</th><th>Author</th><th>Status</th><th>Your place</th><th>Rating <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">· private</span></th></tr></thead><tbody>${list.map(b => `<tr data-book="${b.id}" tabindex="0" class="book-row"><td>${esc(b.title)}</td><td>${esc(b.author)}</td><td class="caps">${b.status}</td><td>${placeLine(b)}</td><td>${b.status === 'Finished' ? rateHTML(b) : ''}</td></tr>`).join('')}</tbody></table>`;
   return `<section class="lsec"><h3><span class="caps">All books · ${list.length}</span><span class="grow"></span>
     <span class="seg" role="group" aria-label="View">${['Covers', 'Index'].map(x => `<button data-lview="${x}" class="${S.library.view === x ? 'on' : ''}">${x}</button>`).join('')}</span>
     <select id="lsort" aria-label="Sort" style="border:1px solid var(--line);background:var(--paper);padding:4px">${['Recent', 'Title', 'Author', 'Added'].map(x => `<option ${S.library.sort === x ? 'selected' : ''}>${x}</option>`).join('')}</select></h3>
@@ -644,6 +678,7 @@ function openBook(id, opts = {}) {
   if (!b) return;
   if (b.choose) return chooseSheet(b);
   if (b.lost) return lostSheet(b);
+  if (!b.readable && b.status === 'Finished') return finishedSheet(b);
   if (!b.readable) return sampleOnly(b);
   if (S.device.sideTab !== 'Last used') S.lastTab = S.device.sideTab.toLowerCase();
   S.view = 'reader'; S.open = id; R.cur = { ...b.place }; R.back = b.back || null; R.offer = null; R.hit = null;
@@ -705,7 +740,10 @@ function chapHTML(id, c) {
   const ch = TEXT[id][c];
   const opener = id === 'moby' ? `<div class="opener">${c === 0 ? whale : ''}<div class="num">Chapter ${c + 1}</div><h1>${esc(ch.title)}</h1></div>`
     : `<div class="opener">${ch.part ? `<div class="part">${esc(ch.part)}</div>` : ''}<h1>${esc(ch.title)}</h1></div>`;
-  const last = c === TEXT[id].length - 1 ? `<p class="endmark caps">End of the sample · ${TEXT[id].length} chapters</p>` : '';
+  const isLast = c === TEXT[id].length - 1;
+  const title = byId(id).title;
+  const end = S.device.thoughts === 'On' ? `<div class="chapend"><span>End of ${esc(ch.label)}</span>${L.chapter(title, ch.title)}${isLast ? `<span>·</span>${L.finish(title)}` : ''}</div>` : isLast ? `<div class="chapend">${L.finish(title)}</div>` : '';
+  const last = end + (isLast ? `<p class="endmark caps">End of the sample · ${TEXT[id].length} chapters</p>` : '');
   return `<section class="chap" data-c="${c}">${opener}${ch.ps.map((t, p) => paraHTML(id, c, p, t)).join('')}${last}</section>`;
 }
 
@@ -857,6 +895,7 @@ function renderSide() {
     const ms = [...S.marks[id]].sort((a, b) => a.c - b.c || a.p - b.p || a.a - b.a);
     pane = ms.length ? TEXT[id].map((c, i) => { const g = ms.filter(m => m.c === i); return g.length ? `<div class="grp caps muted">${esc(c.label)}</div>${g.map(m => hlCard(id, m)).join('')}` : ''; }).join('')
       : '<p class="muted" style="padding:14px 18px">No highlights yet. Select text on the page, then pick a colour.</p>';
+    if (ms.length) pane += `<p style="padding:12px 16px;margin:0">${L.export('Export this book’s highlights', byId(id).title)}</p>`;
   } else {
     pane = `<div class="search"><input id="sq" type="search" placeholder="Search this book" value="${esc(R.q || '')}" aria-label="Search this book"></div><div id="sres">${searchResults()}</div>`;
   }
@@ -994,7 +1033,7 @@ function renderAa() {
       <div class="grp"><span class="caps">Look</span></div>
       ${aaRow('theme', 'Theme', '', `<span class="swatches">${Object.keys(THEMES).map(t => `<button class="sw ${S.look.theme === t ? 'on' : ''}" data-look="theme" data-v="${t}" title="${t}" aria-pressed="${S.look.theme === t}" style="background:${THEMES[t][0]};color:${THEMES[t][2] || THEMES[t][1]}">Aa</button>`).join('')}</span><span class="muted">${S.look.theme}</span>`, 'All books')}
       ${aaRow('contrast', 'Contrast', 'Soft lightens the text a little.', seg('contrast', ['Standard', 'Soft'], S.look.contrast, 'data-look'), 'All books')}
-      <p class="muted" style="font-size:12px;margin:12px 0 0">More choices, such as rules, corners and keys, are in <button data-r="settings" style="padding:0;min-height:0;text-decoration:underline">Settings</button>.</p>
+      <p class="muted" style="font-size:12px;margin:12px 0 0">More choices, such as rules and keys, are in <button data-r="settings" style="padding:0;min-height:0;text-decoration:underline">Settings</button>.</p>
     </div>
     <div class="outcome" id="outcome" aria-live="polite"></div>
     <footer><div class="wide"><button class="ghost" data-aa-act="reset" ${nOwn ? '' : 'disabled'} title="Drop this book's own type settings">Reset this book</button><button class="ghost" data-aa-act="default" title="Use this book's type for all books that follow the default">Make default</button></div>
@@ -1029,6 +1068,13 @@ function lostSheet(b) {
 function sampleOnly(b) {
   sheet(`<h2>${esc(b.title)}</h2><p>This prototype has real text for War and Peace and Moby-Dick only. In the app this opens the book at your place.</p><div class="acts"><button data-closesheet>Close</button><button class="primary" data-book="wp">Open War and Peace</button></div>`);
 }
+function finishedSheet(b) {
+  sheet(`<h2>${esc(b.title)}</h2><p class="muted">${esc(b.author)} · Finished${b.extraMarks ? ` · ${b.extraMarks} highlights` : ''}</p>
+    <p><b>Your rating</b> ${rateHTML(b)} <span class="muted">Only you see this. It never syncs to anyone else.</span></p>
+    <p>${L.finish(b.title, 'Write about it in your journal')} · ${L.export('Export its highlights', b.title)}</p>
+    <p class="muted" style="font-size:12px">This prototype has no text for this book.</p>
+    <div class="acts"><button data-mark-unread="${b.id}">Mark unread</button><button class="primary" data-closesheet>Close</button></div>`);
+}
 function importSheet() {
   const fresh = S.empty;
   sheet(`<h2>Added ${fresh ? 2 : 1} of 4 files</h2><p class="muted">Sanguine keeps an unchanged copy of each EPUB.</p>
@@ -1056,14 +1102,13 @@ function keysSheet() {
 }
 
 /* ============================== SETTINGS ============================== */
-const SECTIONS = [['look', 'Look'], ['reading', 'Reading'], ['window', 'Window'], ['turning', 'Turning pages'], ['marking', 'Highlights'], ['library', 'Library'], ['keys', 'Keyboard'], ['about', 'About']];
+const SECTIONS = [['look', 'Look'], ['reading', 'Reading'], ['window', 'Window'], ['turning', 'Turning pages'], ['marking', 'Highlights'], ['library', 'Library'], ['devices', 'Devices'], ['keys', 'Keyboard'], ['about', 'About']];
 function rows() {
   const book = S.settingsFrom === 'reader' && byId(S.open);
   return [
     { sec: 'look', grp: 'look', k: 'theme', label: 'Theme', scope: 'All books', help: 'Paper and ink colours for the whole app and every book.', opts: Object.keys(THEMES), kind: 'swatch', words: 'colour color dark night background paper' },
     { sec: 'look', grp: 'look', k: 'contrast', label: 'Contrast', scope: 'All books', help: 'Soft mixes a little paper into the text for less glare.', opts: ['Standard', 'Soft'] },
     { sec: 'look', grp: 'look', k: 'rules', label: 'Rules', scope: 'All books', help: 'Heavy draws Ink’s thick bars under the header and over the footer. Fine draws hairlines.', opts: ['Heavy', 'Fine'], words: 'lines borders' },
-    { sec: 'look', grp: 'look', k: 'corners', label: 'Corners', scope: 'All books', help: 'Square or slightly rounded buttons, panels and covers.', opts: ['Square', 'Rounded'] },
     { sec: 'look', grp: 'look', k: 'uiSize', label: 'Interface text size', scope: 'All books', help: 'Menus and labels only. Book text has its own size in Reading.', opts: ['Standard', 'Large'], words: 'accessibility bigger' },
     { sec: 'reading', grp: 'type', k: 'size', label: 'Text size', scope: 'All books', help: 'Book text size. + and − change it for one book while reading.', kind: 'size', words: 'font size bigger smaller zoom' },
     { sec: 'reading', grp: 'type', k: 'font', label: 'Font', scope: 'All books', help: 'Literata is bundled. Georgia and Sans use this Mac’s fonts.', opts: Object.keys(FONTS), words: 'typeface family serif sans' },
@@ -1077,12 +1122,15 @@ function rows() {
     { sec: 'window', grp: 'device', k: 'sidebar', label: 'Sidebar', scope: 'This device', help: 'Contents, Highlights and Search beside the page. Below 900 points wide it opens over the page instead, and closes after you pick. A narrow window never changes this choice.', opts: ['Shown', 'Hidden'], words: 'panel toc table of contents side' },
     { sec: 'window', grp: 'device', k: 'sideTab', label: 'Sidebar opens on', scope: 'This device', help: 'Which list the sidebar shows when you open a book.', opts: ['Last used', 'Contents', 'Highlights'] },
     { sec: 'window', grp: 'device', k: 'quiet', label: 'Quiet', scope: 'This device', help: 'Hides the header and footer while you read. Move the pointer to the top edge to see the header. Back to… stays on the page. Q switches it.', opts: ['Off', 'On'], words: 'focus distraction free zen hide chrome toolbar fullscreen' },
+    { sec: 'window', grp: 'device', k: 'thoughts', label: 'Chapter thoughts', scope: 'This device', help: 'A quiet line after each chapter’s last paragraph links to your journal. Nothing pops up and nothing asks.', opts: ['On', 'Off'], words: 'journal note reflection chapter end finish' },
     { sec: 'turning', grp: 'device', k: 'edges', label: 'Click page edges', scope: 'This device', help: 'A click near the left or right edge turns the page. Clicks in the middle never turn.', opts: ['On', 'Off'], words: 'tap zones mouse' },
     { sec: 'turning', grp: 'device', k: 'wheel', label: 'Scroll wheel in Flip', scope: 'This device', help: 'What a wheel or trackpad swipe does when Flow is Flip.', opts: ['Turns pages', 'Does nothing'], words: 'trackpad mouse swipe' },
     { sec: 'marking', grp: 'marking', k: 'start', label: 'After you select text', scope: 'All books', help: 'Show colours asks first. Save at once highlights in your default colour, with Undo.', opts: ['Show colours', 'Save at once'], words: 'highlight select auto quick' },
     { sec: 'marking', grp: 'marking', k: 'color', label: 'Default colour', scope: 'All books', help: 'Used by Save at once.', kind: 'hl', words: 'highlight colour color yellow' },
     { sec: 'library', grp: 'library', k: 'view', label: 'Library view', scope: 'This device', help: 'Covers shows jackets. Index shows a sortable list.', opts: ['Covers', 'Index'], words: 'grid list table' },
     { sec: 'library', grp: 'library', k: 'sort', label: 'Sort books by', scope: 'This device', help: 'Recent puts the last book you read first.', opts: ['Recent', 'Title', 'Author', 'Added'], words: 'order' },
+    { sec: 'library', grp: 'library', k: 'ai', label: 'Assistant', scope: 'This device', help: 'Off: no AI feature appears anywhere. On: you can ask for jacket suggestions. They arrive as previews you accept one at a time, and nothing moves your place.', opts: ['Off', 'On'], adv: true, words: 'ai jackets agent covers suggestions' },
+    { sec: 'library', grp: 'library', k: 'jacketScope', label: 'Jacket suggestions for', scope: 'This device', help: 'Which books the assistant may suggest jackets for. Original covers always stay available.', opts: ['This book', 'A collection', 'All books'], adv: true, why: () => S.library.ai === 'Off' ? 'Turn the assistant on first.' : '', words: 'ai jacket cover scope', disabledIf: () => S.library.ai === 'Off' },
     { sec: 'library', k: 'server', label: 'Library server', scope: 'This device', help: 'Optional. Connect one to share your library, places and highlights with other devices. Reading never needs it.', kind: 'server', words: 'sync account cloud server connect' }
   ];
 }
@@ -1106,7 +1154,7 @@ function renderSection() {
     reading: 'The type every book starts with. A book you changed with Aa keeps its own settings until you reset it.',
     window: 'How the reading window is arranged on this Mac.',
     turning: 'How pointer and keys move through a book on this Mac.',
-    marking: 'How highlights are made.', library: 'How the library is shown, and an optional server.',
+    marking: 'How highlights are made, and where they go.', library: 'How the library is shown, and an optional server.', devices: 'Devices you pair share places and highlights. Reading never needs pairing.',
     keys: 'Keys work in the reader and library. Every key also has a button. Keys never fire while you type.', about: ''
   }[sec];
   let h = `<h2>${SECTIONS.find(s => s[0] === sec)[1]}</h2><p class="intro">${intro}</p>`;
@@ -1116,12 +1164,21 @@ function renderSection() {
   }
   if (sec === 'keys') {
     h += `<div class="keytable">${[['Next page or screen', '→  Space'], ['Previous page', '←  ⇧Space'], ['Next or previous chapter', '⌥→  ⌥←'], ['Back to the last jump', '⌫'], ['Contents · Highlights · Search', 'C · H · ⌘F'], ['Sidebar · Quiet · Appearance', 'S · Q · T'], ['Text size (this book)', '+  −'], ['Columns one · two · auto', '1 · 2 · 0'], ['Flip or Scroll', 'F'], ['Highlight selected text', '1–5, N for a note'], ['Close the top layer, then Library', 'Esc'], ['Settings', '⌘,']].map(([a, b]) => `<div><span>${a}</span><span class="mono">${b}</span></div>`).join('')}</div>`;
+  } else if (sec === 'devices') {
+    h += `<div class="devlist"><div><b>This Mac</b><span class="caps muted">This device</span></div>
+      <div><span><b>Phone</b> <span class="muted">· last connected 2 h ago</span></span><span class="caps muted">Paired</span></div>
+      <div><span><b>E-reader</b> <span class="muted">· last connected yesterday</span></span><span class="caps muted">Paired</span></div></div>
+      <div class="linkrow">${L.pair('Pair a device…')}<div class="help">Shows a short code to enter on the other device. Nothing is shared until both sides agree.</div></div>
+      <div class="linkrow">${L.devices('Manage devices')}<div class="help">Rename or remove a device. Removing one keeps its places and highlights here.</div></div>`;
   } else if (sec === 'about') {
     h += `<p>Sanguine desktop · design prototype. Nothing here is saved: reload to start over.</p><p class="muted">Text: War and Peace (Project Gutenberg #2600) and Moby-Dick (#2701), public domain in the USA. Literata, SIL Open Font License.</p>`;
   } else {
     const main = all.filter(r => !r.adv), adv = all.filter(r => r.adv);
     h += main.map(rowHTML).join('');
-    if (adv.length) h += `<details class="adv" ${adv.some(r => r.k === S.here) ? 'open' : ''}><summary class="caps">Advanced · ${adv.length}</summary>${adv.map(rowHTML).join('')}</details>`;
+    if (adv.length) h += `<details class="adv" ${adv.some(r => r.k === S.here) || (sec === 'library' && S.library.ai === 'On') ? 'open' : ''}><summary class="caps">Advanced · ${adv.length}</summary>${adv.map(rowHTML).join('')}</details>`;
+    if (sec === 'library') h += `<div class="linkrow">${L.paths('Reading paths')}<div class="help">Ordered lists of books you plan to read, such as a course or a series.</div></div>`;
+    if (sec === 'marking') h += `<div class="linkrow">${L.export('Export highlights and notes')}<div class="help">Markdown or plain text, grouped by chapter. Nothing leaves this Mac unless you save it.</div></div>`;
+    if (sec === 'library' && S.library.ai === 'On') h += `<div class="linkrow">${L.jackets('Suggest jackets…')}<div class="help">For ${S.library.jacketScope.toLowerCase()}. You see each suggestion before anything changes.</div></div>`;
     const grp = all.find(r => r.grp) && all.find(r => r.grp).grp;
     if (grp) {
       const diffs = all.filter(r => r.grp && getv(r) !== defv(r));
@@ -1140,7 +1197,8 @@ function rowHTML(r) {
   else if (r.kind === 'server') ctl = `<span class="muted">Not connected</span><button class="ghost" data-server>Connect…</button>`;
   else ctl = `<span class="seg" role="radiogroup" aria-label="${r.label}">${r.opts.map(o => `<button data-set="${r.k}" data-v="${o}" role="radio" aria-checked="${o === cur}" class="${o === cur ? 'on' : ''}">${o}</button>`).join('')}</span>`;
   const info = `Now: <b>${cur || '—'}</b> · Default: <b>${defv(r) || '—'}</b> · Applies to: <b>${r.scope}</b>${r.k in DEFAULTS.type ? ' that follow the default. Books with their own settings keep theirs.' : '.'}${r.k === 'columns' ? ` Two columns need room for about ${MIN_COL_CHARS} letters per column.` : ''}`;
-  return `<div class="srow ${r.disabled ? 'disabled' : ''}" data-k="${r.k}"><div class="lab">${r.label} <span class="scope ${r.scope === 'This book' ? 'book' : ''}">${r.scope}</span>${cur !== defv(r) && r.grp ? '<span class="diff" title="Changed from default">•</span>' : ''}<button class="ib" data-info="${r.k}" aria-expanded="${open}" title="What this does">i</button></div>
+  const off = r.disabled || (r.disabledIf && r.disabledIf());
+  return `<div class="srow ${off ? 'disabled' : ''}" data-k="${r.k}"><div class="lab">${r.label} <span class="scope ${r.scope === 'This book' ? 'book' : ''}">${r.scope}</span>${cur !== defv(r) && r.grp ? '<span class="diff" title="Changed from default">•</span>' : ''}<button class="ib" data-info="${r.k}" aria-expanded="${open}" title="What this does">i</button></div>
     <div class="help">${r.help}</div><div class="ctl">${ctl}</div>${r.disabled ? `<div class="why">${r.disabled}</div>` : why ? `<div class="why">${why}</div>` : ''}${open ? `<div class="info">${info}</div>` : ''}</div>`;
 }
 function renderPreview() {
@@ -1186,6 +1244,8 @@ function leaveSettings() {
 }
 
 app.addEventListener('click', e => {
+  const sl = e.target.closest('a.studio');
+  if (sl) { if (EMBED) { e.preventDefault(); const m = JSON.parse(sl.dataset.ink); parent.postMessage(m, '*'); toast(`Opened ${NAMES[m.ink] || m.ink} in the studio`, null, 'studio'); } return; }
   const t = e.target.closest('button, [data-r], [data-book], a.ref, mark[data-mark], tr[data-book]');
   if (!t) { if (!e.target.closest('.float')) closeFloats(); return; }
   const d = t.dataset;
@@ -1195,6 +1255,8 @@ app.addEventListener('click', e => {
   if (d.coll) { S.libSection = 'all'; S.libFilter = d.coll; return renderLibrary(); }
   if (d.filter) { S.libFilter = d.filter; renderLibrary(); return $(`[data-filter="${d.filter}"]`).focus(); }
   if (d.lview) { S.library.view = d.lview; return renderLibrary(); }
+  if (d.rate) { const [id, n] = d.rate.split(':'), b = byId(id), old = b.rating; b.rating = +n === old ? 0 : +n; const box = t.closest('.rate'); box.outerHTML = rateHTML(b); return toast(b.rating ? `Rated ${b.rating} of 5 · only you see this` : 'Rating cleared', () => { b.rating = old; render(); }, 'rate'); }
+  if (d.markUnread) { const b = byId(d.markUnread), old = b.status; b.status = 'New'; closeSheet(); renderLibrary(); return toast(`${esc(b.title)} marked unread. Rating and highlights are kept.`, () => { b.status = old; renderLibrary(); }); }
   if (d.restore) { const b = byId(d.restore); b.trash = false; renderLibrary(); return toast(`${esc(b.title)} restored with its place, highlights and collections.`, () => { b.trash = true; renderLibrary(); }); }
   if (d.kar) { const b = byId('kar'); b.changed = false; renderLibrary(); return toast(d.kar === 'mine' ? 'Kept this Mac’s highlight. It will be sent to your other devices.' : 'Using Phone’s highlight. Nothing is sent.', () => { b.changed = true; renderLibrary(); }); }
   if (d.jumpMark) { const [id, mid] = d.jumpMark.split(':'); const m = S.marks[id].find(x => x.id === mid); if (S.view === 'reader' && S.open === id) { if (R.sideOverlay) { R.sideOverlay = false; readerShell(); } return jumpTo({ c: m.c, p: m.p, o: m.a }, { hitMark: mid }); } return openBook(id, { mark: m }); }

@@ -141,7 +141,7 @@ input,textarea{background:var(--paper);user-select:text;-webkit-user-select:text
 .track button{width:44px;height:40px;border:var(--hair) solid var(--ink);display:grid;place-items:center;font-weight:700}
 .ticks2{position:relative;height:8px;margin:0 52px}
 .ticks2 i{position:absolute;top:0;width:2px;height:8px;background:var(--ink)}
-.ticks2 b{position:absolute;top:-2px;width:8px;height:8px;margin-left:-4px;border-radius:50%;border:2px solid var(--ink);background:var(--paper)}
+.ticks2 b{position:absolute;top:-2px;width:8px;height:8px;margin-left:-4px;border-radius:0;border:2px solid var(--ink);background:var(--paper)}
 .preview{display:flex;gap:12px;align-items:flex-start;padding:10px 16px;border-top:var(--hair) solid var(--ink)}
 .mini{flex:none;width:120px;height:160px;border:var(--hair) solid var(--ink);overflow:hidden;position:relative;background:var(--paper)}
 .mini .page{transform-origin:0 0}
@@ -200,6 +200,16 @@ input,textarea{background:var(--paper);user-select:text;-webkit-user-select:text
 .sheet{max-height:80%}
 .dialog .acts.list{flex-direction:column;align-items:stretch}
 .dialog .acts.list .btn{justify-content:flex-start}
+input[type=range]{-webkit-appearance:none;appearance:none;background:none;height:40px}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:var(--ink);border-radius:0}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:28px;margin-top:-12px;background:var(--ink);border:3px solid var(--paper);outline:2px solid var(--ink);border-radius:0}
+input[type=range]::-moz-range-track{height:4px;background:var(--ink);border-radius:0}
+input[type=range]::-moz-range-thumb{width:12px;height:24px;background:var(--ink);border:2px solid var(--paper);border-radius:0}
+a.studio{color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.rline a.studio{font:400 1.15em var(--ui);letter-spacing:0;text-transform:none;padding:6px 0;text-decoration-thickness:1px}
+.studio.btn{text-decoration:none}
+.qr{display:block;width:min(220px,60vw);height:auto;margin:6px auto;border:var(--hair) solid var(--ink);background:#fff}
+.paircode{font:700 1.6em var(--mono);letter-spacing:.12em;text-align:center;margin:4px 0}
 </style></head>
 <body><div id="screen"><div id="library" class="view"></div><div id="reader" class="view" hidden></div></div>
 <script>'use strict';
@@ -239,7 +249,7 @@ const DEFAULTS = {
   text:{font:'serif', size:18, spacing:'normal', margins:'normal', align:'justify', hyph:'on', publisher:'on', flow:'flip', columns:'auto'},
   marks:{start:'quick', style:'u'},
   dev:{nav:'both', taps:'lr', hand:'right', upper:'prev', lower:'next', landscape:'flip', volume:'off', volSwap:'off', longPress:500,
-       refresh:6, light:40, warmth:30, sleep:15},
+       refresh:6, light:40, warmth:30, sleep:15, chapterEnd:'on'},
   feat:{bookmarks:'on', dictionary:'on', stats:'off', previews:'on', server:'off'},
 };
 const S = clone(DEFAULTS);
@@ -351,6 +361,33 @@ function pageTurnRefresh(chapterChanged){
   return false;
 }
 
+/* ---------- Studio links: postMessage when embedded, sibling page when standalone ---------- */
+const EMBED = window.parent !== window;
+const STUDIO = {devices:'devices.html', paths:'paths.html', journal:'journal.html'};
+function studioLink(msg, label, cls = ''){
+  return `<a class="studio ${cls}" href="${STUDIO[msg.ink]}${msg.goal ? '#' + msg.goal : ''}" data-ink='${JSON.stringify(msg).replace(/'/g,'&#39;')}'>${label}</a>`;
+}
+/* Pairing: the reader shows the code, the phone scans it. The pattern is drawn, not encoded. */
+function qrSVG(seed){
+  const n = 25, m = Array.from({length:n}, () => Array(n).fill(0)); let x = seed >>> 0 || 7;
+  const bit = () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) & 1; };
+  for(let i = 0; i < n; i++) for(let j = 0; j < n; j++) m[i][j] = bit();
+  const box = (r, c, size) => { const h = (size - 1) / 2; for(let i = -1; i <= size; i++) for(let j = -1; j <= size; j++){ const y = r + i, z = c + j; if(y < 0 || z < 0 || y >= n || z >= n) continue; const d = Math.max(Math.abs(i - h), Math.abs(j - h)); m[y][z] = size === 7 ? (d === 2 || d >= 4 ? 0 : 1) : (d === 1 || d >= 3 ? 0 : 1); } };
+  box(0, 0, 7); box(0, n - 7, 7); box(n - 7, 0, 7); box(n - 9, n - 9, 5);
+  for(let i = 8; i < n - 8; i++){ m[6][i] = m[i][6] = (i + 1) % 2; }
+  let r = ''; m.forEach((row, y) => row.forEach((v, z) => { if(v) r += `M${z + 4} ${y + 4}h1v1h-1z`; }));
+  return `<svg class="qr" viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="Pairing code picture"><rect width="${n + 8}" height="${n + 8}" fill="#fff"/><path d="${r}" fill="#000"/></svg>`;
+}
+function pairDialog(){
+  const code = 'K7Q-4MD';
+  dialog({title:'Pair with your phone', body:`<p style="margin:0 0 6px">Open Sanguine on your phone, choose <b>Add a reader</b>, and scan this code.</p>${qrSVG(20261229)}
+    <p class="paircode" aria-label="Code ${code.split('').join(' ')}">${code}</p>
+    <p class="muted" style="margin:4px 0;font-size:.86em">No camera? Type the code on the phone. It works for 10 minutes and only on your Wi-Fi. Nothing is shared until you confirm on the phone. Prototype: the picture is a sample pattern, not a working code.</p>
+    <p style="margin:8px 0 0">${studioLink({ink:'devices', goal:'pair'}, 'Open Devices ›')}</p>`,
+    acts:[['Done', null, true]]});
+  fullRefresh('pair'); // a sharp code needs a clean screen
+}
+
 /* ---------- Library ---------- */
 const useSidebar = () => S.look.sidebar !== 'off' && innerWidth >= 900;
 function placeLabel(b){
@@ -386,6 +423,8 @@ function homeHTML(){
   <span class="btn solid" style="margin-top:12px">Continue</span></span></button>
   ${rest.length ? `<div class="sec">In progress</div>${rest.map(b => bookRow(b)).join('')}` : ''}
   ${next.length ? `<div class="sec">Up next</div>${next.map(b => bookRow(b, `<span class="num">${b.upNext}</span>`)).join('')}` : ''}
+  <div class="sec">Reading paths</div>
+  <div class="row"><span class="grow"><b>Russians</b><small>War and Peace, then Anna Karenina, then The Brothers Karamazov</small></span>${studioLink({ink:'paths'}, 'Paths ›')}</div>
   <div class="sec">All books <button data-lib="books">See all ${live().length}</button></div>`;
 }
 function booksHTML(){
@@ -404,7 +443,7 @@ function highlightsHTML(){
   const wp = bs('wp').hl, md = bs('md').hl;
   const grp = (b, hl) => hl.length ? `<div class="sec">${esc(b.title)} · ${hl.length}</div>` + hl.map(h => `<button class="row" data-hlopen="${b.id}:${h.id}"><span class="grow"><b style="font-weight:normal;font-style:italic">“${esc(hlText(b.text,h).slice(0,140))}”</b><small>${esc(TEXT[b.text][h.ch].title)} · ${STYLES[h.style]}${h.note?' · Note: '+esc(h.note):''}</small></span></button>`).join('') : '';
   const kar = KAR.map(k => `<div class="row"><span class="grow"><b style="font-weight:normal;font-style:italic">“${esc(k.t)}”</b><small>${esc(k.ch)}${k.conflict ? '' : ''}</small>${k.conflict ? `<small><b>Changed on another device</b>: the Phone (today 09:12) has the note “${esc(k.other)}”.</small><span style="display:flex;gap:8px;margin-top:6px"><button class="btn small" data-conf="mine">Keep mine</button><button class="btn small" data-conf="other">Use other</button></span>` : ''}</span></div>`).join('');
-  return grp(bookById('wp'), wp) + grp(bookById('md'), md) + `<div class="sec">The Brothers Karamazov · 12</div>${kar}<div class="row muted">9 more highlights in this sample book.</div>`;
+  return `<div class="row" style="min-height:48px"><span class="grow muted">Keep them with your notes.</span>${studioLink({ink:'journal', goal:'export'}, 'Export to Journal ›')}</div>` + grp(bookById('wp'), wp) + grp(bookById('md'), md) + `<div class="sec">The Brothers Karamazov · 12</div>${kar}<div class="row muted">9 more highlights in this sample book.</div>`;
 }
 const KAR = [
   {t:'Above all, don’t lie to yourself.', ch:'Book Two, Ch. 2', conflict:true, other:'Zosima to Fyodor Pavlovich.'},
@@ -454,13 +493,13 @@ function bookActions(b){
   if(b.onDevice) acts.push(['Remove download', () => { b.onDevice = false; renderLibrary(); toast('Download removed. Your place and highlights stay in the library.', () => { b.onDevice = true; renderLibrary(); }); }]);
   acts.push(['Remove from library', () => { b.trash = true; renderLibrary(); toast(`${esc(b.title)} moved to Trash.`, () => { b.trash = false; renderLibrary(); }); }]);
   acts.push(['Cancel', null]);
-  dialog({title: esc(b.title), body:`<p class="muted" style="margin:0">${esc(b.author)} · ${b.onDevice ? 'On this device' : 'In library only'}</p>`, acts, list:true});
+  dialog({title: esc(b.title), body:`<p class="muted" style="margin:0">${esc(b.author)} · ${b.onDevice ? 'On this device' : 'In library only'}</p>${b.status === 'finished' ? `<p style="margin:10px 0 0">${studioLink({ink:'journal', goal:'finish', book:b.title}, 'Write a review in Journal ›')}</p>` : ''}`, acts, list:true});
 }
 function addBooks(){
   const server = S.feat.server === 'on';
   dialog({title:'Add books', body:`<p>Connect this reader to a computer with USB. Copy EPUB files into the <b>Books</b> folder, then eject the reader.</p>
     <p class="muted">${server ? 'You can also download books from your library server.' : 'A library server is optional. Turn it on in Settings › Features.'}</p>`,
-    acts:[['Check for new books', importDemo, true]].concat(server ? [['Add from library', () => toast('Library server not reachable in this prototype.')]] : []).concat([['Cancel', null]])});
+    acts:[['Check for new books', importDemo, true],['Pair with phone', pairDialog]].concat(server ? [['Add from library', () => toast('Library server not reachable in this prototype.')]] : []).concat([['Cancel', null]])});
 }
 function importDemo(){
   const res = [['middlemarch.epub','Added'],['moby-dick.epub','Already in library','md'],['notes.pdf','Not an EPUB'],['broken.epub','Damaged: the file could not be read']];
@@ -705,6 +744,12 @@ function renderLines(){
   }
   if(S.look.footer === 'bar') l = `<span class="meter" style="width:160px;margin:0"><i style="width:${Math.round(100*(globalPage()+1)/totalPages())}%"></i></span>`;
   if(S.look.footer === 'none') { l = ''; r = ''; }
+  if(R.flow === 'flip' && S.dev.chapterEnd === 'on' && R.pagesPerCh.length && R.page === R.pagesPerCh[R.ch] - 1){
+    const lastCh = R.ch === R.chapters.length - 1, ctx = {book:R.book.title, chapter:R.chapters[R.ch].title};
+    const note = studioLink(Object.assign({ink:'journal', goal:'chapter'}, ctx), 'Note this chapter');
+    l = lastCh ? (innerWidth >= 480 ? `${note} · ` : '') + studioLink(Object.assign({ink:'journal', goal:'finish'}, ctx), 'Write a review') : `End of ${esc(chapterShort(R.ch))} · ${note}`;
+    r = '';
+  }
   foot.innerHTML = quiet || (!l && !r) ? '' : `<span>${l}</span><span>${r}</span>`;
   foot.style.display = foot.innerHTML ? '' : 'none';
   $('#reader .dogear').hidden = !(S.feat.bookmarks === 'on' && st.bm.some(b => onThisPage(b)));
@@ -995,6 +1040,7 @@ const ITEMS = [
   {id:'look.footer', label:'Footer shows', help:'The line below the text. Page numbers depend on this layout and change with text size.', opts:opt(['left','Pages left'],['page','Page in chapter'],['bar','Bar'],['none','Nothing']), kw:'progress page number bottom percent'},
   {id:'look.sidebar', label:'Sidebar on wide screens', help:'Contents, Highlights, Bookmarks and Library open beside the page. It needs a screen at least 900 px wide.', opts:opt(['auto','Use']), kw:'side panel docked', extra:[['off','Don’t use']],
     note:() => innerWidth >= 900 ? `This screen is ${innerWidth} px wide: the sidebar fits.` : `This screen is ${innerWidth} px wide, so panels open full screen. Your choice applies on wider screens.`},
+  {id:'dev.chapterEnd', label:'Chapter-end link', help:'The last page of a chapter shows a small “Note this chapter” link in the footer. The last page of the book shows “Write a review”. Nothing opens by itself, and Quiet hides it.', opts:opt(['on','On'],['off','Off']), kw:'journal thought reflection review finish note chapter end', cost:'Off: chapter ends look like any other page.'},
   {id:'dev.nav', label:'Page navigation', help:'Which gestures turn pages. The middle of the page always opens the menu.', opts:opt(['both','Swipes and taps'],['taps','Taps only'],['swipes','Swipes only'],['buttons','Buttons only']), kw:'gesture swipe tap',
     optDisabled:v => v === 'buttons' && !prof().buttons && !(prof().volume && S.dev.volume === 'on') ? 'No page buttons' : null},
   {id:'dev.taps', label:'Tap areas', help:'Where a tap turns forward or back. See the picture.', opts:opt(['lr','Left/right'],['reversed','Reversed'],['tb','Top/bottom'],['onehand','One-handed']), kw:'tap zones touch areas', disabled:() => S.dev.nav === 'swipes' || S.dev.nav === 'buttons' ? 'Taps do not turn pages with this Page navigation.' : null},
@@ -1016,15 +1062,16 @@ const ITEMS = [
   {id:'dev.sleep', label:'Sleep after', help:'The reader sleeps when you do not touch it. Your place is already saved.', opts:opt([5,'5 min'],[15,'15 min'],[30,'30 min'],[60,'1 h']), kw:'power battery standby'},
   {id:'marks.start', label:'Start highlighting', help:'Quick selects a word when you hold it. Toggleable needs Annotate in the menu first, so a long hold never selects by accident.', opts:opt(['quick','Quick: on hold'],['toggle','Toggleable']), kw:'select annotate long press mode'},
   {id:'marks.style', label:'Highlight style', help:'For new highlights. Existing highlights keep their style.', opts:Object.entries(STYLES), kw:'colour color underline shade'},
-  {id:'marks.export', label:'Export highlights', help:'Writes every highlight and note as Markdown into the Highlights folder. Connect with USB to copy it.', action:'Export', kw:'markdown save copy'},
+  {id:'marks.export', label:'Export highlights', help:'Writes every highlight and note as Markdown into the Highlights folder. Connect with USB to copy it.', action:'Export', kw:'markdown save copy journal', link:() => studioLink({ink:'journal', goal:'export'}, 'Export to Journal ›')},
   {id:'feat.bookmarks', label:'Bookmarks', help:'Tap the top-right corner of a page to mark it.', opts:opt(['on','On'],['off','Off']), cost:'Off: the corner does nothing and the Bookmarks list is hidden. Saved bookmarks are kept.'},
   {id:'feat.dictionary', label:'Dictionary', help:'Look up a selected word.', opts:opt(['on','On'],['off','Off']), cost:'Off: the dictionary is not loaded and Look up is hidden.'},
   {id:'feat.stats', label:'Reading stats', help:'Counts pages and minutes per session.', opts:opt(['on','On'],['off','Off']), cost:'Off: nothing is counted or stored.', kw:'statistics time'},
   {id:'feat.previews', label:'Go to previews', help:'Shows a small picture of the page before you jump.', opts:opt(['on','On'],['off','Off']), cost:'Off: Go to shows the first words only. No page pictures are drawn.', kw:'navigate preview scrubber thumbnail'},
   {id:'feat.server', label:'Library server', help:'Optional. Brings your place, highlights and books from your other devices. Reading never waits for it.', opts:opt(['on','On'],['off','Off']), cost:'Off: no network use. Everything stays on this reader.', kw:'sync cloud account wifi continue'},
+  {id:'feat.pair', label:'Pair with phone', help:'Shows a code on this screen. Scan it with Sanguine on your phone to add this reader. Nothing is shared until you confirm on the phone.', action:'Show code', kw:'qr phone pair connect link device scan code', link:() => studioLink({ink:'devices', goal:'pair'}, 'Open Devices ›')},
 ];
 ITEMS.forEach(it => { it.sec = {text:'text', look:'look', dev:'turning', marks:'marks', feat:'feat'}[it.id.split('.')[0]];
-  if(/^dev\.(refresh|refreshNow|animations|light|warmth|sleep)$/.test(it.id) || it.id === 'look.quiet' || it.id === 'look.sidebar') it.sec = 'screen';
+  if(/^dev\.(refresh|refreshNow|animations|light|warmth|sleep|chapterEnd)$/.test(it.id) || it.id === 'look.quiet' || it.id === 'look.sidebar') it.sec = 'screen';
   if(it.extra) it.opts = it.opts.concat(it.extra); });
 const getv = id => { const [a,b] = id.split('.'); return S[a]?.[b]; };
 const defv = id => { const [a,b] = id.split('.'); return DEFAULTS[a]?.[b]; };
@@ -1064,6 +1111,7 @@ function itemHTML(it){
   else if(it.step) ctl = `<div class="step"><button data-stp="${it.id}" data-d="-1" ${dis?'disabled':''} aria-label="Smaller">−</button><div class="ticks" aria-hidden="true">${it.step.map((s,i) => `<i class="${s<=v?'on':''}" style="height:${8+i*2.4}px"></i>`).join('')}</div><button data-stp="${it.id}" data-d="1" ${dis?'disabled':''} aria-label="Larger">+</button></div> <span class="mono">${label(it, v)}</span>`;
   else if(it.range) ctl = `<div style="display:flex;align-items:center;gap:10px"><input type="range" min="0" max="100" step="10" value="${v}" data-rng="${it.id}" ${dis?'disabled':''} style="flex:1;accent-color:var(--ink);height:36px" aria-label="${esc(it.label)}"><span class="mono">${v}%</span></div>`;
   else if(it.action) ctl = `<button class="btn small" data-actn="${it.id}" ${dis?'disabled':''}>${it.action}</button>`;
+  if(it.link) ctl += ` <span style="margin-left:10px">${it.link()}</span>`;
   else if(it.fixed) ctl = `<span class="tag">${it.fixed}</span>`;
   const changed = defv(it.id) !== undefined && v !== defv(it.id) && !it.action;
   const note = it.note?.();
@@ -1185,6 +1233,7 @@ function settingsClick(e){
   if((b = e.target.closest('[data-actn]'))){ const a = b.dataset.actn;
     if(a === 'dev.test') testButtons();
     if(a === 'dev.refreshNow') fullRefresh('manual');
+    if(a === 'feat.pair') pairDialog();
     if(a === 'marks.export'){ const n = Object.values(BS).reduce((x, s) => x + s.hl.length, 0); toast(`Exported ${n} highlights to Highlights/sanguine-highlights.md.`); }
     return true; }
   if((b = e.target.closest('[data-prof]'))){ P.profile = b.dataset.prof; if(!prof().volume) S.dev.volume = 'off'; if(S.dev.nav === 'buttons' && !prof().buttons && S.dev.volume !== 'on') S.dev.nav = 'both'; renderSettings(); return true; }
@@ -1200,7 +1249,7 @@ const inField = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagNa
 let press = null;
 function readerDown(e){
   if(!R.book || e.button > 0) return;
-  if(e.target.closest('#rov:not([hidden]) > :not(.gap), .card, .selbar, .toast, .dialog, .head')) return;
+  if(e.target.closest('#rov:not([hidden]) > :not(.gap), .card, .selbar, .toast, .dialog, .head, a.studio')) return;
   if(R.overlay === 'docked' && !e.target.closest('.pagebox')) return;
   press = {x:e.clientX, y:e.clientY, t:Date.now(), long:false, target:e.target};
   const canSel = S.marks.start === 'quick' || R.annotate;
@@ -1293,6 +1342,10 @@ function onKey(e){
 }
 function onClick(e){
   const t = e.target; let b;
+  if((b = t.closest('a.studio'))){ // embedded: ask the studio to open the sibling; standalone: follow the link
+    if(EMBED){ e.preventDefault(); const m = JSON.parse(b.dataset.ink); parent.postMessage(m, '*'); toast(`Opened ${m.ink[0].toUpperCase() + m.ink.slice(1)}${m.goal ? ' · ' + m.goal : ''} in the studio.`, null, 2500); }
+    return;
+  }
   if(t.closest('a[href="#"]')) e.preventDefault();
   if((b = t.closest('[data-hw]'))) return hw(b.dataset.hw);
   if(settingsClick(e)) return;

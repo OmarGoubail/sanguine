@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sanguine · Device pairing (demo)</title>
+<!-- Offline, single file, no storage APIs, so it also runs in the studio's sandboxed iframe.
+     Every scan, network, code and key here is simulated. Protocol: docs/device-pairing.md.
+     Open at #pair, or send {goal:'pair'} with postMessage, to start a pairing. -->
+<style>
+*,*::before,*::after{box-sizing:border-box;border-radius:0!important}
+html,body{margin:0}
+body{background:#e6e5e2;color:#1b1b1b;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;
+ --mono:ui-monospace,"SF Mono","DejaVu Sans Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif}
+button,input{font:inherit;color:inherit;margin:0}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;-webkit-tap-highlight-color:transparent}
+button:disabled{cursor:default}
+:focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
+[hidden]{display:none!important}
+.muted{color:var(--muted,#555)}
+a{color:inherit}
+/* page chrome */
+#top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;background:#151515;color:#f2f2f2}
+#top h1{margin:0;font:700 19px/1.2 var(--serif)}
+.demo{background:#ffd84d;color:#111;padding:3px 7px;font:700 11px/1.3 var(--mono);letter-spacing:.06em}
+#top .sub{color:#bbb;font-size:13px}
+#tabs{display:none}
+main{display:grid;gap:20px;padding:20px 16px 40px;justify-content:center;align-items:start;
+ grid-template-columns:340px 512px 410px;grid-template-areas:"server reader phone" "demo demo demo"}
+.pane{min-width:0}
+.pane>h2{margin:0 0 8px;font:700 11px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#555;display:flex;gap:8px;align-items:baseline}
+.pane>h2 b{color:#111}
+[data-pane=server]{grid-area:server}[data-pane=reader]{grid-area:reader}[data-pane=phone]{grid-area:phone}[data-pane=demo]{grid-area:demo}
+@media (max-width:1310px){main{grid-template-columns:512px 410px;grid-template-areas:"reader phone" "server demo"}}
+@media (max-width:960px){
+ body{background:#fff}
+ #top{padding:8px 12px}#top .sub{display:none}#top h1{font-size:17px}
+ #tabs{display:flex;position:sticky;top:0;z-index:20;background:#fff;border-bottom:3px solid #111}
+ #tabs button{flex:1;padding:12px 2px;font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;text-align:center;position:relative;border-right:1px solid #111}
+ #tabs button:last-child{border-right:0}
+ #tabs button[aria-selected=true]{background:#111;color:#fff}
+ #tabs button.badge::after{content:'';position:absolute;top:6px;right:6px;width:9px;height:9px;background:#991b32;outline:2px solid #fff}
+ main{display:block;padding:0}
+ .pane{display:none}.pane.on{display:block}
+ .pane>h2{display:none}
+}
+#toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:40;background:#111;color:#fff;display:flex;gap:14px;align-items:center;padding:10px 12px;width:max-content;max-width:calc(100vw - 24px);font-size:14px;border:2px solid #fff}
+#toast button{border:1px solid #fff;padding:6px 10px;font-weight:700;white-space:nowrap}
+
+/* ---------- server console ---------- */
+.console{background:#101214;color:#d9dde1;font:12.5px/1.5 var(--mono);padding:12px;min-height:640px;border:3px solid #101214}
+.console .ln{white-space:pre-wrap;word-break:break-word}
+.console .k{color:#8fa1b3}.console .hi{color:#ffd84d}.console .ok{color:#8ed49a}.console .bad{color:#ff9a9a}.console .cmd{color:#fff;font-weight:700}
+.console .qrbox{background:#fff;display:inline-block;padding:4px;margin:8px 0 2px}
+.console .qrbox svg{display:block}
+.console .actions{margin-top:14px;border-top:1px solid #3a3f44;padding-top:10px;display:flex;flex-wrap:wrap;gap:8px}
+.console .actions button{border:1px solid #8fa1b3;padding:7px 9px;font:12px var(--mono);color:#d9dde1}
+@media (max-width:960px){.console{min-height:calc(100vh - 100px);border:0}}
+
+/* ---------- e-reader ---------- */
+.bezel{background:#2c2c2c;padding:16px 16px 34px;position:relative}
+.bezel::after{content:'';position:absolute;left:50%;bottom:11px;width:56px;height:12px;margin-left:-28px;border:2px solid #555}
+#reader{--paper:#fff;--ink:#000;--muted:#555;--soft:#e4e4e4;--rule:3px;
+ width:480px;height:640px;background:var(--paper);color:var(--ink);display:flex;flex-direction:column;overflow:hidden;
+ font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;user-select:none;-webkit-user-select:none}
+@media (max-width:960px){.bezel{padding:0;background:none}.bezel::after{display:none}#reader{width:100%;height:auto;min-height:calc(100vh - 100px)}}
+.rbar{display:flex;align-items:stretch;min-height:52px;border-bottom:var(--rule) solid var(--ink)}
+.rbar h3{flex:1;margin:0;padding:0 16px;font:700 22px/1.15 var(--serif);align-self:center}
+.rbar .st{padding:0 14px;font:12px var(--mono);color:var(--muted);align-self:center;text-align:right}
+.rbar .st{max-width:45%}
+@media (max-width:480px){.rbar{flex-wrap:wrap}.rbar h3{font-size:20px;padding:10px 12px 4px}.rbar .st{flex-basis:100%;max-width:none;text-align:left;font-size:11px;padding:0 12px 8px}.rbar .back+h3+.st{padding-left:64px}}
+.rbar .back{width:52px;display:flex;align-items:center;justify-content:center;border-right:1px solid var(--ink)}
+.rbody{flex:1;padding:14px 16px;overflow:auto}
+.rfoot{border-top:1px solid var(--ink);display:flex;min-height:44px}
+.rfoot>*{flex:1;display:flex;align-items:center;justify-content:center;padding:6px 8px;font-weight:600;font-size:14px;text-align:center}
+.rfoot>*+*{border-left:1px solid var(--ink)}
+.rfoot .info{font:12px var(--mono);color:var(--muted);font-weight:400}
+.rbtn{display:block;width:100%;padding:12px 14px;border:var(--rule) solid var(--ink);font-weight:700;font-size:16px;text-align:center;margin-top:10px}
+.rbtn.pri{background:var(--ink);color:var(--paper)}
+.rbtn:disabled{border-color:#999;color:#888;background:var(--paper)}
+.rlink{display:inline-block;margin-top:8px;padding:8px 0;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+:where(#reader) p{margin:0 0 10px}
+.rh{font:700 11px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;margin:16px 0 6px;padding-bottom:5px;border-bottom:var(--rule) solid var(--ink)}
+.rh:first-child{margin-top:0}
+.qrrow{display:flex;gap:16px;align-items:flex-start}
+.qrcol{flex:none;text-align:center}
+.qrcol svg{display:block;border:1px solid var(--ink)}
+.qrcap{font:10px/1.3 var(--mono);color:var(--muted);margin-top:4px;max-width:190px}
+.code{font:700 26px/1.1 var(--mono);letter-spacing:.06em;margin:2px 0 4px}
+.steps{margin:0;padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:9px;padding:6px 0;border-bottom:1px solid var(--soft)}
+.steps li::before{content:counter(s);flex:none;font:700 13px var(--mono);border:2px solid var(--ink);width:22px;height:22px;display:flex;align-items:center;justify-content:center}
+.kv{width:100%;border-collapse:collapse;font-size:14px}
+.kv th,.kv td{text-align:left;vertical-align:top;padding:7px 4px;border-bottom:1px solid var(--ink)}
+.kv th{width:36%;font-weight:700}
+.rlist{border-top:1px solid var(--ink)}
+.rlist button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--ink)}
+.rlist b{font:700 17px var(--serif)}
+.rlist span{font:12px var(--mono);color:var(--muted)}
+.big{font:700 28px/1.15 var(--serif);margin:18px 0 10px}
+.rinput{display:block;width:100%;border:var(--rule) solid var(--ink);padding:11px 10px;font:16px var(--mono);background:#fff;user-select:text;-webkit-user-select:text}
+.box{border:var(--rule) solid var(--ink);padding:10px 12px;margin:12px 0}
+.box.dash{border-style:dashed;border-width:2px}
+.book{display:flex;justify-content:space-between;gap:8px;padding:11px 0;border-bottom:1px solid var(--ink)}
+.book b{font:700 18px var(--serif)}
+.book span{font:12px var(--mono);color:var(--muted);align-self:center}
+
+/* ---------- phone ---------- */
+.phonebez{background:#151515;padding:10px;width:410px}
+#phone{--paper:#fff8f0;--ink:#261518;--accent:#991b32;--muted:color-mix(in srgb,var(--ink) 68%,var(--paper));--soft:color-mix(in srgb,var(--ink) 8%,var(--paper));--good:#1f6b33;
+ width:390px;height:780px;background:var(--paper);color:var(--ink);display:flex;flex-direction:column;overflow:hidden;position:relative}
+@media (max-width:960px){.phonebez{padding:0;width:auto;background:none}#phone{width:100%;height:auto;min-height:calc(100vh - 100px)}}
+.sys{display:flex;justify-content:space-between;padding:8px 18px 4px;font:600 14px system-ui}
+@media (max-width:960px){.sys{display:none}}
+.pbar{display:flex;align-items:stretch;min-height:58px;border-bottom:3px solid var(--ink)}
+.pbar h3{flex:1;margin:0;padding:10px 16px 8px;font:700 30px/1.05 var(--serif);color:var(--accent);letter-spacing:-.01em;align-self:center}
+.pbar .back{width:52px;display:flex;align-items:center;justify-content:center;border-right:1px solid var(--ink)}
+.pbar .back+h3{font-size:21px;color:var(--ink)}
+.pbar .act{width:58px;display:flex;align-items:center;justify-content:center;border-left:1px solid var(--ink)}
+.ico{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter;display:block}
+.pbody{flex:1;overflow:auto;padding:14px 18px 20px}
+:where(#phone) p{margin:0 0 10px}
+.ph{font:700 12px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:20px 0 0;padding-bottom:6px;border-bottom:1px solid var(--ink);display:flex;justify-content:space-between;gap:8px}
+.ph:first-child{margin-top:0}
+.ph span{color:var(--muted);font-weight:400;letter-spacing:0;text-transform:none}
+.pbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;padding:10px 14px;margin-top:10px;background:var(--accent);color:var(--paper);font-weight:700;font-size:16px;text-align:center;border:2px solid var(--accent)}
+.pbtn.sec{background:transparent;color:var(--ink);border-color:var(--ink)}
+.pbtn.warn{background:transparent;color:var(--accent);border-color:var(--accent)}
+.pbtn:disabled{background:var(--soft);color:var(--muted);border-color:var(--soft)}
+.row2{display:flex;gap:10px}.row2>*{flex:1}
+.drow{display:flex;align-items:center;gap:12px;width:100%;padding:12px 0;border-bottom:1px solid var(--ink);text-align:left}
+.drow .t{flex:1;min-width:0}
+.drow b{display:block;font:700 18px/1.2 var(--serif)}
+.drow small{display:block;color:var(--muted);font-size:13px}
+.drow .tag{font:700 10px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;padding:4px 5px;white-space:nowrap}
+.drow .tag.acc{background:var(--accent);color:var(--paper);border-color:var(--accent)}
+.drow .gt{font:18px var(--mono);color:var(--muted)}
+.drow.off{color:var(--muted)}
+.drow.wait{cursor:default}
+a.drow{text-decoration:none;color:inherit}
+.note{border-left:4px solid var(--accent);background:var(--soft);padding:9px 11px;margin:12px 0;font-size:14px}
+.note.plain{border-left-color:var(--ink)}
+.note.good{border-left-color:var(--good)}
+.pcode{font:700 30px/1.1 var(--mono);letter-spacing:.08em;color:var(--accent);margin:2px 0}
+.pkv{width:100%;border-collapse:collapse;font-size:14px;margin-top:4px}
+.pkv th,.pkv td{text-align:left;vertical-align:top;padding:8px 2px;border-bottom:1px solid var(--soft)}
+.pkv th{width:34%;color:var(--muted);font-weight:500}
+.good{color:var(--good);font-weight:700}.bad{color:var(--accent);font-weight:700}
+.chk{display:flex;gap:12px;align-items:flex-start;width:100%;padding:11px 0;border-bottom:1px solid var(--soft);text-align:left}
+.chk .bx{flex:none;width:24px;height:24px;border:2px solid var(--ink);display:flex;align-items:center;justify-content:center;font:700 15px var(--mono)}
+.chk[aria-checked=true] .bx{background:var(--ink);color:var(--paper)}
+.chk:disabled{color:var(--muted)}
+.chk:disabled .bx{border-color:var(--muted)}
+.chk[aria-checked=true]:disabled .bx{background:var(--muted)}
+.chk small{display:block;color:var(--muted);font-size:13px}
+.pin{display:block;width:100%;border:2px solid var(--ink);padding:11px 10px;font:20px var(--mono);letter-spacing:.08em;background:#fff;text-transform:uppercase}
+.pin.name{text-transform:none;letter-spacing:0;font:17px system-ui,sans-serif}
+.pinlbl{display:block;font-weight:600;margin:14px 0 6px}
+.err{color:var(--accent);font-weight:600;margin-top:8px}
+.vf{position:relative;height:300px;background:#1d1d1d;color:#eee;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;margin:-14px -18px 6px}
+.vf .frame{position:absolute;inset:40px 70px;border:2px dashed #888}
+.vf .cn{position:absolute;width:26px;height:26px;border:0 solid #ffd84d}
+.vf .cn.a{left:62px;top:32px;border-left-width:4px;border-top-width:4px}.vf .cn.b{right:62px;top:32px;border-right-width:4px;border-top-width:4px}
+.vf .cn.c{left:62px;bottom:32px;border-left-width:4px;border-bottom-width:4px}.vf .cn.d{right:62px;bottom:32px;border-right-width:4px;border-bottom-width:4px}
+.vf span{position:relative;font-size:14px;max-width:210px}
+.sim{background:#ffd84d!important;color:#111!important;border:2px solid #111!important}
+.sim::before{content:'DEMO';font:700 10px var(--mono);border:1px solid #111;padding:2px 3px;margin-right:2px}
+.ptabs{display:flex;border-top:3px solid var(--ink)}
+.ptabs button{flex:1;padding:11px 0 13px;text-align:center;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;border-right:1px solid var(--ink)}
+.ptabs button:last-child{border-right:0}
+.ptabs button[aria-current=page]{background:var(--accent);color:var(--paper)}
+
+/* ---------- demo controls + log ---------- */
+.democard{background:#fff;border:3px solid #111;padding:14px 16px}
+@media (max-width:960px){.democard{border:0}}
+.ctls{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px 22px}
+.ctl.wide{grid-column:span 2}
+@media (max-width:700px){.ctl.wide{grid-column:auto}}
+.ctl .lbl{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;display:block}
+.seg{display:flex;flex-wrap:wrap;border:2px solid #111;width:max-content;max-width:100%}
+.seg button{padding:7px 10px;font-size:13px;font-weight:600;border-right:1px solid #111}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:#111;color:#fff}
+.seg button:disabled{color:#aaa}
+.ctl small{display:block;color:#555;font-size:12px;margin-top:5px}
+.dbtns{display:flex;gap:8px;flex-wrap:wrap}
+.dbtn{border:2px solid #111;padding:7px 10px;font-size:13px;font-weight:700}
+.logh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:22px 0 6px;flex-wrap:wrap}
+.logh h3{margin:0;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.logh small{color:#555}
+.log{width:100%;border-collapse:collapse;font:12.5px/1.4 var(--mono)}
+.log th{text-align:left;font-size:11px;border-bottom:3px solid #111;padding:5px 6px}
+.log td{border-bottom:1px solid #ccc;padding:6px;vertical-align:top}
+.log td.n{color:#777;width:28px}.log td.who{white-space:nowrap;width:1%}
+.log td.res{color:#1f5f2e}
+.log td.res.x{color:#991b32}
+.lane{display:inline-block;padding:1px 5px;font-weight:700;border:1px solid #111}
+.lane.Phone{background:#991b32;color:#fff;border-color:#991b32}.lane.Server{background:#101214;color:#fff;border-color:#101214}
+.lane.Fake{background:#ffd84d}.lane.Wi-Fi{background:#e6e5e2}
+@media (max-width:960px){.log thead{display:none}.log tr{display:block;border-bottom:1px solid #ccc;padding:7px 0}.log td{display:block;border:0;padding:1px 0}.log td.n{display:none}}
+</style></head>
+<body>
+<header id="top"><h1>Sanguine devices</h1><span class="demo">DEMO · SIMULATED SCANS · FAKE CODES</span><span class="sub">A new e-reader shows a code. Your phone scans it, and you allow or deny.</span></header>
+<nav id="tabs" role="tablist" aria-label="Role"></nav>
+<main>
+ <section class="pane" data-pane="server" aria-label="Server console"><h2><b>Server</b> terminal on the library host</h2><div class="console" id="console"></div></section>
+ <section class="pane" data-pane="reader" aria-label="New e-reader"><h2><b>E-reader</b> no camera · 6-inch e-ink</h2><div class="bezel"><div id="reader" aria-live="polite"></div></div></section>
+ <section class="pane" data-pane="phone" aria-label="Trusted phone"><h2><b>Phone</b> Sanguine app</h2><div class="phonebez"><div id="phone" aria-live="polite"></div></div></section>
+ <section class="pane" data-pane="demo" aria-label="Demo conditions and messages"><h2><b>Demo</b> conditions and protocol messages</h2><div class="democard"><div id="ctls"></div><div id="logwrap"></div></div></section>
+</main>
+<div id="toast" hidden role="status"></div>
+<script>
+'use strict';
+// ---------- fixed demo data (no real addresses, keys or secrets) ----------
+const LIB={name:"Omar's library",host:'nas.local',lan:'https://192.168.1.20:8443',pub:'https://books.example.org',pin:'sha256/Q3xv…demo'};
+const FAKE={name:"Omar's library",host:'nas.local',lan:'https://192.168.1.66:8443',pin:'sha256/mK0r…demo',fake:true};
+const SARA={name:"Sara's library",host:'sara-pi.local',lan:'https://192.168.1.31:8443',pin:'sha256/Vb7e…demo',other:true};
+// RFC 8628 §6.1 alphabet: 20 consonants, no digits or vowels.
+const CODES=['WDJB-MJHT','BKTX-QRNV','HZLC-PDGW','MRVQ-TJKB','TXGP-LNDF','QHFB-ZRMC','GLWX-BPKN'];
+const SETUPS=['KCVB-TQZM','PNWD-HRGX','ZJLQ-BMFT'];
+const SCOPE={books:'Read and download books',sync:'Sync positions and highlights',import:'Add books to the library',devices:'Approve and remove devices',kosync:'KOReader progress only'};
+const READER_MODEL='Kobo Clara 2E';
+const EMBED=window.parent!==window;
+let S,R,P,seq=0,timers=[];
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hm=t=>{const m=Math.floor(t/60)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const left=exp=>{const s=exp-S.t;if(s<=0)return 'expired';const m=Math.ceil(s/60);return m<=1?'under 1 min':m+' min'};
+const ago=t0=>{const s=S.t-t0;if(s<60)return 'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';return Math.floor(s/86400)+' days ago'};
+const later=(ms,fn)=>timers.push(setTimeout(()=>{fn();render()},ms));
+const normCode=s=>{const c=String(s).toUpperCase().replace(/[^A-Z]/g,'').slice(0,8);return c.length>4?c.slice(0,4)+'-'+c.slice(4):c};
+const I=(d,w=22)=>`<svg class="ico" viewBox="0 0 24 24" width="${w}" height="${w}" aria-hidden="true"><path d="${d}"/></svg>`;
+const ICO={back:'M15 5l-7 7 7 7',scan:'M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M7 12h10',plus:'M12 5v14M5 12h14',x:'M6 6l12 12M18 6L6 18'};
+
+// Deterministic look-alike QR. Not an encoder: real QR content is listed in the protocol log.
+function qr(seed,px){
+ const n=29;let h=2166136261;for(const c of seed){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}
+ const rnd=()=>{h^=h<<13;h^=h>>>17;h^=h<<5;return (h>>>0)/4294967296};
+ const fin=(x,y)=>x<8&&y<8||x>n-9&&y<8||x<8&&y>n-9;
+ let r='';
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){if(fin(x,y))continue;const on=(y===6||x===6)?(x+y)%2===0:rnd()<.48;if(on)r+=`M${x} ${y}h1v1h-1z`}
+ for(const[x,y]of[[0,0],[n-7,0],[0,n-7]])r+=`M${x} ${y}h7v7h-7zM${x+1} ${y+1}v5h5v-5zM${x+2} ${y+2}h3v3h-3z`;
+ return `<svg viewBox="-3 -3 ${n+6} ${n+6}" width="${px}" height="${px}" shape-rendering="crispEdges" role="img" aria-label="Demo pattern standing in for a QR code"><rect x="-3" y="-3" width="${n+6}" height="${n+6}" fill="#fff"/><path fill="#000" fill-rule="evenodd" d="${r}"/></svg>`;
+}
+
+// ---------- state ----------
+function fresh(start){
+ timers.forEach(clearTimeout);timers=[];
+ const t=16*3600+32*60;
+ S={start,t,scen:{net:'same',reach:true,kbd:true,cam:true},owner:start==='owner',codeN:0,setupN:0,setup:null,
+  devices:[],pairings:[],cons:[],log:[],tab:S?S.tab:'reader',badge:{},toast:null};
+ R={scr:'start'};P={scr:start==='owner'?'devices':'setup',tries:0,form:{}};
+ cons('cmd','$ sanguine-server serve');
+ cons('k','data    /srv/sanguine (owner-only)');
+ cons('k','tls     self-signed P-256, created on first run');
+ cons('k','pin     '+LIB.pin);
+ cons('k','listen  '+LIB.lan);
+ cons('k','mdns    _sanguine._tcp "'+LIB.name+'" ('+LIB.host+')');
+ cons('k','public  '+LIB.pub+' (your TLS proxy)');
+ if(start==='owner'){
+  S.devices=[
+   {id:'d1',name:"Omar's iPhone",kind:'Phone',role:'Owner',scopes:['books','sync','import','devices'],paired:t-86400*30,by:'Setup code on the server',seen:t,net:'This phone',self:true},
+   {id:'d2',name:'MacBook Air',kind:'Desktop app',role:'Reader',scopes:['books','sync','import'],paired:t-86400*21,by:"Omar's iPhone",seen:t-7200,net:'Home Wi-Fi'},
+   {id:'d3',name:'Old Kindle',kind:'KOReader',role:'Reader',scopes:['kosync'],paired:t-86400*200,by:"Omar's iPhone",seen:t-86400*41,net:'Home Wi-Fi'}];
+  cons('ok','owner   1 owner device. Pairing open to owners.');
+ }else newSetup(false);
+}
+function cons(cls,text,qrSeed){S.cons.push({cls,text,qrSeed})}
+function log(from,to,msg,res='',bad=false){S.log.push({n:S.log.length+1,t:S.t,from,to,msg,res,bad})}
+function badge(pane,msg){if(S.tab!==pane&&matchMedia('(max-width:960px)').matches){S.badge[pane]=true;if(msg)S.toast={msg,pane}}}
+function newSetup(recovery){
+ S.setup={code:SETUPS[S.setupN++%SETUPS.length],exp:S.t+900,used:false,tries:0};
+ if(recovery)cons('cmd','$ sanguine-server serve --add-owner');
+ cons('hi',(recovery?'Add an owner.':'No owner yet.')+' Scan with Sanguine on the phone you will approve devices with:');
+ cons('qr','',`setup:${S.setup.code}`);
+ cons('hi','setup code  '+S.setup.code+'   single use, until '+hm(S.setup.exp));
+ cons('k','The code goes to this terminal only, never to the log file.');
+}
+const pairingFor=code=>S.pairings.find(p=>p.code===code);
+const dev=id=>S.devices.find(d=>d.id===id);
+const net=()=>S.scen.net;
+const readerAddr=()=>net()==='other'?'10.20.0.37':'192.168.1.44';
+
+// ---------- reader actions ----------
+const A={};
+A.find=()=>{
+ if(net()==='offline')return;
+ R={scr:'search'};
+ const ans={same:'1 answer: '+LIB.host,multi:'2 answers: nas.local, sara-pi.local',spoof:'1 answer: nas.local (look-alike at 192.168.1.66)',other:'no answer'}[net()];
+ log('Reader','Wi-Fi','mDNS query _sanguine._tcp.local (wait 3 s)',ans,net()==='other');
+ later(900,()=>{if(R.scr!=='search')return;
+  if(net()==='same')direct(LIB,'lan');else if(net()==='spoof')direct(FAKE,'lan');
+  else if(net()==='multi'){R={scr:'choose'};listen()}else{R={scr:'handoff'};listen()}});
+};
+function listen(){R.nonce={exp:S.t+300};log('Reader','Reader',`Open one-time TLS listener ${readerAddr()}:47123, self-signed key`,'QR: reader address, reader key pin, one-time nonce (5 min)')}
+function direct(srv,via){
+ const target=srv.fake?'Fake':srv.other?'Other':'Server';
+ if(!srv.fake&&!srv.other&&!S.owner){log('Reader','Server','POST /oauth/device_authorization','403 setup_required',true);R={scr:'noowner'};return}
+ const p={id:'p'+(++seq),code:CODES[S.codeN++%CODES.length],exp:S.t+600,state:'pending',via,ip:via==='public'?'203.0.113.9':readerAddr(),name:READER_MODEL,at:S.t,srv};
+ if(target==='Server')S.pairings.push(p);
+ log('Reader',target,`POST ${via==='public'?LIB.pub:srv.lan}/oauth/device_authorization  client_id=sanguine-reader, name="${READER_MODEL}"`,`200 user_code ${p.code}, expires_in 600, interval 5`);
+ log('Reader',target,'POST /oauth/token  grant_type=device_code (every 5 s)','400 authorization_pending');
+ if(target==='Server')cons('',`pair    ${p.code} "${p.name}" from ${p.ip} (${via==='lan'?'this network':'internet'}), until ${hm(p.exp)}`);
+ R={scr:'qr',p};listen();
+}
+A.choose=v=>direct(v==='sara'?SARA:LIB,'lan');
+A.newcode=()=>{const p=R.p;if(p&&p.srv&&!p.srv.fake&&!p.srv.other)direct(LIB,p.via);else if(p)direct(p.srv,p.via);else A.find()};
+A.cancel=()=>{if(R.p&&['qr','wait'].includes(R.scr)&&R.p.state==='pending')log('Reader','Reader','Stop polling. RFC 8628 has no cancel call.',`the server lets ${R.p.code} expire at ${hm(R.p.exp)}`);R={scr:'start'}};
+A.typed=()=>{R={scr:'type',val:R.val||''}};
+A.connectTyped=()=>{
+ const v=(R.val||'').trim().toLowerCase();
+ if(!v){R.err='Type the name of your library server.';return}
+ if(!/^(books\.example\.org|nas\.local|192\.168\.1\.20)(:\d+)?$/.test(v.replace(/^https:\/\//,''))){log('Reader','Wi-Fi',`resolve ${v}`,'no Sanguine library answered',true);R.err=`No Sanguine library answered at ${v}.`;return}
+ if(net()==='other'&&!S.scen.reach&&!/example\.org/.test(v)){log('Reader','Server',`connect ${v}`,'no route from this network',true);R.err=`${v} only works on the library's own network.`;return}
+ if(net()==='other'&&!S.scen.reach){log('Reader','Server',`connect ${v}`,'no route from this network',true);R.err=`${v} does not answer from this network.`;return}
+ direct(LIB,/example\.org/.test(v)?'public':'lan');
+};
+A.home=()=>{R.scr='home'};A.conn=()=>{R.scr='conn'};
+A.signout=()=>{R.scr='signout'};
+A.signoutYes=()=>{const d=dev(R.dev);
+ log('Reader','Server','POST /oauth/revoke  token=sgd_… (its own token)','200; device removed');
+ if(d){d.revoked=S.t;d.revokedBy='Signed out on the reader'}
+ cons('',`device  "${d?d.name:'reader'}" signed itself out`);R={scr:'start',msg:'This reader is no longer connected. Downloaded books stay.'};badge('phone','Reader signed out')};
+A.keep=v=>{R={scr:'start',msg:v==='delete'?'Library books deleted from this reader. Your own files stay.':'Books stay on this reader. They no longer sync.'}};
+
+// ---------- phone actions ----------
+A.scan=()=>{P={scr:'scan',tries:P.tries,form:{}}};
+A.typecode=()=>{P={scr:'code',tries:P.tries,form:{},val:''}};
+A.simscan=()=>{
+ const r=R.scr;
+ if(['qr'].includes(r)){
+  const p=R.p;
+  log('Phone','Phone','Scan reader QR',`library ${p.srv.host}, key ${p.srv.pin}, code ${p.code}, reader ${readerAddr()}:47123`);
+  if(p.srv.fake||p.srv.other){log('Phone','Phone',`Compare key with saved ${LIB.pin}`,'mismatch: stop',true);P={scr:'mismatch',p,tries:P.tries,form:{}};return}
+  log('Phone','Phone','Compare library key with the saved pin','match');
+  return review(p);
+ }
+ if(r==='handoff'||r==='choose')return handoff();
+ if(S.setup&&!S.setup.used&&S.setup.exp>S.t&&!S.owner)return A.setupScan();
+ P.err='Nothing to scan. The reader is not showing a pairing code.';
+};
+function review(p){
+ if(p.state!=='pending'||p.exp<=S.t){log('Phone','Server',`GET /v1/pairings?code=${p.code}`,'410 '+(p.state==='pending'?'expired':p.state),true);P={scr:'gone',p,tries:P.tries,form:{}};return}
+ log('Phone','Server',`GET /v1/pairings?code=${p.code}  (owner token)`,'200 name, model, network, age');
+ P={scr:'approve',p,tries:P.tries,form:{name:"Omar's Kobo",sync:true,import:false,held:false}};
+}
+function handoff(){
+ if(R.nonce.exp<=S.t){P.err='That reader code is old. Scan the new one.';return}
+ log('Phone','Phone','Scan reader QR',`reader ${readerAddr()}:47123, reader key sha256/r9Tc…demo, nonce`);
+ log('Phone','Reader',`TLS to ${readerAddr()}:47123, key pinned from QR. POST /pair/handoff {nonce, library: [${LIB.lan}, ${LIB.pub}], pin}`,'200 accepted once');
+ const unreachable=net()==='other'&&!S.scen.reach;
+ if(unreachable){
+  log('Reader','Server',`connect ${LIB.lan} and ${LIB.pub} (key pinned)`,'both fail: no route from this network',true);
+  log('Reader','Phone','handoff reply','{error:"library_unreachable"}',true);
+  R={scr:'unreach'};P={scr:'unreach',tries:P.tries,form:{}};badge('reader');return;
+ }
+ if(!S.owner){R={scr:'noowner'};P.err='Set up this phone as owner first.';return}
+ const via=net()==='other'?'public':'lan';
+ direct(LIB,via);
+ const p=R.p;R={scr:'wait',p};
+ log('Reader','Phone','handoff reply  {user_code}',p.code);
+ review(p);P.handoff=true;badge('reader','Reader is waiting for you');
+}
+A.findcode=()=>{
+ const c=normCode(P.val||'');
+ if(P.tries>=5){P.err='Too many wrong codes. Wait 10 minutes.';return}
+ if(c.length!==9){P.err='Codes have 8 letters, like WDJB-MJHT.';return}
+ const p=S.pairings.find(x=>x.code===c&&x.state==='pending');
+ if(!p){P.tries++;log('Phone','Server',`GET /v1/pairings?code=${c}`,'404 no waiting request',true);P.err=`No reader is waiting with ${c}. ${5-P.tries} tries left.`;return}
+ review(p);
+};
+A.form=k=>{P.form[k]=!P.form[k]};
+A.allow=()=>{
+ const p=P.p;if(p.state!=='pending'||p.exp<=S.t)return;
+ if(p.via==='public'&&!P.form.held){P.err='Confirm that you are holding this reader.';return}
+ const name=(P.form.name||'').trim()||p.name;
+ p.state='approved';
+ const d={id:'dev'+(++seq),name,kind:'E-reader',model:p.name,role:'Reader',scopes:['books',...(P.form.sync?['sync']:[]),...(P.form.import?['import']:[])],paired:S.t,by:"Omar's iPhone",seen:S.t,net:p.via==='lan'?'Home Wi-Fi':'Internet'};
+ p.grant=d;
+ log('Phone','Server',`POST /v1/pairings/${p.id}/approve {name:"${name}", scopes:[${d.scopes}]}`,'200 approved; device created when the reader collects its token');
+ cons('ok',`pair    ${p.code} allowed by "Omar's iPhone" as "${name}"`);
+ P={scr:'done',d,tries:0,form:{}};
+ later(1200,()=>{if(R.p!==p||!['qr','wait'].includes(R.scr)||p.state!=='approved')return;
+  S.devices.push(d);p.dev=d.id;
+  log('Reader','Server','POST /oauth/token  grant_type=device_code',`200 access_token sgd_${d.id}_… (no expiry), library name, endpoints, pin`);
+  p.state='issued';R={scr:'ok',dev:d.id,via:p.via};d.seen=S.t;
+  cons('ok',`device  "${name}" connected; token hash stored`);badge('reader','Reader connected')});
+};
+A.deny=()=>{
+ const p=P.p;if(p.state!=='pending')return;
+ p.state='denied';log('Phone','Server',`POST /v1/pairings/${p.id}/deny`,'200 denied');
+ cons('bad',`pair    ${p.code} denied by "Omar's iPhone"`);
+ P={scr:'denied',tries:P.tries,form:{}};
+ later(1000,()=>{if(R.p!==p)return;log('Reader','Server','POST /oauth/token  grant_type=device_code','400 access_denied',true);R={scr:'denied'};badge('reader','Reader was denied')});
+};
+A.redirect=()=>{ // mismatch → send the reader to our library through its handoff listener
+ const old=P.p;log('Phone','Phone',`Ignore request at ${old.srv.host} (${old.srv.pin})`,'not approved');
+ R.nonce=R.nonce||{exp:S.t+300};handoff();
+};
+A.rename=()=>{P.form.rename=dev(P.id).name;P.scr='rename'};
+A.saveName=()=>{const d=dev(P.id);const n=(P.form.rename||'').trim();if(!n){P.err='Give it a name.';return}
+ log('Phone','Server',`PATCH /v1/devices/${d.id} {name:"${n}"}`,'200');d.name=n;P={scr:'detail',id:d.id,tries:P.tries,form:{}}};
+A.revoke=()=>{P.scr='revoke'};
+A.revokeYes=()=>{
+ const d=dev(P.id);d.revoked=S.t;d.revokedBy="Omar's iPhone";
+ log('Phone','Server',`DELETE /v1/devices/${d.id}`,'204; token hash deleted in the same transaction');
+ cons('bad',`device  "${d.name}" removed by "Omar's iPhone"`);
+ P={scr:'detail',id:d.id,tries:P.tries,form:{}};
+ if(R.dev===d.id&&['home','conn','ok'].includes(R.scr)){
+  if(net()==='offline'){log('Server','Server','Device removed while its reader is offline','takes effect at its next request')}
+  else later(900,()=>revokedNow(d));
+ }
+};
+function revokedNow(d){if(R.dev!==d.id||R.scr==='revoked')return;log('Reader','Server','GET /v1/changes?after=…  (sgd_ token)','401 invalid_token',true);R={scr:'revoked',dev:d.id,unsent:3};badge('reader','Reader lost access')}
+A.agents=()=>{if(EMBED)parent.postMessage({ink:'agents'},'*');else location.href='agents.html'};
+
+// ---------- owner bootstrap ----------
+A.setupScan=()=>{
+ const s=S.setup;
+ if(!s||s.used||s.exp<=S.t){P.err='The setup code is used or expired. Restart the server with --add-owner.';return}
+ log('Phone','Phone','Scan server terminal QR',`library ${LIB.lan}, ${LIB.pub}, key ${LIB.pin}, setup code`);
+ P={scr:'claim',tries:0,form:{name:"Omar's iPhone"},via:'scan'};
+};
+A.setupFind=()=>{log('Phone','Wi-Fi','mDNS query _sanguine._tcp.local','1 answer: nas.local');P={scr:'setupcode',tries:P.tries,form:{},val:''}};
+A.setupCode=()=>{
+ const s=S.setup,c=normCode(P.val||'');
+ if(!P.form.pinMatch){P.err='Compare the library key with the server screen first.';return}
+ if(!s||s.used||s.exp<=S.t){P.err='No setup code is open. Restart the server with --add-owner.';return}
+ if(s.tries>=5){P.err='Setup is locked after 5 wrong codes. Restart the server with --add-owner.';return}
+ if(c!==s.code){s.tries++;log('Phone','Server','POST /v1/setup (code check)','403 wrong setup code',true);if(s.tries>=5)cons('bad','setup   locked after 5 wrong codes');P.err=`That is not the code on the server. ${5-s.tries} tries left.`;return}
+ log('Phone','Phone',`Pin confirmed key of ${LIB.host}`,LIB.pin+' (checked on every connection)');
+ P={scr:'claim',tries:0,form:{name:"Omar's iPhone"},via:'typed'};
+};
+A.claim=()=>{
+ const s=S.setup;if(!s||s.used||s.exp<=S.t){P.err='The setup code expired. Restart the server with --add-owner.';return}
+ const name=(P.form.name||'').trim()||'Phone';
+ log('Phone','Server','POST /oauth/device_authorization  client_id=sanguine-phone','200 user_code '+CODES[6]);
+ log('Phone','Server',`POST /v1/setup {setup_code, user_code}`,'200 approved as owner; setup code spent');
+ log('Phone','Server','POST /oauth/token  grant_type=device_code','200 access_token sgd_dP…');
+ s.used=true;S.owner=true;
+ const existing=S.devices.find(d=>d.self);
+ if(existing){existing.self=false}
+ S.devices.unshift({id:'own'+(++seq),name,kind:'Phone',role:'Owner',scopes:['books','sync','import','devices'],paired:S.t,by:'Setup code on the server',seen:S.t,net:'This phone',self:true});
+ cons('ok',`owner   "${name}" added with the setup code. Code spent.`);
+ P={scr:'devices',tries:0,form:{},welcome:true};badge('server');
+};
+A.addOwner=()=>{newSetup(true);if(!S.owner)P={scr:'setup',tries:0,form:{}}};
+
+// ---------- demo controls ----------
+A.net=v=>{S.scen.net=v;afterNet()};
+A.reach=v=>{S.scen.reach=v==='yes';afterNet()};
+A.kbd=v=>{S.scen.kbd=v==='yes'};
+A.cam=v=>{S.scen.cam=v==='yes';if(P.scr==='scan'&&!S.scen.cam)P.scr='devices'};
+function afterNet(){
+ if(['home','conn','ok'].includes(R.scr)){const d=dev(R.dev);if(net()!=='offline'&&d&&d.revoked)later(600,()=>revokedNow(d));return}
+ if(R.scr==='revoked'||R.scr==='signout')return;
+ R={scr:'start'};
+}
+A.skip=()=>{S.t+=600;tick(true)};
+A.start=v=>{fresh(v);window.scrollTo(0,0)};
+A.tab=v=>{S.tab=v;S.badge[v]=false;S.toast=null};
+A.toastGo=()=>{const p=S.toast&&S.toast.pane;S.toast=null;if(p)A.tab(p)};
+function goPair(){ // #pair or {goal:'pair'}: owner ready, reader searching
+ if(!S.owner||S.start!=='owner')fresh('owner');
+ if(net()==='offline')S.scen.net='same';timers.forEach(clearTimeout);timers=[];
+ P={scr:'devices',tries:0,form:{}};S.tab='reader';A.find();render();
+}
+
+// ---------- clock ----------
+function tick(force){
+ let ch=!!force;
+ for(const p of S.pairings)if(['pending','approved'].includes(p.state)&&p.exp<=S.t){cons('k',`pair    ${p.code} ${p.state==='approved'?'approved but never collected; no device created':'expired unused'}`);p.state='expired';ch=true}
+ if(R.p&&['qr','wait'].includes(R.scr)&&R.p.exp<=S.t){log('Reader','Server','POST /oauth/token  grant_type=device_code','400 expired_token',true);R={scr:'expired',p:R.p};ch=true}
+ if(['handoff','choose'].includes(R.scr)&&R.nonce&&R.nonce.exp<=S.t){log('Reader','Reader','Handoff nonce expired','new nonce, new QR');R.nonce={exp:S.t+300};ch=true}
+ if(S.setup&&!S.setup.used&&!S.setup.expired&&S.setup.exp<=S.t){S.setup.expired=true;cons('bad','setup   code expired unused. Restart with --add-owner for a new one.');ch=true}
+ if(ch)render();else document.querySelectorAll('[data-exp]').forEach(e=>e.textContent=left(+e.dataset.exp));
+ document.querySelectorAll('[data-clock]').forEach(e=>e.textContent=hm(S.t));
+}
+setInterval(()=>{S.t++;tick(false)},1000);
+// ---------- render: reader ----------
+const WIFI={same:'Wi-Fi: Home-5G',multi:'Wi-Fi: Home-5G',spoof:'Wi-Fi: Home-5G',other:"Wi-Fi: Omar's hotspot",offline:'No Wi-Fi'};
+const rbar=(t,st='',back='')=>`<div class="rbar">${back?`<button class="back" data-a="${back}" aria-label="Back">${I(ICO.back)}</button>`:''}<h3>${t}</h3>${st?`<span class="st">${esc(st)}</span>`:''}</div>`;
+const rfoot=(...xs)=>`<div class="rfoot">${xs.join('')}</div>`;
+const rb=(a,label,cls='',v='',dis=false)=>`<button class="rbtn ${cls}" data-a="${a}"${v?` data-v="${v}"`:''}${dis?' disabled':''}>${label}</button>`;
+const fb=(a,label)=>`<button data-a="${a}">${label}</button>`;
+const info=t=>`<span class="info">${t}</span>`;
+function readerHTML(){
+ const r=R,n=net();
+ switch(r.scr){
+ case 'start':return rbar('Connect to a library',WIFI[n])+`<div class="rbody">
+  ${r.msg?`<div class="box">${esc(r.msg)}</div>`:''}
+  <p class="big">Your books, on this reader.</p>
+  <p>Connect to your Sanguine library to download books and sync your place and highlights. Have your phone with Sanguine nearby.</p>
+  ${n==='offline'?`<div class="box dash"><b>No Wi-Fi.</b> Pairing needs a network. Join your library's Wi-Fi, or your phone's hotspot.</div>`:''}
+  ${rb('find','Find my library','pri','',n==='offline')}
+  <p style="margin-top:14px" class="muted">No password, and nothing long to type. Your phone does the approving.</p></div>`+rfoot(info('Kobo-4F2A · not connected'));
+ case 'search':return rbar('Finding your library',WIFI[n])+`<div class="rbody"><p class="big">Looking on ${esc(WIFI[n].replace('Wi-Fi: ',''))}…</p><p>Asking this network for Sanguine libraries. This takes up to 3 seconds.</p></div>`+rfoot(fb('cancel','Cancel'));
+ case 'noowner':return rbar('Library not set up',WIFI[n])+`<div class="rbody"><p class="big">This library has no owner yet.</p><p>Set it up from the server first. The server shows a code when it starts. Scan that code with your phone.</p>${rb('find','Try again','pri')}</div>`+rfoot(fb('cancel','Back'));
+ case 'qr':{const p=r.p;const host=p.via==='public'?'books.example.org':p.srv.host;return rbar('Scan with your phone','Library: '+host)+`<div class="rbody">
+  <div class="qrrow"><div class="qrcol">${qr('pair:'+p.code,190)}<div class="qrcap">Demo pattern, not a real code</div></div>
+  <ol class="steps"><li>Open Sanguine on your phone.</li><li>Tap Devices, then Scan.</li><li>Check your phone shows this code:</li></ol></div>
+  <p class="code" aria-label="Code ${p.code.split('').join(' ')}">${p.code}</p>
+  <p>Ends in <b data-exp="${p.exp}">${left(p.exp)}</b>. No camera on the phone? Tap <b>Enter code</b> there.</p>
+  <div class="box">Found <b>${esc(p.srv.name)}</b> at ${esc(host)}. Your phone checks that it is really yours.</div></div>`+rfoot(fb('cancel','Cancel'),fb('newcode','New code'));}
+ case 'choose':return rbar('Choose a library',WIFI[n])+`<div class="rbody"><p>This Wi-Fi has two Sanguine libraries.</p>
+  <div class="rlist"><button data-a="choose" data-v="omar"><b>Omar's library</b><span>nas.local</span></button><button data-a="choose" data-v="sara"><b>Sara's library</b><span>sara-pi.local</span></button></div>
+  <p class="rh" style="margin-top:20px">Or let your phone choose</p>
+  <div class="qrrow"><div class="qrcol">${qr('handoff:'+r.nonce.exp,140)}<div class="qrcap">Demo pattern</div></div><p>Scan this with Sanguine. Your phone tells this reader which library is yours.</p></div></div>`+rfoot(fb('cancel','Cancel'));
+ case 'handoff':return rbar('Scan with your phone',WIFI[n])+`<div class="rbody">
+  <p><b>No library answered on this network.</b> Your phone can tell this reader where it is.</p>
+  <div class="qrrow"><div class="qrcol">${qr('handoff:'+r.nonce.exp,180)}<div class="qrcap">Demo pattern, not a real code</div></div>
+  <ol class="steps"><li>Put your phone on this same Wi-Fi.</li><li>Open Sanguine, tap Devices, then Scan.</li><li>Allow the reader on your phone.</li></ol></div>
+  <p style="margin-top:10px">A new code appears in <b data-exp="${r.nonce.exp}">${left(r.nonce.exp)}</b>. Tip: turn on your phone's hotspot and join it from this reader.</p>
+  ${S.scen.kbd?`<button class="rlink" data-a="typed">Type the library's address instead</button>`:`<p class="muted">This reader has no keyboard. Use your phone, or pair on the library's Wi-Fi.</p>`}
+  <button class="rlink" data-a="why" style="margin-left:14px">Why wasn't it found?</button>
+  ${r.why?`<div class="box dash"><b>Finding a library only works on the same local network.</b> Guest Wi-Fi, mesh "isolation" and separate VLANs block it. Libraries in the cloud or behind a VPN never answer it.</div>`:''}</div>`+rfoot(fb('cancel','Cancel'));
+ case 'type':return rbar('Library address','','find')+`<div class="rbody"><label class="rh" for="rin">Short name or address</label>
+  <input id="rin" class="rinput" data-rin="val" data-enter="connectTyped" value="${esc(r.val||'')}" placeholder="books.example.org" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p style="margin-top:8px" class="muted">Only the name. Your phone checks the library's key when you approve it.</p>
+  ${r.err?`<p class="box dash">${esc(r.err)}</p>`:''}${rb('connectTyped','Connect','pri')}</div>`+rfoot(fb('cancel','Cancel'));
+ case 'wait':{const p=r.p;return rbar('Allow on your phone','Phone linked')+`<div class="rbody"><p class="big">Your phone is asking you.</p>
+  <p>Check that your phone shows this code:</p><p class="code">${p.code}</p><p>Ends in <b data-exp="${p.exp}">${left(p.exp)}</b>.</p>
+  <div class="box">Library: <b>${LIB.name}</b><br>Reached at ${p.via==='public'?'books.example.org':'192.168.1.20'}. Key checked.</div></div>`+rfoot(fb('cancel','Cancel'));}
+ case 'ok':{const d=dev(r.dev);return rbar('Connected','Synced '+hm(S.t))+`<div class="rbody"><p class="big">Connected to ${LIB.name}</p>
+  <table class="kv"><tr><th>This reader</th><td>${esc(d.name)}</td></tr><tr><th>Allowed by</th><td>${esc(d.by)}</td></tr><tr><th>Can</th><td>${d.scopes.map(s=>SCOPE[s]).join('<br>')}</td></tr><tr><th>Works</th><td>At home (nas.local) and away (books.example.org)</td></tr></table>
+  <p style="margin-top:12px">This reader saved its own access key. Nobody typed a password.</p>${rb('home','Open library','pri')}</div>`;}
+ case 'home':{const d=dev(r.dev);return rbar('Library',n==='offline'?'Offline':'Synced '+hm(S.t))+`<div class="rbody">
+  ${[['War and Peace','Leo Tolstoy','34%'],['Moby-Dick','Herman Melville','12%'],['Middlemarch','George Eliot','Download'],['Dubliners','James Joyce','Download']].map(([t,a,s])=>`<div class="book"><div><b>${t}</b><br><small>${a}</small></div><span>${s}</span></div>`).join('')}
+  ${n==='offline'?`<p class="muted" style="margin-top:12px">Offline. Changes wait until the next connection.</p>`:''}</div>`+rfoot(fb('conn','Library connection'),info(esc(d?d.name:'')));}
+ case 'conn':{const d=dev(r.dev);return rbar('Library connection','','home')+`<div class="rbody"><table class="kv">
+  <tr><th>Library</th><td>${LIB.name}</td></tr><tr><th>At home</th><td>nas.local</td></tr><tr><th>Away</th><td>books.example.org</td></tr>
+  <tr><th>Library key</th><td>${LIB.pin}<br><small>Checked on every connection</small></td></tr><tr><th>This reader</th><td>${esc(d.name)}</td></tr>
+  <tr><th>Can</th><td>${d.scopes.map(s=>SCOPE[s]).join('<br>')}</td></tr><tr><th>Since</th><td>${hm(d.paired)} today</td></tr></table>
+  ${rb('signout','Disconnect this reader')}</div>`;}
+ case 'signout':return rbar('Disconnect?','','conn')+`<div class="rbody"><p class="big">Disconnect this reader?</p><p>It stops syncing and deletes its access key. Downloaded books stay. Unsent highlights stay on this reader.</p>${rb('signoutYes','Disconnect','pri')}${rb('conn','Cancel')}</div>`;
+ case 'revoked':{const d=dev(r.dev);return rbar('Access removed')+`<div class="rbody"><p class="big">Removed from ${LIB.name}</p>
+  <p>${esc(d.revokedBy)} removed this reader at ${hm(d.revoked)}. It can't sync any more.</p>
+  <div class="box"><b>${r.unsent} highlights did not reach the library.</b> They stay on this reader. If you connect again, Sanguine asks before it sends them.</div>
+  <p class="rh">Downloaded books</p>${rb('keep','Keep them on this reader','pri','keep')}${rb('keep','Delete them','','delete')}</div>`;}
+ case 'unreach':return rbar("Can't reach the library",WIFI[n])+`<div class="rbody"><p class="big">Your phone sent the address. This network can't reach it.</p>
+  <table class="kv"><tr><th>At home</th><td>192.168.1.20<br>Works only on the library's home network</td></tr><tr><th>Away</th><td>books.example.org<br>No answer from here</td></tr></table>
+  <p class="rh" style="margin-top:18px">What works</p><ol class="steps"><li>Pair at home, on the library's Wi-Fi. Afterwards the reader syncs anywhere the library answers.</li><li>Or give the library an address that works away, with a TLS proxy or a VPN this reader can join.</li></ol>${rb('find','Try again','pri')}</div>`+rfoot(fb('cancel','Back'));
+ case 'denied':return rbar('Not allowed')+`<div class="rbody"><p class="big">Not allowed</p><p>Omar's iPhone said no. This reader got no access.</p>${rb('cancel','Start again','pri')}</div>`;
+ case 'expired':return rbar('Code expired')+`<div class="rbody"><p class="big">The code expired</p><p>Codes last 10 minutes, so an old photo of this screen is useless.</p>${rb('newcode','Show a new code','pri')}${rb('cancel','Cancel')}</div>`;
+ }
+ return '';
+}
+A.why=()=>{R.why=!R.why};
+
+// ---------- render: phone ----------
+const pbar=(t,back='',act='')=>`<div class="pbar">${back?`<button class="back" data-a="${back}" aria-label="Back">${I(ICO.back)}</button>`:''}<h3>${t}</h3>${act}</div>`;
+const pb=(a,label,cls='',v='',dis=false)=>`<button class="pbtn ${cls}" data-a="${a}"${v?` data-v="${v}"`:''}${dis?' disabled':''}>${label}</button>`;
+const err=()=>P.err?`<p class="err" role="alert">${esc(P.err)}</p>`:'';
+const chk=(k,label,sub,on,dis)=>`<button class="chk" role="checkbox" aria-checked="${!!on}" ${dis?'disabled':`data-a="form" data-v="${k}"`}><span class="bx">${on?'✓':''}</span><span>${label}${sub?`<small>${sub}</small>`:''}</span></button>`;
+function phoneHTML(){
+ const cam=S.scen.cam;
+ if(!S.owner&&!['setup','scan','setupcode','claim'].includes(P.scr))P.scr='setup';
+ switch(P.scr){
+ case 'setup':return pbar('Sanguine')+`<div class="pbody"><p style="font:700 24px/1.2 var(--serif);margin:6px 0 10px">Set up your library</p>
+  <p>Your server showed a code when it started. Scan it to make this phone the owner. The owner approves every new device.</p>
+  ${cam?pb('scan',I(ICO.scan)+' Scan the server\'s code'):''}
+  ${cam?'':'<div class="note plain">This phone has no camera. Find the library on this Wi-Fi and type the code instead.</div>'}
+  ${pb('setupFind','Find it on this Wi-Fi',cam?'sec':'')}${err()}</div>`;
+ case 'scan':return pbar(S.owner?'Scan a reader':'Scan the server','ptab','')+`<div class="pbody"><div class="vf"><div class="frame"></div><i class="cn a"></i><i class="cn b"></i><i class="cn c"></i><i class="cn d"></i><span>${S.owner?'Point at the code on the reader':'Point at the code in the server terminal'}</span></div>
+  <p class="muted" style="font-size:13px">The camera is simulated. The demo button reads what the ${S.owner?'reader':'server'} shows now.</p>
+  <button class="pbtn sim" data-a="${S.owner?'simscan':'setupScan'}">Simulate scan</button>
+  ${S.owner?pb('typecode','Enter code instead','sec'):''}${err()}</div>`;
+ case 'setupcode':return pbar('Setup code','ptab','')+`<div class="pbody"><p class="ph">Found on this Wi-Fi</p>
+  <div class="drow"><span class="t"><b>${LIB.name}</b><small>nas.local · 192.168.1.20</small></span><span class="tag">Found</span></div>
+  <label class="pinlbl" for="pin">Code shown in the server terminal</label><input id="pin" class="pin" data-pin="val" data-enter="setupCode" value="${esc(P.val||'')}" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  <div class="note plain">Library key: <b>${LIB.pin}</b><br>Compare it with the pin on the server screen. Stop if they differ.</div>
+  ${chk('pinMatch','The keys match','',P.form.pinMatch)}
+  ${pb('setupCode','Continue')}${err()}</div>`;
+ case 'claim':return pbar('Become the owner','ptab')+`<div class="pbody"><table class="pkv">
+  <tr><th>Library</th><td>${LIB.name}</td></tr><tr><th>Addresses</th><td>192.168.1.20<br>books.example.org</td></tr>
+  <tr><th>Library key</th><td>${LIB.pin}<br><span class="good">${P.via==='scan'?'From the server screen':'Confirmed against the server screen'}</span></td></tr></table>
+  <label class="pinlbl" for="pname">Name this phone</label><input id="pname" class="pin name" data-pf="name" data-enter="claim" value="${esc(P.form.name||'')}">
+  <p style="margin-top:10px">Owners approve and remove devices. The setup code works once.</p>${pb('claim','Become the owner')}${err()}</div>`;
+ case 'devices':{
+  const pend=S.pairings.filter(p=>p.state==='pending'&&p.exp>S.t),act=S.devices.filter(d=>!d.revoked),gone=S.devices.filter(d=>d.revoked);
+  return pbar('Devices','',cam?`<button class="act" data-a="scan" aria-label="Scan a reader">${I(ICO.scan)}</button>`:'')+`<div class="pbody">
+  ${P.welcome?`<div class="note good">This phone now owns ${LIB.name}. Add your reader next.</div>`:''}
+  <p class="ph">Add a device</p><div class="row2">${cam?pb('scan','Scan a reader'):''}${pb('typecode','Enter code',cam?'sec':'')}</div>
+  ${cam?'':'<p class="muted" style="font-size:13px;margin-top:8px">No camera on this phone. Type the code the reader shows.</p>'}
+  ${pend.length?`<p class="ph">Waiting <span>scan or type a code to review it</span></p>${pend.map(p=>`<div class="drow wait"><span class="t"><b class="mono" style="font-family:var(--mono)">${p.code}</b><small>${esc(p.name)} · ${p.via==='lan'?'this Wi-Fi':'internet'} · ends in <span data-exp="${p.exp}">${left(p.exp)}</span></small></span><span class="tag">Waiting</span></div>`).join('')}`:''}
+  <p class="ph">On this library <span>${act.length}</span></p>
+  ${act.map(d=>`<button class="drow" data-a="detail" data-v="${d.id}"><span class="t"><b>${esc(d.name)}</b><small>${d.kind} · ${d.self?'this phone':'seen '+ago(d.seen)}</small></span>${d.role==='Owner'?'<span class="tag acc">Owner</span>':''}<span class="gt">›</span></button>`).join('')}
+  <div class="drow"><span class="t"><b>Legacy app token</b><small>SANGUINE_TOKEN gives full access. Pair each app, then remove it from the server.</small></span><span class="tag">Legacy</span></div>
+  ${gone.length?`<p class="ph">Removed</p>${gone.map(d=>`<button class="drow off" data-a="detail" data-v="${d.id}"><span class="t"><b>${esc(d.name)}</b><small>Removed ${hm(d.revoked)} · ${esc(d.revokedBy)}</small></span><span class="gt">›</span></button>`).join('')}`:''}
+  <p class="ph">Agents</p><a class="drow" href="agents.html" data-a="agents"><span class="t"><b>Agent access</b><small>Agents get limited, expiring grants. Manage them on their own screen.</small></span><span class="gt">›</span></a>
+  </div>`;}
+ case 'code':return pbar('Enter code','ptab')+`<div class="pbody"><label class="pinlbl" for="pin">Code on the reader</label>
+  <input id="pin" class="pin" data-pin="val" data-enter="findcode" value="${esc(P.val||'')}" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="11">
+  <p class="muted" style="font-size:13px;margin-top:6px">8 letters. Dashes and capitals don't matter.</p>
+  <div class="note plain">The reader shows a code only when it can reach your library. If it shows only a pattern, the phone needs its camera, or the reader needs your library's Wi-Fi.</div>
+  ${pb('findcode','Find the reader')}${err()}</div>`;
+ case 'approve':{const p=P.p,f=P.form,live=p.state==='pending'&&p.exp>S.t,pub=p.via==='public';
+  return pbar('Allow this reader?','ptab')+`<div class="pbody">
+  ${P.handoff?`<div class="note good">Your phone sent the library's address to the reader over an encrypted link.</div>`:''}
+  <p class="ph">Same code on the reader?</p><p class="pcode">${p.code}</p>
+  <table class="pkv"><tr><th>Reader says</th><td>${esc(p.name)}</td></tr>
+  <tr><th>Asked from</th><td class="${pub?'bad':''}">${pub?'The internet · '+p.ip:'This Wi-Fi · '+p.ip}</td></tr>
+  <tr><th>Asked</th><td>${ago(p.at)}</td></tr><tr><th>Library key</th><td class="good">Matches ${LIB.name}</td></tr>
+  <tr><th>Ends in</th><td data-exp="${p.exp}">${left(p.exp)}</td></tr></table>
+  ${pub?`<div class="note">This request came over the internet. Allow it only if you hold this reader now and it shows the same code.</div>${chk('held','I am holding this reader','',f.held)}`:''}
+  <label class="pinlbl" for="pname">Name</label><input id="pname" class="pin name" data-pf="name" value="${esc(f.name||'')}">
+  <p class="ph">It can</p>${chk('books',SCOPE.books,'Always on for a reader',true,true)}${chk('sync',SCOPE.sync,'',f.sync)}${chk('import',SCOPE.import,'Off by default',f.import)}
+  <p class="muted" style="font-size:13px;margin-top:8px">Readers can never approve or remove devices, or manage agents.</p>
+  ${live?'':'<div class="note">This request is no longer open.</div>'}
+  <div class="row2">${pb('deny','Deny','warn','',!live)}${pb('allow','Allow','','',!live)}</div>${err()}</div>`;}
+ case 'mismatch':{const p=P.p,sara=p.srv.other;return pbar('Stop','ptab')+`<div class="pbody">
+  <p style="font:700 24px/1.2 var(--serif);margin:6px 0 10px;color:var(--accent)">Don't pair with this server</p>
+  <p>${sara?`The reader chose <b>Sara's library</b> at sara-pi.local. This phone only approves devices for ${LIB.name}.`:`The reader found a server called <b>“${esc(p.srv.name)}”</b> at 192.168.1.66. Its key is not your library's key. Someone on this network may be pretending to be your library.`}</p>
+  <table class="pkv"><tr><th>Your library</th><td>${LIB.pin}</td></tr><tr><th>Reader's server</th><td class="bad">${p.srv.pin}</td></tr></table>
+  ${pb('redirect','Send this reader to my library')}<p class="muted" style="font-size:13px;margin-top:6px">Uses the reader's one-time link from the same scan, then asks you to allow it.</p>
+  ${pb('ptab','Cancel','sec','devices')}${err()}</div>`;}
+ case 'gone':{const p=P.p;const why={expired:'It expired.',denied:'It was denied.',approved:'It was already allowed.',issued:'It was already used.',pending:'It expired.'}[p.state];
+  return pbar('Code not open','ptab')+`<div class="pbody"><p class="pcode">${p.code}</p><p>${why} Ask the reader for a new code.</p>${pb('ptab','Back to devices','sec','devices')}</div>`;}
+ case 'done':{const d=P.d;return pbar('Allowed','ptab')+`<div class="pbody"><div class="note good"><b>${esc(d.name)}</b> can now ${d.scopes.includes('sync')?'read and sync':'read'}.</div>
+  <table class="pkv"><tr><th>Can</th><td>${d.scopes.map(s=>SCOPE[s]).join('<br>')}</td></tr><tr><th>Remove</th><td>Any time, from Devices</td></tr></table>${pb('ptab','Done','','devices')}</div>`;}
+ case 'denied':return pbar('Denied','ptab')+`<div class="pbody"><div class="note">You denied the reader. It got no access.</div>${pb('ptab','Done','','devices')}</div>`;
+ case 'unreach':return pbar("Reader can't reach it",'ptab')+`<div class="pbody"><p style="font:700 22px/1.2 var(--serif);margin:6px 0 10px">The reader can't reach your library</p>
+  <p>It got the addresses, but neither answers from its network.</p>
+  <table class="pkv"><tr><th>At home</th><td>192.168.1.20<br>Home network only</td></tr><tr><th>Away</th><td>books.example.org<br><span class="bad">No answer</span></td></tr></table>
+  <p class="ph">Fix</p><p>Pair at home, on the library's Wi-Fi. Or make the library answer away from home, through your TLS proxy or a VPN the reader can join.</p>${pb('ptab','Done','sec','devices')}</div>`;
+ case 'detail':{const d=dev(P.id),rd=R.dev===d.id;return pbar('Device','ptab')+`<div class="pbody">
+  <p style="font:700 26px/1.15 var(--serif);margin:4px 0 8px">${esc(d.name)}</p>
+  <table class="pkv"><tr><th>Kind</th><td>${d.kind}${d.model?' · '+esc(d.model):''}</td></tr><tr><th>Role</th><td>${d.role}</td></tr>
+  <tr><th>Paired</th><td>${ago(d.paired)}</td></tr><tr><th>Allowed by</th><td>${esc(d.by)}</td></tr>
+  <tr><th>Last seen</th><td>${d.self?'Now':ago(d.seen)} · ${esc(d.net)}</td></tr>
+  ${d.revoked?`<tr><th>Removed</th><td class="bad">${hm(d.revoked)} · ${esc(d.revokedBy)}</td></tr>`:''}</table>
+  <p class="ph">It can</p><p>${d.scopes.map(s=>SCOPE[s]).join('<br>')}</p>
+  ${d.kind==='KOReader'?'<div class="note plain">KOReader uses its own KOSync key. Removing it stops its progress sync only.</div>':''}
+  ${d.revoked&&rd&&R.scr!=='revoked'&&net()==='offline'?'<div class="note">The reader is offline. It finds out at its next connection. Books already on it stay.</div>':''}
+  ${d.self?'<div class="note plain">This is the phone you are using. Remove it from another owner device, or add a new owner from the server with --add-owner.</div>':''}
+  ${!d.revoked&&!d.self?pb('rename','Rename','sec')+pb('revoke','Remove from library','warn'):''}
+  ${d.revoked?'<p class="muted">Removal cannot be undone. Pair the device again to use it.</p>':''}</div>`;}
+ case 'rename':return pbar('Rename','detail')+`<div class="pbody"><label class="pinlbl" for="pname">Name</label><input id="pname" class="pin name" data-pf="rename" data-enter="saveName" value="${esc(P.form.rename||'')}">${pb('saveName','Save')}${err()}</div>`;
+ case 'revoke':{const d=dev(P.id);return pbar('Remove?','detail')+`<div class="pbody"><p style="font:700 24px/1.2 var(--serif);margin:6px 0 10px">Remove ${esc(d.name)}?</p>
+  <p>It stops syncing at once. If it is offline, it stops at its next connection.</p>
+  <p>Books already on it stay there. The server cannot delete them.</p><p><b>You can't undo this.</b> To use it again, pair it again.</p>
+  <div class="row2">${pb('detail','Cancel','sec',d.id)}${pb('revokeYes','Remove')}</div></div>`;}
+ }
+ return '';
+}
+A.ptab=v=>{P={scr:v||'devices',tries:P.tries,form:{}}};
+A.detail=id=>{P={scr:'detail',id:id||P.id,tries:P.tries,form:{}}};
+
+// ---------- render: server, controls, log ----------
+function consoleHTML(){
+ const s=S.setup;
+ return S.cons.map(l=>l.cls==='qr'?(s&&!s.used&&!s.expired&&l.qrSeed==='setup:'+s.code?`<div class="qrbox">${qr(l.qrSeed,148)}</div><div class="ln k">demo pattern, not a real code</div>`:`<div class="ln k">[setup code ${s&&s.used&&l.qrSeed==='setup:'+s.code?'spent':'closed'}]</div>`)
+  :`<div class="ln ${l.cls}">${esc(l.text)}</div>`).join('')+
+  `<div class="actions"><button data-a="addOwner">Restart with --add-owner</button></div>`;
+}
+const seg=(a,opts,cur,dis=false)=>`<div class="seg" role="group">${opts.map(([v,l])=>`<button data-a="${a}" data-v="${v}" aria-pressed="${v===cur}"${dis?' disabled':''}>${l}</button>`).join('')}</div>`;
+const NETS=[['same',"Library's Wi-Fi"],['multi','Two libraries'],['spoof','Look-alike'],['other','Other network'],['offline','No Wi-Fi']];
+const NETNOTE={same:'The reader finds the library by mDNS and shows its code.',multi:"A second library, Sara's, answers on the same Wi-Fi.",spoof:'Another machine answers as nas.local with a different key.',other:"Reader and phone share a hotspot; the library is elsewhere.",offline:'The reader has no network. A paired reader keeps reading.'};
+function ctlsHTML(){
+ const c=S.scen;
+ return `<div class="ctls">
+ <div class="ctl wide"><span class="lbl">Reader's network</span>${seg('net',NETS,c.net)}<small>${NETNOTE[c.net]}</small></div>
+ <div class="ctl"><span class="lbl">Library answers away from home</span>${seg('reach',[['yes','Yes, public name'],['no','No, home only']],c.reach?'yes':'no',c.net!=='other')}<small>Only matters on another network.</small></div>
+ <div class="ctl"><span class="lbl">Reader keyboard</span>${seg('kbd',[['yes','Touch keyboard'],['no','Buttons only']],c.kbd?'yes':'no')}</div>
+ <div class="ctl"><span class="lbl">Phone camera</span>${seg('cam',[['yes','Camera'],['no','No camera']],c.cam?'yes':'no')}</div>
+ <div class="ctl"><span class="lbl">Start from</span>${seg('start',[['owner','Owner ready'],['fresh','New server, no owner']],S.start)}</div>
+ <div class="ctl"><span class="lbl">Time · <span data-clock>${hm(S.t)}</span></span><div class="dbtns"><button class="dbtn" data-a="skip">Skip 10 minutes</button><button class="dbtn" data-a="pair">Start pairing</button></div></div>
+ </div>`;
+}
+A.pair=()=>goPair();
+function logHTML(){
+ return `<div class="logh"><h3>Protocol messages</h3><small>Newest first. All simulated. ${S.log.length} messages.</small></div>
+ ${S.log.length?`<table class="log"><thead><tr><th>#</th><th>Time</th><th>From → to</th><th>Message</th><th>Result</th></tr></thead><tbody>${S.log.slice().reverse().map(e=>`<tr><td class="n">${e.n}</td><td class="who">${hm(e.t)}</td><td class="who"><span class="lane ${e.from}">${e.from}</span> → <span class="lane ${e.to}">${e.to}</span></td><td>${esc(e.msg)}</td><td class="res${e.bad?' x':''}">${esc(e.res)}</td></tr>`).join('')}</tbody></table>`:'<p style="color:#555">Nothing sent yet. Tap Find my library on the reader.</p>'}`;
+}
+function tabsHTML(){return [['reader','Reader'],['phone','Phone'],['server','Server'],['demo','Demo']].map(([k,l])=>`<button role="tab" data-a="tab" data-v="${k}" aria-selected="${S.tab===k}" class="${S.badge[k]?'badge':''}">${l}</button>`).join('')}
+
+// ---------- render loop ----------
+let lastScr={};
+function render(){
+ const ae=document.activeElement,fk=ae&&(ae.dataset.rin||ae.dataset.pin||ae.dataset.pf),fsel=fk?[ae.selectionStart,ae.selectionEnd]:null;
+ const keep={};for(const s of ['.rbody','.pbody']){const e=$(s);if(e)keep[s]=e.scrollTop}
+ const same={'.rbody':lastScr.r===R.scr,'.pbody':lastScr.p===P.scr};
+ $('#reader').innerHTML=readerHTML();
+ $('#phone').innerHTML=`<div class="sys"><span data-clock>${hm(S.t)}</span><span>▮▮▮ 87%</span></div>`+phoneHTML();
+ $('#console').innerHTML=consoleHTML();
+ $('#ctls').innerHTML=ctlsHTML();$('#logwrap').innerHTML=logHTML();
+ $('#tabs').innerHTML=tabsHTML();
+ document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===S.tab));
+ for(const s in keep){const e=$(s);if(e&&same[s])e.scrollTop=keep[s]}
+ lastScr={r:R.scr,p:P.scr};
+ const t=$('#toast');t.hidden=!S.toast;if(S.toast)t.innerHTML=`<span>${esc(S.toast.msg)}</span><button data-a="toastGo">Show</button>`;
+ if(fk){const e=document.querySelector(`[data-rin="${fk}"],[data-pin="${fk}"],[data-pf="${fk}"]`);if(e){e.focus();try{e.setSelectionRange(...fsel)}catch{}}}
+}
+
+// ---------- events ----------
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-a]');if(!el||el.disabled)return;
+ const a=el.dataset.a;if(!A[a])return;
+ e.preventDefault();
+ if(el.closest('#phone'))P.err=null;if(el.closest('#reader'))R.err=null;
+ if(el.closest('#phone')&&a!=='form')P.welcome=false;
+ A[a](el.dataset.v);render();
+});
+document.addEventListener('input',e=>{
+ const t=e.target;
+ if(t.dataset.rin)R[t.dataset.rin]=t.value;
+ else if(t.dataset.pin)P[t.dataset.pin]=t.value;
+ else if(t.dataset.pf)P.form[t.dataset.pf]=t.value;
+});
+document.addEventListener('keydown',e=>{const t=e.target;if(e.key==='Enter'&&t.dataset&&t.dataset.enter&&A[t.dataset.enter]){e.preventDefault();P.err=null;R.err=null;A[t.dataset.enter]();render()}});
+window.addEventListener('message',e=>{const d=e.data||{};if(d.goal==='pair')goPair()});
+window.addEventListener('hashchange',()=>{if(location.hash==='#pair')goPair()});
+fresh('owner');
+if(location.hash==='#pair')goPair();else render();
+</script>
+</body></html>

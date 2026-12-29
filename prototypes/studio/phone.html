@@ -8,6 +8,9 @@ html,body{margin:0;height:100%}
 body{background:#e6e5e2;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1b1b1b;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#phone :is(button,input,select,textarea){-webkit-appearance:none;appearance:none;border-radius:0;margin:0}
+#phone input[type=search]::-webkit-search-decoration,#phone input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none}
+#phone summary::-webkit-details-marker{display:none}
 :focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 /* stage */
@@ -84,8 +87,8 @@ body.fill .hw{display:none}
 .cloud{position:absolute;right:4px;top:4px;width:26px;height:26px;border-radius:50%;background:var(--paper);border:var(--hair);display:grid;place-items:center}
 .cloud .ic{width:16px;height:16px}
 .tools{display:flex;border-bottom:var(--hair);height:48px;flex:none}
-.tools input,.tools select{flex:1;min-width:0;border:0;background:var(--paper);padding:0 12px;font-size:16px}
-.tools select{flex:none;width:31%;border-left:var(--hair);font-size:14px}
+.tools input,.tools select{flex:1;min-width:0;height:100%;border:0;border-radius:0;background-color:var(--paper);padding:0 12px;font-size:16px;outline-offset:-3px}
+.tools select{flex:none;width:31%;border-left:var(--hair);font-size:14px;padding:0 24px 0 10px;text-overflow:ellipsis;white-space:nowrap;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%);background-size:6px 6px;background-position:calc(100% - 15px) 50%,calc(100% - 9px) 50%;background-repeat:no-repeat}
 .tabs{display:flex;height:60px;border-top:var(--rule);flex:none}
 .tabs button{flex:1;display:grid;place-content:center;justify-items:center;gap:3px;border-left:var(--hair);font:600 11px var(--mono);letter-spacing:1px;text-transform:uppercase}
 .tabs button:first-child{border:0}
@@ -94,10 +97,19 @@ body.fill .hw{display:none}
 .reader{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--paper)}
 .rhead,.rfoot{flex:none;height:30px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 var(--mx);font:11px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden}
 .rhead span:first-child{text-transform:uppercase;letter-spacing:1px}
-.rfoot .ticks{flex:1;height:3px;background:var(--soft);position:relative}
+.rfoot{display:grid;grid-template-columns:minmax(0,1fr) clamp(56px,36%,260px) minmax(0,1fr);gap:12px}
+.rfoot>span{overflow:hidden;text-overflow:clip}
+#rf2{text-align:right}
+.rfoot .ticks{height:3px;background:var(--soft);position:relative}
 .rfoot .ticks i{position:absolute;top:-2px;width:1px;height:7px;background:var(--muted)}
 .rfoot .ticks b{position:absolute;left:0;top:0;bottom:0;background:var(--ink)}
 .quiet .rhead,.quiet .rfoot{visibility:hidden}
+.cend{position:absolute;left:var(--mx);right:var(--mx);bottom:32px;display:flex;justify-content:center;flex-wrap:wrap;gap:4px 10px;font:11px var(--mono);color:var(--muted);pointer-events:none}
+.cend:empty{display:none}
+.cend a{pointer-events:auto;color:var(--red);text-decoration:underline;text-underline-offset:3px;padding:12px 2px;margin:-12px 0}
+.studio{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.lib-sec{display:flex;justify-content:space-between;align-items:center;margin-top:18px;border-top:var(--hair);min-height:48px;font-size:13px;color:var(--muted)}
+.lib-sec a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600}
 .quiet .rhead{height:14px}.quiet .rfoot{height:18px}
 .vp{position:relative;flex:1;min-height:0;margin:0 var(--mx);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .vp.scrollmode{overflow-y:auto;overflow-x:hidden;touch-action:pan-y;scrollbar-width:none}
@@ -108,6 +120,7 @@ body.fill .hw{display:none}
 .flow .part{font:12px var(--mono);text-align:center;letter-spacing:2px;text-transform:uppercase;color:var(--muted);padding-top:2.4em;break-before:column}
 .flow .part+h2{break-before:avoid;padding-top:.8em}
 .flow .first{break-before:auto!important}
+.flow .end a{pointer-events:auto}
 .flow .end{margin-top:2em;text-align:center;font:12px var(--mono);color:var(--muted)}
 mark{color:inherit;border-radius:2px;padding:0 .02em;background:color-mix(in srgb,var(--hl) 42%,transparent)}
 .ul mark{background:none;text-decoration:underline 3px var(--hl);text-underline-offset:3px}
@@ -130,7 +143,12 @@ mark.sel{background:color-mix(in srgb,var(--red) 28%,transparent);outline:1px so
 .ctop .ttl small{font:11px var(--mono);color:var(--muted)}
 .cbot{bottom:0;border-top:var(--rule)}
 .scrub{display:flex;align-items:center;gap:10px;padding:8px 14px 2px;font:12px var(--mono)}
-.scrub input{flex:1;accent-color:var(--red);height:32px}
+.scrub input{flex:1;height:44px;background:transparent;cursor:pointer}
+.scrub input::-webkit-slider-runnable-track{height:6px;background:linear-gradient(var(--red),var(--red)) 0/var(--fill,0%) 100% no-repeat,var(--soft);border:var(--hair)}
+.scrub input::-moz-range-track{height:6px;background:var(--soft);border:var(--hair)}
+.scrub input::-moz-range-progress{height:6px;background:var(--red)}
+.scrub input::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:26px;margin-top:-11px;background:var(--red);border:2px solid var(--paper);outline:1px solid var(--ink);border-radius:0}
+.scrub input::-moz-range-thumb{width:14px;height:24px;background:var(--red);border:2px solid var(--paper);border-radius:0}
 .cbtns{display:flex;height:58px}
 .cbtns button{flex:1;display:grid;place-content:center;justify-items:center;gap:3px;font:600 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;border-left:var(--hair)}
 .cbtns button:first-child{border:0}
@@ -152,7 +170,8 @@ mark.sel{background:color-mix(in srgb,var(--red) 28%,transparent);outline:1px so
 .sheet .sf .links{display:flex;justify-content:space-between}
 .grp{display:flex;align-items:baseline;justify-content:space-between;margin:14px 0 2px;border-bottom:var(--hair);padding-bottom:4px}
 .grp span:first-child{font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red)}
-.scope{font:600 10px var(--mono);letter-spacing:.6px;text-transform:uppercase;padding:2px 5px;border:var(--hair);border-radius:3px;white-space:nowrap;color:var(--muted)}
+.scope{font:600 10px var(--mono);letter-spacing:.6px;text-transform:uppercase;padding:2px 5px;border:var(--hair);border-radius:var(--radius);white-space:nowrap;color:var(--muted)}
+.scope{border-radius:var(--radius)}
 .ctl{padding:10px 0;border-bottom:1px solid var(--soft)}
 .ctl .lh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px}
 .ctl .lh>span:first-child{font-weight:650}
@@ -172,8 +191,8 @@ mark.sel{background:color-mix(in srgb,var(--red) 28%,transparent);outline:1px so
 .sw button small{font:600 9px var(--mono);letter-spacing:.3px}
 .sw [aria-pressed=true]{outline:3px solid var(--red);outline-offset:2px}
 .fontbtn{font-family:var(--f)!important}
-.switch{position:relative;width:52px;height:32px;border-radius:16px;border:2px solid var(--ink);flex:none}
-.switch:after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:left .12s}
+.switch{position:relative;width:52px;height:32px;border-radius:var(--radius);border:2px solid var(--ink);flex:none}
+.switch:after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:calc(var(--radius)*.6);background:var(--ink);transition:left .12s}
 .switch[aria-checked=true]{background:var(--red);border-color:var(--red)}
 .switch[aria-checked=true]:after{left:23px;background:var(--paper)}
 .switch:disabled{opacity:.4}
@@ -196,7 +215,7 @@ details.more[open]>summary:before{content:'–'}
 .empty{padding:24px 18px;color:var(--muted)}
 /* selection bar */
 .selbar{position:absolute;left:8px;right:8px;z-index:7;background:var(--ink);color:var(--paper);border-radius:var(--radius);display:flex;flex-wrap:wrap;align-items:center;padding:4px;gap:2px;box-shadow:0 8px 24px #0005}
-.selbar button{min-width:44px;height:44px;display:grid;place-items:center;font:600 13px system-ui;padding:0 8px;border-radius:4px}
+.selbar button{min-width:44px;height:44px;display:grid;place-items:center;font:600 13px system-ui;padding:0 8px;border-radius:var(--radius)}
 .selbar .dot{width:26px;height:26px;border-radius:50%;background:var(--hl);border:2px solid var(--paper)}
 .selbar [aria-pressed=true] .dot{box-shadow:0 0 0 3px var(--red)}
 .selbar .sep{width:1px;height:28px;background:color-mix(in srgb,var(--paper) 40%,transparent);margin:0 2px}
@@ -224,7 +243,7 @@ details.more[open]>summary:before{content:'–'}
 /* settings */
 .set .body{padding:0 16px 30px}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:8px 16px;border-bottom:var(--hair);flex:none;scrollbar-width:none}
-.chips button{flex:none;min-height:36px;padding:0 12px;border:var(--hair);border-radius:18px;font:600 12px var(--mono)}
+.chips button{flex:none;min-height:36px;padding:0 12px;border:var(--hair);border-radius:var(--radius);font:600 12px var(--mono)}
 .chips [aria-current=true]{background:var(--red);color:var(--paper);border-color:var(--red)}
 .srow{padding:12px 0;border-bottom:1px solid var(--soft);position:relative}
 .srow.dis .lh>span:first-child,.srow.dis .help{opacity:.55}
@@ -233,7 +252,7 @@ details.more[open]>summary:before{content:'–'}
 .srow .help{font-size:13px;color:var(--muted);margin:3px 0 0}
 .srow .why{font-size:13px;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--red);background:var(--soft)}
 .info{width:44px;height:44px;margin:-6px -8px -6px 0;display:grid;place-items:center;flex:none}
-.info span{width:22px;height:22px;border:1.5px solid currentColor;border-radius:50%;display:grid;place-items:center;font:700 12px var(--serif);font-style:italic}
+.info span{width:22px;height:22px;border:1.5px solid currentColor;border-radius:var(--radius);display:grid;place-items:center;font:700 12px var(--serif);font-style:italic}
 .infobox{margin-top:8px;padding:10px 12px;border:var(--hair);border-radius:var(--radius);font-size:13px;display:grid;grid-template-columns:auto 1fr;gap:4px 10px}
 .infobox dt{font:600 11px var(--mono);text-transform:uppercase;color:var(--muted);padding-top:2px}
 .infobox dd{margin:0}
@@ -295,9 +314,9 @@ const HL={yellow:'#f2c230',green:'#5cbf73',blue:'#4d9eeb',red:'#e6545c',purple:'
 const FONTS={Literata:"'Literata','Iowan Old Style','Palatino Linotype',Georgia,serif",'Noto Serif':"'Noto Serif','Charter','Cambria',Georgia,serif",Sans:"system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"};
 const MARGINS={Narrow:14,Medium:24,Wide:38};
 const SIZES={phone:[390,844],landscape:[844,390],tablet:[1194,834]};
-const LOOK0={theme:'Blood',contrast:'Full',rules:'Bold',corners:'Soft',uiSize:'Default',dark:'Off'};
+const LOOK0={theme:'Blood',contrast:'Full',rules:'Bold',corners:'Sharp',uiSize:'Default',dark:'Off'};
 const TYPE0={size:19,font:'Literata',spacing:1.5,margins:'Medium',align:'Left',hyph:'On',flow:'Pages',columns:'Auto',publisher:'On'};
-const DEV0={taps:'Back · Next',swipe:'On',pageButtons:false,swap:false,longPress:500,quiet:false,sidebar:'Docked when wide',side:'Left',backStrip:'On the page'};
+const DEV0={chapterEnd:'On',taps:'Back · Next',swipe:'On',pageButtons:false,swap:false,longPress:500,quiet:false,sidebar:'Docked when wide',side:'Left',backStrip:'On the page'};
 const MARK0={color:'yellow',style:'Shaded'};
 const SYNC0={place:true,highlights:true,settings:true};
 const BOOKS=[
@@ -406,7 +425,8 @@ function library(){
   <button class="hero" data-a="open" data-id="warpeace"><span style="width:108px;flex:none">${jacket(w)}</span><span style="flex:1;min-width:0"><strong>${w.t}</strong><span class="who">${w.a}</span><span class="where">${placeWords('warpeace')}<br><span class="meta">On this phone · just now</span></span><span class="meter" aria-hidden="true"><i style="width:${Math.round(frac('warpeace')*100)}%"></i></span><span class="solid" style="margin-top:12px">Continue reading</span></span></button>
   <div class="section">In progress</div>${prog.map(b=>row(b)).join('')}
   <div class="section" style="margin-top:8px">Up next<small>On this phone</small></div>${q.length?q.map((b,i)=>row(b,i+1)).join(''):'<p class="meta">Add books to Up next from their details.</p>'}
-  <div class="section" style="margin-top:8px">All books</div><button class="row" data-a="lib" data-v="index"><span class="grow"><b>All ${visibleBooks().length} books</b><span class="who">Covers or Index, with search and filters</span></span>›</button>`;
+  <div class="section" style="margin-top:8px">All books</div><button class="row" data-a="lib" data-v="index"><span class="grow"><b>All ${visibleBooks().length} books</b><span class="who">Covers or Index, with search and filters</span></span>›</button>
+  <div class="lib-sec"><span>Reading paths</span>${studioLink({ink:'paths'},'paths.html','Open Paths ›')}</div>`;
  } else {
   const books=filtered();
   const opts=(k,list)=>`<select aria-label="${k}" data-k="${k}">${list.map(v=>`<option ${S[k]===v?'selected':''}>${v}</option>`).join('')}</select>`;
@@ -484,14 +504,15 @@ function bookHTML(){
   h+=`<h2 data-ch="${ci}" class="${ci===0&&S.book!=='warpeace'?'first':''}">${S.book==='warpeace'?c.title.toUpperCase():`${c.part.toUpperCase()}<br>${esc(c.title)}`}</h2>`;
   c.p.forEach(()=>{h+=`<p data-g="${g}">${paraHTML(g)}</p>`;g++});
  });
- return h+`<p class="end">End of this sample</p>`;
+ return h+`<p class="end">End of this sample</p>${S.dev.chapterEnd==='On'?`<p class="end">${studioLink({ink:'journal',goal:'finish'},'journal.html#finish','Finished the book? Write it down')}</p>`:''}`;
 }
 function readerShell(){
  const t=eff(),q=S.dev.quiet;
  return `<section class="reader${q?' quiet':''}" id="reader" aria-label="${esc(B(S.book).t)} reader">
  <div class="rhead" aria-hidden="${q}"><span id="rh1"></span><span id="rh2"></span></div>
  <div class="vp" id="vp" tabindex="0" aria-label="Page. Tap the left third for back, the middle for controls, the right third for next."><div class="flow${S.mark.style==='Underline'?' ul':''}" id="flow">${bookHTML()}</div></div>
- <div class="rfoot" aria-hidden="${q}"><span id="rf1"></span><span class="ticks" id="ticks"></span><span id="rf2"></span></div></section>`;
+ <div class="rfoot" id="rfoot" role="group" aria-hidden="${q}"><span id="rf1" aria-hidden="true"></span><span class="ticks" id="ticks" aria-hidden="true"></span><span id="rf2" aria-hidden="true"></span><span class="vh" id="rfa"></span></div>
+ <div class="cend" id="cend"></div></section>`;
 }
 function colsFor(t,w){
  const mx=MARGINS[t.margins],gap=Math.round(t.size*2),colW=(w-2*mx-gap)/2,need=22.5*t.size; // about 45 characters per column
@@ -565,10 +586,26 @@ function rstatus(){
  const p=curPage(),c=chapterAt(p),next=R.chStart[c+1]??R.pages,left=Math.max(0,next-p-1);
  const b=B(S.book);
  $('#rh1').textContent=chLabel(c);$('#rh2').textContent=b.t;
- $('#rf1').textContent=R.mode==='Scroll'?`Screen ${p+1} of ${R.pages}`:`p. ${p+1} of ${R.pages}`;
- $('#rf2').textContent=left?`${left} ${left===1?'page':'pages'} left in chapter`:'Last page of chapter';
+ const unit=R.mode==='Scroll'?'Screen':'p.';
+ fitText($('#rf1'),[`${unit} ${p+1} of ${R.pages}`,`${p+1} of ${R.pages}`,`${p+1}/${R.pages}`]);
+ fitText($('#rf2'),left?[`${left} ${left===1?'page':'pages'} left in chapter`,`${left} ${left===1?'page':'pages'} left`,`${left} p left`,`${left} left`]:['Last page of chapter','Last page','Last p','End']);
+ $('#rfa').textContent=`${R.mode==='Scroll'?'Screen':'Page'} ${p+1} of ${R.pages}. ${left?`${left} ${left===1?'page':'pages'} left in ${chLabel(c)}`:`Last page of ${chLabel(c)}`}.`;
+ chapterEnd(left===0,c);
  $('#ticks').innerHTML=`<b style="width:${(p+1)/R.pages*100}%"></b>`+R.chStart.slice(1).map(s=>`<i style="left:${s/R.pages*100}%"></i>`).join('');
- const sc=$('#scrub');if(sc&&!S.preview){sc.max=R.pages;sc.value=p+1;$('#scrubl').textContent=`${p+1} / ${R.pages}`}
+ const sc=$('#scrub');if(sc&&!S.preview){sc.max=R.pages;sc.value=p+1;sc.style.setProperty('--fill',(p/(Math.max(1,R.pages-1)))*100+'%');$('#scrubl').textContent=`${p+1} / ${R.pages}`}
+}
+function fitText(el,opts){for(const t of opts){el.textContent=t;if(el.scrollWidth<=el.clientWidth+1)return}}
+// ---------- studio links: postMessage when embedded, sibling pages when standalone ----------
+const EMBED=window.parent!==window;
+function studioLink(msg,href,label,cls=''){
+ if(msg.ink==='journal')msg.book=B(S.book).t;
+ return `<a class="studio ${cls}" href="${href}" data-ink='${JSON.stringify(msg).replace(/'/g,'&#39;')}'>${label}</a>`
+}
+function chapterEnd(last,c){
+ const el=$('#cend');if(!el)return;
+ const show=last&&S.dev.chapterEnd==='On'&&!S.dev.quiet&&R.mode==='Pages';
+ const lastCh=c===TEXT[S.book].chapters.length-1;
+ el.innerHTML=show?`<span>End of ${esc(chLabel(c))}</span>${studioLink({ink:'journal',goal:'chapter',chapter:TEXT[S.book].chapters[c].title},'journal.html#chapter','Note this chapter')}${lastCh?` · ${studioLink({ink:'journal',goal:'finish'},'journal.html#finish','Finished the book')}`:''}`:'';
 }
 let stick=null; // the word kept on screen across layout changes until the reader turns or jumps
 function anchorNow(){return stick??visibleStart()}
@@ -726,7 +763,7 @@ function SECTIONS(){
   {k:'dark',label:'Dark mode',help:S.look.dark==='Off'?'Off: the theme stays the same day and night.':'Follow system: Night while the phone is in dark mode; your theme returns in light mode.',ctl:()=>segBtns('dark',['Off','Follow system'],S.look.dark,'look'),def:'Off'},
   {k:'uiSize',label:'Interface text size',help:'Menus and labels only. Book text has its own size in Aa.',ctl:()=>segBtns('uiSize',['Default','Large'],S.look.uiSize,'look'),def:'Default'},
   {k:'rules',label:'Rules',help:'Weight of bars and dividers. Fine is lighter; Bold is the Ink look.',ctl:()=>segBtns('rules',['Fine','Bold'],S.look.rules,'look'),def:'Bold'},
-  {k:'corners',label:'Corners',help:'Shape of buttons, cards and sheets.',ctl:()=>segBtns('corners',['Sharp','Soft'],S.look.corners,'look'),def:'Soft'}]},
+  {k:'corners',label:'Corners',help:'Shape of buttons, cards and sheets.',ctl:()=>segBtns('corners',['Sharp','Soft'],S.look.corners,'look'),def:'Sharp'}]},
  {id:'text',name:'Reading defaults',scope:'All books',reset:['Restore reading defaults','type0'],intro:`Books without their own settings use these. Aa in a book changes only that book; Make default copies it here. ${['warpeace','moby'].filter(id=>ownType(id)).map(id=>B(id).t).join(', ')||'No book'} ${['warpeace','moby'].filter(id=>ownType(id)).length===1?'has':'have'} its own settings.`,
   block:()=>`<div class="sample" style="--font:${FONTS[S.type0.font].replace(/"/g,'&quot;')};--fs:${S.type0.size}px;--lh:${S.type0.spacing};--al:${S.type0.align==='Justified'?'justify':'left'};--hy:${S.type0.hyph==='On'?'auto':'manual'};padding-inline:${MARGINS[S.type0.margins]}px"><span class="label">Preview at true size</span>It was in July, 1805, and the speaker was the well-known Anna Pávlovna Schérer, maid of honor and favorite of the Empress Márya Fëdorovna.</div>${typeControls('def')}`,
   rows:[{k:'publisher',label:'Publisher styles',adv:true,help:S.type0.publisher==='On'?'On: the book keeps its own fonts, indents and spacing where your settings allow.':'Off: your font and spacing replace the book\'s design. Some poems and tables can lose their layout.',ctl:()=>segBtns('publisher',['On','Off'],S.type0.publisher,'def'),def:'On'}]},
@@ -734,6 +771,7 @@ function SECTIONS(){
   {k:'quiet',label:'Quiet',help:HELP.quiet[S.dev.quiet],ctl:()=>'',sw:()=>sw('quiet',S.dev.quiet,'dev'),def:'Off',more:'Also in Aa and the reading controls. On Android the system bars hide and come back with a swipe from the edge; on iPhone the status bar hides.'},
   {k:'sidebar',label:'Sidebar',help:S.dev.sidebar==='Docked when wide'?`Docked when wide: Contents and Highlights stay beside the page on screens 900 px and wider. ${W()<900?'This screen is narrower, so the sidebar opens over the page and closes after a pick.':'This screen is wide enough.'}`:'Always over the page: the sidebar opens on top and closes after a pick.',ctl:()=>segBtns('sidebar',['Docked when wide','Always over page'],S.dev.sidebar,'dev'),def:'Docked when wide'},
   {k:'side',label:'Sidebar side',help:'Which edge the sidebar comes from.',ctl:()=>segBtns('side',['Left','Right'],S.dev.side,'dev'),def:'Left'},
+  {k:'chapterEnd',label:'Chapter-end link',help:S.dev.chapterEnd==='On'?'On: the last page of a chapter shows a small “Note this chapter” link, and the last chapter adds “Finished the book”. Quiet hides it.':'Off: chapter ends look like any other page.',ctl:()=>segBtns('chapterEnd',['On','Off'],S.dev.chapterEnd,'dev'),def:'On'},
   {k:'backStrip',label:'Back to… strip',help:S.dev.backStrip==='On the page'?'On the page: after a jump, a strip above the page line takes you back.':'With controls only: the strip shows only while the reading controls are open.',ctl:()=>segBtns('backStrip',['On the page','With controls only'],S.dev.backStrip,'dev'),def:'On the page'}]},
  {id:'turn',name:'Turning pages',scope:'This device',reset:['Reset this device\'s controls','controls'],rows:[
   {k:'taps',label:'Tap areas',help:{'Back · Next':'Left third: previous page. Right third: next page. Middle: controls.','Next · Next':'Both sides: next page, for one-handed reading. Middle: controls. Swipe right to go back.','Off':'Side taps do nothing. Swipe to turn; tap anywhere for controls.'}[S.dev.taps],ctl:()=>segBtns('taps',['Back · Next','Next · Next','Off'],S.dev.taps,'dev'),def:'Back · Next'},
@@ -749,6 +787,7 @@ function SECTIONS(){
   {k:'style',label:'Highlight style',help:S.mark.style==='Shaded'?'Shaded: colour behind the words.':'Underline: a coloured line under the words.',ctl:()=>segBtns('style',['Shaded','Underline'],S.mark.style,'mark'),def:'Shaded'}]},
  {id:'sync',name:'Library',scope:'This device',rows:[
   {k:'server',label:'Library server',help:'Not connected. Optional: reading never needs it.',ctl:()=>'<button class="outline" disabled style="opacity:.5;margin-top:6px">Connect · not in this prototype</button>',def:'Not connected'},
+  {k:'devices',label:'Devices',help:'Which devices share your places and highlights, and when each last connected.',ctl:()=>`<p style="margin:8px 0 0">${studioLink({ink:'devices'},'devices.html','Open Devices ›')}</p>`,def:'—'},
   {k:'syncplace',label:'Your place',help:S.sync.place?'On: other devices can continue where you stopped. An open book never moves by itself.':'Off: this phone keeps its place to itself.',ctl:()=>'',sw:()=>sw('place',S.sync.place,'sync'),def:'On'},
   {k:'synchl',label:'Highlights and notes',help:S.sync.highlights?'On: highlights and notes appear on your other devices.':'Off: highlights stay on this phone.',ctl:()=>'',sw:()=>sw('highlights',S.sync.highlights,'sync'),def:'On'},
   {k:'syncset',label:'Settings',help:S.sync.settings?'On: Look and reading defaults go to your other devices. This device\'s controls never do.':'Off: each device keeps its own Look and defaults.',ctl:()=>'',sw:()=>sw('settings',S.sync.settings,'sync'),def:'On'}]},
@@ -805,7 +844,7 @@ function overlays(){
  if(scroll!=null&&layer.querySelector('.sheet .sb'))layer.querySelector('.sheet .sb').scrollTop=scroll;
  const sc=$('#scrub');
  placeToast();
- if(sc){sc.oninput=()=>{S.preview=+sc.value;$('#scrubl').textContent=`${sc.value} / ${R.pages}`;const pv=layer.querySelector('.preview');if(pv){pv.querySelector('p').textContent=snippetAt(S.preview-1)+'…';pv.querySelector('.meta').textContent=`${chLabel(chapterAt(S.preview-1))} · p. ${S.preview}`;pv.querySelector('[data-a=prevgo]').textContent=`Go to p. ${S.preview}`}else overlays()}}
+ if(sc){sc.style.setProperty('--fill',((+sc.value-1)/Math.max(1,R.pages-1))*100+'%');sc.oninput=()=>{S.preview=+sc.value;sc.style.setProperty('--fill',((+sc.value-1)/Math.max(1,R.pages-1))*100+'%');$('#scrubl').textContent=`${sc.value} / ${R.pages}`;const pv=layer.querySelector('.preview');if(pv){pv.querySelector('p').textContent=snippetAt(S.preview-1)+'…';pv.querySelector('.meta').textContent=`${chLabel(chapterAt(S.preview-1))} · p. ${S.preview}`;pv.querySelector('[data-a=prevgo]').textContent=`Go to p. ${S.preview}`}else overlays()}}
 }
 function focusIn(sel){requestAnimationFrame(()=>layer.querySelector(sel)?.focus())}
 
@@ -847,6 +886,7 @@ function bindVP(){
  vp.addEventListener('scroll',()=>{if(R.mode==='Scroll'){if(!vp._prog)stick=null;rstatus();clearTimeout(vp._t);vp._t=setTimeout(()=>{savePlace();if(S.ret)overlays()},250)}});
 }
 function tap(e){
+ if(e.target.closest('a'))return;
  if(S.sel||S.editHl){S.sel=null;S.editHl=null;refreshParas();return overlays()}
  if(S.chrome){S.chrome=false;S.preview=null;return overlays()}
  const m=e.target.closest('mark[data-h]');
@@ -944,7 +984,7 @@ function act(a,d,el,ev){
  case 'resetgo':{const snap=JSON.stringify([S.look,S.type0,S.dev,S.mark,S.books.warpeace.type,S.books.moby.type]);Object.assign(S,{look:{...LOOK0},type0:{...TYPE0},dev:{...DEV0},mark:{...MARK0},dlg:null});S.books.warpeace.type=null;S.books.moby.type=null;render();toast('Everything on this device is reset. Books, places and highlights are kept.',()=>{const [l,t,dv,m,w,mb]=JSON.parse(snap);Object.assign(S,{look:l,type0:t,dev:dv,mark:m});S.books.warpeace.type=w;S.books.moby.type=mb;render()});return}
  case 'sreset':{const snap=JSON.stringify([S.look,S.type0,S.dev,S.mark]);
   if(v==='look')S.look={...LOOK0};if(v==='type0')S.type0={...TYPE0};if(v==='mark')S.mark={...MARK0};
-  if(v==='screen')['quiet','sidebar','side','backStrip'].forEach(k=>S.dev[k]=DEV0[k]);
+  if(v==='screen')['quiet','sidebar','side','backStrip','chapterEnd'].forEach(k=>S.dev[k]=DEV0[k]);
   if(v==='controls')['taps','swipe','pageButtons','swap','longPress'].forEach(k=>S.dev[k]=DEV0[k]);
   render();toast('Restored defaults for this section.',()=>{const [l,t,dv,m]=JSON.parse(snap);Object.assign(S,{look:l,type0:t,dev:dv,mark:m});render()});return}
  case 'armx':S.arm=null;break;
@@ -976,7 +1016,7 @@ function setVal(scope,k,v){
 function setQuiet(v,silent){
  const a=S.screen==='reader'?(S.sheet==='aa'?S.aaAnchor:anchorNow()):null;
  S.dev.quiet=v;shell();
- if(S.screen==='reader'){$('#reader').classList.toggle('quiet',v);relayout(a);overlays()}else render();
+ if(S.screen==='reader'){$('#reader').classList.toggle('quiet',v);document.querySelectorAll('.rhead,.rfoot').forEach(x=>x.setAttribute('aria-hidden',v));relayout(a);overlays()}else render();
  if(!silent)say(v?'Quiet on':'Quiet off');
 }
 function startDub(){
@@ -1068,6 +1108,7 @@ $('#testpill').onclick=()=>{const o=$('#ctl').classList.toggle('open');$('#testp
 $('#hwUp').onclick=()=>volume('up');$('#hwDown').onclick=()=>volume('down');
 
 // ---------- wiring ----------
+document.addEventListener('click',e=>{const a=e.target.closest('a.studio');if(!a)return;if(EMBED){e.preventDefault();const m=JSON.parse(a.dataset.ink);parent.postMessage(m,'*');say(`Opened ${m.ink} in the studio`)}});
 phone.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t||t.disabled||!phone.contains(t))return;act(t.dataset.a,t.dataset,t,e)});
 phone.addEventListener('input',e=>{const k=e.target.dataset.k;if(k!=='query'&&k!=='search')return;S[k]=e.target.value;const pos=e.target.selectionStart;render();const n=app.querySelector(`[data-k="${k}"]`);if(n){n.focus();n.setSelectionRange(pos,pos)}});
 phone.addEventListener('change',e=>{const k=e.target.dataset.k;if(k==='filter'||k==='sort'){S[k]=e.target.value;render()}});

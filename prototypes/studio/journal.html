@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sanguine · Ink journal</title>
+<style>
+/* Ink theme: white paper, black ink, square corners, bold rules. Matches phone.html with Theme Ink, Corners Sharp, Rules Bold. */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{--paper:#fff;--ink:#101010;--red:var(--ink);--rule-w:3px;--rule:var(--rule-w) solid var(--ink);--hair:1px solid var(--ink);--radius:0;
+ --muted:color-mix(in srgb,var(--ink) 68%,var(--paper));--soft:color-mix(in srgb,var(--ink) 8%,var(--paper));--press:color-mix(in srgb,var(--ink) 20%,var(--paper));
+ --mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif;
+ background:var(--paper);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+#app{height:100%;display:flex;flex-direction:column}
+.mast{display:flex;align-items:center;height:56px;border-bottom:var(--rule);flex:none}
+.mast>button{height:100%;min-width:52px;display:grid;place-items:center;padding:0 10px}
+.mast>button+*,.mast>*+button{border-left:var(--hair)}
+.mast .ttl{flex:1;min-width:0;padding:0 12px;display:flex;flex-direction:column;justify-content:center;height:100%}
+.mast .ttl b{font:700 19px/1.1 var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mast .ttl small{font:11px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mast .txt{font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;gap:6px;display:flex;align-items:center}
+.main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.label{font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase}
+.meta{font:12px var(--mono);color:var(--muted)}
+.solid{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 16px;background:var(--ink);color:var(--paper);font-weight:650;border:2px solid var(--ink)}
+.outline{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 14px;border:2px solid var(--ink);font-weight:600}
+.link{text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px;font-weight:600;display:inline-flex;align-items:center}
+.tag{font:600 11px var(--mono);padding:3px 6px;border:var(--hair);white-space:nowrap;display:inline-block}
+.tag.on{background:var(--ink);color:var(--paper)}
+.lock{font:600 10px var(--mono);letter-spacing:.6px;text-transform:uppercase;display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border:1px dashed var(--ink)}
+.lock .ic{width:12px;height:12px}
+/* reader */
+.page{max-width:620px;margin:0 auto;padding:10px 22px 40px;font:18px/1.55 var(--serif)}
+.page p{margin:0;text-indent:1.4em;hyphens:auto}
+.page .rhead{font:11px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:1px;display:flex;justify-content:space-between;padding:4px 0 14px}
+.page h2{font:700 1.1em/1.2 var(--serif);text-align:center;margin:28px 0 14px;letter-spacing:.5px}
+.page .part{font:12px var(--mono);text-align:center;letter-spacing:2px;text-transform:uppercase;color:var(--muted);margin-top:22px}
+.page .next p{color:var(--muted)}
+.page .gap{font:12px var(--mono);color:var(--muted);text-align:center;margin:0 0 14px}
+/* chapter end: one quiet line, never a dialog */
+.cend{margin:26px 0 6px;font:13px/1.3 system-ui,sans-serif;border-top:var(--hair);border-bottom:var(--hair)}
+.cend .line{display:flex;align-items:center;min-height:46px;gap:8px}
+.cend .line>span{flex:1;font:12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.cend .line>button{min-height:44px;padding:0 10px;font-weight:600;display:flex;align-items:center;gap:6px}
+.cend .line>button .ic{width:18px;height:18px}
+.cend .saved{font:15px/1.45 var(--serif);padding:0 0 12px 12px;border-left:3px solid var(--ink);margin:0 0 12px}
+.cend .saved .meta{display:block;margin-top:4px}
+.compose{padding:4px 0 12px}
+.compose textarea,.field textarea,.field input[type=text],.field input[type=date]{width:100%;border:2px solid var(--ink);background:var(--paper);padding:10px 12px;font:16px/1.4 var(--serif);border-radius:0}
+.field input[type=date]{font:15px var(--mono)}
+.compose textarea{min-height:96px;resize:vertical}
+.row2{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.row2 .grow{flex:1}
+.check{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;font-weight:600}
+.check input{width:20px;height:20px;accent-color:var(--ink);margin:0}
+.check small{font-weight:400;color:var(--muted)}
+.rbar{flex:none;border-top:var(--rule);display:flex;height:56px}
+.rbar button{flex:1;display:grid;place-content:center;justify-items:center;gap:2px;font:600 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;border-left:var(--hair)}
+.rbar button:first-child{border:0}
+/* journal */
+.wrap{max-width:1180px;margin:0 auto}
+.home{display:grid;grid-template-columns:1fr}
+.books{padding:0 16px 20px}
+.sec{display:flex;align-items:center;justify-content:space-between;min-height:44px;font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;border-bottom:var(--rule);margin-top:14px}
+.sec small{font:12px var(--mono);letter-spacing:0;text-transform:none;color:var(--muted)}
+.bk{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;border-bottom:var(--hair);text-align:left;padding:8px 0}
+.bk .grow{flex:1;min-width:0}
+.bk b{display:block;font:700 18px/1.15 var(--serif)}
+.bk .who{font-size:13px;color:var(--muted)}
+.bk[aria-current=true]{background:var(--soft);box-shadow:inset 4px 0 0 var(--ink);padding-left:10px}
+.intro{padding:14px 0 0;font-size:14px;color:var(--muted);max-width:60ch}
+.intro b{color:var(--ink)}
+.detail{padding:0 16px 40px;min-width:0}
+.bhead{padding:16px 0 10px}
+.bhead h1{margin:0;font:700 30px/1.05 var(--serif);letter-spacing:-.8px}
+.bhead .who{margin-top:4px;color:var(--muted)}
+.bhead .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.readcard{border:2px solid var(--ink);padding:12px 14px;margin-top:12px}
+.readcard .top{display:flex;align-items:flex-start;gap:10px}
+.readcard .top .grow{flex:1;min-width:0}
+.readcard h3{margin:0;font:700 17px/1.2 var(--serif)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:10px 0 0;font-size:14px}
+.facts dt{font:600 11px/1.8 var(--mono);letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
+.facts dd{margin:0}
+.review{font:16px/1.5 var(--serif);margin:10px 0 0;white-space:pre-wrap}
+.none{color:var(--muted);font-style:italic}
+.ent{border-bottom:var(--hair);padding:12px 0;display:flex;gap:10px}
+.ent .grow{flex:1;min-width:0}
+.ent .loc{font:12px var(--mono);color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ent q{display:block;font:16px/1.45 var(--serif);border-left:4px solid var(--ink);padding-left:10px;margin:6px 0;quotes:none}
+.ent .txt{font:16px/1.45 var(--serif);margin-top:4px;white-space:pre-wrap}
+.ent .note{font-size:14px;margin-top:4px;white-space:pre-wrap}
+.ent .note b{font:600 11px var(--mono);letter-spacing:.8px;text-transform:uppercase}
+.ent>button{align-self:flex-start;min-height:44px;min-width:44px;display:grid;place-items:center}
+details.prev{border:var(--hair);margin-top:10px}
+details.prev>summary{min-height:48px;display:flex;align-items:center;gap:10px;padding:0 12px;cursor:pointer;list-style:none;font-weight:650}
+details.prev>summary::-webkit-details-marker{display:none}
+details.prev>summary:before{content:'+';font:700 18px var(--mono);width:14px}
+details.prev[open]>summary:before{content:'–'}
+details.prev .in{padding:0 12px 12px}
+details.prev .readcard{border:0;border-top:var(--hair);padding:12px 0 0}
+.settings{padding:4px 16px 24px}
+/* sheets */
+.scrim{position:fixed;inset:0;background:#0005;z-index:8}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:92%;display:flex;flex-direction:column;background:var(--paper);border-top:var(--rule);z-index:9}
+.sheet .sh{display:flex;align-items:center;min-height:56px;padding:0 4px 0 16px;border-bottom:var(--hair);flex:none;gap:8px}
+.sheet .sh h2:focus{outline:none}
+.sheet .sh h2{flex:1;margin:0;font:700 21px/1.1 var(--serif)}
+.sheet .sh h2 small{display:block;font:11px var(--mono);color:var(--muted);margin-top:3px;font-weight:400}
+.sheet .sh>button{min-width:48px;min-height:48px;display:grid;place-items:center}
+.sheet .sb{flex:1;min-height:0;overflow:auto;padding:4px 16px 16px;overscroll-behavior:contain}
+.sheet .sf{flex:none;border-top:var(--rule);padding:10px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sheet .sf .solid{flex:1}
+.field{margin-top:14px}
+.field>label:not(.check),.field>.lbl{display:flex;justify-content:space-between;align-items:baseline;font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;margin-bottom:6px}
+.field>label:not(.check) small,.field>.lbl small{font:11px var(--mono);letter-spacing:0;text-transform:none;color:var(--muted)}
+.field textarea{min-height:110px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.seg{display:flex;border:2px solid var(--ink)}
+.seg button{flex:1;min-height:44px;padding:0 6px;border-left:var(--hair);font-weight:600;font-size:14px}
+.seg button:first-child{border:0}
+.seg [aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.stars button{font:700 18px var(--mono)}
+.hint{font-size:13px;color:var(--muted);margin:6px 0 0}
+.hint b{color:var(--ink)}
+.prevnote{border:1px dashed var(--ink);padding:10px 12px;margin-top:12px;font-size:14px}
+/* export */
+.xgrid{display:grid;grid-template-columns:1fr;gap:0 24px}
+.xpick{display:flex;flex-direction:column}
+.xpick .check{border-bottom:1px solid var(--soft)}
+.xpick .check .grow{flex:1}
+.xprev{display:flex;flex-direction:column;min-height:0}
+.xprev .bar{display:flex;align-items:center;gap:8px;justify-content:space-between;border:2px solid var(--ink);border-bottom:0;padding:6px 10px;font:12px var(--mono)}
+.xprev .bar b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+textarea.out{width:100%;min-height:320px;border:2px solid var(--ink);border-radius:0;padding:12px;font:13px/1.5 var(--mono);white-space:pre-wrap;resize:vertical;background:var(--paper);tab-size:2}
+.omit{font:12px var(--mono);margin-top:8px;padding:6px 8px;background:var(--soft)}
+.fallback{font-size:13px;margin-top:6px}
+#toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);max-width:min(92vw,480px);background:var(--ink);color:var(--paper);padding:10px 14px;font-size:14px;z-index:20;display:none}
+#toast.on{display:block}
+@media (min-width:900px){
+ .home{grid-template-columns:340px 1fr;align-items:start}
+ .home .books{border-right:var(--hair);min-height:calc(100vh - 56px)}
+ .detail{padding:0 28px 40px}
+ .sheet{left:auto;top:0;width:520px;max-height:none;border-top:0;border-left:var(--rule)}
+ .sheet.wide{width:min(1100px,92vw)}
+ .sheet.wide .xgrid{grid-template-columns:330px 1fr}
+ .sheet.wide .xprev{position:sticky;top:8px}
+ .sheet.wide textarea.out{min-height:0;height:calc(100vh - 330px)}
+ .page{font-size:20px;padding-top:24px}
+}
+@media print{.mast,.rbar,.sheet,.scrim{display:none}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="layer"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+// ---------- sample text: only the chapter ends this demo shows ----------
+const TEXT={
+ warpeace:{part:'Book One: 1805',chap:'Chapter II',first:16,p:["“We will talk of it later,” said Anna Pávlovna with a smile.","And having got rid of this young man who did not know how to behave, she resumed her duties as hostess and continued to listen and watch, ready to help at any point where the conversation might happen to flag. As the foreman of a spinning mill, when he has set the hands to work, goes round and notices here a spindle that has stopped or there one that creaks or makes more noise than it should, and hastens to check the machine or set it in proper motion, so Anna Pávlovna moved about her drawing room, approaching now a silent, now a too-noisy group, and by a word or slight rearrangement kept the conversational machine in steady, proper, and regular motion. But amid these cares her anxiety about Pierre was evident. She kept an anxious watch on him when he approached the group round Mortemart to listen to what was being said there, and again when he passed to another group whose center was the abbé.","Pierre had been educated abroad, and this reception at Anna Pávlovna’s was the first he had attended in Russia. He knew that all the intellectual lights of Petersburg were gathered there and, like a child in a toyshop, did not know which way to look, afraid of missing any clever conversation that was to be heard. Seeing the self-confident and refined expression on the faces of those present he was always expecting to hear something very profound. At last he came up to Morio. Here the conversation seemed interesting and he stood waiting for an opportunity to express his own views, as young people are fond of doing."],
+  next:{part:'Book One: 1805',chap:'Chapter III',p:"Anna Pávlovna’s reception was in full swing. The spindles hummed steadily and ceaselessly on all sides. With the exception of the aunt, beside whom sat only one elderly lady, who with her thin careworn face was rather out of place in this brilliant society, the whole company had settled into three groups."}},
+ moby:{part:'Chapter 3',chap:'The Spouter-Inn',first:71,p:["“Landlord,” said I, “tell him to stash his tomahawk there, or pipe, or whatever you call it; tell him to stop smoking, in short, and I will turn in with him. But I don’t fancy having a man smoking in bed with me. It’s dangerous. Besides, I ain’t insured.”","This being told to Queequeg, he at once complied, and again politely motioned me to get into bed—rolling over to one side as much as to say—“I won’t touch a leg of ye.”","“Good night, landlord,” said I, “you may go.”","I turned in, and never slept better in my life."],
+  next:{part:'Chapter 4',chap:'The Counterpane',p:null}}
+};
+// ---------- journal data (in memory: the page runs in a sandboxed iframe) ----------
+const TODAY='2026-12-29';
+const SEED={
+ warpeace:{id:'warpeace',title:'War and Peace',author:'Leo Tolstoy',readable:true,
+  reads:[{n:1,status:'reading',started:'2026-12-14',ended:'',rating:0,liked:'',disliked:'',review:'',reviewPrivate:false}],
+  entries:[
+   {id:'w1',read:1,type:'thought',part:'Book One: 1805',chap:'Chapter I',date:'2026-12-14',text:'It opens mid-gossip, half in French, at a party. I keep losing track of who is a prince.',private:false},
+   {id:'w2',read:1,type:'highlight',part:'Book One: 1805',chap:'Chapter I',para:1,date:'2026-12-14',quote:'“Well, Prince, so Genoa and Lucca are now just family estates of the Buonapartes.',note:'',private:false},
+   {id:'w3',read:1,type:'highlight',part:'Book One: 1805',chap:'Chapter II',para:3,date:'2026-12-28',quote:'very gravely conducted him or her to a little old lady, wearing large bows of ribbon in her cap',note:'Exactly like Aunt Samia’s parties.',private:true},
+   {id:'w4',read:1,type:'highlight',part:'Book One: 1805',chap:'Chapter II',para:10,date:'2026-12-28',quote:'a look of anxiety and fear, as at the sight of something too large and unsuited to the place, came over her face when she saw Pierre enter.',note:'Pierre is a bull in the drawing room. Already my favourite.',private:false}]},
+ moby:{id:'moby',title:'Moby-Dick',author:'Herman Melville',readable:true,
+  reads:[
+   {n:1,status:'finished',started:'2019-03-12',ended:'2019-04-30',rating:3,liked:'Ishmael’s voice. The Spouter-Inn.',disliked:'The whale anatomy chapters.',review:'Read it for a class. I skimmed the cetology and rushed the ending.',reviewPrivate:false},
+   {n:2,status:'reading',started:'2026-12-02',ended:'',rating:0,liked:'',disliked:'',review:'',reviewPrivate:false}],
+  entries:[
+   {id:'m1',read:1,type:'highlight',part:'Chapter 1',chap:'Loomings',para:14,date:'2019-03-13',quote:'I love to sail forbidden seas, and land on barbarous coasts.',note:'',private:false},
+   {id:'m2',read:2,type:'thought',part:'Chapter 1',chap:'Loomings',date:'2026-12-03',text:'Funnier than I remembered. He sounds like a man talking himself into a bad idea.',private:false},
+   {id:'m3',read:2,type:'highlight',part:'Chapter 2',chap:'The Carpet-Bag',para:12,date:'2026-12-10',quote:'Let us scrape the ice from our frosted feet, and see what sort of a place this “Spouter” may be.',note:'Read this the night the heating broke.',private:true},
+   {id:'m4',read:2,type:'highlight',part:'Chapter 3',chap:'The Spouter-Inn',para:70,date:'2026-12-28',quote:'Better sleep with a sober cannibal than a drunken Christian.',note:'Fear turns to friendship in one line.',private:false}]},
+ karamazov:{id:'karamazov',title:'The Brothers Karamazov',author:'Fyodor Dostoevsky',
+  reads:[{n:1,status:'finished',started:'2026-08-20',ended:'2026-10-03',rating:5,liked:'Ivan and Alyosha in the tavern.',disliked:'The trial drags.',review:'The best argument with God I have read. “The Grand Inquisitor” earns its fame.\n\nI want to read it again in ten years.',reviewPrivate:false}],
+  entries:[
+   {id:'k1',read:1,type:'thought',part:'Book V',chap:'Chapter 5 · The Grand Inquisitor',date:'2026-09-11',text:'Ivan wins the argument and Alyosha answers with a kiss. I need a day before the next chapter.',private:false},
+   {id:'k2',read:1,type:'highlight',part:'Book II',chap:'Chapter 2 · The Old Buffoon',para:9,date:'2026-08-24',quote:'Above all, don’t lie to yourself.',note:'',private:false}]},
+ anna:{id:'anna',title:'Anna Karenina',author:'Leo Tolstoy',
+  reads:[{n:1,status:'stopped',started:'2026-06-01',ended:'2026-07-10',rating:0,liked:'',disliked:'',review:'Stopped in Part Two. Not the right summer for it.',reviewPrivate:true}],entries:[]},
+ pride:{id:'pride',title:'Pride and Prejudice',author:'Jane Austen',
+  reads:[{n:1,status:'finished',started:'2025-04-02',ended:'2025-04-19',rating:0,liked:'',disliked:'',review:'',reviewPrivate:false}],entries:[]}
+};
+const ORDER=['warpeace','moby','karamazov','anna','pride'];
+const STATUS={reading:'Reading',paused:'Paused',finished:'Finished',stopped:'Stopped'};
+const ENDED={finished:'Finished',stopped:'Stopped',paused:'Paused'};
+const FIELDS=[['status','Status and dates'],['rating','Rating'],['liked','Liked and disliked'],['review','Review'],['thoughts','Chapter thoughts'],['highlights','Highlights'],['notes','Notes on highlights'],['previous','Previous reads']];
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtDate=d=>{if(!d)return '';const [y,m,dd]=d.split('-');return `${+dd} ${MON[m-1]} ${y}`};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const loc=e=>e.part?`${e.part} · ${e.chap}`:e.chap;
+const ord=n=>n+(['th','st','nd','rd'][(n%100-20)%10]||['th','st','nd','rd'][n%100]||'th');
+const cur=b=>b.reads[b.reads.length-1];
+const slug=s=>s.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const byLoc=(a,b)=>a.part.localeCompare(b.part,undefined,{numeric:true})||a.chap.localeCompare(b.chap,undefined,{numeric:true})||(a.para||0)-(b.para||0)||a.date.localeCompare(b.date);
+// Roman chapter numbers sort wrongly as text; keep the order in which the reader made the entries for ties of part.
+function sortEntries(list){return list.slice().sort((a,b)=>a.part===b.part&&a.chap!==b.chap?a.date.localeCompare(b.date)||byLoc(a,b):byLoc(a,b))}
+
+// ---------- export: one model, two plain renderers ----------
+// Markdown escapes only what would change the structure, so the file stays readable as plain text.
+function mdEsc(s){
+ return String(s).replace(/\r\n?/g,'\n').split('\n').map(l=>l.replace(/\s+$/,'').replace(/([\\`*_[\]<])/g,'\\$1').replace(/^(\s*)([#>+=|-])/,'$1\\$2').replace(/^(\s*\d+)([.)])/,'$1\\$2')).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+const clean=s=>String(s).replace(/\r\n?/g,'\n').split('\n').map(l=>l.replace(/\s+$/,'')).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+function readModel(b,r,f,priv,count){
+ const m={n:r.n,status:r.status,facts:[],review:'',thoughts:[],highlights:[]};
+ if(f.status){m.facts.push(['Status',STATUS[r.status]]);if(r.started)m.facts.push(['Started',fmtDate(r.started)]);if(r.ended&&ENDED[r.status])m.facts.push([ENDED[r.status],fmtDate(r.ended)])}
+ if(f.rating&&r.rating)m.facts.push(['Rating',`${r.rating} of 5`]);
+ if(f.liked){if(r.liked.trim())m.facts.push(['Liked',r.liked]);if(r.disliked.trim())m.facts.push(['Disliked',r.disliked])}
+ if(f.review&&r.review.trim()){if(r.reviewPrivate&&!priv)count.n++;else m.review=r.review}
+ for(const e of sortEntries(b.entries.filter(e=>e.read===r.n))){
+  const want=e.type==='thought'?f.thoughts:f.highlights;if(!want)continue;
+  if(e.private&&!priv){count.n++;continue}
+  if(e.type==='thought')m.thoughts.push(e);else m.highlights.push({...e,note:f.notes?e.note:''});
+ }
+ return m;
+}
+function bookModel(b,o,count){
+ const reads=b.reads.map(r=>readModel(b,r,o.fields,o.priv,count));
+ return {title:b.title,author:b.author,total:b.reads.length,now:reads.at(-1),prev:o.fields.previous?reads.slice(0,-1).reverse():[]};
+}
+function exportDoc(o){
+ const count={n:0};const books=o.ids.map(id=>bookModel(S.books[id],o,count));
+ const batch=o.ids.length>1,md=o.fmt==='md';
+ const text=(md?renderMd:renderTxt)(books,batch);
+ const base=batch?'reading-journal':slug(books[0]?books[0].title:'journal')+'-journal';
+ return {text,name:`${base}-${TODAY}.${md?'md':'txt'}`,type:md?'text/markdown;charset=utf-8':'text/plain;charset=utf-8',omitted:count.n,books:books.length};
+}
+const readSpan=r=>{const a=r.facts.find(f=>f[0]==='Started'),z=r.facts.find(f=>ENDED[r.status]&&f[0]===ENDED[r.status]);return a&&z?`${a[1]} to ${z[1]}`:a?`from ${a[1]}`:STATUS[r.status]};
+function renderMd(books,batch){
+ const out=[],L=batch?1:0,h=(n,t)=>out.push('#'.repeat(n+L)+' '+t,'');
+ if(batch){out.push('# Reading journal','',`${books.length} books, exported from Sanguine on ${fmtDate(TODAY)}.`,'')}
+ const read=(r,lvl,b)=>{
+  const facts=r.facts.slice();if(lvl===2&&b.total>1&&facts[0]?.[0]==='Status')facts.splice(1,0,['Read',`${ord(r.n)} time`]);
+  if(facts.length){for(const [k,v] of facts)out.push(`- **${k}:** ${mdEsc(v)}`);out.push('')}
+  if(r.review){h(lvl,'Review');out.push(mdEsc(r.review),'')}
+  if(r.thoughts.length){h(lvl,'Chapter thoughts');for(const e of r.thoughts){h(lvl+1,mdEsc(loc(e)));out.push(`*${fmtDate(e.date)}*`,'',mdEsc(e.text),'')}}
+  if(r.highlights.length){h(lvl,'Highlights and notes');for(const e of r.highlights){out.push(mdEsc(e.quote).split('\n').map(l=>l?'> '+l:'>').join('\n'),'',`${mdEsc(loc(e))}, paragraph ${e.para} · ${fmtDate(e.date)}`,'');if(e.note.trim())out.push(`**Note:** ${mdEsc(e.note)}`,'')}}
+ };
+ for(const b of books){
+  h(1,mdEsc(b.title));out.push(`by ${mdEsc(b.author)}`,'');
+  read(b.now,2,b);
+  if(b.prev.length){h(2,'Previous reads');for(const r of b.prev){h(3,`Read ${r.n}: ${readSpan(r)}`);read(r,4,b)}}
+ }
+ if(!batch)out.push(`*Exported from Sanguine on ${fmtDate(TODAY)}.*`,'');
+ return out.join('\n').replace(/\n{3,}/g,'\n\n').trimEnd()+'\n';
+}
+function renderTxt(books,batch){
+ const out=[],under=(t,c)=>out.push(t,c.repeat(Math.min(60,[...t].length)),'');
+ const ind=s=>clean(s).split('\n').map(l=>l?'    '+l:'').join('\n');
+ if(batch){under('READING JOURNAL','#');out.push(`${books.length} books, exported from Sanguine on ${fmtDate(TODAY)}.`,'','')}
+ const read=(r,top,b)=>{
+  const facts=r.facts.slice();if(top&&b.total>1&&facts[0]?.[0]==='Status')facts.splice(1,0,['Read',`${ord(r.n)} time`]);
+  if(facts.length){for(const [k,v] of facts)out.push(`${k}: ${clean(v)}`);out.push('')}
+  const H=t=>top?under(t.toUpperCase(),'-'):out.push(t+':','');
+  if(r.review){H('Review');out.push(clean(r.review),'')}
+  if(r.thoughts.length){H('Chapter thoughts');for(const e of r.thoughts)out.push(`${loc(e)} (${fmtDate(e.date)})`,ind(e.text),'')}
+  if(r.highlights.length){H('Highlights and notes');for(const e of r.highlights){out.push(`${loc(e)}, paragraph ${e.para} (${fmtDate(e.date)})`,ind(e.quote));if(e.note.trim())out.push('    Note: '+clean(e.note).replace(/\n/g,'\n          '));out.push('')}}
+ };
+ for(const b of books){
+  under(b.title.toUpperCase(),'=');out.splice(out.length-1,0,'by '+b.author);
+  read(b.now,true,b);
+  if(b.prev.length){under('PREVIOUS READS','-');for(const r of b.prev){under(`Read ${r.n}: ${readSpan(r)}`,'.');read(r,false,b)}}
+  if(batch)out.push('');
+ }
+ if(!batch)out.push(`Exported from Sanguine on ${fmtDate(TODAY)}.`,'');
+ return out.join('\n').replace(/\n{4,}/g,'\n\n\n').trimEnd()+'\n';
+}
+
+// ---------- interface ----------
+const IC={back:'<path d="M15 5l-7 7 7 7"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',plus:'<path d="M12 5v14M5 12h14"/>',book:'<path d="M5 4h9a4 4 0 014 4v12H9a4 4 0 01-4-4z"/><path d="M9 8h5"/>',lock:'<rect x="5" y="11" width="14" height="9"/><path d="M8 11V8a4 4 0 018 0v3"/>',edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>',down:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',copy:'<rect x="8" y="8" width="12" height="12"/><path d="M4 16V4h12"/>',toc:'<path d="M4 6h16M4 12h16M4 18h10"/>',flag:'<path d="M6 21V4h11l-2 4 2 4H6"/>',sel:'<path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><path d="M8 9h8M8 12h8M8 15h5"/>'};
+const ic=(n,l)=>`<svg class="ic" viewBox="0 0 24 24" ${l?`role="img" aria-label="${l}"`:'aria-hidden="true"'}>${IC[n]}</svg>`;
+const $=s=>document.querySelector(s);
+const embedded=window.parent!==window;
+const wide=()=>matchMedia('(min-width:900px)').matches;
+let S;
+function fresh(){S={books:structuredClone(SEED),view:'journal',book:'warpeace',chap:null,stack:[],sheet:null,draft:null,compose:null,chapterLine:true,x:null,fromReader:false}}
+
+function toast(t){const el=$('#toast');el.textContent=t;el.className='on';clearTimeout(toast.t);toast.t=setTimeout(()=>el.className='',4200)}
+function nav(view,book){S.stack.push({view:S.view,book:S.book,chap:S.chap});S.view=view;if(book)S.book=book;S.sheet=null;S.compose=null;render();const m=$('.main');if(m)m.scrollTop=0}
+function back(){
+ if(S.sheet)return closeSheet();
+ const p=S.stack.pop();
+ if(p){S.view=p.view;S.book=p.book;S.chap=p.chap;S.compose=null;render()}
+ else if(toReader())parent.postMessage({ink:'back'},'*');
+ else{S.view='journal';render()}
+}
+// "Back to reader" only when an embedding reader asked for this page; a direct visit or the Journal tab has no reader to return to.
+const toReader=()=>!S.stack.length&&S.fromReader&&embedded;
+const canBack=()=>S.stack.length||toReader()||S.view!=='journal';
+const backBtn=()=>canBack()?`<button data-act="back" aria-label="${toReader()?'Back to reader':'Back'}">${ic('back')}</button>`:'';
+
+// reader mock: the end of one chapter, with the journal line between chapters
+// A chapter the sample text does not hold gets the journal line alone, never another chapter's prose.
+const norm=s=>String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,' ').trim();
+function chapterFor(id,label){
+ const t=TEXT[id];
+ if(t&&(!label||[t.chap,t.part,t.part+' '+t.chap].some(x=>{const L=norm(label),X=norm(x);return L===X||L.endsWith(' '+X)&&x!==t.part})))return {part:t.part,chap:t.chap,sample:true};
+ return label?{part:'',chap:String(label).trim(),sample:false}:null;
+}
+function vReader(){
+ const b=S.books[S.book],c=S.chap||chapterFor(S.book),t=TEXT[S.book];
+ if(!c.sample)return `<header class="mast">${backBtn()}<div class="ttl"><b>${esc(b.title)}</b><small>${esc(c.chap)}</small></div><button class="txt" data-act="open-book" data-id="${b.id}">${ic('book')}<span>Journal</span></button></header>
+ <main class="main"><article class="page" aria-label="${esc(b.title)}"><div class="rhead"><span>${esc(c.chap)}</span><span>End of chapter</span></div>
+  <p class="gap">The page text stays in your reader.</p>${chapterEnd(b,c)}</article></main>`;
+ return `<header class="mast">${backBtn()}<div class="ttl"><b>${esc(b.title)}</b><small>${esc(t.part)} · ${esc(t.chap)}</small></div><button class="txt" data-act="open-book" data-id="${b.id}">${ic('book')}<span>Journal</span></button></header>
+ <main class="main"><article class="page" aria-label="Reading ${esc(b.title)}">
+  <div class="rhead"><span>${esc(t.part)} · ${esc(t.chap)}</span><span>End of chapter</span></div>
+  <p class="gap">· · ·</p>
+  ${t.p.map(p=>`<p>${esc(p)}</p>`).join('')}
+  ${chapterEnd(b,c)}
+  <div class="next"><div class="part">${esc(t.next.part)}</div><h2>${esc(t.next.chap)}</h2>${t.next.p?`<p>${esc(t.next.p)}</p>`:'<p class="gap">This sample ends here.</p>'}</div>
+ </article></main>
+ <nav class="rbar" aria-label="Reader"><button data-act="soon">${ic('toc')}Contents</button><button data-act="open-book" data-id="${b.id}">${ic('book')}Journal</button><button data-act="finish" data-id="${b.id}">${ic('flag')}Finish…</button></nav>`;
+}
+function chapterEnd(b,t){ // t: {part,chap}
+ if(!S.chapterLine)return '<p class="gap" style="margin-top:26px">End of '+esc(t.chap)+'</p>';
+ const r=cur(b),th=b.entries.filter(e=>e.read===r.n&&e.type==='thought'&&e.part===t.part&&e.chap===t.chap);
+ if(S.compose)return `<section class="cend" aria-label="Thought about ${esc(t.chap)}"><div class="line"><span>End of ${esc(t.chap)}</span></div>
+  <div class="compose"><label class="vh" for="thought">Your thought about ${esc(t.chap)}</label>
+  <textarea id="thought" data-c="text" placeholder="A thought about this chapter. Optional.">${esc(S.compose.text)}</textarea>
+  <div class="row2"><label class="check grow"><input type="checkbox" data-c="private" ${S.compose.private?'checked':''}>Private <small>· left out of exports</small></label>
+  <button class="outline" data-act="compose-cancel">Not now</button><button class="solid" data-act="compose-save">Save</button></div></div></section>`;
+ return `<section class="cend" aria-label="End of ${esc(t.chap)}">${th.map(e=>`<div class="saved">${esc(e.text)}<span class="meta">${fmtDate(e.date)}${e.private?' · private':''} · <button class="link" style="min-height:32px" data-act="entry" data-id="${e.id}">Edit</button></span></div>`).join('')}
+  <div class="line"><span>End of ${esc(t.chap)}</span><button data-act="compose">${ic('plus')}${th.length?'Another thought':'Thought'}</button></div></section>`;
+}
+
+// journal: book list and one book's record
+function counts(b){const r=cur(b),e=b.entries.filter(x=>x.read===r.n),t=e.filter(x=>x.type==='thought').length,h=e.length-t;return [t&&`${t} thought${t>1?'s':''}`,h&&`${h} highlight${h>1?'s':''}`].filter(Boolean).join(' · ')||'No entries'}
+function vJournal(){
+ const W=wide(),list=S.view==='journal'||W,detail=S.view==='book'||W,b=S.books[S.book];
+ const title=S.view==='book'&&!W?`<b>${esc(b.title)}</b><small>Your journal · private</small>`:`<b>Journal</b><small>Private to you · ${ORDER.length} books</small>`;
+ const xIds=S.view==='book'&&!W?[b.id]:ORDER;
+ return `<header class="mast">${backBtn()}<div class="ttl">${title}</div><button class="txt" data-act="export" data-ids="${xIds.join(',')}">${ic('down')}<span>Export</span></button></header>
+ <main class="main"><div class="wrap home">${list?vList(W):''}${detail?vDetail(b):''}</div></main>`;
+}
+function vList(W){
+ return `<section class="books" aria-label="Books">
+  <p class="intro"><b>Only you can see this journal.</b> It keeps your reads, chapter thoughts, highlights and notes. Nothing is posted anywhere.</p>
+  <div class="sec"><span>Books</span><small>${ORDER.length}</small></div>
+  ${ORDER.map(id=>{const b=S.books[id],r=cur(b);return `<button class="bk" data-act="pick" data-id="${id}" ${W&&S.book===id?'aria-current="true"':''}><span class="grow"><b>${esc(b.title)}</b><span class="who">${esc(b.author)}</span><span class="meta" style="display:block">${b.reads.length>1?`Read ${r.n} · `:''}${counts(b)}</span></span><span class="tag ${r.status==='reading'?'on':''}">${STATUS[r.status]}</span></button>`}).join('')}
+  <div class="sec"><span>Settings</span></div>
+  <label class="check"><input type="checkbox" data-act="line" ${S.chapterLine?'checked':''}>Quiet line at chapter ends</label>
+  <p class="hint">It sits between chapters and never opens by itself. Turn it off to read with no journal prompts.</p>
+ </section>`;
+}
+function readCard(b,r,isNow){
+ const facts=[['Status',STATUS[r.status]],['Started',fmtDate(r.started)]];
+ if(r.ended&&ENDED[r.status])facts.push([ENDED[r.status],fmtDate(r.ended)]);
+ facts.push(['Rating',r.rating?`${'■'.repeat(r.rating)}${'□'.repeat(5-r.rating)} ${r.rating} of 5`:'<span class="none">No rating</span>']);
+ if(r.liked)facts.push(['Liked',esc(r.liked)]);if(r.disliked)facts.push(['Disliked',esc(r.disliked)]);
+ const empty=!r.rating&&!r.liked&&!r.disliked&&!r.review&&r.status!=='reading';
+ return `<div class="readcard"><div class="top"><div class="grow"><h3>${isNow?(b.reads.length>1?`Read ${r.n} · this read`:'This read'):`Read ${r.n}`}</h3></div><button class="outline" style="min-height:40px" data-act="edit-read" data-id="${b.id}" data-n="${r.n}">${ic('edit')}Edit</button></div>
+  <dl class="facts">${facts.map(([k,v])=>`<dt>${k}</dt><dd>${k==='Rating'||k==='Liked'||k==='Disliked'?v:esc(v)}</dd>`).join('')}</dl>
+  ${r.review?`<p class="review">${esc(r.review)}</p>${r.reviewPrivate?`<p><span class="lock">${ic('lock')}Private review</span></p>`:''}`:''}
+  ${empty?'<p class="hint">No rating or review. Both are optional; add them any time with Edit.</p>':''}</div>`;
+}
+function entryRow(e){
+ const lock=e.private?`<span class="lock">${ic('lock')}Private</span>`:'';
+ const body=e.type==='thought'?`<div class="txt">${esc(e.text)}</div>`:`<q>${esc(e.quote)}</q>${e.note?`<div class="note"><b>Note</b> ${esc(e.note)}</div>`:''}`;
+ return `<div class="ent"><div class="grow"><div class="loc"><span>${esc(loc(e))}${e.para?` · ¶ ${e.para}`:''} · ${fmtDate(e.date)}</span>${lock}</div>${body}</div><button data-act="entry" data-id="${e.id}" aria-label="Edit ${e.type==='thought'?'thought':'highlight'} at ${esc(loc(e))}">${ic('edit')}</button></div>`;
+}
+function entries(b,n,past){
+ const e=sortEntries(b.entries.filter(x=>x.read===n)),t=e.filter(x=>x.type==='thought'),h=e.filter(x=>x.type!=='thought');
+ return `<div class="sec"><span>Chapter thoughts</span><small>${t.length}</small></div>${t.length?t.map(entryRow).join(''):`<p class="hint">${past?'None.':'None yet. Add one from the quiet line at the end of a chapter.'}</p>`}
+  <div class="sec"><span>Highlights and notes</span><small>${h.length}</small></div>${h.length?h.map(entryRow).join(''):`<p class="hint">${past?'None.':'None yet.'}</p>`}`;
+}
+function vDetail(b){
+ const r=cur(b),open=r.status==='reading'||r.status==='paused',prev=b.reads.slice(0,-1).reverse();
+ return `<section class="detail" aria-label="${esc(b.title)}"><div class="bhead"><h1>${esc(b.title)}</h1><div class="who">${esc(b.author)}</div>
+  <div class="acts">${b.readable?`<button class="outline" data-act="read" data-id="${b.id}">${ic('book')}Open book</button>`:''}
+  ${open?`<button class="solid" data-act="finish" data-id="${b.id}">${ic('flag')}Finish or stop…</button>`:`<button class="outline" data-act="again" data-id="${b.id}">Read again</button>`}
+  <button class="outline" data-act="export" data-ids="${b.id}">${ic('down')}Export</button></div></div>
+  ${readCard(b,r,true)}${entries(b,r.n)}
+  ${prev.length?`<div class="sec"><span>Previous reads</span><small>${prev.length}</small></div>${prev.map(p=>`<details class="prev"><summary>Read ${p.n} · ${fmtDate(p.started)}${p.ended?' to '+fmtDate(p.ended):''}${p.rating?` · ${p.rating} of 5`:''}</summary><div class="in">${readCard(b,p,false)}${entries(b,p.n,true)}</div></details>`).join('')}`:''}
+ </section>`;
+}
+
+// sheets
+function sheet(cls,title,sub,body,foot){return `<div class="scrim" data-act="close"></div><div class="sheet ${cls}" role="dialog" aria-modal="true" aria-labelledby="sh-t"><div class="sh"><h2 id="sh-t" tabindex="-1">${title}<small>${sub}</small></h2><button data-act="close" aria-label="Close">${ic('close')}</button></div><div class="sb">${body}</div><div class="sf">${foot}</div></div>`}
+const seg=(name,opts,val,label)=>`<div class="seg ${name==='rating'?'stars':''}" role="group" aria-label="${label}">${opts.map(([v,t,a])=>`<button data-seg="${name}" data-v="${v}" aria-pressed="${String(val)===String(v)}" ${a?`aria-label="${a}"`:''}>${t}</button>`).join('')}</div>`;
+function openFinish(id,mode,n){
+ const b=S.books[id],r=n?b.reads.find(x=>x.n===+n):cur(b),d=structuredClone(r);
+ if(mode==='finish'){d.status='finished';if(!d.ended)d.ended=TODAY}
+ S.sheet='finish';S.draft={...d,id,mode};render();
+}
+function finishSheet(){
+ const d=S.draft,b=S.books[d.id],t=S.book===d.id&&S.chap||null,fin=d.mode==='finish';
+ const before=fin&&b.reads.length>1?b.reads.slice(0,-1).at(-1):null;
+ const bad=d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started;
+ const opts=[['finished','Finished'],['stopped','Stopped'],['paused','Paused']];if(!fin)opts.push(['reading','Reading']);
+ const body=`${fin&&t?`<p class="hint">You are at <b>${esc(t.chap)}</b>. Choose <b>Stopped</b> or <b>Paused</b> if you are not done.</p>`:''}
+  ${before?`<div class="prevnote">You read this before: <b>Read ${before.n}</b>, ${fmtDate(before.started)} to ${fmtDate(before.ended)}${before.rating?`, ${before.rating} of 5`:''}. That read stays as it is.</div>`:''}
+  <div class="field"><div class="lbl">Status</div>${seg('status',opts,d.status,'Status')}</div>
+  <div class="field two"><div><label for="f-start" class="lbl label" style="display:block;margin-bottom:6px">Started</label><input id="f-start" type="date" data-d="started" value="${d.started}" max="${TODAY}"></div>
+   ${d.status!=='reading'?`<div><label for="f-end" class="lbl label" style="display:block;margin-bottom:6px">${ENDED[d.status]}</label><input id="f-end" type="date" data-d="ended" value="${d.ended}" max="${TODAY}"></div>`:''}</div>
+  <p class="hint" id="date-err" role="alert" style="color:var(--ink)">${bad?'<b>The end date is before the start date.</b>':''}</p>
+  <div class="field"><div class="lbl">Rating <small>Optional</small></div>${seg('rating',[[0,'None','No rating'],[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']],d.rating,'Rating out of 5')}</div>
+  <div class="field"><label for="f-liked">Liked <small>Optional</small></label><input id="f-liked" type="text" data-d="liked" value="${esc(d.liked)}" placeholder="What worked for you"></div>
+  <div class="field"><label for="f-disliked">Disliked <small>Optional</small></label><input id="f-disliked" type="text" data-d="disliked" value="${esc(d.disliked)}" placeholder="What did not"></div>
+  <div class="field"><label for="f-review">Review <small>Optional</small></label><textarea id="f-review" data-d="review" placeholder="A few lines for future you.">${esc(d.review)}</textarea>
+  <label class="check"><input type="checkbox" data-d="reviewPrivate" ${d.reviewPrivate?'checked':''}>Private review <small>· left out of exports</small></label></div>
+  <p class="hint">You can change all of this later from the journal.</p>`;
+ const foot=fin?`<button class="outline" data-act="skip">Skip details</button><button class="solid" data-act="save-read">Save</button>`:`<button class="outline" data-act="close">Cancel</button><button class="solid" data-act="save-read">Save</button>`;
+ return sheet('',fin?`Finish ${esc(b.title)}`:`Edit read ${d.n}`,fin?`Read ${d.n} · only the status is required`:esc(b.title),body,foot);
+}
+function saveRead(skip){
+ const d=S.draft,b=S.books[d.id],r=b.reads.find(x=>x.n===d.n);
+ if(d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started){toast('The end date is before the start date.');$('#f-end')?.focus();return}
+ if(skip)Object.assign(r,{status:d.status,ended:d.ended||TODAY});
+ else Object.assign(r,{status:d.status,started:d.started,ended:d.status==='reading'?'':(d.ended||TODAY),rating:d.rating,liked:d.liked.trim(),disliked:d.disliked.trim(),review:clean(d.review),reviewPrivate:d.reviewPrivate});
+ const mode=d.mode;S.sheet=null;S.draft=null;
+ if(mode==='finish'){nav('book',d.id);toast(skip?`Marked ${STATUS[r.status]}. Add a rating or review any time.`:'Saved to your journal. Only you can see it.')}
+ else{render();toast('Read updated.')}
+}
+function openEntry(id){const b=S.books[S.book],e=b.entries.find(x=>x.id===id);S.sheet='entry';S.draft={...e};render()}
+function entrySheet(){
+ const d=S.draft,th=d.type==='thought';
+ const body=`<p class="meta">${esc(loc(d))}${d.para?` · ¶ ${d.para}`:''} · ${fmtDate(d.date)}</p>${th?'':`<div class="ent" style="border:0"><div class="grow"><q>${esc(d.quote)}</q></div></div>`}
+  <div class="field"><label for="f-text">${th?'Thought':'Note'} <small>${th?'Empty removes it':'Optional'}</small></label><textarea id="f-text" data-d="${th?'text':'note'}">${esc(th?d.text:d.note)}</textarea></div>
+  <label class="check"><input type="checkbox" data-d="private" ${d.private?'checked':''}>Private <small>· left out of exports</small></label>`;
+ return sheet('',th?'Edit thought':'Edit highlight',th?'Chapter thought':'Highlight and note',body,`<button class="outline" data-act="close">Cancel</button><button class="solid" data-act="save-entry">Save</button>`);
+}
+function saveEntry(){
+ const d=S.draft,b=S.books[S.book],i=b.entries.findIndex(x=>x.id===d.id);
+ if(d.type==='thought'&&!d.text.trim()){b.entries.splice(i,1);toast('Empty thought removed.')}
+ else{b.entries[i]={...d,text:d.text&&clean(d.text),note:d.note!==undefined?clean(d.note):d.note};toast('Saved.')}
+ S.sheet=null;S.draft=null;render();
+}
+function openExport(ids){S.sheet='export';S.x={ids:ORDER.filter(id=>ids.includes(id)),fmt:'md',fields:Object.fromEntries(FIELDS.map(f=>[f[0],true])),priv:false};render()}
+function exportSheet(){
+ const x=S.x,privN=ORDER.reduce((n,id)=>{const b=S.books[id];return n+b.entries.filter(e=>e.private).length+b.reads.filter(r=>r.reviewPrivate&&r.review).length},0);
+ const body=`<div class="xgrid"><div class="xpick">
+  <div class="sec"><span>Books</span><span><button class="link" data-act="x-all">All</button><button class="link" data-act="x-none">None</button></span></div>
+  ${ORDER.map(id=>{const b=S.books[id];return `<label class="check"><input type="checkbox" data-xbook="${id}" ${x.ids.includes(id)?'checked':''}><span class="grow">${esc(b.title)} <small>· ${STATUS[cur(b).status]}</small></span></label>`}).join('')}
+  <div class="sec"><span>Format</span></div>${seg('fmt',[['md','Markdown'],['txt','Plain text']],x.fmt,'File format')}
+  <p class="hint">Both open in any text editor. Markdown also renders headings in note apps.</p>
+  <div class="sec"><span>Include</span></div>
+  ${FIELDS.map(([k,t])=>`<label class="check"><input type="checkbox" data-xf="${k}" ${x.fields[k]?'checked':''}>${t}</label>`).join('')}
+  <div class="sec"><span>Private entries</span></div>
+  <label class="check"><input type="checkbox" data-xpriv ${x.priv?'checked':''}>Include private entries <small>· ${privN} in journal</small></label>
+  </div><div class="xprev"><div class="sec"><span>Preview</span><small id="x-size"></small></div>
+  <div class="bar"><b id="x-name"></b><span id="x-kind"></span></div>
+  <label class="vh" for="out">Export text</label><textarea id="out" class="out" readonly spellcheck="false"></textarea>
+  <div class="omit" id="x-omit" hidden></div>
+  <p class="fallback">No file appeared? <b>Select all</b> and copy the text. It is the same as the file.</p></div></div>`;
+ return sheet('wide','Export journal','Plain files you keep. No account or service.',body,`<button class="outline" data-act="x-select">${ic('sel')}Select all</button><button class="outline" data-act="x-copy" id="x-copy">${ic('copy')}Copy</button><button class="solid" data-act="x-download" id="x-dl">${ic('down')}Download</button>`);
+}
+function updateExport(){
+ const x=S.x,none=!x.ids.length,ta=$('#out');
+ document.querySelector('[data-xf=notes]').disabled=!x.fields.highlights;
+ document.querySelectorAll('[data-seg=fmt]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===x.fmt));
+ $('#x-dl').disabled=none;$('#x-copy').disabled=none;
+ if(none){ta.value='Choose at least one book.';$('#x-name').textContent='No file';$('#x-size').textContent='';$('#x-omit').hidden=true;return}
+ const d=exportDoc(x),bytes=new TextEncoder().encode(d.text).length;
+ ta.value=d.text;$('#x-name').textContent=d.name;$('#x-kind').textContent=x.fmt==='md'?'Markdown':'Plain text';
+ $('#x-size').textContent=`${d.books} book${d.books>1?'s':''} · ${d.text.split('\n').length-1} lines · ${bytes<1024?bytes+' B':(bytes/1024).toFixed(1)+' KB'}`;
+ $('#x-dl').lastChild.textContent=`Download .${x.fmt}`;
+ const o=$('#x-omit');o.hidden=!d.omitted;o.textContent=`${d.omitted} private entr${d.omitted>1?'ies':'y'} left out. The file does not mention them.`;
+}
+function selectOut(){const ta=$('#out');ta.focus();ta.setSelectionRange(0,ta.value.length);return ta}
+function download(){
+ const d=exportDoc(S.x);
+ try{const url=URL.createObjectURL(new Blob([d.text],{type:d.type})),a=document.createElement('a');a.href=url;a.download=d.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  // A sandboxed embed (opaque origin) usually cannot download, and the browser does not say so. Offer the text at once.
+  if(embedded&&self.origin==='null'){selectOut().scrollIntoView({block:'nearest'});toast(`If ${d.name} did not download, the text is selected: copy it.`)}
+  else toast(`Saving ${d.name}. If no file appears, use Select all and copy.`)}
+ catch{selectOut();toast('This browser blocked the download. The text is selected: copy it.')}
+}
+async function copyOut(){
+ const ta=$('#out');
+ try{await navigator.clipboard.writeText(ta.value);toast('Copied to the clipboard.')}
+ catch{selectOut();let ok=false;try{ok=document.execCommand('copy')}catch{}toast(ok?'Copied to the clipboard.':'Copy is blocked here. The text is selected: press Ctrl+C or ⌘C.')}
+}
+function closeSheet(){S.sheet=null;S.draft=null;render()}
+
+function render(){
+ const W=wide();render.w=W;
+ $('#app').innerHTML=S.view==='reader'?vReader():vJournal();
+ const sb=$('.sheet .sb'),top=sb?sb.scrollTop:0,same=render.sheet===S.sheet;
+ $('#layer').innerHTML=S.sheet==='finish'?finishSheet():S.sheet==='entry'?entrySheet():S.sheet==='export'?exportSheet():'';
+ $('#app').inert=!!S.sheet;
+ if(S.sheet==='export')updateExport();
+ const nsb=$('.sheet .sb');if(nsb&&same)nsb.scrollTop=top;
+ if(S.sheet&&!same)$('#sh-t').focus();
+ render.sheet=S.sheet;
+ if(S.compose&&!render.compose)$('#thought')?.focus();
+ render.compose=!!S.compose;
+ document.title=`Sanguine · ${S.view==='reader'?S.books[S.book].title:'Journal'}`;
+}
+
+// Entry points. Hash: #chapter #finish #export #journal #book, with a moby- prefix for Moby-Dick.
+// Parent: postMessage({goal, book, chapter, from}). book is an exact title; chapter is the reader's label.
+const TITLES={'War and Peace':'warpeace','Moby-Dick':'moby','The Brothers Karamazov':'karamazov','Anna Karenina':'anna','Pride and Prejudice':'pride'};
+function goal(g,o={}){
+ g=String(g||'').replace(/^#/,'');const moby=g.startsWith('moby-'),k=moby?g.slice(5):g;
+ if(!['chapter','finish','export','journal','book'].includes(k))return false;
+ const named=TITLES[o.book]||(S.books[o.book]&&o.book)||null,id=named||(moby?'moby':'warpeace');
+ Object.assign(S,{stack:[],sheet:null,draft:null,compose:null,book:id,fromReader:!!o.fromReader});
+ S.chap=chapterFor(id,o.chapter);
+ S.view=(k==='chapter'||k==='finish')&&S.chap?'reader':k==='journal'?'journal':'book';
+ if(k==='chapter'&&o.chapter)S.compose={text:'',private:false};
+ if(k==='finish'){const r=cur(S.books[id]);return openFinish(id,r.status==='reading'||r.status==='paused'?'finish':'edit'),true}
+ if(k==='export'){if(!named)S.view='journal';return openExport(named?[id]:moby?['moby']:ORDER),true}
+ render();return true;
+}
+
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-act],[data-seg]');if(!t)return;
+ if(t.dataset.seg){const n=t.dataset.seg,v=t.dataset.v;
+  if(n==='fmt'){S.x.fmt=v;updateExport();return}
+  S.draft[n]=n==='rating'?+v:v;if(n==='status'&&v!=='reading'&&!S.draft.ended)S.draft.ended=TODAY;render();return}
+ const id=t.dataset.id;
+ switch(t.dataset.act){
+  case 'back':back();break;
+  case 'close':closeSheet();break;
+  case 'open-book':nav(wide()?'journal':'book',id);break;
+  case 'pick':if(wide()){S.book=id;render()}else nav('book',id);break;
+  case 'read':{const prev=S.chap;nav('reader',id);S.stack.at(-1).chap=prev;S.chap=chapterFor(id);render();break}
+  case 'finish':openFinish(id,'finish');break;
+  case 'edit-read':openFinish(id,'edit',t.dataset.n);break;
+  case 'save-read':saveRead(false);break;
+  case 'skip':saveRead(true);break;
+  case 'again':{const b=S.books[id],n=b.reads.length+1;b.reads.push({n,status:'reading',started:TODAY,ended:'',rating:0,liked:'',disliked:'',review:'',reviewPrivate:false});render();toast(`Read ${n} started. Earlier reads stay as they are.`);break}
+  case 'entry':openEntry(id);break;
+  case 'save-entry':saveEntry();break;
+  case 'compose':S.compose={text:'',private:false};render();break;
+  case 'compose-cancel':S.compose=null;render();break;
+  case 'compose-save':{const b=S.books[S.book],t=S.chap||chapterFor(S.book),c=S.compose;S.compose=null;
+   if(c.text.trim()){b.entries.push({id:'n'+Date.now(),read:cur(b).n,type:'thought',part:t.part,chap:t.chap,date:TODAY,text:clean(c.text),private:c.private});toast('Saved to your journal. Only you can see it.')}
+   render();break}
+  case 'line':S.chapterLine=t.checked;break;
+  case 'export':openExport(t.dataset.ids.split(','));break;
+  case 'x-all':S.x.ids=ORDER.slice();document.querySelectorAll('[data-xbook]').forEach(c=>c.checked=true);updateExport();break;
+  case 'x-none':S.x.ids=[];document.querySelectorAll('[data-xbook]').forEach(c=>c.checked=false);updateExport();break;
+  case 'x-select':selectOut();toast('Text selected. Copy it with Ctrl+C or ⌘C.');break;
+  case 'x-copy':copyOut();break;
+  case 'x-download':download();break;
+  case 'soon':toast('Contents lives in the reader study.');break;
+ }
+});
+document.addEventListener('input',e=>{
+ const t=e.target,v=t.type==='checkbox'?t.checked:t.value;
+ if(t.dataset.d!==undefined){S.draft[t.dataset.d]=v;if(t.type==='date'){const d=S.draft,bad=d.status!=='reading'&&d.started&&d.ended&&d.ended<d.started;$('#date-err').innerHTML=bad?'<b>The end date is before the start date.</b>':''}}
+ else if(t.dataset.c!==undefined)S.compose[t.dataset.c]=v;
+ else if(t.dataset.xbook){S.x.ids=ORDER.filter(id=>id===t.dataset.xbook?t.checked:S.x.ids.includes(id));updateExport()}
+ else if(t.dataset.xf){S.x.fields[t.dataset.xf]=t.checked;updateExport()}
+ else if(t.dataset.xpriv!==undefined){S.x.priv=t.checked;updateExport()}
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if(S.compose&&!S.sheet){S.compose=null;render()}else if(S.sheet)closeSheet()}
+ if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.id==='thought')$('[data-act=compose-save]').click();
+});
+window.addEventListener('hashchange',()=>goal(location.hash));
+window.addEventListener('message',e=>{const d=e.data;if(d&&typeof d.goal==='string')goal(d.goal,{book:d.book,chapter:d.chapter,fromReader:d.from?d.from==='reader':d.goal!=='journal'})});
+addEventListener('resize',()=>{if(wide()!==render.w)render()});
+window.journal={exportDoc,goal,state:()=>S,reset:()=>{fresh();render()}};
+fresh();if(!goal(location.hash))render();
+
+</script>
+</body></html>

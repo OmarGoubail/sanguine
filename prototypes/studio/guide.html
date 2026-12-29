@@ -9,7 +9,7 @@
   --paper:#f7f3ea; --card:#fffdf8; --ink:#1f1b16; --muted:#6b6257; --rule:#ddd3c2;
   --accent:#8a1c1c; --accent-soft:#f3e3df;
   --every:#2f6b3a; --ctx:#245a8a; --adv:#7a4f12; --defer:#6b6257;
-  --radius:10px;
+  --radius:0;
 }
 @media (prefers-color-scheme: dark){
   :root{ --paper:#16130f; --card:#201c17; --ink:#ede6da; --muted:#a59a8b; --rule:#3a332b;
@@ -97,6 +97,8 @@ dl.kv dd{margin:0}
 mark{background:#f5d76e;color:inherit;padding:0 1px;border-radius:2px}
 .hidden{display:none!important}
 footer{margin-top:40px;font-size:.8rem;color:var(--muted)}
+nav.toc a,.scope span,.bar .track,.search button,.chip,select,.badge,.ex div,mark{border-radius:var(--radius)}
+input[type=search],button{appearance:none}
 </style>
 </head>
 <body>
@@ -104,14 +106,44 @@ footer{margin-top:40px;font-size:.8rem;color:var(--muted)}
 <header>
 <p class="small">Design reference · 29 Dec 2026 · this is not the settings screen that readers see</p>
 <h1>Sanguine settings field guide</h1>
-<p class="lede"><b>The 21 readers offer about <span id="n-caps">…</span> distinct reading capabilities. Sanguine needs a small everyday panel, a few rows that appear only where they apply, and a searchable Advanced area with clear explanations.</b> Defer the rest. Kobalt is the main precedent: it has settings search, true-size previews, scope restores, and visible-but-disabled rows.</p>
+<p class="lede"><b>Open a book without setup. Show optional tools only where the reader needs them.</b> Search <span id="n-caps">…</span> capabilities from 21 reader studies and our own designs. Try “pair”, “jacket”, “path” or “review”.</p>
 <p>Readers want depth, but each setting must explain itself. This guide lists each capability. Then it explains confusing names with before and after examples. Each card has two parts: <b>Observed</b> (what other readers document, with links) and <b>Proposed</b> (our recommendation for tier, platform, default, scope, who it affects, how to recover, and what turning it off costs).</p>
 <form class="topsearch" id="topsearch" role="search"><input id="tq" type="search" placeholder="Try volume or margins" aria-label="Find a setting" autocomplete="off"><button type="button">Find</button></form>
 <nav class="toc" aria-label="Sections">
-  <a href="#recs">Shared recommendations</a><a href="#scope">Scope model</a><a href="#defaults">Defaults by platform</a>
+  <a href="#decisions">Ink decisions</a><a href="#recs">Shared recommendations</a><a href="#scope">Scope model</a><a href="#defaults">Defaults by platform</a>
   <a href="#inventory">Capability inventory</a><a href="#jargon">Plain-language glossary</a><a href="#sources">Sources</a><a href="#gaps">Gaps</a>
 </nav>
 </header>
+
+<section id="decisions">
+<h2>Ink decisions</h2>
+<p>These decisions guide the prototypes. They do not promise support in the installed app or server.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>When</th><th>Show</th><th>Keep safe</th></tr></thead>
+<tbody>
+<tr><td>First visit</td><td>Add books. Show one summary for a batch, including duplicates and errors.</td><td>Keep the source file. Hide incomplete copies. Never require a server.</td></tr>
+<tr><td>Return</td><td>Continue, In progress, Up next, All books. Search in Covers or Index.</td><td>Open local text first. If the saved passage is missing, offer Contents without replacing the saved place.</td></tr>
+<tr><td>Read</td><td>Use square tabs and single shared rules. Center the phone bar between equal slots. Shorten the chapter hint first.</td><td>Keep the page count. Quiet can hide the strips. It never changes the sidebar.</td></tr>
+<tr><td>Change layout</td><td>Preview the same passage. Scroll uses one column. Flip restores the saved choice when it fits.</td><td>Reflow, previews and resizing never save a new place. Save the passage, not the page number.</td></tr>
+<tr><td>Follow a link</td><td>Back to… names the original passage. Another jump replaces it. Ordinary turns keep it.</td><td>Preview a footnote without moving. A highlight links to its words after reflow.</td></tr>
+<tr><td>Read offline</td><td>Show waiting changes only when needed. Offer a new position without moving an open book.</td><td>Apply a retried change only once. If two devices moved, show both passages, times and devices. Select neither.</td></tr>
+<tr><td>Recover</td><td>Offer Undo and Trash. Restore the book with its place, highlights and collections.</td><td>Keep both competing edits for review. An old save cannot restore a deleted highlight.</td></tr>
+<tr><td>First phone</td><td>Scan a setup code on the server screen. Without a camera, compare the server key before entering the short code.</td><td>Setup expires after 15 minutes. Use the server console to recover a lost owner phone.</td></tr>
+<tr><td>Connect a reader</td><td>Scan its QR code with the owner phone. If discovery fails, the phone can send the library address over local Wi-Fi.</td><td>Compare codes. Approve books and sync by default. Import stays off. Each reader gets a separate key.</td></tr>
+<tr><td>Ask an agent</td><td>Choose the books, task and expiry. Review drafts for SVG jackets or reading paths. Defer collection changes.</td><td>Keep the original cover. Exclude private writing and reading progress. No agent runs during page turns.</td></tr>
+<tr><td>Study</td><td>Show one next reading. Expand the tree for alternatives, prerequisites and optional chapters.</td><td>Changing the path never marks a book finished. Keep personal notes separate.</td></tr>
+<tr><td>Reflect</td><td>Offer a small chapter action and a private review. Preview Markdown or plain text before saving.</td><td>Never stop a turn, require a rating or send writing to another service.</td></tr>
+</tbody></table></div>
+<h3>Speed targets, not measurements</h3>
+<p>Measure through the final screen refresh. Compare cold and warm runs separately. Check the 95th percentile on each device.</p>
+<div class="tablewrap"><table><thead><tr><th>Action</th><th>Desktop</th><th>Phone</th><th>E-reader</th></tr></thead><tbody>
+<tr><td>Usable library</td><td>400 ms</td><td>800 ms</td><td>1.5 s</td></tr>
+<tr><td>Open local book or change size</td><td>300 ms</td><td>500 ms</td><td>1 s</td></tr>
+<tr><td>Turn page</td><td>50 ms</td><td>80 ms</td><td>250 ms (partial refresh)</td></tr>
+<tr><td>Preview footnote</td><td>100 ms</td><td>100 ms</td><td>300 ms</td></tr>
+</tbody></table></div>
+<p>Compare each unused feature with a build that omits it. Check startup, memory and turns. Expect no extra worker or network request.</p>
+</section>
 
 <section id="recs">
 <h2>Shared recommendations</h2>
@@ -201,7 +233,7 @@ footer{margin-top:40px;font-size:.8rem;color:var(--muted)}
 <h2>Gaps</h2>
 <ul id="gaplist"></ul>
 </section>
-<footer>Single offline file. Sources: documentation of 21 readers, Kobalt v1.0-RC.1 docs and KOReader source at commit efe768e. Proposed rows are recommendations, not decisions.</footer>
+<footer>Offline reference. Sources include Kobalt v1.0-RC.1 documentation and KOReader source at commit efe768e. Inventory tiers are recommendations.</footer>
 </main>
 <script>
 const KAB="https://github.com/nicoverbruggen/kobalt/blob/v1.0-RC.1/doc/";
@@ -289,7 +321,7 @@ const CAPS=[
  o:[],t:"Everyday",p:"DPE",s:"Library",d:"Empty",who:"Everyone",rec:"Remove a book from the list.",cost:"None.",note:"Per device for now. Do not promise that it reaches other devices."},
 {f:"Library",n:"Library server",w:"Connects this device to a shared library so books and places continue on other devices.",aka:"Sync (Kindle), KOSync (KOReader), Sync Switch (BOOX), Cards (Libby)",
  o:[["kindle","All Settings › Sync on/off","kinSync"],["koreader","Progress sync: register, log in, push/pull","koSync"],["boox","Library Settings › Sync Switch, and per document","bxSync"],["kobalt","Sync tab: account, book matching, sync mode","kaSet"],["libby","Cards and Back Up Your Data","libQs"]],
- t:"Contextual",p:"DPE",s:"Library",d:"Not connected. Reading never waits for it.",who:"Readers with more than one device",rec:"Disconnect. Books on this device stay readable.",cost:"Place and highlights do not continue on other devices.",note:"Rows: server address, Connect / Disconnect, last update, device name. Lives in Settings › Library only."},
+ t:"Contextual",p:"DPE",s:"Library",d:"Not connected. Reading never waits for it.",who:"Readers with more than one device",rec:"Disconnect. Books on this device stay readable.",cost:"Place and highlights do not continue on other devices.",note:"Settings › Library › Devices. Show device name and last contact. Pair without typing a URL or long key."},
 {f:"Library",n:"Download new books automatically",w:"Downloads books added on other devices to this device.",aka:"Purchases from Other Devices (Apple), Automatic Downloads (NOOK), Downloads (Libby)",
  o:[["apple-touch","Settings › Apps › Books › Purchases from Other Devices","apI"],["nook","Download & Storage › Automatic Downloads","nook"],["libby","Downloads over Wi-Fi by default","libQs"]],
  t:"Advanced",p:"PE",s:"This device",d:"Off on e-ink (storage and battery). On over Wi-Fi on phone.",who:"Phone and e-ink readers with limited storage",rec:"Turn off. Remove downloads by hand.",cost:"Books show 'In library only' until opened.",note:"Desktop keeps all books local; no row."},
@@ -305,8 +337,18 @@ const CAPS=[
 {f:"Library",n:"Ask when a book is finished",w:"Asks to mark a book finished after the last page.",aka:"Never ask whether the book is finished (Kobalt Nitpicks)",
  o:[["kobalt","System › Nitpicks › Never ask whether the book is finished (off)","kaSet"]],
  t:"Defer",p:"DPE",s:"All books",d:"No question. Turning past the last page marks it finished; Mark unread reverses.",who:"—",rec:"Mark unread.",cost:"—",note:"Status comes from reading. A question adds friction without need."},
-{f:"Library",n:"Automation",w:"Allows a command-line token and optional AI suggestions for collections and jackets.",aka:"—",
- o:[],t:"Advanced",p:"D",s:"Library",d:"Off and hidden",who:"Power users",rec:"Turn off. Revoke the token.",cost:"None for reading.",note:"Suggestions arrive as a preview list to accept. Never on the reading page."},
+{f:"Library",n:"Pair a device",w:"Scan the reader’s QR code with a trusted phone. Compare the request before approval.",aka:"Connect, short code, handshake, device management",
+ o:[],t:"Contextual",p:"DPE",s:"Library",d:"Local only",who:"Readers adding a device",rec:"Cancel or let the request expire. Revoke access for a lost reader.",cost:"No discovery until requested.",note:"OAuth device authorization (RFC 8628) over TLS. The code lasts ten minutes. No camera? Enter it on the phone if the reader reached the server. Revocation cannot erase offline copies."},
+{f:"Library",n:"Automation and agent access",w:"Give a named AI agent one task on selected books for a limited time.",aka:"Amp, command line, CLI, HTTP API, MCP, grant",
+ o:[],t:"Advanced",p:"DP",s:"Library",d:"Off. A new grant lasts one day unless changed.",who:"Readers who invite an agent",rec:"Revoke one grant. Discard unwanted drafts.",cost:"No agent or request.",note:"Freeze the book list at approval. Never share the owner key. Explain that book details can reach the model provider. Exclude private notes, reviews and progress."},
+{f:"Library",n:"Ink jackets",w:"Preview a vector drawing beside the original cover. Choose which one to show.",aka:"SVG, AI book covers, artwork",
+ o:[],t:"Contextual",p:"DPE",s:"Library",d:"Original cover",who:"Readers who want matching covers",rec:"Restore the original without editing the EPUB.",cost:"No drawing request.",note:"The agent specifies shapes in JSON. Ink draws the SVG and typesets the title. Reject scripts, markup and external resources. Check the monochrome preview."},
+{f:"Library",n:"Reading paths",w:"Turn a question into a reading tree. Assign a chapter, a range or a whole book to each step.",aka:"Reading list, study plan, syllabus, prerequisites, AI recommendations",
+ o:[],t:"Contextual",p:"DPE",s:"Library",d:"No path",who:"Readers studying a topic",rec:"Edit or remove the path. Keep books and annotations.",cost:"No recommendations or tasks.",note:"Lead with Next up. Explain prerequisites without locking branches. Start only verified readings. Track pages read, understanding and checks separately."},
+{f:"Highlights and notes",n:"Chapter thought",w:"Write a private note at a chapter boundary without selecting a quote.",aka:"Journal, reflection, chapter note",
+ o:[],t:"Contextual",p:"DPE",s:"This book",d:"Small link, no prompt",who:"Readers who pause between chapters",rec:"Edit the thought in the journal.",cost:"No interruption.",note:"Keep Next available. Never open an editor automatically. Hide the link on this device without deleting thoughts."},
+{f:"Highlights and notes",n:"Private review",w:"Rate the book or record what you liked and disliked. Each part is optional.",aka:"Journal, stars, rating, finished, Goodreads alternative",
+ o:[],t:"Contextual",p:"DPE",s:"This book",d:"Unrated",who:"Readers keeping a personal record",rec:"Return to the book to change the review.",cost:"No reminder or social feed.",note:"Keep Finished separate from rating. Never publish a review or require an account."},
 {f:"Library",n:"Book settings storage place",w:"Where per-book settings and highlights are kept.",aka:"Metadata location: doc / dir / hash, sidecar .sdr (KOReader)",
  o:[["koreader","Document › metadata location, with warnings about moved or changed files","koMeta"]],
  t:"Defer",p:"DPE",s:"Library",d:"Stored with the book's fingerprint. No choice.",who:"—",rec:"—",cost:"—",note:"Sanguine names a book by its SHA-256, so the KOReader choice has no reason to exist. See glossary: Sidecar."},
@@ -412,7 +454,7 @@ const CAPS=[
  t:"Everyday",p:"DPE",s:"This book",d:"Auto",who:"Desktop and tablet readers",rec:"Choose Auto.",cost:"—",now:1,note:"Choices: Auto / One / Two. 'Two' shows 'needs a wider window, showing one' when it cannot fit. A window size never rewrites the stored choice."},
 {f:"Page and layout",n:"Pages / Scroll",w:"Turns pages, or scrolls the text continuously.",aka:"Paged / Flow mode (calibre), Scrollable / Paginated (Thorium), Vertical Scrolling (BookFusion), Continuous scrolling (Kindle desktop), View Mode (KOReader)",
  o:[["calibre","Page layout › Paged mode / Flow mode","cal"],["thorium","Display › Layout: Scrollable / Paginated","thoSrc"],["bookfusion","Vertical Scrolling toggle","bf"],["readwise","EPUB defaults to Paged scroll; per document","rw"],["koreader","Page view › View Mode","koCre"]],
- t:"Everyday",p:"DP",s:"This book",d:"Pages",who:"Desktop and phone readers",rec:"Switch back.",cost:"—",note:"E-ink: Pages only. Scrolling on e-ink ghosts and flashes."},
+ t:"Everyday",p:"DPE",s:"This book",d:"Flip",who:"Everyone",rec:"Flip restores the saved column choice.",cost:"—",note:"Scroll uses one column. E-ink moves one screen with a line of overlap, without animation."},
 {f:"Page and layout",n:"Line width",w:"Limits how wide a text line can grow in a big window.",aka:"Max text width (calibre), Maximum Inline Size (Foliate), Line width (Readwise)",
  o:[["calibre","Maximum text width/height","cal"],["foliate","Maximum Inline Size 100–5000","fol"],["readwise","Line width, web only, default medium","rw"]],
  t:"Advanced",p:"D",s:"This book",d:"About 70 characters",who:"Desktop readers in full-screen windows",rec:"Reset this book.",cost:"Long lines are hard to track.",note:"Could merge into Margins on desktop."},
@@ -421,10 +463,10 @@ const CAPS=[
  t:"Advanced",p:"DP",s:"This device",d:"Slide on phone, none on desktop, none on e-ink",who:"—",rec:"Choose None.",cost:"—",note:"Follow the system Reduce motion setting first."},
 {f:"Page and layout",n:"Header and footer",w:"Chooses what the top and bottom strips show: chapter, time left, pages left, clock.",aka:"Reading progress Header/Footer (Kobo), Status bar (KOReader, BOOX), Headers and footers (calibre), Header and Footer (Kobalt)",
  o:[["kobo","Header and Footer dropdowns: page numbers, percent, time remaining, off","kobSet"],["kindle","Reading progress: Location, Page, Time left in chapter/book, None","kin"],["koreader","Status bar items, presets, dynamic filler","koBar"],["calibre","Five regions with left/middle/right selects","cal"],["boox","Enable Reading Status Bar; drag to order","bxBar"],["kobalt","Header/Footer Customize with shaded preview","kaSet"]],
- t:"Contextual",p:"DPE",s:"All books",d:"Header: chapter. Footer: time left in chapter.",who:"Everyone",rec:"Pick 'Default'.",cost:"—",note:"Offer 4–5 named choices per strip. Never show a bare percent as the place. Kindle lets a tap on the footer cycle the choices; that is quick but hidden."},
+ t:"Contextual",p:"DPE",s:"All books",d:"Chapter above. On phone, page count and chapter remainder below.",who:"Everyone",rec:"Pick 'Default'.",cost:"—",note:"Shorten the remaining pages label before reducing the centered bar. Keep the full meaning for screen readers."},
 {f:"Page and layout",n:"Quiet",w:"Hides the header and footer while reading.",aka:"Zen Mode (Kobalt), Full Screen (Supernote), Alt status bar off",
  o:[["kobalt","Display › Zen Mode","kaSet"],["supernote","Toolbar More › Full Screen","snMan"]],
- t:"Everyday",p:"D",s:"This device",d:"Off",who:"Desktop readers",rec:"Turn off.",cost:"No place information on screen.",note:"Independent of Sidebar. Phone and e-ink hide controls by default."},
+ t:"Everyday",p:"DPE",s:"This device",d:"Off",who:"Everyone",rec:"Turn off to restore progress.",cost:"Header and footer stay visible.",note:"Independent of Sidebar. Hiding controls does not require hiding progress."},
 {f:"Page and layout",n:"Sidebar",w:"Keeps Contents and Highlights open beside the page.",aka:"Side panels (Readwise), Notebook (Kindle desktop), Dock left/right (Thorium)",
  o:[["readwise","Side panel visibility by default","rw"],["kindle-desktop","Cmd+B toggles Notebook","kinDesk"],["thorium","Settings panel docks left or right","thoSrc"]],
  t:"Everyday",p:"D",s:"This device",d:"Closed",who:"Desktop readers",rec:"Close it.",cost:"—"},
@@ -452,7 +494,7 @@ const CAPS=[
  t:"Everyday",p:"DPE",s:"All books",d:"Standard",who:"Low-vision and e-ink readers",rec:"Restore look defaults.",cost:"—",now:1},
 {f:"Look",n:"Rules and corners",w:"Shows or hides the thin lines and rounded corners in the Ink interface.",aka:"Icon Style, Nitpicks (Kobalt)",
  o:[["kobalt","Theming: icon style, accent colour","kaSet"]],
- t:"Advanced",p:"DPE",s:"All books",d:"Ink default",who:"Design-minded readers",rec:"Restore look defaults.",cost:"—",now:1,note:"Already in Sanguine. Move out of the everyday panel; it changes the interface, not the reading."},
+ t:"Advanced",p:"DPE",s:"All books",d:"Square tabs, square filters and single shared borders",who:"Design-minded readers",rec:"Restore look defaults.",cost:"—",note:"Use the same edges on all platforms. Do not let native form controls round the corners."},
 {f:"Look",n:"Custom colours",w:"Sets exact text, link and page colours.",aka:"Font Color / Background Color hex (Moon+), New scheme (calibre), Colors (BookFusion)",
  o:[["moon","Hex colour boxes for font and background","moon"],["calibre","New / Edit scheme with colour pickers; Override all book colors","cal"],["bookfusion","Windows: custom Text / Link / Bg colours","bf"]],
  t:"Defer",p:"D",s:"All books",d:"—",who:"—",rec:"—",cost:"Easy to make text unreadable.",note:"Themes cover the need."},
@@ -572,7 +614,7 @@ const CAPS=[
  t:"Contextual",p:"DPE",s:"Library",d:"On when a library server is connected",who:"Multi-device readers",rec:"—",cost:"—",note:"Not a separate switch. 'Changed on another device' is resolved one highlight at a time."},
 {f:"Highlights and notes",n:"Export highlights",w:"Saves a book's highlights and notes to a file.",aka:"Export Highlights (KOReader), annotations.md / .html ZIP (Kobalt), Save to Google Drive (Google)",
  o:[["koreader","Text, HTML, Markdown, Kindle Clippings, JSON; online to Readwise, Joplin","koExp"],["kobalt","ZIP with annotations.md and annotations.html","kaAnn"],["google","Export annotations to a Drive document","gpWeb"],["bookfusion","CSV, MD, HTML, PDF export","bf"],["readwise","Exporting","rwExp"]],
- t:"Contextual",p:"DP",s:"Not a setting",d:"Markdown",who:"Researchers and note-takers",rec:"—",cost:"—",note:"An action in Highlights, not a setting."},
+ t:"Contextual",p:"DPE",s:"Not a setting",d:"Markdown. Private entries excluded.",who:"Researchers and note-takers",rec:"Export another copy. The journal stays intact.",cost:"No background export.",note:"Choose books and fields. Preview Markdown or plain text by chapter. Distinguish quotes from notes. No Obsidian connection or automatic upload."},
 {f:"Highlights and notes",n:"Back up notes automatically",w:"Copies highlights to an outside service whenever they change.",aka:"Save notes, highlights, and bookmarks to Google Drive (Google)",
  o:[["google","Play Books Settings › Save notes, highlights, and bookmarks","gp"]],
  t:"Defer",p:"DPE",s:"Library",d:"—",who:"—",rec:"—",cost:"—"},
@@ -602,7 +644,7 @@ const CAPS=[
 /* ---------- Progress and time ---------- */
 {f:"Progress and time",n:"Progress bar",w:"Shows a thin bar of progress through the chapter or book.",aka:"Show book progress bar (Kobo), progress bar chapter/book (KOReader)",
  o:[["kobo","Show book progress bar","kobSet"],["koreader","Progress bar: whole book or chapter","koBar"]],
- t:"Advanced",p:"DPE",s:"All books",d:"Off; chapter when on",who:"—",rec:"Turn off.",cost:"—"},
+ t:"Everyday",p:"DPE",s:"This device",d:"Visible on phone with page count",who:"Readers tracking their place",rec:"Use Quiet to hide it.",cost:"No visible position in Quiet.",note:"Center the book bar independently of the labels. Chapter ticks give context. The bar follows the current place, even after a jump back."},
 {f:"Progress and time",n:"Clock and battery",w:"Shows the time or battery while reading.",aka:"Show the clock while reading (Kindle), status bar items (BOOX, KOReader)",
  o:[["kindle","Reading Settings › show the clock","kin"],["boox","Status bar: time, battery, time left, progress, chapter","bxBar"],["koreader","Status bar items","koBar"]],
  t:"Advanced",p:"E",s:"This device",d:"Off",who:"E-ink readers (no system status bar while reading)",rec:"Turn off.",cost:"—"},
@@ -770,7 +812,7 @@ const DEFAULTS=[
 ["Line spacing","1.5","1.4","1.5","Studies cluster at 1.4–1.5"],
 ["Margins","Medium","Small","Medium","Phone width is scarce"],
 ["Columns","Auto","Auto (Two only on wide tablets)","One","Spread needs width"],
-["Pages / Scroll","Pages","Pages","Pages only","E-ink scroll ghosts"],
+["Pages / Scroll","Flip","Flip","Flip","E-ink Scroll moves by screen"],
 ["Alignment","Book's own","Book's own","Book's own","Do not override design by default"],
 ["Hyphenation","On with Justified","On with Justified","On with Justified","Avoid wide gaps"],
 ["Dark mode","Automatic","Automatic","Off","Follow system where one exists"],
@@ -780,7 +822,7 @@ const DEFAULTS=[
 ["Volume buttons","—","Android: Off · iPhone: no row (App Review 2.5.9)","Android e-ink: Off","Opt-in; changes a system key"],
 ["Screen refresh","—","—","Every 6 pages + chapter","Balance ghosting and flashing"],
 ["Start highlighting","Drag","On hold","On hold","Toggleable mode blocks selection"],
-["Header / footer","Chapter / time left","Chapter / time left","Chapter / time left","No bare percent as the place"],
+["Header / footer","Chapter / position","Chapter / page count, centered bar, chapter remainder","Chapter / position","Quiet is optional"],
 ];
 const SOURCES=["kobalt","koreader","kobo","kindle","kindle-desktop","pocketbook","boox","tolino","nook","remarkable","supernote","apple-touch","apple-mac","google","moon","libby","calibre","foliate","thorium","readwise","bookfusion"];
 const PRIMARY={kobalt:"kaSet",koreader:"koKeep",kobo:"kobMenu",kindle:"kin","kindle-desktop":"kinDesk",pocketbook:"pbRead",boox:"bxPdf",tolino:"tol2",nook:"nookPage",remarkable:"rm",supernote:"sn","apple-touch":"apI","apple-mac":"apMac",google:"gp",moon:"moon",libby:"lib",calibre:"cal",foliate:"fol",thorium:"tho",readwise:"rw",bookfusion:"bf"};
@@ -841,7 +883,7 @@ function marker(text,words){const ws=words.filter(w=>w.length>1);if(!ws.length)r
 
 function card(c,words){
  const plats=c.p.split("").map(x=>`<span class="badge b-plat">${{D:"Desktop",P:c.a?"Android":"Phone",E:"E-ink"}[x]}</span>`).join("");
- const obs=c.o.length?`<ul>${c.o.map(o=>`<li><b>${esc(READERS[o[0]])}</b>: ${esc(o[1])} <a href="${esc(url(o[2]))}" target="_blank" rel="noopener">source</a></li>`).join("")}${(c.src2||[]).map(s=>`<li><a href="${esc(url(s[1]))}" target="_blank" rel="noopener">${esc(s[0])}</a></li>`).join("")}</ul>`:`<p class="small">No precedent in the 21 readers. Sanguine proposal.</p>`;
+ const obs=c.o.length?`<ul>${c.o.map(o=>`<li><b>${esc(READERS[o[0]])}</b>: ${esc(o[1])} <a href="${esc(url(o[2]))}" target="_blank" rel="noopener">source</a></li>`).join("")}${(c.src2||[]).map(s=>`<li><a href="${esc(url(s[1]))}" target="_blank" rel="noopener">${esc(s[0])}</a></li>`).join("")}</ul>`:`<p class="small">Sanguine proposal. No reader example recorded here.</p>`;
  const ex=c.ex?`<div class="ex"><div><b>Before</b><span class="mono">${esc(c.ex[0])}</span></div><div><b>After</b><span class="mono">${esc(c.ex[1])}</span></div></div>`:"";
  return `<details class="cap" id="${c.id}"><summary><div class="top"><span class="name">${marker(c.n,words)}</span>
  <span class="badge t-${c.t}">${c.t}</span><span class="badge b-scope">${esc(c.s)}</span>${plats}${c.now?'<span class="badge b-now">In Sanguine now</span>':""}</div>

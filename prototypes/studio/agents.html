@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sanguine · Ink agents</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{--paper:#fff8f0;--ink:#261518;--red:#991b32;--rule:3px solid var(--ink);--hair:1px solid var(--ink);
+ --muted:color-mix(in srgb,var(--ink) 68%,var(--paper));--soft:color-mix(in srgb,var(--ink) 7%,var(--paper));
+ --mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif;
+ background:var(--paper);color:var(--ink);font:15px/1.42 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit;border-radius:0}
+button{background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:disabled{cursor:not-allowed;opacity:.45}
+:focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#app{position:absolute;inset:0;display:flex;flex-direction:column}
+/* mast */
+.mast{display:flex;align-items:stretch;height:60px;border-bottom:var(--rule);flex:none}
+.mast h1{margin:0;padding:0 18px;display:flex;align-items:center;gap:12px;font:700 32px/1 var(--serif);letter-spacing:-1.4px;color:var(--red)}
+.mast h1 small{font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:var(--ink)}
+.mast nav{display:flex;margin-left:auto}
+.mast nav button{min-width:108px;padding:0 16px;border-left:var(--hair);font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;border-bottom:4px solid transparent}
+.mast nav button[aria-current]{border-bottom-color:var(--red);color:var(--red)}
+.mast nav button:hover{background:var(--soft)}
+.count{display:inline-grid;place-items:center;min-width:20px;height:20px;margin-left:6px;padding:0 5px;background:var(--red);color:var(--paper);font:700 11px var(--mono)}
+.sim{display:flex;align-items:center;gap:10px;font:12px var(--mono);padding:5px 18px;border-bottom:var(--hair);flex:none;flex-wrap:wrap}
+.sim:before{content:'';width:8px;height:8px;background:var(--red)}
+.sim .grow{flex:1}
+.sim .narrow{display:none}
+.sim button{text-decoration:underline;text-underline-offset:3px;min-height:30px;font-weight:700}
+#main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.tabs{display:none;height:62px;border-top:var(--rule);flex:none}
+.tabs button{flex:1;display:grid;place-content:center;justify-items:center;gap:3px;border-left:var(--hair);font:600 11px var(--mono);letter-spacing:1px;text-transform:uppercase;position:relative}
+.tabs button:first-child{border-left:0}
+.tabs button[aria-current]{background:var(--ink);color:var(--paper)}
+.tabs .count{position:absolute;top:5px;left:calc(50% + 6px);margin:0}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter;display:block}
+/* page */
+.page{max-width:1180px;margin:0 auto;padding:22px 28px 60px}
+.label{font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase}
+.section{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;margin-top:22px;border-bottom:var(--rule);font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red)}
+.section small,.meta{font:12px var(--mono);letter-spacing:0;color:var(--muted);text-transform:none}
+h2.serif{font:700 34px/1.05 var(--serif);letter-spacing:-1px;margin:6px 0 10px}
+h3.serif{font:700 22px/1.1 var(--serif);letter-spacing:-.4px;margin:0}
+p{margin:.3em 0 .8em}
+.lede{font-size:17px;max-width:62ch}
+.muted{color:var(--muted)}
+.solid{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:46px;padding:0 18px;background:var(--red);color:var(--paper);font-weight:650;border:2px solid var(--red)}
+.solid.ink{background:var(--ink);border-color:var(--ink)}
+.outline{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 16px;border:var(--hair);font-weight:600;background:var(--paper)}
+.outline:hover,.chip:hover,.simbtns button:hover{background:var(--soft)}
+.danger{color:var(--red);border-color:var(--red)}
+.link{text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px;font-weight:600}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{display:inline-block;font:700 11px var(--mono);letter-spacing:.6px;padding:3px 7px;border:var(--hair);white-space:nowrap;text-transform:uppercase}
+.tag.red{background:var(--red);color:var(--paper);border-color:var(--red)}
+.tag.ink{background:var(--ink);color:var(--paper)}
+.tag.off{color:var(--muted);border-color:var(--muted)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:36px;align-items:start}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:12px 0}
+.kv dt{font:700 11px/1.9 var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.kv dd{margin:0}
+.card{border:var(--rule);background:var(--paper);padding:16px 18px;margin:14px 0}
+.card.quiet{border-width:1px}
+.ahead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.never{list-style:none;padding:0;margin:0}
+.never li{display:flex;gap:12px;align-items:baseline;padding:10px 0;border-bottom:var(--hair)}
+.never li b{min-width:0;flex:1;font-weight:600}
+.never li span{font:12px var(--mono);color:var(--muted);text-align:right}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:var(--hair);padding:9px 8px;text-align:left;vertical-align:top}
+th{font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;border-bottom:var(--rule)}
+.mono{font-family:var(--mono);font-size:12.5px}
+.code{font:12.5px/1.5 var(--mono);background:var(--ink);color:var(--paper);padding:12px 14px;white-space:pre-wrap;word-break:break-word;margin:8px 0;max-height:340px;overflow:auto}
+.code .c{opacity:.65}
+.ok{color:#1d6b38}.bad{color:var(--red)}
+/* form */
+.step{display:grid;grid-template-columns:40px 1fr;gap:4px 14px;padding:18px 0;border-bottom:var(--hair)}
+.step>i{font:700 26px/1 var(--serif);font-style:normal;color:var(--red)}
+.step h3{margin:2px 0 8px;font:700 19px/1.15 var(--serif)}
+input[type=text]{width:100%;max-width:420px;height:48px;padding:0 12px;border:var(--rule);background:var(--paper);font-size:17px}
+.opt{display:grid;grid-template-columns:28px 1fr;gap:2px 12px;align-items:start;padding:10px 0;border-top:var(--hair);cursor:pointer}
+.opt:first-of-type{border-top:0}
+.opt input{appearance:none;width:24px;height:24px;margin:1px 0 0;border:2px solid var(--ink);background:var(--paper);display:grid;place-items:center;cursor:pointer}
+.opt input[type=radio]{border-radius:50%}
+.opt input:checked{background:var(--ink)}
+.opt input[type=radio]:checked:after{content:'';width:8px;height:8px;border-radius:50%;background:var(--paper)}
+.opt input[type=checkbox]:checked:after{content:'';width:12px;height:6px;border:solid var(--paper);border-width:0 0 3px 3px;transform:translateY(-2px) rotate(-45deg)}
+.opt b{display:block}
+.opt small{display:block;color:var(--muted);font-size:13px}
+.opt .sends{font:12px var(--mono);margin-top:3px}
+.opt select{margin-top:6px;height:40px;border:var(--hair);background:var(--paper);padding:0 8px;max-width:100%}
+.picks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.seg{display:inline-flex;border:var(--rule);flex-wrap:wrap}
+.seg button{min-height:44px;padding:0 16px;font-weight:650;border-left:var(--hair)}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.summary{position:sticky;top:0}
+.warn{border-left:6px solid var(--red);padding:8px 12px;background:var(--soft);margin:10px 0;font-size:14px}
+.codebig{font:700 44px/1 var(--mono);letter-spacing:6px;padding:18px 0 10px;color:var(--red);user-select:all}
+/* jackets */
+.toolbar{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;padding:12px 0;border-bottom:var(--hair)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border:var(--hair);font:600 12px var(--mono);background:var(--paper)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.chip i{width:14px;height:14px;border:1px solid currentColor;display:inline-block}
+.drafts{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:22px;margin-top:18px}
+.draft{border:var(--rule);display:flex;flex-direction:column}
+.draft header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:10px 12px;border-bottom:var(--hair)}
+.draft header b{font:700 18px/1.1 var(--serif)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}
+.pair figure{margin:0}
+figcaption{font:700 10px var(--mono);letter-spacing:1px;text-transform:uppercase;margin-top:6px;color:var(--muted)}
+figcaption.now{color:var(--red)}
+.jk{display:block;width:100%;height:auto;border:1px solid var(--ink);aspect-ratio:140/208}
+.draft .meta{padding:0 12px 10px}
+.draft .acts{border-top:var(--hair);padding:10px 12px;margin-top:auto}
+.draft .acts .solid,.draft .acts .outline{min-height:42px;flex:1}
+.shelf{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px;margin:14px 0}
+.shelf figure{margin:0}
+.shelf figcaption{text-transform:none;letter-spacing:0;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.empty{border:1px dashed var(--ink);padding:28px;text-align:center;margin-top:18px}
+/* inspect */
+.inspect{display:grid;grid-template-columns:300px minmax(0,1fr);gap:32px;align-items:start}
+.subtabs{display:flex;border-bottom:var(--rule);overflow-x:auto}
+.subtabs button{padding:0 16px;min-height:44px;font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;border-bottom:4px solid transparent;margin-bottom:-3px;white-space:nowrap}
+.subtabs button[aria-current]{border-bottom-color:var(--red);color:var(--red)}
+textarea{width:100%;min-height:330px;border:var(--rule);background:var(--paper);font:12.5px/1.5 var(--mono);padding:10px;resize:vertical}
+.status{font:13px var(--mono);padding:8px 10px;border:var(--hair);margin:8px 0}
+.status.err{border:2px solid var(--red);color:var(--red);background:var(--soft)}
+.checks{list-style:none;padding:0;margin:8px 0}
+.checks li{display:grid;grid-template-columns:26px 1fr;padding:8px 0;border-bottom:var(--hair)}
+.checks li span{font:12px var(--mono);color:var(--muted)}
+/* activity */
+.log{list-style:none;padding:0;margin:0}
+.log li{border-bottom:var(--hair)}
+.log summary{display:grid;grid-template-columns:48px 42px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:9px 0;cursor:pointer;list-style:none;font:13px var(--mono)}
+.log summary::-webkit-details-marker{display:none}
+.log .st{font-weight:700}
+.log .p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.simbtns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.simbtns button{min-height:48px;border:var(--hair);text-align:left;padding:6px 10px;font-size:14px;font-weight:600;background:var(--paper)}
+.simbtns button small{display:block;font:11px var(--mono);color:var(--muted);font-weight:400}
+/* paths */
+.tree{list-style:none;margin:10px 0;padding:0}
+.tree li{display:grid;grid-template-columns:70px 1fr auto;gap:10px;align-items:baseline;padding:10px 0;border-bottom:var(--hair)}
+.tree li.kid{padding-left:24px}
+.tree .k{font:700 10px var(--mono);letter-spacing:1px;text-transform:uppercase}
+.tree b{font:700 16px/1.2 var(--serif)}
+.tree small{display:block;color:var(--muted);font-size:13px}
+/* toast + dialog */
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:50;display:flex;align-items:center;gap:16px;background:var(--ink);color:var(--paper);padding:8px 8px 8px 16px;min-height:50px;width:max-content;max-width:calc(100% - 24px);font-size:14px}
+#toast[hidden]{display:none}
+#toast button{color:var(--paper);font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;border:1px solid var(--paper);padding:0 12px;min-height:36px;flex:none}
+#scrim{position:fixed;inset:0;background:color-mix(in srgb,var(--ink) 45%,transparent);z-index:60;display:grid;place-items:center;padding:16px}
+#scrim[hidden]{display:none}
+.dlg{background:var(--paper);border:var(--rule);max-width:460px;width:100%;padding:20px}
+.dlg h3{font:700 24px/1.1 var(--serif);margin:0 0 8px}
+.dlg .acts{margin-top:16px;justify-content:flex-end}
+/* narrow */
+@media (max-width:760px){
+ .mast{height:56px}.mast h1{font-size:28px;padding:0 16px}.mast nav{display:none}
+ .tabs{display:flex}
+ .sim{padding:4px 16px;gap:10px;flex-wrap:nowrap;white-space:nowrap}
+ .sim .narrow{display:inline}
+ .sim .grow,.sim .wide{display:none}
+ .page{padding:14px 16px 40px}
+ h2.serif{font-size:28px}
+ .grid2,.inspect{grid-template-columns:1fr;gap:6px}
+ .inspect .preview{max-width:230px;margin:0 auto;width:100%}
+ .drafts{grid-template-columns:1fr;gap:16px}
+ .shelf{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .simbtns{grid-template-columns:1fr}
+ .codebig{font-size:34px;letter-spacing:4px}
+ .step{grid-template-columns:26px 1fr;gap:4px 10px}
+ .log summary{grid-template-columns:40px 36px minmax(0,1fr)}
+ .log summary .w{display:none}
+ #toast{bottom:76px}
+ .seg button{padding:0 12px}
+ .summary{position:static}
+}
+</style></head>
+<body>
+<div id="app">
+ <header class="mast"><h1>Ink <small id="crumb">Agents</small></h1><nav id="top" aria-label="Agent access"></nav></header>
+ <div class="sim" id="sim"></div>
+ <main id="main"></main>
+ <nav class="tabs" id="tabs" aria-label="Agent access"></nav>
+</div>
+<div id="toast" role="status" hidden></div>
+<div id="scrim" hidden></div>
+<script>
+// COMPILER START: typed jacket specs to safe SVG. Pure; no DOM.
+const LIM={body:16384,shapes:48,expanded:400,points:64,pathChars:2048,pathCmds:128,repeat:24,min:-40,max:180};
+const ROLES=['paper','ink','accent'];
+class JErr extends Error{constructor(ptr,msg,code='jacket_invalid'){super(msg);this.ptr=ptr;this.code=code}}
+const KR=(()=>{const p=[];for(let n=2;p.length<64;n++)if(p.every(q=>n%q))p.push(n);const f=(x,e)=>{const v=Math.pow(x,e);return Math.floor((v-Math.floor(v))*4294967296)>>>0};return{K:p.map(x=>f(x,1/3)),H:p.slice(0,8).map(x=>f(x,1/2))}})();
+function sha256(s){const m=new TextEncoder().encode(s),l=m.length,n=((l+72)>>6)<<6,b=new Uint8Array(n);b.set(m);b[l]=0x80;const dv=new DataView(b.buffer);dv.setUint32(n-4,(l*8)>>>0);dv.setUint32(n-8,Math.floor(l/0x20000000));
+ const r=(x,k)=>(x>>>k)|(x<<(32-k)),w=new Uint32Array(64);let h=KR.H.slice();
+ for(let o=0;o<n;o+=64){for(let i=0;i<16;i++)w[i]=dv.getUint32(o+i*4);for(let i=16;i<64;i++){const a=w[i-15],c=w[i-2];w[i]=(w[i-16]+(r(a,7)^r(a,18)^(a>>>3))+w[i-7]+(r(c,17)^r(c,19)^(c>>>10)))>>>0}
+  let[A,B,C,D,E,F,G,H]=h;for(let i=0;i<64;i++){const t1=(H+(r(E,6)^r(E,11)^r(E,25))+((E&F)^(~E&G))+KR.K[i]+w[i])>>>0,t2=((r(A,2)^r(A,13)^r(A,22))+((A&B)^(A&C)^(B&C)))>>>0;H=G;G=F;F=E;E=(D+t1)>>>0;D=C;C=B;B=A;A=(t1+t2)>>>0}
+  h=h.map((x,i)=>(x+[A,B,C,D,E,F,G,H][i])>>>0)}
+ return h.map(x=>x.toString(16).padStart(8,'0')).join('')}
+const xesc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const isObj=o=>o!==null&&typeof o==='object'&&!Array.isArray(o);
+function keys(o,ptr,req,opt=[]){if(!isObj(o))throw new JErr(ptr||'/','must be an object');
+ for(const k of Object.keys(o))if(!req.includes(k)&&!opt.includes(k))throw new JErr(`${ptr}/${k}`,'is not allowed','not_allowed');
+ for(const k of req)if(!Object.prototype.hasOwnProperty.call(o,k))throw new JErr(`${ptr}/${k}`,'is required')}
+function num(v,ptr,lo=LIM.min,hi=LIM.max){if(typeof v!=='number'||!Number.isFinite(v))throw new JErr(ptr,'must be a finite number');if(v<lo||v>hi)throw new JErr(ptr,`must be from ${lo} to ${hi}`);return Math.round(v*100)/100}
+function int(v,ptr,lo,hi,code){if(!Number.isInteger(v))throw new JErr(ptr,'must be a whole number');if(v<lo||v>hi)throw new JErr(ptr,`must be from ${lo} to ${hi}`,v>hi&&code||'jacket_invalid');return v}
+function role(v,ptr,none){if(none&&v==='none')return v;if(!ROLES.includes(v))throw new JErr(ptr,`must be ${ROLES.join(', ')}${none?' or none':''}`);return v}
+const GEO={rect:['x','y','w','h'],circle:['cx','cy','r'],ellipse:['cx','cy','rx','ry'],line:['x1','y1','x2','y2'],polyline:['points'],polygon:['points'],path:['d']};
+const SIZE=new Set(['w','h','r','rx','ry']);
+const ARITY={M:2,L:2,H:1,V:1,Q:4,C:6,Z:0};
+function parsePath(d,ptr){if(typeof d!=='string')throw new JErr(ptr,'must be a string');if(d.length>LIM.pathChars)throw new JErr(ptr,`is longer than ${LIM.pathChars} characters`);
+ if(!/^[MLHVQCZ0-9 .\-]*$/.test(d))throw new JErr(ptr,'may use only M L H V Q C Z, numbers and spaces');
+ const t=d.split(' ').filter(Boolean),out=[];let i=0,cmds=0;
+ if(t[0]!=='M')throw new JErr(ptr,'must start with M');
+ while(i<t.length){const c=t[i++];if(!Object.hasOwn(ARITY,c))throw new JErr(ptr,`expects a command at token ${i}, found "${c}"`);if(++cmds>LIM.pathCmds)throw new JErr(ptr,`has more than ${LIM.pathCmds} commands`);
+  const nums=[];for(let k=0;k<ARITY[c];k++){const s=t[i++];if(s===undefined||!/^-?\d+(\.\d+)?$/.test(s))throw new JErr(ptr,`${c} needs ${ARITY[c]} numbers`);nums.push(num(Number(s),ptr))}
+  out.push([c,...nums].join(' '))}
+ return out.join(' ')}
+function shape(o,ptr,inRepeat,tally){if(!isObj(o))throw new JErr(ptr,'must be an object');
+ const kind=o.kind;
+ if(kind==='repeat'){if(inRepeat)throw new JErr(`${ptr}/kind`,'a repeat cannot hold a repeat');
+  keys(o,ptr,['kind','count','shape'],['dx','dy','rotate','cx','cy']);
+  const count=int(o.count,`${ptr}/count`,2,LIM.repeat,'too_many_shapes');
+  const s={kind,count,dx:num(o.dx??0,`${ptr}/dx`,-140,140),dy:num(o.dy??0,`${ptr}/dy`,-140,140),rotate:num(o.rotate??0,`${ptr}/rotate`,-180,180),cx:num(o.cx??70,`${ptr}/cx`),cy:num(o.cy??56,`${ptr}/cy`)};
+  const before=tally.n;s.shape=shape(o.shape,`${ptr}/shape`,true,tally);tally.n=before+count;
+  if(tally.n>LIM.expanded)throw new JErr(`${ptr}/count`,`makes more than ${LIM.expanded} shapes`,'too_many_shapes');return s}
+ if(typeof kind!=='string'||!Object.hasOwn(GEO,kind))throw new JErr(`${ptr}/kind`,`must be ${Object.keys(GEO).join(', ')} or repeat`);
+ keys(o,ptr,['kind',...GEO[kind]],kind==='line'?['stroke','width']:['fill','stroke','width']);
+ const s={kind};
+ for(const k of GEO[kind]){const p=`${ptr}/${k}`,v=o[k];
+  if(k==='points'){if(!Array.isArray(v)||v.length<2||v.length>LIM.points)throw new JErr(p,`must hold 2 to ${LIM.points} pairs`);s.points=v.map((pt,j)=>{if(!Array.isArray(pt)||pt.length!==2)throw new JErr(`${p}/${j}`,'must be [x, y]');return[num(pt[0],`${p}/${j}/0`),num(pt[1],`${p}/${j}/1`)]})}
+  else if(k==='d')s.d=parsePath(v,p);
+  else s[k]=SIZE.has(k)?num(v,p,0,k.startsWith('r')?120:LIM.max):num(v,p)}
+ s.fill=kind==='line'?'none':role(o.fill??'none',`${ptr}/fill`,true);s.stroke=role(o.stroke??'none',`${ptr}/stroke`,true);
+ if(o.width!==undefined&&s.stroke==='none')throw new JErr(`${ptr}/width`,'needs a stroke');
+ s.width=s.stroke==='none'?0:num(o.width??2,`${ptr}/width`,.5,8);
+ if(s.fill==='none'&&s.stroke==='none')throw new JErr(ptr,kind==='line'?'needs a stroke':'draws nothing: set fill or stroke');
+ if(++tally.n>LIM.expanded)throw new JErr(ptr,`makes more than ${LIM.expanded} shapes`,'too_many_shapes');
+ return s}
+// Validate untrusted JSON text for one book. Returns {ok, spec, hash, shapes} or {ok:false, error:{status, code, pointer, message}}.
+function checkJacket(text,book){
+ try{
+  if(typeof text!=='string')throw new JErr('/','must be JSON text');
+  if(new TextEncoder().encode(text).length>LIM.body)throw new JErr('/',`is larger than ${LIM.body/1024} KiB`,'too_large');
+  let o;try{o=JSON.parse(text)}catch{throw new JErr('/','is not valid JSON')}
+  keys(o,'',['format','edition','seenRevision','ground','title','shapes']);
+  if(o.format!=='sanguine-jacket/1')throw new JErr('/format','must be sanguine-jacket/1');
+  if(typeof o.edition!=='string'||!/^[0-9a-f]{64}$/.test(o.edition))throw new JErr('/edition','must be 64 lowercase hex characters');
+  if(book&&o.edition!==book.edition)throw new JErr('/edition','names another edition','edition_mismatch');
+  const spec={format:o.format,edition:o.edition,seenRevision:int(o.seenRevision,'/seenRevision',0,2**31),ground:role(o.ground,'/ground'),title:role(o.title,'/title')};
+  if(spec.title===spec.ground)throw new JErr('/title','must differ from ground');
+  if(!Array.isArray(o.shapes)||o.shapes.length<1)throw new JErr('/shapes','must hold at least one shape');
+  if(o.shapes.length>LIM.shapes)throw new JErr('/shapes',`holds more than ${LIM.shapes} shapes`,'too_many_shapes');
+  const tally={n:0};spec.shapes=o.shapes.map((s,i)=>shape(s,`/shapes/${i}`,false,tally));
+  return{ok:true,spec,hash:sha256(JSON.stringify(spec)),shapes:tally.n}
+ }catch(e){if(!(e instanceof JErr))throw e;const status={too_large:413,edition_mismatch:409}[e.code]||422;return{ok:false,error:{status,code:e.code,pointer:e.ptr||'/',message:`${e.ptr||'/'} ${e.message}`}}}}
+// Theme roles. A two-colour theme shows accent as ink. A role that would vanish into the ground uses the other colour.
+function palette(theme,ground){const[paper,ink,accent=ink]=theme,c={paper,ink,accent},g=c[ground];
+ return r=>r==='none'?'none':(c[r]===g&&r!==ground?(ground==='paper'?ink:paper):c[r])}
+function wrapTitle(raw){const t=String(raw).replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').trim()||'Untitled',words=t.split(' ');
+ let size=19,max=12;if(words.some(w=>w.length>12)){size=15;max=15}
+ const lines=[];let cur='';for(const w of words){if(!cur)cur=w;else if((cur+' '+w).length<=max)cur+=' '+w;else{lines.push(cur);cur=w}}lines.push(cur);
+ const cut=s=>s.length>max?s.slice(0,max-1)+'…':s;
+ if(lines.length>3){lines.length=3;lines[2]=lines[2].slice(0,max-1)+'…'}
+ return{size,lines:lines.map(cut)}}
+function cutAuthors(a){const s=a.join(', ').toUpperCase().replace(/[\u0000-\u001f\u007f]/g,'');return s.length>26?s.slice(0,25)+'…':s}
+const f2=n=>String(Math.round(n*100)/100);
+function drawShape(s,P){const paint=`fill="${P(s.fill)}" stroke="${P(s.stroke)}"${s.stroke==='none'?'':` stroke-width="${f2(s.width)}"`}`;
+ switch(s.kind){
+  case'rect':return`<rect x="${f2(s.x)}" y="${f2(s.y)}" width="${f2(s.w)}" height="${f2(s.h)}" ${paint}/>`;
+  case'circle':return`<circle cx="${f2(s.cx)}" cy="${f2(s.cy)}" r="${f2(s.r)}" ${paint}/>`;
+  case'ellipse':return`<ellipse cx="${f2(s.cx)}" cy="${f2(s.cy)}" rx="${f2(s.rx)}" ry="${f2(s.ry)}" ${paint}/>`;
+  case'line':return`<line x1="${f2(s.x1)}" y1="${f2(s.y1)}" x2="${f2(s.x2)}" y2="${f2(s.y2)}" ${paint}/>`;
+  case'polyline':case'polygon':return`<${s.kind} points="${s.points.map(p=>p.map(f2).join(',')).join(' ')}" ${paint}/>`;
+  case'path':return`<path d="${s.d}" ${paint}/>`;
+  case'repeat':{let o='';for(let i=0;i<s.count;i++)o+=`<g transform="translate(${f2(s.dx*i)} ${f2(s.dy*i)}) rotate(${f2(s.rotate*i)} ${f2(s.cx)} ${f2(s.cy)})">${drawShape(s.shape,P)}</g>`;return o}}}
+// Same spec, metadata and theme give the same bytes. Ink owns all text.
+function compileJacket(spec,book,theme){const P=palette(theme,spec.ground),G=P(spec.ground),T=P(spec.title),{size,lines}=wrapTitle(book.t);
+ const text=lines.map((l,i)=>`<text x="12" y="${f2(126+size+i*size*1.1)}" font-family="Georgia,serif" font-weight="700" font-size="${size}" fill="${T}">${xesc(l)}</text>`).join('');
+ return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 208" width="140" height="208" role="img" aria-label="${xesc('Jacket for '+book.t)}"><rect x="0" y="0" width="140" height="208" fill="${G}"/><svg x="0" y="0" width="140" height="112" viewBox="0 0 140 112" overflow="hidden">${spec.shapes.map(s=>drawShape(s,P)).join('')}</svg><path d="M 6 118 H 134" fill="none" stroke="${T}" stroke-width="3"/>${text}<text x="12" y="200" font-family="ui-monospace,monospace" font-size="8" letter-spacing="1" fill="${T}">${xesc(cutAuthors(book.a))}</text></svg>`}
+const ALLOW={svg:['xmlns','viewBox','width','height','role','aria-label','x','y','overflow'],rect:['x','y','width','height','fill','stroke','stroke-width'],circle:['cx','cy','r','fill','stroke','stroke-width'],ellipse:['cx','cy','rx','ry','fill','stroke','stroke-width'],line:['x1','y1','x2','y2','fill','stroke','stroke-width'],polyline:['points','fill','stroke','stroke-width'],polygon:['points','fill','stroke','stroke-width'],path:['d','fill','stroke','stroke-width'],g:['transform'],text:['x','y','font-family','font-weight','font-size','letter-spacing','fill']};
+// COMPILER END
+</script>
+<script>
+// APP START. Everything below is simulated: no network, no credentials, state in memory only.
+const THEMES={Blood:['#fff8f0','#261518','#991b32'],Ink:['#ffffff','#101010'],Linen:['#f6e7c9','#392416'],Sage:['#d8e6d7','#142f28'],Slate:['#dfe8f5','#152d50'],Ember:['#311a19','#ffd6b6'],Night:['#111519','#e0e5ea']};
+const BOOKS=[
+ {id:'warpeace',t:'War and Peace',a:['Leo Tolstoy'],coll:['Russians'],rev:4,orig:['#2b3a4a','#d4b483']},
+ {id:'anna',t:'Anna Karenina',a:['Leo Tolstoy'],coll:['Russians'],rev:2,orig:['#5b1f2a','#e8c9a8']},
+ {id:'karamazov',t:'The Brothers Karamazov',a:['Fyodor Dostoevsky'],coll:['Russians'],rev:3,orig:['#24412f','#cfd6a0']},
+ {id:'moby',t:'Moby-Dick',a:['Herman Melville'],coll:[],rev:5,orig:['#1d3d5c','#9ec3d6']},
+ {id:'dubliners',t:'Dubliners',a:['James Joyce'],coll:['Book club'],rev:1,orig:['#3f3a36','#e3b04b']},
+ {id:'mid',t:'Middlemarch',a:['George Eliot'],coll:['Book club'],rev:2,orig:['#6a4b6e','#e6cfe0']},
+ {id:'bleak',t:'Bleak House',a:['Charles Dickens'],coll:[],rev:1,orig:['#4a4a44','#c8c2b0']}];
+BOOKS.forEach(b=>b.edition=sha256('sample edition '+b.id));
+const BY=Object.fromEntries(BOOKS.map(b=>[b.id,b]));
+const CONTENTS={anna:['Part One','Part Two','Part Three','Part Four','Part Five'],warpeace:['Book One: 1805','Book Two','Book Three','Book Four'],karamazov:['Book I. The History of a Family','Book II. An Unfortunate Gathering','Book V. Pro and Contra']};
+const OPS=[
+ {k:'books.details',t:'Read book details',d:'Title, authors, series, language, description and collection names.',sends:'Sends: details of the books below'},
+ {k:'books.contents',t:'Read chapter titles',d:'The contents list. Never the chapter text.',sends:'Sends: chapter titles and numbers'},
+ {k:'jackets.draft',t:'Draft jackets',d:'Send jacket drawings for you to accept or skip.',sends:'Sends nothing. Receives drafts.'},
+ {k:'paths.draft',t:'Draft learning paths',d:'Propose reading paths. Your device checks every step.',sends:'Sends nothing. Receives drafts.'}];
+const OPNAME=Object.fromEntries(OPS.map(o=>[o.k,o.t]));
+const NEVER=[['Book text and EPUB files','Private'],['Original covers','Private'],['Highlights, notes and words','Private'],['Your place and progress','Private'],['Learning marks and accepted paths','Yours'],['Edit, trash or import books','Yours'],['Accept drafts or change access','Yours']];
+const ENDS={'1 hour':3600e3,'1 day':86400e3,'7 days':7*86400e3,'30 days':30*86400e3};
+const CODE_ABC='BCDFGHJKLMNPQRSTVWXZ';
+// Sample art for each book, as an agent would send it. Coordinates are in the 140 × 112 art area.
+const rail=(y,x0,x1)=>({kind:'line',x1:Math.round((x0-4)*10)/10,y1:y,x2:Math.round((x1+4)*10)/10,y2:y,stroke:'paper',width:2});
+const lx=y=>18+(112-y)*50/54,rx=y=>122-(112-y)*50/54;
+const ART={
+ warpeace:{ground:'paper',title:'accent',shapes:[{kind:'circle',cx:98,cy:36,r:22,fill:'accent'},{kind:'polygon',points:[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],fill:'ink'},{kind:'repeat',count:7,dx:16,shape:{kind:'line',x1:14,y1:104,x2:30,y2:40,stroke:'accent',width:2}},{kind:'repeat',count:4,dy:6,shape:{kind:'line',x1:0,y1:92,x2:140,y2:92,stroke:'paper',width:1}}]},
+ anna:{ground:'ink',title:'paper',shapes:[{kind:'circle',cx:70,cy:40,r:13,fill:'accent'},{kind:'line',x1:0,y1:58,x2:140,y2:58,stroke:'paper',width:1},{kind:'line',x1:18,y1:112,x2:68,y2:58,stroke:'paper',width:3},{kind:'line',x1:122,y1:112,x2:72,y2:58,stroke:'paper',width:3},...[106,97,89,82,76,71,67,63].map(y=>rail(y,lx(y),rx(y))),{kind:'repeat',count:10,dx:13,dy:2,shape:{kind:'circle',cx:8,cy:8,r:1.4,fill:'paper'}}]},
+ karamazov:{ground:'paper',title:'ink',shapes:[{kind:'rect',x:0,y:104,w:140,h:8,fill:'ink'},{kind:'repeat',count:3,dx:40,shape:{kind:'rect',x:21,y:62,w:18,h:44,fill:'ink'}},{kind:'repeat',count:3,dx:40,shape:{kind:'path',d:'M 17 64 C 17 50 30 46 30 30 C 30 46 43 50 43 64 Z',fill:'accent'}},{kind:'repeat',count:3,dx:40,shape:{kind:'line',x1:30,y1:31,x2:30,y2:14,stroke:'ink',width:2}},{kind:'repeat',count:3,dx:40,shape:{kind:'line',x1:25,y1:20,x2:35,y2:20,stroke:'ink',width:2}},{kind:'repeat',count:3,dx:40,shape:{kind:'rect',x:27,y:76,w:6,h:14,fill:'paper'}}]},
+ moby:{ground:'paper',title:'accent',shapes:[{kind:'path',d:'M 14 62 Q 56 30 108 52 L 128 38 L 123 60 L 134 74 L 110 66 Q 66 86 14 62 Z',fill:'ink'},{kind:'circle',cx:34,cy:58,r:2,fill:'paper'},{kind:'repeat',count:5,dy:6,shape:{kind:'path',d:'M 0 84 Q 17.5 76 35 84 Q 52.5 92 70 84 Q 87.5 76 105 84 Q 122.5 92 140 84',stroke:'accent',width:2.5}}]},
+ dubliners:{ground:'ink',title:'paper',shapes:[{kind:'repeat',count:24,dx:6.2,shape:{kind:'line',x1:4,y1:2,x2:-4,y2:40,stroke:'paper',width:1}},{kind:'repeat',count:24,dx:6.2,shape:{kind:'line',x1:7,y1:48,x2:-1,y2:86,stroke:'paper',width:1}},{kind:'rect',x:0,y:96,w:140,h:16,fill:'accent'},{kind:'rect',x:62,y:40,w:4,h:56,fill:'paper'},{kind:'circle',cx:64,cy:36,r:7,fill:'accent'}]},
+ mid:{ground:'paper',title:'ink',shapes:[{kind:'repeat',count:9,rotate:20,cx:70,cy:56,shape:{kind:'ellipse',cx:70,cy:56,rx:54,ry:13,stroke:'accent',width:1.5}},{kind:'circle',cx:70,cy:56,r:8,fill:'ink'}]},
+ bleak:{ground:'ink',title:'paper',shapes:[{kind:'polygon',points:[[0,112],[0,58],[22,58],[22,40],[40,40],[40,66],[64,66],[64,30],[86,30],[86,62],[108,62],[108,46],[140,46],[140,112]],fill:'accent'},{kind:'repeat',count:9,dy:11,shape:{kind:'rect',x:-10,y:8,w:160,h:3,fill:'paper'}}]}};
+const specText=(id,over)=>JSON.stringify({format:'sanguine-jacket/1',edition:BY[id].edition,seenRevision:BY[id].rev,...ART[id],...over},null,1);
+const HOSTILE={
+ 'Script in a path':s=>{s.shapes[0]={kind:'path',d:'M 0 0 L 10 10 <script>alert(1)<\/script>',fill:'ink'};return s},
+ 'Outside image':s=>{s.shapes[0]={...s.shapes[0],href:'https://evil.example/p.png'};return s},
+ 'Agent text':s=>({...s,text:'BUY NOW'}),
+ 'Raw colour':s=>{s.shapes[0]={...s.shapes[0],fill:'#00ff00'};delete s.shapes[0].stroke;return s},
+ '500 repeats':s=>{s.shapes.push({kind:'repeat',count:500,shape:{kind:'circle',cx:1,cy:1,r:1,fill:'ink'}});return s},
+ 'Infinite number':s=>JSON.parse(JSON.stringify(s).replace(/"cx":\s*[\d.]+/,'"cx":"__INF__"'))};
+
+// ---------- state ----------
+let S;
+const T0=Date.UTC(2026,11,29,14,31);
+function fresh(){S={view:'agents',arg:null,now:T0,agents:[],drafts:[],log:[],jackets:{},decisions:[],theme:'Blood',filter:'pending',
+ wiz:{name:'Jacket helper',ops:['books.details','jackets.draft'],scope:'collection',coll:'Russians',pick:['warpeace'],ends:'1 day'},
+ ins:null,path:null,seq:0,lastSend:null,toast:null,dlg:null,flash:null,simOut:null}}
+fresh();
+const esc=xesc,$=q=>document.querySelector(q),main=$('#main');
+const nid=p=>{S.seq++;return p+sha256('id'+S.seq+p).slice(0,4)};
+const uuid=()=>{const h=sha256('uuid'+(++S.seq));return`${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`};
+const pad=n=>String(n).padStart(2,'0');
+function clock(ms,day){const d=new Date(ms+2*3600e3);const t=`${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;return day?`${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()]} ${d.getUTCDate()} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]}, ${t}`:t}
+function left(ms){const m=Math.round(ms/60e3);if(m<=0)return'ended';if(m<60)return`in ${m} min`;const h=Math.round(m/60);return h<48?`in ${h} h`:`in ${Math.round(h/24)} days`}
+function state(a){if(a.status==='revoked')return'Revoked';if(a.status==='waiting')return S.now>=a.codeEnds?'Code ended':'Waiting';return S.now>=a.expires?'Ended':'Connected'}
+const live=a=>state(a)==='Connected';
+function scopeLabel(a){return a.scope.kind==='collection'?`${a.scope.name} · ${a.books.length} book${a.books.length>1?'s':''}`:a.scope.kind==='all'?`Whole library · ${a.books.length} books`:`${a.books.length} chosen book${a.books.length>1?'s':''}`}
+function wizBooks(w=S.wiz){return w.scope==='collection'?BOOKS.filter(b=>b.coll.includes(w.coll)).map(b=>b.id):w.scope==='all'?BOOKS.map(b=>b.id):w.pick.slice()}
+const pending=()=>S.drafts.filter(d=>d.status==='pending');
+
+// ---------- art ----------
+function jacketHTML(d,theme=S.theme){const b=BY[d.book];return compileJacket(d.spec,b,THEMES[theme]).replace('<svg xmlns','<svg class="jk" xmlns')}
+function original(b){const[bg,fg]=b.orig,t=b.t.toUpperCase(),fs=t.length>16?8:t.length>11?10:12;
+ return`<svg class="jk" viewBox="0 0 140 208" role="img" aria-label="Original cover of ${esc(b.t)}"><rect width="140" height="208" fill="${bg}"/><rect x="12" y="34" width="116" height="92" fill="${fg}" opacity=".32"/><circle cx="70" cy="80" r="30" fill="${fg}" opacity=".55"/><path d="M12 126 L52 92 L78 112 L100 96 L128 120 V126 Z" fill="${bg}" opacity=".6"/><text x="70" y="22" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="7" letter-spacing="2" fill="${fg}">CLASSICS</text><text x="70" y="152" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-weight="700" font-size="${fs}" letter-spacing="1" fill="#fff">${esc(t)}</text><text x="70" y="172" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="8" fill="${fg}">${esc(b.a.join(', '))}</text></svg>`}
+function cover(id){const j=S.jackets[id];return j?jacketHTML(S.drafts.find(d=>d.id===j)):original(BY[id])}
+
+// ---------- simulated agent requests ----------
+// The server checks in this order: token, revoked, expired, operation, scope. Then the body.
+function gate(a,op,book){
+ if(!a||a.status==='waiting')return[401,{code:'grant_unknown',message:'No grant matches this token.'}];
+ if(a.status==='revoked')return[401,{code:'grant_revoked',message:'This grant was revoked.'}];
+ if(S.now>=a.expires)return[401,{code:'grant_expired',message:'This grant has ended.'}];
+ if(op==='owner')return[403,{code:'owner_only',message:'Agent tokens work only on /v1/agent/*.'}];
+ if(!a.ops.includes(op))return[403,{code:'operation_not_granted',message:`This grant does not include ${op}.`}];
+ if(book&&!a.books.includes(book))return[404,{code:'not_in_scope',message:'No such book.'}];
+ return null}
+function record(a,method,path,st,reqBody,res){const e={id:nid('r'),t:S.now,agent:a.id,name:a.name,method,path,st,req:reqBody,res};S.log.unshift(e);if(a.status!=='waiting'){a.used++;a.last=S.now}S.simOut=e;return e}
+const short=h=>h.slice(0,8)+'…';
+function sendDraft(a,book,text,draftID=uuid()){
+ const body=`{"draftID":"${draftID}","book":"${book}","spec":${text}}`,path='/v1/agent/jackets/drafts';
+ const g=gate(a,'jackets.draft',book);if(g)return record(a,'POST',path,g[0],body,g[1]);
+ const prior=S.drafts.find(d=>d.draftID===draftID);
+ if(prior){if(prior.text===text)return record(a,'POST',path,200,body,{...prior.receipt,replayed:true});return record(a,'POST',path,409,body,{code:'draft_id_reused',message:'This draftID was used with another body.'})}
+ const r=checkJacket(text,BY[book]);
+ if(!r.ok)return record(a,'POST',path,r.error.status,body,{code:r.error.code,pointer:r.error.pointer,message:r.error.message});
+ const d={id:nid('d'),draftID,agent:a.id,by:a.name,book,text,spec:r.spec,hash:r.hash,shapes:r.shapes,status:'pending',at:S.now,seen:r.spec.seenRevision};
+ d.receipt={draftID,status:'pending',specHash:short(r.hash),shapes:r.shapes};S.drafts.push(d);S.lastSend={agent:a.id,book,text,draftID};
+ return record(a,'POST',path,201,body,d.receipt)}
+const SIM={
+ books(a){const g=gate(a,'books.details');if(g)return record(a,'GET','/v1/agent/books',...g.slice(0,1),'',g[1]);
+  return record(a,'GET','/v1/agent/books',200,'',{books:a.books.map(id=>{const b=BY[id];return{id,edition:short(b.edition),revision:b.rev,title:b.t,authors:b.a,collections:b.coll}})})},
+ contents(a){const id=a.books.find(x=>CONTENTS[x])||a.books[0],p=`/v1/agent/books/${id}/contents`,g=gate(a,'books.contents',id);if(g)return record(a,'GET',p,g[0],'',g[1]);
+  return record(a,'GET',p,200,'',{edition:short(BY[id].edition),contents:(CONTENTS[id]||['Chapter 1']).map((label,i)=>({label,spine:i+2,fragment:''}))})},
+ drafts(a){let n=0,last;for(const id of a.books){if(S.drafts.some(d=>d.book===id&&d.agent===a.id&&d.status!=='skipped'&&d.status!=='discarded'))continue;last=sendDraft(a,id,specText(id));n++;if(last.st>=400)break}
+  if(!n)last=sendDraft(a,a.books[0],specText(a.books[0]));return last},
+ hostile(a){const id=a.books[0];const s=JSON.parse(specText(id));s.shapes[1]={...s.shapes[1],href:'https://evil.example/p.png'};return sendDraft(a,id,JSON.stringify(s,null,1))},
+ replay(a){const l=S.lastSend&&S.lastSend.agent===a.id?S.lastSend:null;if(!l)return SIM.drafts(a);return sendDraft(a,l.book,l.text,l.draftID)},
+ reuse(a){const l=S.lastSend&&S.lastSend.agent===a.id?S.lastSend:null;if(!l)return SIM.drafts(a);const s=JSON.parse(l.text);s.ground=s.ground==='paper'?'ink':'paper';s.title=s.ground==='paper'?'ink':'paper';return sendDraft(a,l.book,JSON.stringify(s,null,1),l.draftID)},
+ outside(a){const id=BOOKS.find(b=>!a.books.includes(b.id))?.id||'unknown';return sendDraft(a,id,id==='unknown'?'{}':specText(id))},
+ text(a){const id=a.books[0],g=gate(a,'owner');return record(a,'GET',`/v1/books/${id}/epub`,g[0],'',g[1])},
+ path(a){const p='/v1/agent/paths/drafts',g=gate(a,'paths.draft');
+  const step=(id,sid,extra)=>a.books.includes(id)?{id:sid,kind:'reading',edition:short(BY[id].edition),label:CONTENTS[id][0],spine:2,fragment:'',...extra}:{id:sid,kind:'reading',candidate:{title:BY[id].t,authors:BY[id].a},...extra};
+  const steps=[step('anna','s1',{quote:'Happy families are all alike',note:'Start with one household in trouble.'}),{id:'c1',kind:'choice',label:'Then read one',requires:[{id:'s1',reason:'Meet the Oblonskys first.'}]},step('warpeace','s2',{parent:'c1'}),{id:'s3',kind:'reading',parent:'c1',candidate:{title:'Fathers and Sons',authors:['Ivan Turgenev']}},step('karamazov','s4',{}),{id:'s5',kind:'step',label:'Write one paragraph on what the families share.'}];
+  const draftID=uuid(),body=JSON.stringify({draftID,path:{format:'sanguine-path/1',tree:null,baseRevision:0,title:'Into the Russian novel',steps}},null,1);
+  if(g)return record(a,'POST',p,g[0],body,g[1]);
+  S.path={draftID,agent:a.id,by:a.name,at:S.now,title:'Into the Russian novel',steps,status:'pending'};return record(a,'POST',p,201,body,{draftID,status:'pending'})},
+ expire(a){S.now=Math.max(S.now,a.expires)+60e3;return null}};
+
+// ---------- owner decisions ----------
+function decide(items,label){const dec={id:nid('k'),changes:[],at:S.now};
+ for(const{draft,action}of items){const d=S.drafts.find(x=>x.id===draft);const c={draft,prev:d.status};
+  if(action==='accept'){c.book=d.book;c.from=S.jackets[d.book]||null;c.to=d.id;S.jackets[d.book]=d.id;d.status='accepted'}else d.status='skipped';dec.changes.push(c)}
+ S.decisions.push(dec);toast(label,dec.id)}
+function chooseOriginal(id){const dec={id:nid('k'),changes:[{book:id,from:S.jackets[id]||null,to:null}],at:S.now};S.jackets[id]=null;S.decisions.push(dec);toast(`${BY[id].t} uses its original cover`,dec.id)}
+function undo(decId){const dec=S.decisions.find(x=>x.id===decId);if(!dec||dec.undone)return;let kept=0;
+ for(const c of dec.changes.slice().reverse()){if('book'in c){if((S.jackets[c.book]||null)===c.to)S.jackets[c.book]=c.from;else kept++}if(c.draft){const d=S.drafts.find(x=>x.id===c.draft);d.status=c.prev}}
+ dec.undone=true;S.toast={msg:kept?`Undone. ${kept} book changed later and kept its jacket.`:'Undone'};render()}
+function toast(msg,undoId){S.toast={msg,undo:undoId}}
+// ---------- views ----------
+const IC={agents:'<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v4M21 12v3"/>',jackets:'<path d="M5 3h12v18H5zM5 14h12"/><path d="M8 7l3 3 3-4"/>',paths:'<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 12h10"/>',activity:'<path d="M4 6h16M4 12h16M4 18h10"/>'};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
+const TABS=[['agents','Agents'],['jackets','Jackets'],['paths','Paths'],['activity','Activity']];
+const tabOf=v=>({connect:'agents',agent:'agents',inspect:'jackets'}[v]||v);
+function chrome(){const cur=tabOf(S.view),n=pending().length;
+ const b=(k,l,mob)=>`<button data-a="go" data-v="${k}" ${cur===k?'aria-current="page"':''}>${mob?ic(k):''}${l}${k==='jackets'&&n?`<span class="count" aria-label="${n} waiting">${n}</span>`:''}</button>`;
+ $('#top').innerHTML=TABS.map(([k,l])=>b(k,l)).join('');$('#tabs').innerHTML=TABS.map(([k,l])=>b(k,l,1)).join('');
+ $('#crumb').textContent=TABS.find(t=>t[0]===cur)[1];
+ $('#sim').innerHTML=`<span><span class="wide">Simulation · no network</span><span class="narrow">Simulated</span></span><span class="grow"></span><span><span class="wide">Clock </span>${clock(S.now,1)}</span><button data-a="clock">+1 day</button><button data-a="restart">Restart</button>`}
+function agentCard(a){const st=state(a),cls={Connected:'red',Waiting:'ink'}[st]||'off';
+ return`<article class="card"><div class="ahead"><h3 class="serif">${esc(a.name)}</h3><span class="tag ${cls}">${st}</span></div>
+ <dl class="kv"><dt>Can</dt><dd>${a.ops.map(o=>OPNAME[o]).join(' · ')}</dd><dt>Books</dt><dd>${scopeLabel(a)}</dd>
+ <dt>${st==='Revoked'?'Revoked':'Ends'}</dt><dd>${st==='Revoked'?clock(a.revokedAt,1):`${clock(a.expires,1)} <span class="muted">(${left(a.expires-S.now)})</span>`}</dd>
+ <dt>Used</dt><dd>${a.used?`${a.used} request${a.used>1?'s':''} · last ${clock(a.last)}`:'Not yet'}</dd></dl>
+ <div class="acts"><button class="outline" data-a="open" data-v="${a.id}">${st==='Waiting'?'Show code':'Details'}</button>${st==='Revoked'?'':`<button class="outline danger" data-a="revoke" data-v="${a.id}">Revoke</button>`}</div></article>`}
+function neverList(){return`<ul class="never">${NEVER.map(([t,w])=>`<li><b>${t}</b><span>${w==='Private'?'Never sent':'Only you'}</span></li>`).join('')}</ul>`}
+function vAgents(){const list=S.agents;
+ return`<div class="page"><div class="grid2"><div>
+ <p class="label muted">Settings › Automation</p><h2 class="serif">Agents draft. You decide.</h2>
+ <p class="lede">An agent can read details of the books you choose and send drafts. It never reads your books, notes or place. Nothing changes until you accept it.</p>
+ <div class="acts"><button class="solid" data-a="go" data-v="connect">Connect an agent</button>${pending().length?`<button class="outline" data-a="go" data-v="jackets">Review ${pending().length} jacket${pending().length>1?'s':''}</button>`:''}</div>
+ <div class="section">Your agents<small>${list.length?`${list.filter(live).length} connected`:''}</small></div>
+ ${list.length?list.map(agentCard).join(''):`<div class="empty"><p><b>No agents.</b> Automation is off until you connect one.</p><p class="muted">Each agent gets its own access. Revoking one does not affect your devices or other agents.</p></div>`}
+ </div><aside><div class="section">Never available to agents</div>${neverList()}
+ <div class="section">How access works</div>
+ <table><tr><th>You choose</th><th>Limit</th></tr><tr><td>What it can do</td><td>Read or draft only</td></tr><tr><td>Which books</td><td>A fixed list. New books stay out.</td></tr><tr><td>How long</td><td>1 hour to 30 days</td></tr><tr><td>Revoke</td><td>At once. Drafts stay for you.</td></tr></table>
+ <p class="meta" style="margin-top:12px">Devices pair in Settings › Devices. Agents never see devices.</p></aside></div></div>`}
+function vConnect(){const w=S.wiz,books=wizBooks(w),ok=w.name.trim()&&w.ops.length&&books.length,colls=[...new Set(BOOKS.flatMap(b=>b.coll))];
+ const cnt=c=>BOOKS.filter(b=>b.coll.includes(c)).length;
+ return`<div class="page"><button class="link" data-a="go" data-v="agents">‹ Agents</button><h2 class="serif">Connect an agent</h2>
+ <div class="grid2"><form id="wiz" onsubmit="return false">
+ <div class="step"><i>1</i><div><h3>Name it</h3><label class="vh" for="wname">Agent name</label><input id="wname" type="text" data-w="name" value="${esc(w.name)}" maxlength="40" autocomplete="off"><p class="meta">You see this name in the activity list and on its drafts.</p></div></div>
+ <div class="step"><i>2</i><div><h3>What it can do</h3>${OPS.map(o=>`<label class="opt"><input type="checkbox" data-w="op" value="${o.k}" ${w.ops.includes(o.k)?'checked':''}><span><b>${o.t}</b><small>${o.d}</small><span class="sends">${o.sends}</span></span></label>`).join('')}
+  <p class="meta">Never: book text, files, covers, notes, your place, or changes to your library.</p></div></div>
+ <div class="step"><i>3</i><div><h3>Which books</h3>
+  <label class="opt"><input type="radio" name="sc" data-w="scope" value="collection" ${w.scope==='collection'?'checked':''}><span><b>A collection</b><small>Only the books in it now. Books you add later stay out.</small>
+   ${w.scope==='collection'?`<select data-w="coll" aria-label="Collection">${colls.map(c=>`<option ${c===w.coll?'selected':''} value="${c}">${c} · ${cnt(c)} books</option>`).join('')}</select>`:''}</span></label>
+  <label class="opt"><input type="radio" name="sc" data-w="scope" value="pick" ${w.scope==='pick'?'checked':''}><span><b>Books I choose</b>
+   ${w.scope==='pick'?`<span class="picks">${BOOKS.map(b=>`<button type="button" class="chip" data-a="pick" data-v="${b.id}" aria-pressed="${w.pick.includes(b.id)}">${esc(b.t)}</button>`).join('')}</span>`:'<small>Pick single books.</small>'}</span></label>
+  <label class="opt"><input type="radio" name="sc" data-w="scope" value="all" ${w.scope==='all'?'checked':''}><span><b>Whole library</b><small>All ${BOOKS.length} books that are in the library today.</small></span></label>
+ </div></div>
+ <div class="step"><i>4</i><div><h3>Access ends</h3><div class="seg" role="group" aria-label="Access ends">${Object.keys(ENDS).map(k=>`<button type="button" data-a="ends" data-v="${k}" aria-pressed="${w.ends===k}">${k}</button>`).join('')}</div>
+  <p class="meta">Ends ${clock(S.now+ENDS[w.ends],1)}. You can revoke sooner.</p></div></div>
+ </form>
+ <aside class="summary"><div class="card"><p class="label" style="color:var(--red)">Summary</p>
+  <p style="font:600 18px/1.3 var(--serif)">${esc(w.name.trim()||'This agent')} can ${w.ops.length?w.ops.map(o=>OPNAME[o].toLowerCase()).join(', ').replace(/, ([^,]*)$/,' and $1'):'do nothing yet'} for ${books.length} book${books.length===1?'':'s'} until ${clock(S.now+ENDS[w.ends],1)}.</p>
+  <p class="meta">${books.map(id=>esc(BY[id].t)).join(' · ')||'No books chosen'}</p>
+  ${w.ops.includes('books.details')||w.ops.includes('books.contents')?`<div class="warn">The agent may send these book details to its model provider.</div>`:''}
+  ${w.scope==='all'?`<div class="warn">Whole library shares every title. Prefer a collection.</div>`:''}
+  <button class="solid" style="width:100%" data-a="create" ${ok?'':'disabled'}>Create connect code</button>
+  <p class="meta" style="margin-top:8px">${ok?'The code works once, for 10 minutes.':!w.ops.length?'Choose at least one thing it can do.':!books.length?'Choose at least one book.':'Give it a name.'}</p></div></aside></div></div>`}
+function simButtons(a){const B=[['books','Read book details','GET /v1/agent/books'],['drafts','Send jacket drafts','POST …/jackets/drafts'],['hostile','Send a hostile jacket','href in a shape'],['replay','Resend the last draft','same draftID, same body'],['reuse','Reuse a draft ID','same draftID, new body'],['outside','Draft a book outside scope','Dubliners or another'],['contents','Read chapter titles','needs books.contents'],['path','Propose a learning path','needs paths.draft'],['text','Try to download a book','GET /v1/books/…/epub'],['expire','Jump past the end time','moves the clock']];
+ return`<div class="simbtns">${B.map(([k,t,s])=>`<button data-a="sim" data-v="${k}" data-g="${a.id}">${t}<small>${s}</small></button>`).join('')}</div>`}
+function entry(e,open){const c=e.st<300?'ok':'bad';return`<li><details ${open?'open':''}><summary><span>${clock(e.t)}</span><span class="st ${c}">${e.st}</span><span class="p">${e.method} ${esc(e.path)}</span><span class="w meta">${esc(e.name)}</span></summary>
+ ${e.req?`<p class="label muted">Request body</p><pre class="code">${esc(e.req)}</pre>`:''}<p class="label muted">Response</p><pre class="code">${esc(JSON.stringify(e.res,null,1))}</pre></details></li>`}
+function vAgent(){const a=S.agents.find(x=>x.id===S.arg);if(!a)return vAgents();const st=state(a);
+ if(st==='Waiting'||st==='Code ended')return`<div class="page"><button class="link" data-a="go" data-v="agents">‹ Agents</button><div class="grid2"><div>
+  <p class="label muted">${esc(a.name)} · waiting</p><h2 class="serif">Connect on the agent’s computer</h2>
+  <div class="codebig" aria-label="Connect code ${a.code.split('').join(' ')}">${st==='Waiting'?a.code:'––––-––––'}</div>
+  <p class="meta">${st==='Waiting'?`Works once. Ends ${clock(a.codeEnds)} (${left(a.codeEnds-S.now)}). Five wrong tries pause connections from that address for 10 minutes.`:'This code ended. Make a new one.'}</p>
+  <div class="section">On the agent's computer</div>
+  <pre class="code">sanguine agent connect --server https://books.home.arpa
+<span class="c"># Connect code: ········· (hidden, not saved in history)</span></pre>
+  <p class="meta">Enter the code at the hidden prompt. Keep it out of commands and AI chats. The tool saves the token in a private file.</p>
+  <div class="acts" style="margin-top:14px">${st==='Waiting'?`<button class="solid ink" data-a="connectsim" data-v="${a.id}">Simulate: agent enters the code</button>`:`<button class="solid" data-a="newcode" data-v="${a.id}">Make a new code</button>`}<button class="outline danger" data-a="revoke" data-v="${a.id}">Cancel</button></div>
+ </div><aside><div class="section">The exchange</div><pre class="code">POST /v1/agent/connect
+{"code": "${st==='Waiting'?a.code:'…'}"}
+
+201 {"token": "sga_${a.id}_…", "grant": {…}}</pre>
+ <table><tr><th>Rule</th><th>Value</th></tr><tr><td>Letters</td><td class="mono">${CODE_ABC}</td></tr><tr><td>Life</td><td>10 min, one use</td></tr><tr><td>Rate</td><td>10 tries a minute for each address</td></tr><tr><td>Logs</td><td>Never the code or token</td></tr></table></aside></div></div>`;
+ const mine=S.log.filter(e=>e.agent===a.id);
+ return`<div class="page"><button class="link" data-a="go" data-v="agents">‹ Agents</button>
+ <div class="ahead"><h2 class="serif">${esc(a.name)}</h2><span class="tag ${st==='Connected'?'red':'off'}">${st}</span></div>
+ ${a.tail?`<p class="meta">Token ends …${a.tail} · Sanguine keeps only its SHA-256 · connected ${clock(a.connectedAt,1)}</p>`:''}
+ <div class="grid2"><div>
+ <div class="section">Access</div>
+ <table><tr><th>Operation</th><th>Granted</th></tr>${OPS.map(o=>`<tr><td>${o.t}<br><span class="meta">${o.k}</span></td><td>${a.ops.includes(o.k)?'<b class="ok">Yes</b>':'<span class="muted">No</span>'}</td></tr>`).join('')}</table>
+ <dl class="kv"><dt>Books</dt><dd>${scopeLabel(a)}<br><span class="meta">${a.books.map(id=>esc(BY[id].t)).join(' · ')}</span></dd><dt>Ends</dt><dd>${clock(a.expires,1)} (${left(a.expires-S.now)})</dd></dl>
+ <div class="acts">${st==='Revoked'?'':`<button class="outline danger" data-a="revoke" data-v="${a.id}">Revoke now</button>`}${pending().some(d=>d.agent===a.id)?`<button class="outline" data-a="go" data-v="jackets">Review drafts</button>`:''}</div>
+ <div class="section">Activity<small>${mine.length}</small></div>
+ ${mine.length?`<ul class="log">${mine.map((e,i)=>entry(e,i===0&&S.simOut===e)).join('')}</ul>`:'<p class="muted">No requests yet.</p>'}
+ </div><aside><div class="section">Simulate this agent</div>
+ <p class="meta">Each button sends one pretend request with this agent's token. Nothing leaves the page.</p>${simButtons(a)}
+ ${S.simOut&&S.simOut.agent===a.id?`<div class="section">Last response</div><pre class="code" id="lastres">${esc(S.simOut.method+' '+S.simOut.path+'\n'+S.simOut.st+' '+JSON.stringify(S.simOut.res,null,1))}</pre>`:''}
+ </aside></div></div>`}
+function themeChips(){return`<div class="chips" role="group" aria-label="Preview in theme">${Object.entries(THEMES).map(([n,[p,i,ac]])=>`<button class="chip" data-a="theme" data-v="${n}" aria-pressed="${S.theme===n}"><i style="background:${p};color:${ac||i};box-shadow:inset 0 -6px 0 ${ac||i}"></i>${n}</button>`).join('')}</div>`}
+function draftCard(d){const b=BY[d.book],active=S.jackets[d.book]===d.id,changed=b.rev>d.seen,ag=S.agents.find(x=>x.id===d.agent);
+ return`<article class="draft" data-draft="${d.id}"><header><b>${esc(b.t)}</b><span class="tag ${d.status==='pending'?'ink':active?'red':'off'}">${d.status==='accepted'&&!active?'Replaced':d.status}</span></header>
+ <div class="pair"><figure>${original(b)}<figcaption class="${!S.jackets[d.book]?'now':''}">Original${!S.jackets[d.book]?' · in use':''}</figcaption></figure><figure>${jacketHTML(d)}<figcaption class="${active?'now':''}">${active?'Jacket · in use':'Draft'}</figcaption></figure></div>
+ <p class="meta">From ${esc(d.by)}${ag&&ag.status==='revoked'?' (revoked)':''} · ${clock(d.at)} · ${d.shapes} shapes${changed?' · <b class="bad">Details changed since</b>':''}</p>
+ <div class="acts">${d.status==='pending'?`<button class="solid" data-a="accept" data-v="${d.id}">Accept</button><button class="outline" data-a="skip" data-v="${d.id}">Skip</button>`:active?`<button class="outline" data-a="original" data-v="${d.book}">Use original cover</button>`:d.status==='skipped'?`<button class="outline" data-a="accept" data-v="${d.id}">Accept anyway</button>`:`<button class="outline" data-a="accept" data-v="${d.id}">Use this one</button>`}<button class="outline" data-a="inspect" data-v="${d.id}">Inspect</button></div></article>`}
+function vJackets(){const f=S.filter,list=S.drafts.filter(d=>f==='pending'?d.status==='pending':f==='applied'?d.status==='accepted':d.status==='skipped'||d.status==='discarded'),p=pending();
+ const cnt=k=>S.drafts.filter(d=>k==='pending'?d.status==='pending':k==='applied'?d.status==='accepted':d.status==='skipped'||d.status==='discarded').length;
+ return`<div class="page"><p class="label muted">Library › Jackets</p><h2 class="serif">Jackets from agents</h2>
+ <p class="lede">Ink draws each jacket in your theme and sets the title itself. The original cover stays with the book.</p>
+ <div class="toolbar"><div class="seg" role="group" aria-label="Show">${[['pending','Waiting'],['applied','Accepted'],['skipped','Skipped']].map(([k,l])=>`<button data-a="filter" data-v="${k}" aria-pressed="${f===k}">${l} ${cnt(k)}</button>`).join('')}</div>
+ ${f==='pending'&&p.length>1?`<div class="acts"><button class="solid" data-a="acceptall">Accept all ${p.length}</button><button class="outline" data-a="skipall">Skip all</button></div>`:''}</div>
+ <div class="toolbar"><span class="label">Preview in</span>${themeChips()}</div>
+ ${list.length?`<div class="drafts">${list.map(draftCard).join('')}</div>`:`<div class="empty">${f==='pending'?(S.drafts.length?'<p><b>Nothing waiting.</b> Accepted and skipped drafts are in the other lists.</p>':`<p><b>No drafts yet.</b> Connect an agent that can draft jackets, then run it.</p><button class="solid" data-a="seed" data-v="jackets">Load a sample agent with 3 drafts</button>`):'<p class="muted">None.</p>'}</div>`}
+ <div class="section">On your shelf<small>${S.theme}</small></div>
+ <div class="shelf">${BOOKS.map(b=>`<figure>${cover(b.id)}<figcaption>${esc(b.t)}</figcaption></figure>`).join('')}</div></div>`}
+// ---------- inspect ----------
+function compileText(text,book){const r=checkJacket(text,book);return r.ok?{...r,svg:compileJacket(r.spec,book,THEMES[S.theme])}:r}
+function svgChecks(svg,book){const out=[];let doc;try{doc=new DOMParser().parseFromString(svg,'image/svg+xml')}catch{doc=null}
+ const els=doc?[...doc.querySelectorAll('*')]:[];const badEl=els.filter(e=>!ALLOW[e.localName]).map(e=>e.localName);
+ const badAt=els.flatMap(e=>[...e.attributes].filter(a=>!(ALLOW[e.localName]||[]).includes(a.name)||/url\(|javascript:/i.test(a.value)).map(a=>e.localName+'@'+a.name));
+ const texts=els.filter(e=>e.localName==='text').map(e=>e.textContent),want=[...wrapTitle(book.t).lines,cutAuthors(book.a)];
+ out.push([!doc.querySelector('parsererror'),'Parses as SVG',`${els.length} elements`]);
+ out.push([!badEl.length,'Only allowed elements',badEl.join(', ')||'svg, g, shapes, text']);
+ out.push([!badAt.length,'Only allowed attributes, no links',badAt.join(', ')||'no href, style, on* or url()']);
+ out.push([JSON.stringify(texts)===JSON.stringify(want),'Text comes from the book',texts.join(' / ')]);
+ out.push([svg===compileJacket(checkJacket(S.ins.text,book).spec,book,THEMES[S.theme]),'Same input gives the same bytes','compiled twice']);
+ out.push([new TextEncoder().encode(svg).length<64000,'Size',`${new TextEncoder().encode(svg).length} bytes`]);
+ return out}
+function vInspect(){const d=S.drafts.find(x=>x.id===S.arg);if(!d)return vJackets();const b=BY[d.book];
+ if(!S.ins||S.ins.draft!==d.id)S.ins={draft:d.id,text:d.text,tab:'edit'};const r=compileText(S.ins.text,b),edited=S.ins.text!==d.text;
+ const tab=S.ins.tab;
+ return`<div class="page"><button class="link" data-a="go" data-v="jackets">‹ Jackets</button><div class="ahead"><h2 class="serif">${esc(b.t)}</h2><span class="tag ${edited?'red':'ink'}">${edited?'Your edit':'From '+esc(d.by)}</span></div>
+ <div class="inspect"><div class="preview"><div id="pv">${r.ok?r.svg.replace('<svg xmlns','<svg class="jk" xmlns'):jacketHTML(d)}</div>
+  <p class="meta" id="pvnote">${r.ok?`${r.shapes} shapes · spec ${short(r.hash)}`:'<b class="bad">Showing the last valid art</b>'}</p>
+  <div class="acts" style="margin:10px 0"><button class="outline" data-a="download" ${r.ok?'':'disabled'}>Download SVG</button><button class="outline" data-a="copy" ${r.ok?'':'disabled'}>Copy SVG</button></div>
+  <div class="label" style="margin-top:6px">Theme</div><div style="margin-top:6px">${themeChips()}</div>
+  <figure style="margin:14px 0 0;max-width:140px">${original(b)}<figcaption>Original cover, kept</figcaption></figure></div>
+ <div><div class="subtabs" role="tablist">${[['edit','Edit'],['svg','SVG'],['checks','Checks']].map(([k,l])=>`<button role="tab" data-a="itab" data-v="${k}" ${tab===k?'aria-current="page" aria-selected="true"':''}>${l}</button>`).join('')}</div>
+ ${tab==='edit'?`<p class="label" style="margin-top:14px">Sample edits</p><div class="chips" style="margin:8px 0">${[['swap','Swap accent and ink'],['invert','Invert ground'],['more','More repeats'],['fewer','Fewer repeats'],['bolder','Bolder lines']].map(([k,l])=>`<button class="chip" data-a="edit" data-v="${k}">${l}</button>`).join('')}</div>
+  <p class="label">Try hostile input</p><div class="chips" style="margin:8px 0">${Object.keys(HOSTILE).map(k=>`<button class="chip" data-a="hostile" data-v="${esc(k)}">${k}</button>`).join('')}</div>
+  <div id="istatus" class="status ${r.ok?'':'err'}">${r.ok?'Valid · sanguine-jacket/1':`${r.error.status} ${r.error.code} · ${esc(r.error.message)}`}</div>
+  <label class="vh" for="spec">Jacket spec</label><textarea id="spec" spellcheck="false">${esc(S.ins.text)}</textarea>
+  <div class="acts" style="margin-top:10px"><button class="solid" data-a="useedit" ${r.ok&&edited?'':'disabled'}>Use my edit</button><button class="outline" data-a="resetedit" ${edited?'':'disabled'}>Reset to draft</button></div>
+  <p class="meta">Your edit becomes a new jacket. The agent's draft stays as it was.</p>`
+ :tab==='svg'?`<pre class="code" style="max-height:520px" id="svgsrc">${r.ok?esc(r.svg):'Fix the spec to see the SVG.'}</pre>`
+ :`<ul class="checks">${r.ok?svgChecks(r.svg,b).map(([ok,t,m])=>`<li><b class="${ok?'ok':'bad'}">${ok?'✓':'✕'}</b><div>${t}<br><span>${esc(m)}</span></div></li>`).join(''):`<li><b class="bad">✕</b><div>Spec rejected<br><span>${esc(r.error.message)}</span></div></li>`}</ul>`}
+ </div></div></div>`}
+function mutate(fn){let s;try{s=JSON.parse(S.ins.text)}catch{S.toast={msg:'Fix the JSON first'};return}
+ const walk=sh=>{fn(sh);if(sh.shape)walk(sh.shape)};if(fn.top)fn.top(s);(s.shapes||[]).forEach(walk);S.ins.text=JSON.stringify(s,null,1)}
+const EDITS={swap:Object.assign(sh=>{for(const k of['fill','stroke'])if(sh[k]==='accent')sh[k]='ink';else if(sh[k]==='ink')sh[k]='accent'},{top:s=>{s.title=s.title==='accent'?'ink':s.title==='ink'?'accent':s.title}}),
+ invert:Object.assign(sh=>{for(const k of['fill','stroke'])if(sh[k]==='paper')sh[k]='ink';else if(sh[k]==='ink')sh[k]='paper'},{top:s=>{s.ground=s.ground==='paper'?'ink':'paper';if(s.title===s.ground)s.title=s.ground==='ink'?'paper':'ink'}}),
+ more:sh=>{if(sh.kind==='repeat')sh.count=Math.min(24,sh.count+2)},fewer:sh=>{if(sh.kind==='repeat')sh.count=Math.max(2,sh.count-2)},bolder:sh=>{if(sh.width)sh.width=Math.min(8,Math.round(sh.width*1.5*10)/10)}};
+function liveCompile(){const d=S.drafts.find(x=>x.id===S.ins.draft),b=BY[d.book],r=compileText(S.ins.text,b),st=$('#istatus');
+ st.className='status '+(r.ok?'':'err');st.textContent=r.ok?'Valid · sanguine-jacket/1':`${r.error.status} ${r.error.code} · ${r.error.message}`;
+ if(r.ok)$('#pv').innerHTML=r.svg.replace('<svg xmlns','<svg class="jk" xmlns');
+ $('#pvnote').innerHTML=r.ok?`${r.shapes} shapes · spec ${short(r.hash)}`:'<b class="bad">Showing the last valid art</b>';
+ const edited=S.ins.text!==d.text;document.querySelector('[data-a=useedit]').disabled=!(r.ok&&edited);document.querySelector('[data-a=resetedit]').disabled=!edited;
+ document.querySelectorAll('[data-a=download],[data-a=copy]').forEach(x=>x.disabled=!r.ok)}
+// ---------- paths ----------
+function openPaths(){if(parent!==window)parent.postMessage({ink:'paths'},'*');else location.href='paths.html'}
+function vPaths(){const holders=S.agents.filter(a=>a.ops.includes('paths.draft')),p=S.path;
+ const state2=s=>s.kind!=='reading'?['','']:s.candidate?(Object.values(BY).some(b=>b.t===s.candidate.title)?['You own this','ink']:['Not in library','off']):['Verified','red'];
+ return`<div class="page"><p class="label muted">Paths › Drafts from agents</p><h2 class="serif">Learning path drafts</h2>
+ <p class="lede">An agent can propose a path through books it may see. Your device checks every step against the book. You accept it in Paths.</p>
+ <div class="grid2"><div>
+ ${p?`<div class="card"><div class="ahead"><h3 class="serif">${esc(p.title)}</h3><span class="tag ${p.status==='pending'?'ink':'off'}">${p.status}</span></div><p class="meta">From ${esc(p.by)} · ${clock(p.at)} · ${p.steps.length} steps</p>
+  <ul class="tree">${p.steps.map(s=>{const[t,c]=state2(s);return`<li class="${s.parent?'kid':''}"><span class="k">${s.kind}</span><span><b>${esc(s.candidate?s.candidate.title:s.edition?BOOKS.find(b=>short(b.edition)===s.edition).t:s.label)}</b><small>${esc([s.edition?s.label:'',s.quote?`“${s.quote}”`:'',s.note||'',s.requires?'After '+s.requires.map(r=>r.id).join(', ')+': '+s.requires.map(r=>r.reason).join(' '):''].filter(Boolean).join(' · '))}</small></span>${t?`<span class="tag ${c}">${t}</span>`:'<span></span>'}</li>`}).join('')}</ul>
+  <p class="meta">Check states show only on your devices. The agent sees only “pending”, then which steps you accepted.</p>
+  <div class="acts">${p.status==='pending'?`<button class="solid" data-a="openpaths">Review in Paths</button><button class="outline" data-a="declinepath">Decline</button>`:`<button class="outline" data-a="openpaths">Open Paths</button>`}</div></div>`
+ :`<div class="empty"><p><b>No path drafts.</b> ${holders.length?'Run an agent that can draft learning paths.':'No agent can draft learning paths yet.'}</p>${holders.length?`<button class="outline" data-a="open" data-v="${holders[0].id}">Open ${esc(holders[0].name)}</button>`:`<button class="solid" data-a="seed" data-v="paths">Load a sample agent with a path draft</button>`}</div>`}
+ </div><aside><div class="section">What paths.draft allows</div>
+ <table><tr><th>Agent can</th><th>Limit</th></tr><tr><td>Name places by contents label</td><td>Books in its scope</td></tr><tr><td>Suggest other books</td><td>As candidates only</td></tr><tr><td>Add notes and quotes</td><td>Plain text, 280 and 200 characters</td></tr><tr><td>Build branches and choices</td><td>20 steps a draft</td></tr></table>
+ <div class="section">Never</div><ul class="never"><li><b>Move your place or progress</b><span>Only you</span></li><li><b>Set learning marks</b><span>Only you</span></li><li><b>Change an accepted path</b><span>Only you</span></li><li><b>Learn which candidates you own</b><span>Hidden</span></li></ul>
+ <div class="section">Agents with paths access</div>${holders.length?holders.map(a=>`<p><b>${esc(a.name)}</b> <span class="tag ${live(a)?'red':'off'}">${state(a)}</span><br><span class="meta">${scopeLabel(a)}</span></p>`).join(''):'<p class="muted">None.</p>'}
+ </aside></div></div>`}
+function vActivity(){return`<div class="page"><p class="label muted">Settings › Automation</p><h2 class="serif">Activity</h2>
+ <p class="lede">Every request an agent made, newest first. The server log keeps the agent, operation, book and result. It never keeps tokens or bodies. This study shows bodies so you can inspect them.</p>
+ ${S.log.length?`<ul class="log">${S.log.map(e=>entry(e)).join('')}</ul>`:'<div class="empty"><p class="muted">No agent has made a request.</p></div>'}</div>`}
+// ---------- shell ----------
+const VIEWS={agents:vAgents,connect:vConnect,agent:vAgent,jackets:vJackets,inspect:vInspect,paths:vPaths,activity:vActivity};
+function render(keepScroll){const y=main.scrollTop;chrome();main.innerHTML=VIEWS[S.view]();main.scrollTop=keepScroll?y:0;drawToast();drawDialog()}
+let toastTimer,shown=null;function drawToast(){const t=$('#toast');if(S.toast!==shown){shown=S.toast;clearTimeout(toastTimer);if(shown){const mine=shown;toastTimer=setTimeout(()=>{if(S.toast===mine){S.toast=null;drawToast()}},mine.undo?9000:4000)}}if(!S.toast){t.hidden=true;return}t.hidden=false;t.innerHTML=`<span>${esc(S.toast.msg)}</span>${S.toast.undo?`<button data-a="undo" data-v="${S.toast.undo}">Undo</button>`:''}`}
+function drawDialog(){const sc=$('#scrim'),d=S.dlg;if(!d){sc.hidden=true;sc.innerHTML='';return}sc.hidden=false;
+ const a=S.agents.find(x=>x.id===d.agent),n=pending().filter(x=>x.agent===a.id).length+(S.path&&S.path.agent===a.id&&S.path.status==='pending'?1:0),waiting=a.status==='waiting';
+ sc.innerHTML=`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dh"><h3 id="dh">${waiting?'Cancel this code?':`Revoke ${esc(a.name)}?`}</h3>
+ <p>${waiting?'The code stops working now. No agent has connected.':'Its token stops working now, on every route. You cannot undo this. Connect again to give access.'}</p>
+ ${n?`<label class="opt"><input type="checkbox" id="discard" ${d.discard?'checked':''}><span><b>Also discard ${n} waiting draft${n>1?'s':''}</b><small>Otherwise they stay for you, marked “revoked”.</small></span></label>`:''}
+ <div class="acts"><button class="outline" data-a="dlgcancel">Keep</button><button class="solid" data-a="dlgrevoke">${waiting?'Cancel code':'Revoke'}</button></div></div>`;
+ sc.querySelector('[data-a=dlgcancel]').focus()}
+function setHash(h){try{history.replaceState(null,'','#'+h)}catch{}}
+function go(v,arg=null){S.view=v;S.arg=arg;setHash(arg?`${v}/${arg}`:v);render()}
+function genCode(id){const h=sha256('code'+id+S.seq);let c='';for(let i=0;i<8;i++)c+=CODE_ABC[parseInt(h.slice(i*2,i*2+2),16)%20];return c.slice(0,4)+'-'+c.slice(4)}
+function createAgent(w=S.wiz){const id=nid('g'),books=wizBooks(w);
+ const a={id,name:w.name.trim(),ops:OPS.map(o=>o.k).filter(k=>w.ops.includes(k)),scope:w.scope==='collection'?{kind:'collection',name:w.coll}:{kind:w.scope},books,created:S.now,expires:S.now+ENDS[w.ends],status:'waiting',code:genCode(id),codeEnds:S.now+600e3,used:0,last:null,tail:null};
+ S.agents.unshift(a);return a}
+function connect(a){const tok='sga_'+a.id+'_'+sha256('secret'+a.id).slice(0,43);a.status='connected';a.tail=tok.slice(-4);a.connectedAt=S.now;a.code=null;
+ const e={id:nid('r'),t:S.now,agent:a.id,name:a.name,method:'POST',path:'/v1/agent/connect',st:201,req:'{"code": "••••-••••"}',res:{token:'sga_'+a.id+'_… (shown to the agent once)',grant:{id:a.id,name:a.name,operations:a.ops,editions:a.books.length,expires:new Date(a.expires).toISOString()}}};S.log.unshift(e);S.simOut=e}
+function seed(kind){S.now+=0;const w={name:kind==='paths'?'Reading guide':'Jacket helper',ops:kind==='paths'?['books.details','books.contents','paths.draft']:['books.details','jackets.draft'],scope:'collection',coll:'Russians',pick:[],ends:'1 day'};
+ const a=createAgent(w);connect(a);S.now+=90e3;if(kind==='paths'){SIM.contents(a);SIM.path(a)}else{SIM.books(a);S.now+=60e3;SIM.drafts(a)}
+ S.toast=null}
+function enter(v){if(v==='jackets'&&!S.drafts.length&&!S.agents.length)seed('jackets');if(v==='paths'&&!S.path&&!S.agents.some(a=>a.ops.includes('paths.draft')))seed('paths');go(v)}
+function route(){const[h,arg]=location.hash.slice(1).split('/');if(h==='jackets'||h==='paths')return enter(h);if(VIEWS[h]&&h!=='agent'&&h!=='inspect')return go(h);go('agents')}
+main.addEventListener('input',e=>{const t=e.target;if(t.id==='spec'){S.ins.text=t.value;liveCompile();return}
+ if(t.dataset.w==='name'){S.wiz.name=t.value;const keep=t.selectionStart;render(true);const n=$('#wname');n.focus();n.setSelectionRange(keep,keep)}});
+main.addEventListener('change',e=>{const t=e.target,w=S.wiz;if(t.dataset.w==='op'){w.ops=t.checked?[...w.ops,t.value]:w.ops.filter(x=>x!==t.value);render(true)}
+ if(t.dataset.w==='scope'){w.scope=t.value;render(true)}if(t.dataset.w==='coll'){w.coll=t.value;render(true)}});
+document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(!el||el.disabled)return;const a=el.dataset.a,v=el.dataset.v,ag=id=>S.agents.find(x=>x.id===id);
+ switch(a){
+ case'go':return v==='jackets'||v==='paths'?go(v):go(v);
+ case'open':return go('agent',v);
+ case'restart':fresh();return go('agents');
+ case'clock':S.now+=86400e3;S.toast={msg:'Clock moved 1 day'};return render(true);
+ case'pick':S.wiz.pick=S.wiz.pick.includes(v)?S.wiz.pick.filter(x=>x!==v):[...S.wiz.pick,v];return render(true);
+ case'ends':S.wiz.ends=v;return render(true);
+ case'create':{const x=createAgent();S.wiz={...S.wiz,name:''};return go('agent',x.id)}
+ case'connectsim':connect(ag(v));S.toast={msg:`${ag(v).name} connected`};return render();
+ case'newcode':{const x=ag(v);x.code=genCode(x.id);x.codeEnds=S.now+600e3;return render()}
+ case'sim':{const x=ag(el.dataset.g);SIM[v](x);if(v==='expire')S.toast={msg:'Clock moved past the end time'};render(true);const r=$('#lastres');if(r)r.scrollIntoView({block:'nearest'});return}
+ case'revoke':S.dlg={agent:v,discard:false};return drawDialog();
+ case'dlgcancel':S.dlg=null;return drawDialog();
+ case'dlgrevoke':{const x=ag(S.dlg.agent),disc=$('#discard')?.checked;const waiting=x.status==='waiting';x.status='revoked';x.revokedAt=S.now;x.code=null;
+  let n=0;if(disc){S.drafts.forEach(d=>{if(d.agent===x.id&&d.status==='pending'){d.status='discarded';n++}});if(S.path&&S.path.agent===x.id&&S.path.status==='pending'){S.path.status='discarded';n++}}
+  S.dlg=null;S.toast={msg:waiting?'Code cancelled':`${x.name} revoked${n?`. ${n} draft${n>1?'s':''} discarded`:''}`};return go('agent',x.id)}
+ case'theme':S.theme=v;return render(true);
+ case'filter':S.filter=v;return render(true);
+ case'accept':decide([{draft:v,action:'accept'}],`${BY[S.drafts.find(d=>d.id===v).book].t} uses the new jacket`);return render(true);
+ case'skip':decide([{draft:v,action:'skip'}],'Skipped');return render(true);
+ case'acceptall':{const p=pending();decide(p.map(d=>({draft:d.id,action:'accept'})),`${p.length} jackets accepted`);return render(true)}
+ case'skipall':{const p=pending();decide(p.map(d=>({draft:d.id,action:'skip'})),`${p.length} drafts skipped`);return render(true)}
+ case'undo':return undo(v);
+ case'original':chooseOriginal(v);return render(true);
+ case'inspect':S.ins=null;return go('inspect',v);
+ case'itab':S.ins.tab=v;return render(true);
+ case'edit':mutate(EDITS[v]);return render(true);
+ case'hostile':{const d=S.drafts.find(x=>x.id===S.ins.draft);S.ins.text=JSON.stringify(HOSTILE[v](JSON.parse(d.text)),null,1).replace('"__INF__"','1e309');return render(true)}
+ case'resetedit':S.ins.text=S.drafts.find(x=>x.id===S.ins.draft).text;return render(true);
+ case'useedit':{const d=S.drafts.find(x=>x.id===S.ins.draft),r=checkJacket(S.ins.text,BY[d.book]);if(!r.ok)return;
+  const mine={id:nid('d'),draftID:uuid(),agent:null,by:'you',book:d.book,text:S.ins.text,spec:r.spec,hash:r.hash,shapes:r.shapes,status:'pending',at:S.now,seen:BY[d.book].rev};
+  S.drafts.push(mine);decide([{draft:mine.id,action:'accept'}],`${BY[d.book].t} uses your edit`);S.filter='applied';S.ins=null;return go('jackets')}
+ case'download':{const d=S.drafts.find(x=>x.id===S.ins.draft),r=compileText(S.ins.text,BY[d.book]);if(!r.ok)return;
+  try{const u=URL.createObjectURL(new Blob([r.svg],{type:'image/svg+xml'})),l=document.createElement('a');l.href=u;l.download=`${d.book}-${S.theme.toLowerCase()}.svg`;document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);S.toast={msg:`Saved ${d.book}-${S.theme.toLowerCase()}.svg (${r.svg.length} bytes)`}}catch{S.toast={msg:'Downloads are blocked here. Use Copy SVG.'}}return drawToast()}
+ case'copy':{const d=S.drafts.find(x=>x.id===S.ins.draft),r=compileText(S.ins.text,BY[d.book]);if(!r.ok)return;
+  (navigator.clipboard?navigator.clipboard.writeText(r.svg):Promise.reject()).then(()=>{S.toast={msg:'SVG copied'};drawToast()},()=>{S.ins.tab='svg';S.toast={msg:'Copy is blocked here. Select the SVG text instead.'};render(true)});return}
+ case'seed':seed(v);return go(v);
+ case'openpaths':return openPaths();
+ case'declinepath':S.path.status='declined';S.toast={msg:'Path declined. The agent sees “declined”.'};return render(true);
+ }});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.dlg){S.dlg=null;drawDialog()}});
+addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;if(d.goal==='jackets')enter('jackets');else if(d.goal==='paths')enter('paths');else if(d.goal==='agents'||d.ink==='agents')go('agents')});
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(h!==(S.arg?`${S.view}/${S.arg}`:S.view))route()});
+route();
+</script>
+</body></html>

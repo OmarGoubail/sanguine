@@ -1,6 +1,17 @@
 # Sanguine reading prototypes
 
-Open [the settings field guide](studio/guide.html) directly. To compare desktop, phone and e-reader, run `python3 -I studio/build.py` from `prototypes/`. Open `dist/ink-studio.html` offline. The studio uses sample data and browser layout. Restart resets the selected demo.
+Open [the field guide](studio/guide.html) directly. Keep its Ink decisions, defaults and searchable cards current when a design changes. The inventory includes proposals, not just features in the installed app.
+
+Run `python3 -I studio/build.py` from `prototypes/`. Open `dist/ink-studio.html` offline. Compare Desktop, Phone and E-reader. Use the top menu on narrow screens. Each study uses separate sample data. Back returns to the previous study. Restart resets the selected study.
+
+| Study | Try | Design contract |
+| --- | --- | --- |
+| Devices | Pair a reader with a phone, then remove access. | [Device pairing](../docs/device-pairing.md) |
+| Agents | Limit a task and compare a drawn jacket with the original. | [Agent access](../docs/agent-access.md) |
+| Paths | Follow one chapter or explore a branch. | [Reading paths](../docs/reading-paths.md) |
+| Journal | Write a thought, rate a book and export notes. | [Reading journal](../docs/reading-journal.md) |
+
+The studio simulates the server, hardware and agents. Do not enter credentials. Use the journal preview if a browser blocks downloads.
 
 The current prototype is **Ink with the Blood theme**. Open `dist/ink.html` after the rebuild below. The library, queue and theme choices are local samples. The original comparison is still available in `dist/sanguine-prototypes.html`.
 

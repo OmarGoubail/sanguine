@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sanguine · Ink paths</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{--paper:#fff8f0;--ink:#261518;--red:#991b32;--rule:3px solid var(--ink);--hair:1px solid var(--ink);--radius:0;
+ --muted:color-mix(in srgb,var(--ink) 68%,var(--paper));--soft:color-mix(in srgb,var(--ink) 7%,var(--paper));--press:color-mix(in srgb,var(--ink) 16%,var(--paper));
+ --mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif;
+ --hatch:repeating-linear-gradient(135deg,transparent 0 7px,color-mix(in srgb,var(--red) 14%,transparent) 7px 9px);
+ background:var(--paper);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:inherit;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+.label,.kick{font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase}
+.kick{color:var(--red)}
+.meta{font:12px var(--mono);color:var(--muted)}
+.solid{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 16px;background:var(--red);color:var(--paper);border-radius:var(--radius);font-weight:650}
+.solid[disabled]{background:var(--press);color:var(--muted);cursor:not-allowed}
+.outline{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:var(--hair);border-radius:var(--radius);font-weight:600;background:var(--paper)}
+.outline[disabled]{opacity:.45;cursor:not-allowed}
+.link{text-decoration:underline;text-underline-offset:3px;min-height:44px;display:inline-flex;align-items:center;padding:0 4px;font-weight:600}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.meter{display:block;height:7px;border:var(--hair);width:100%;background:var(--paper)}
+.meter i{display:block;height:100%;background:var(--red)}
+.tag{display:inline-block;font:700 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;padding:2px 5px;border:var(--hair);border-radius:0;white-space:nowrap;vertical-align:1px}
+.tag.red{background:var(--red);border-color:var(--red);color:var(--paper)}
+.tag.ghost{border-style:dashed;color:var(--muted);border-color:var(--muted)}
+/* masthead */
+.mast{display:flex;align-items:center;height:60px;border-bottom:var(--rule);padding-left:18px;flex:none;gap:10px}
+.mast h1{margin:0;font:700 30px/1 var(--serif);letter-spacing:-1.3px;color:var(--red)}
+.mast h1 button{font:inherit;letter-spacing:inherit;color:inherit;min-height:44px}
+.mast .where{flex:1;min-width:0;font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mast>button{height:100%;min-width:56px;border-left:var(--hair);display:flex;align-items:center;justify-content:center;gap:8px;padding:0 14px;font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase}
+.mast>button[hidden]{display:none}
+.mast>button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+@media(max-width:520px){.mast .hidesm{display:none}}
+.demo{flex:none;font:12px var(--mono);padding:6px 18px;border-bottom:var(--hair);display:flex;gap:8px;align-items:center;background:var(--soft)}
+.demo:before{content:'';width:8px;height:8px;border-radius:50%;background:var(--red);flex:none}
+/* shell */
+.shell{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.col{overflow:auto;overscroll-behavior:contain;min-height:0}
+.pane{max-width:780px;margin:0 auto;padding:0 18px 90px}
+aside.detail{display:none}
+@media(min-width:900px){
+ .shell.two{grid-template-columns:minmax(0,1fr) 420px}
+ .shell.two aside.detail{display:block;border-left:var(--rule)}
+ .closeDetail{display:none!important}
+}
+@media(max-width:899px){
+ aside.detail.open{display:block;position:fixed;inset:0;z-index:40;background:var(--paper)}
+}
+/* goal head */
+.goal{padding:18px 0 14px;border-bottom:var(--rule)}
+.goal h2{font:700 27px/1.12 var(--serif);letter-spacing:-.6px;margin:6px 0 8px}
+.goal .line{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.pace{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:var(--hair);font-size:14px;flex-wrap:wrap}
+.pace .weeks{display:flex;gap:3px;flex:none}
+.pace .weeks i{width:10px;height:14px;border:var(--hair)}
+.pace .weeks i.done{background:var(--ink)}
+.pace .weeks i.now{background:var(--red);border-color:var(--red)}
+.pace p{margin:0;flex:1;min-width:180px}
+/* next up */
+.next{margin:16px 0 0;border:var(--rule);border-radius:var(--radius);padding:14px 14px 12px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 14px;align-items:start}
+.next .gl{grid-row:span 4}
+.next strong{display:block;font:700 21px/1.15 var(--serif);letter-spacing:-.3px}
+.next .rng{font-size:14px;margin-top:2px}
+.next .acts{grid-column:1/-1;margin-top:10px}
+.next.none{display:block}
+.next.none p{margin:6px 0 0}
+.draftbar{margin:16px 0 0;border:2px dashed var(--red);border-radius:var(--radius);padding:12px 14px;background:var(--hatch)}
+.draftbar p{margin:8px 0 0;background:var(--paper);padding:6px 8px;border:var(--hair)}
+.agent{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:var(--hair);margin-top:14px;border-top:var(--hair);font-size:13px;flex-wrap:wrap}
+.agent .who{flex:1;min-width:200px}
+.agent b{font-weight:650}
+.bar{display:flex;align-items:center;gap:8px;padding:14px 0 6px;flex-wrap:wrap}
+.seg{display:inline-flex;border:var(--hair);border-radius:var(--radius);overflow:hidden}
+.seg button{min-height:40px;padding:0 13px;font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;border-left:var(--hair)}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.bar .grow{flex:1}
+/* outline tree */
+.tree{margin-top:6px;border-top:var(--rule)}
+.row{display:flex;width:100%;align-items:stretch;border-bottom:var(--hair);min-height:66px;position:relative;text-align:left}
+.row:hover{background:var(--soft)}
+.row[aria-current=true]{background:color-mix(in srgb,var(--red) 9%,var(--paper))}
+.row.draft{background:var(--hatch)}
+.row.del .txt b{text-decoration:line-through;text-decoration-color:var(--red);text-decoration-thickness:2px}
+.lanes{position:relative;flex:none}
+.lanes .ln{position:absolute;top:0;bottom:0;width:1px;background:var(--ink);opacity:.3}
+.lanes .ln.on{width:3px;opacity:1;margin-left:-1px}
+.lanes svg{position:absolute;left:0;top:0;overflow:visible}
+.dot{position:absolute;top:22px;width:14px;height:14px;margin-left:-7px;border-radius:50%;border:2px solid var(--ink);background:var(--paper);z-index:1}
+.dot.learning{background:linear-gradient(90deg,var(--ink) 50%,var(--paper) 50%)}
+.dot.understood{background:var(--ink)}
+.dot.skipped{background:linear-gradient(135deg,var(--paper) 42%,var(--ink) 42% 58%,var(--paper) 58%)}
+.dot.add{box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--red)}
+.dot.sq{border-radius:0;background:var(--red);border-color:var(--red)}
+.gl{flex:none;display:block;overflow:visible}
+.row .gl{margin:11px 12px 0 4px}
+.row .txt{flex:1;min-width:0;padding:10px 0}
+.row .txt b{display:block;font:700 17px/1.15 var(--serif)}
+.row .txt .rng{display:block;font-size:13px;margin-top:2px}
+.row .txt .meta{display:block;margin-top:4px}
+.row .sig{flex:none;width:118px;padding:12px 0 10px 10px;display:flex;flex-direction:column;gap:5px;align-items:flex-end;text-align:right}
+.row .sig .meta{font-size:11px;line-height:1.25}
+.row .sig .bad{color:var(--red)}
+.row.bh{min-height:50px}
+.row.bh .txt{padding:15px 0 8px}
+.row.bh .txt b{font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red)}
+.row.ch{min-height:48px}
+.row.ch .txt b{font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase}
+.row.opt .txt{padding-left:14px;position:relative}
+.row.opt .txt:before{content:'';position:absolute;left:0;top:8px;bottom:8px;border-left:2px solid var(--ink)}
+.row.opt.unpicked{opacity:.6}
+.row.more{min-height:40px}
+.row.more .txt{padding:9px 0 9px 14px;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.row.root .txt b,.row.end .txt b{font:700 15px/1.25 var(--serif)}
+.keep{display:inline-flex;align-items:center;min-height:30px;padding:0 7px;border:var(--hair);border-radius:0;font:700 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;background:var(--paper)}
+.keep[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+@media(max-width:520px){.row .sig{width:96px}.row .txt b{font-size:16px}.goal h2{font-size:23px}.pane{padding:0 14px 90px}}
+/* map */
+.mapwrap{overflow:auto;border-top:var(--rule);margin-top:6px;padding:8px 0}
+.map{display:block}
+.map .t1{font:700 12.5px var(--serif);fill:var(--ink)}
+.map .t2{font:10.5px var(--mono);fill:var(--muted)}
+.map .t3{font:700 10px var(--mono);fill:var(--red);letter-spacing:.8px}
+.map .bn{font:700 10px var(--mono);letter-spacing:1px;fill:var(--red)}
+.map .node{cursor:pointer}
+.map .hit{fill:transparent}
+.map .node:hover .hit{fill:var(--soft)}
+.map .node.sel .hit{fill:color-mix(in srgb,var(--red) 10%,var(--paper));stroke:var(--red);stroke-width:2}
+.map .node:focus{outline:none}.map .node:focus-visible .hit{stroke:#2a62d9;stroke-width:3}
+/* detail */
+.dhead{display:flex;align-items:center;height:52px;border-bottom:var(--rule);position:sticky;top:0;background:var(--paper);z-index:2}
+.dhead .label{flex:1;padding:0 18px}
+.dhead button{height:100%;min-width:52px;display:grid;place-items:center;border-left:var(--hair)}
+.dbody{padding:16px 18px 60px}
+.dbody h3{font:700 25px/1.12 var(--serif);letter-spacing:-.5px;margin:6px 0 2px}
+.dbody .by{color:var(--muted);font-size:14px}
+.rngbig{font-size:15px;margin:12px 0 0;padding:10px 12px;border:var(--hair);border-radius:var(--radius);display:flex;gap:12px;align-items:center}
+.rngbig div{flex:1;min-width:0}
+.ai{margin-top:6px;font-size:13px;color:var(--muted)}
+.ai b{color:var(--ink)}
+.sigs{margin-top:16px;border-top:var(--rule)}
+.sigs>div{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;padding:12px 0;border-bottom:var(--hair)}
+.sigs .label{padding-top:3px}
+.sigs p{margin:5px 0 0;font-size:13px;color:var(--muted)}
+.marks{display:grid;grid-template-columns:repeat(4,1fr);border:var(--hair);border-radius:var(--radius);overflow:hidden}
+.marks button{min-height:48px;font-size:11.5px;font-weight:600;border-left:var(--hair);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:4px 2px;text-align:center;line-height:1.1}
+.marks button:first-child{border-left:0}
+.marks button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.marks .dot{position:static;margin:0;width:12px;height:12px;border-width:1.5px}
+.marks button[aria-pressed=true] .dot{border-color:var(--paper)}
+.chk{display:flex;align-items:center;gap:8px;font-weight:650}
+.chk.bad{color:var(--red)}
+.sec{margin-top:20px}
+.sec>.label{display:block;margin-bottom:6px;color:var(--red)}
+.sec p{margin:0 0 6px}
+.quote{font:16px/1.45 var(--serif);border-left:3px solid var(--ink);padding:2px 0 2px 12px;margin:0}
+.alt{display:flex;align-items:center;gap:10px;width:100%;padding:8px 0;border-top:var(--hair);text-align:left;min-height:56px}
+.alt b{display:block;font:700 15px/1.2 var(--serif)}
+.alt .grow{flex:1;min-width:0}
+.mono{font:11.5px/1.5 var(--mono);word-break:break-all}
+.picker{border:var(--rule);border-radius:var(--radius);padding:12px;margin-top:12px}
+.picker label{display:block;font-size:13px;font-weight:600;margin:8px 0 4px}
+.picker select,.picker textarea{width:100%;min-height:44px;border:var(--hair);border-radius:var(--radius);background:var(--paper);padding:0 8px}
+.picker textarea{padding:8px;min-height:70px}
+ol.hist{margin:0;padding-left:20px}
+ol.hist li{margin:5px 0;font-size:14px}
+.key{border-top:var(--hair)}
+.key>div{display:flex;gap:12px;align-items:center;padding:7px 0;border-bottom:var(--hair);font-size:13px}
+.key .sw{width:40px;display:flex;justify-content:center;flex:none;height:48px;align-items:center}
+.key .sw .dot{position:static;margin:0}
+.key h4{margin:16px 0 4px;font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red)}
+/* home + new */
+.card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:16px 0;border-bottom:var(--hair);align-items:start}
+.card h3{margin:2px 0 4px;font:700 21px/1.15 var(--serif);letter-spacing:-.3px}
+.card .acts{margin-top:8px}
+.thumb{border:var(--hair);display:block;background:var(--paper)}
+.h2{font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red);padding:18px 0 8px;margin:0;border-bottom:var(--rule)}
+textarea.goalin{width:100%;min-height:88px;border:var(--rule);border-radius:var(--radius);padding:12px;font:18px/1.35 var(--serif);background:var(--paper);resize:vertical;margin-top:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{min-height:38px;padding:4px 10px;border:var(--hair);border-radius:var(--radius);font-size:13px;background:var(--paper);text-align:left}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.opts{border-top:var(--hair);margin-top:12px}
+.opts label{display:flex;gap:10px;align-items:center;min-height:50px;border-bottom:var(--hair);font-size:14px}
+.opts label span{flex:1}
+.opts input[type=checkbox]{width:20px;height:20px;accent-color:var(--red)}
+.opts select{min-height:38px;border:var(--hair);border-radius:0;background:var(--paper);padding:0 6px}
+.steps{list-style:none;padding:0;margin:14px 0}
+.steps li{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:var(--hair);font-size:14px;opacity:.3}
+.steps li.on{opacity:1}
+.steps li:before{content:'';width:10px;height:10px;border:2px solid var(--ink);flex:none}
+.steps li.on:before{background:var(--red);border-color:var(--red)}
+.note{padding:10px 12px;border:var(--hair);border-radius:var(--radius);font-size:13px;margin-top:12px}
+.note.warn{border:2px solid var(--red)}
+.sheetq{border-top:var(--rule);margin-top:16px;padding-top:4px}
+/* toast */
+#toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(560px,calc(100% - 24px));background:var(--ink);color:var(--paper);border-radius:var(--radius);display:flex;align-items:center;gap:10px;padding:10px 8px 10px 14px;z-index:60;font-size:14px;box-shadow:0 6px 24px #0003}
+#toast[hidden]{display:none}
+#toast p{margin:0;flex:1}
+#toast button{min-height:40px;padding:0 10px;font-weight:700;text-decoration:underline;color:var(--paper)}
+</style></head><body>
+<header class="mast"><h1><button data-go="home" aria-label="All paths">Ink</button></h1><span class="where" id="where">Paths</span>
+<button id="keyBtn" aria-pressed="false" title="What the marks mean"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.01"/></svg><span class="hidesm">Key</span></button></header>
+<div class="demo">Sample data. Agent drafts are simulated here. Nothing is saved or sent.</div>
+<div class="shell" id="shell"><main class="col" id="main"></main><aside class="col detail" id="detail" aria-label="Details"></aside></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><pattern id="hz" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="var(--paper)"/><rect width="2" height="4" fill="var(--red)"/></pattern></defs></svg>
+<div id="toast" role="status" hidden><p></p><button hidden>Undo</button></div>
+<script>
+'use strict';
+// ---------- library (sample) ----------
+// toc rows: [id, edition label, chapter title, start, end, opening words]. start/end only draw the glyph; Ink never stores positions as fractions.
+const B={
+ wn:{t:'The Wealth of Nations',a:'Adam Smith',lib:1,scope:1,ed:'Cannan edition (1904), EPUB',toc:[
+  ['wn1','Book I, Chapter I','Of the Division of Labour',.010,.016,'The greatest improvement in the productive powers of labour, and the greatest part of the skill, dexterity, and judgment with which it is any where directed, or applied, seem to have been the effects of the division of labour.'],
+  ['wn2','Book I, Chapter II','Of the Principle which gives Occasion to the Division of Labour',.016,.019,'This division of labour, from which so many advantages are derived, is not originally the effect of any human wisdom…'],
+  ['wn3','Book I, Chapter III','That the Division of Labour is limited by the Extent of the Market',.019,.022,'As it is the power of exchanging that gives occasion to the division of labour, so the extent of this division must always be limited by the extent of that power…'],
+  ['wn4','Book I, Chapter IV','Of the Origin and Use of Money',.022,.029,'When the division of labour has been once thoroughly established, it is but a very small part of a man’s wants which the produce of his own labour can supply.'],
+  ['wn5','Book I, Chapter V','Of the real and nominal Price of Commodities',.029,.046,'Every man is rich or poor according to the degree in which he can afford to enjoy the necessaries, conveniencies, and amusements of human life.'],
+  ['wn7','Book I, Chapter VII','Of the natural and market Price of Commodities',.052,.058,'There is in every society or neighbourhood an ordinary or average rate both of wages and profit in every different employment of labour and stock.']]},
+ wp:{t:'War and Peace',a:'Leo Tolstoy',lib:1,scope:1,open:'wp',ed:'Maude translation, Gutenberg EPUB',toc:[
+  ['wp1','Book One: 1805 · Chapter I','',0,.003,'“Well, Prince, so Genoa and Lucca are now just family estates of the Buonapartes.”'],
+  ['wp9a','Book Nine: 1812 · Chapter I','',.520,.524,'From the close of the year 1811 an intensified arming and concentrating of the forces of Western Europe began…'],
+  ['wp9b','Book Nine: 1812 · Chapter II','',.524,.528,'On the twenty-ninth of May Napoleon left Dresden, where he had spent three weeks surrounded by a court that included princes, dukes, kings, and even an emperor.'],
+  ['wp10s','Book Ten: 1812 · Chapter XIX','',.600,.604,'Why was the battle of Borodino fought? There was not the least sense in it for either the French or the Russians.'],
+  ['wp10e','Book Ten: 1812 · Chapter XXXIX','',.640,.645,''],
+  ['wpe1','Second Epilogue · Chapter I','',.955,.960,'History is the life of nations and of humanity.'],
+  ['wpe12','Second Epilogue · Chapter XII','',.995,1,'']]},
+ moby:{t:'Moby-Dick',a:'Herman Melville',lib:1,scope:0,open:'moby',ed:'Gutenberg EPUB',toc:[
+  ['m1','Chapter 1. Loomings','',0,.006,'Call me Ishmael.'],
+  ['m24','Chapter 24. The Advocate','',.180,.186,'As Queequeg and I are now fairly embarked in this business of whaling…'],
+  ['m89','Chapter 89. Fast-Fish and Loose-Fish','',.660,.666,'The allusion to the waifs and waif-poles in the last chapter but one, necessitates some account of the laws and regulations of the whale fishery…']]},
+ hia:{t:'The Song of Hiawatha',a:'H. W. Longfellow',lib:1,scope:1,ed:'Test book: engine/bench/controlled/hiawatha.epub',toc:[
+  ['hb','Before','',0,.05,''],['hi','Introduction','',.05,.55,'Should you ask me, whence these stories?'],['ha','After','',.55,1,'']]},
+ martin:{t:'Money: The Unauthorised Biography',a:'Felix Martin'},
+ ostrom:{t:'Governing the Commons',a:'Elinor Ostrom'},
+ hayek:{t:'Individualism and Economic Order',a:'F. A. Hayek'},
+ graeber:{t:'Debt: The First 5,000 Years',a:'David Graeber'},
+ bell:{t:'Napoleon: A Concise Biography',a:'David A. Bell'},
+ roberts:{t:'Napoleon: A Life',a:'Andrew Roberts'},
+ zam:{t:'1812: Napoleon’s Fatal March on Moscow',a:'Adam Zamoyski'},
+ lieven:{t:'Russia Against Napoleon',a:'Dominic Lieven'},
+};
+const TOC={};for(const [k,b] of Object.entries(B))(b.toc||[]).forEach(([id,label,title,s,e,q],i)=>TOC[id]={id,b:k,i,label,title,s,e,q});
+// reading coverage per contents entry: the furthest confirmed position in that edition, never a guess
+const COV={wn1:1,wn2:1,wn3:1,wn4:.4,m24:0,m89:0,wp9a:0,'hi@0-206':0};
+const AGENT={name:'Study helper',grant:'paths.draft',until:'28 Jan',scope:['wn','wp','hia']};
+const MARKS=[['none','Not started'],['learning','Learning'],['understood','Understood'],['skipped','Skipped']];
+const CHECK={ok:'Verified',nil:'Not in library',unres:'Unresolved',chg:'Changed'};
+
+// ---------- paths ----------
+// item: {id, br (branch index | 'end'), b (book), r:[from,to] contents ids, whole, part, kind:'choice'|'note', opts, pick, in (choice id),
+//        after:[ids], afterWhy, why, by:'agent'|'you', ai (agent's own name for the place), mark, check override, min, st:'add'|'del'|'edit', keep, patch}
+function econ(){return{id:'econ',goal:'Understand why some nations grow rich',rev:3,accepted:'21 Dec',hpw:3,weeks:7,week:4,behind:1,drafts:'allowed',
+ branches:['How markets divide work','Who owns what','Prices as signals'],
+ hist:['Rev 1 · You accepted a draft from Study helper (6 steps).','Rev 2 · You added Moby-Dick, Chapter 89.','Rev 3 · You chose The Wealth of Nations over Money: The Unauthorised Biography.'],
+ seq:['e1','e2','e5','e6','e7','e8'],items:{
+ e1:{id:'e1',br:0,b:'wn',r:['wn1','wn3'],mark:'understood',by:'agent',min:70,why:'Smith starts here: people specialise, then trade. Three short chapters, not the whole book.'},
+ e2:{id:'e2',br:0,kind:'choice',t:'Money: read one',opts:['e3','e4'],pick:'e3',after:['e1'],afterWhy:'uses the division of labour',by:'agent'},
+ e3:{id:'e3',in:'e2',b:'wn',r:['wn4','wn4'],mark:'learning',by:'agent',min:35,ai:'Smith on where money comes from',why:'Smith’s own account of why money appears once work is divided.'},
+ e4:{id:'e4',in:'e2',b:'martin',by:'agent',min:540,why:'A modern history of money that argues against the barter story.'},
+ e5:{id:'e5',br:1,b:'moby',r:['m89','m89'],mark:'none',by:'you',min:15,check:'chg',why:'You added this. The agent can’t see Moby-Dick: it is not in its scope.'},
+ e6:{id:'e6',br:1,b:'ostrom',after:['e5'],afterWhy:'asks the same question with real fisheries: who may take what',by:'agent',min:600,mark:'none',why:'Field evidence on how communities share a resource without one owner.'},
+ e7:{id:'e7',br:2,b:'hayek',ai:'the essay “The Use of Knowledge in Society”',after:['e1'],afterWhy:'assumes trade between specialists',by:'agent',min:45,mark:'none',why:'Prices carry knowledge that no single person has.'},
+ e8:{id:'e8',br:'end',kind:'note',t:'Your answer, one page',after:['e2','e6','e7'],afterWhy:'uses all three branches',by:'agent',min:60,mark:'none',why:'Write your own answer to the goal in an Ink note. Only you decide when you understand it.'}}}}
+function hist(chapters=true){const p={id:'hist',goal:'Why did Napoleon’s invasion of Russia fail in 1812?',rev:0,hpw:4,weeks:0,week:0,behind:0,drafts:'allowed',
+ branches:['The frame','The campaign','Tolstoy’s version'],hist:[],seq:['h1','h2','h3','h4','h5','h6','h7','h8'],items:{
+ h1:{id:'h1',br:0,kind:'choice',t:'Frame: read one',opts:['h1a','h1b'],pick:'h1a',by:'agent'},
+ h1a:{id:'h1a',in:'h1',b:'bell',by:'agent',min:300,why:'About 130 pages on the whole career before you zoom into one year.'},
+ h1b:{id:'h1b',in:'h1',b:'roberts',by:'agent',min:1500,why:'Long and detailed. Pick it if you want more of the man.'},
+ h2:{id:'h2',br:1,b:'zam',after:['h1'],afterWhy:'needs the 1807–1811 background',by:'agent',min:900,why:'A narrative of the campaign month by month, with numbers for men, horses and food.'},
+ h3:{id:'h3',br:1,b:'lieven',ai:'the chapters on the winter retreat',after:['h2'],afterWhy:'the same events from the Russian side',by:'agent',min:240,why:'Argues Russia’s plan, not only the winter, beat Napoleon.'},
+ h4:{id:'h4',br:2,b:'wp',r:['wp9a','wp9a'],ai:'Why 1812 happened',by:'agent',min:12,why:'Tolstoy’s short essay on causes. It frames every war chapter after it.'},
+ h5:{id:'h5',br:2,b:'wp',ai:'Book Nine, Chapter 2: “Napoleon Crosses the Niemen”',aiQuote:'The Emperor crossed the Niemen at dawn…',check:'unres',after:['h4'],afterWhy:'the invasion begins',by:'agent',min:15,why:'The crossing of the border, seen from Napoleon’s side.'},
+ h6:{id:'h6',br:2,b:'wp',r:['wp10s','wp10e'],ai:'Borodino',after:['h4'],afterWhy:'tests his claim about causes on one battle',by:'agent',min:300,why:'The battle that let Napoleon take Moscow and still lose.'},
+ h7:{id:'h7',br:2,b:'wp',r:['wpe1','wpe12'],ai:'Second Epilogue',after:['h6'],afterWhy:'his general theory, after you see it used',by:'agent',min:150,why:'Tolstoy’s theory of history. Dense, but it answers your “why” directly.'},
+ h8:{id:'h8',br:'end',kind:'note',t:'Your answer, one page',after:['h3','h7'],afterWhy:'compares the historians with Tolstoy',by:'agent',min:60,why:'Write your answer. Compare the historians with Tolstoy.'}}};
+ if(!chapters){delete p.items.h5;delete p.items.h6;delete p.items.h7;p.seq=p.seq.filter(i=>!['h5','h6','h7'].includes(i));
+  Object.assign(p.items.h4,{r:null,whole:1,ai:'War and Peace',min:3600,why:'The whole novel, about 60 hours. Allow chapters for a shorter route.'});p.items.h8.after=['h3','h4']}
+ for(const it of Object.values(p.items)){it.st='add';it.keep=it.check!=='unres';it.mark='none'}
+ return p}
+function test(){return{id:'test',goal:'Partial chapter check (test book)',rev:1,accepted:'28 Dec',hpw:1,weeks:1,week:1,behind:0,drafts:'locked',
+ branches:['Partial chapter'],hist:['Rev 1 · You made this path by hand.'],seq:['t1'],items:{
+ t1:{id:'t1',br:0,b:'hia',r:['hi','hi'],part:{label:'Introduction, opening lines',from:0,to:206,of:1900,
+   start:'sanguine:1:1:0:704f0fb0dd187d67c6b8b2ef75a175bc9cce2fc9417d5f46d0b69998fcfbf98c',end:'sanguine:1:1:206:704f0fb0dd187d67c6b8b2ef75a175bc9cce2fc9417d5f46d0b69998fcfbf98c'},
+   mark:'none',by:'you',min:2,why:'Checks that a step can cover part of a chapter. The range ends where “With their frequent repetitions,” starts.'}}}}
+
+// ---------- helpers ----------
+const $=(s,r=document)=>r.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone=o=>JSON.parse(JSON.stringify(o));
+const EMBED=window.parent!==window;
+const S={view:'home',pid:null,sel:null,mode:'outline',showAlt:{},picker:null,ask:null,paths:{econ:econ(),test:test()},order:['econ','test'],notes:{},
+ form:{goal:'',hpw:4,chapters:true,own:true,notice:null,step:-1}};
+const P=()=>S.paths[S.pid];
+const isOpt=it=>!!it.in;
+function chk(it){if(!it||it.kind)return null;if(!B[it.b].lib)return'nil';return it.check||'ok'}
+const live=it=>it&&it.st!=='add';
+const startable=it=>!it.kind&&chk(it)==='ok';
+function entries(it){if(!it.r)return[];const a=TOC[it.r[0]],z=TOC[it.r[1]];return B[it.b].toc.slice(a.i,z.i+1).map(r=>TOC[r[0]])}
+function band(it){if(!it.r)return[0,1];const a=TOC[it.r[0]],z=TOC[it.r[1]];if(it.part){const k=a.e-a.s;return[a.s+k*it.part.from/it.part.of,a.s+k*it.part.to/it.part.of]}return[a.s,z.e]}
+function coverage(it){const c=chk(it);if(c!=='ok'&&c!=='chg')return null;if(it.part)return COV[`${it.r[0]}@${it.part.from}-${it.part.to}`]||0;
+ if(!it.r)return COV[it.b+':all']||0;let t=0,w=0;for(const e of entries(it)){const k=e.e-e.s;t+=(COV[e.id]||0)*k;w+=k}return w?t/w:0}
+function rangeLabel(it){if(it.kind)return'';const c=chk(it);if(c==='nil')return'Title and author only';if(c==='unres'&&!it.r)return'No matching place in your copy';
+ if(it.part)return it.part.label;if(!it.r)return'Whole book';const a=TOC[it.r[0]],z=TOC[it.r[1]];if(a===z)return a.label+(a.title?' · '+a.title:'');
+ const i=a.label.lastIndexOf(' '),j=z.label.lastIndexOf(' ');return a.label.slice(0,i)===z.label.slice(0,j)?a.label.slice(0,i)+'s '+a.label.slice(i+1)+'–'+z.label.slice(j+1):a.label+' – '+z.label}
+const title=it=>it.kind?it.t:B[it.b].t;
+function shortName(p,id){const it=p.items[id];if(!it)return'a removed step';if(it.kind)return it.t;const c=chk(it);return c==='ok'||c==='chg'?`${B[it.b].t}, ${rangeLabel(it)}`:B[it.b].t}
+function markOf(p,id){const it=p.items[id];if(!it)return'none';return it.kind==='choice'?markOf(p,it.pick):(it.mark||'none')}
+function prereqs(p,it){return[...(it.after||[]),...(it.in?p.items[it.in]?.after||[]:[])]}
+function readingOrder(p){const out=[];for(const id of p.seq){const it=p.items[id];if(!it)continue;if(it.kind==='choice'){const o=p.items[it.pick];if(o)out.push(o)}else out.push(it)}return out}
+function nextUp(p){if(!p.rev)return null;if(p.pin){const it=p.items[p.pin];if(it&&live(it)&&startable(it))return it}
+ return readingOrder(p).find(it=>live(it)&&startable(it)&&!['understood','skipped'].includes(it.mark)&&prereqs(p,it).every(id=>markOf(p,id)!=='none'))||null}
+function hours(m){return m>=60?(Math.round(m/6)/10)+' h':m+' min'}
+function remaining(p){return readingOrder(p).filter(it=>live(it)&&!['understood','skipped'].includes(it.mark)).reduce((t,it)=>t+(it.min||0)*(1-(coverage(it)||0)),0)}
+function draftCount(p){return Object.values(p.items).filter(it=>it.st&&it.kind!=='choice').length}
+function keptCount(p){return Object.values(p.items).filter(it=>it.st&&it.kind!=='choice'&&it.keep).length}
+function branchStats(p,br){const its=p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br&&live(it)).map(it=>it.kind==='choice'?p.items[it.pick]:it).filter(Boolean);
+ const u=its.filter(it=>it.mark==='understood').length;return`${u} of ${its.length} understood`}
+
+// ---------- glyphs ----------
+// book outline = the edition; grey band = the chosen range, where it sits in the book; red fill = reading coverage
+function glyph(it,w=16,h=44){
+ const open=`<svg class="gl" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`;
+ if(it.kind==='note')return open+`<rect x="1" y="${h/2-w/2+1}" width="${w-2}" height="${w-2}" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.5"/><path d="M4 ${h/2-1}h${w-8}M4 ${h/2+3}h${w-11}" stroke="var(--ink)" stroke-width="1.2"/></svg>`;
+ if(it.kind==='choice')return open+`<path d="M${w-3} 4H3V${h-4}H${w-3}" fill="none" stroke="var(--ink)" stroke-width="2.5"/><path d="M7 ${h/2}h${w-9}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="2 2"/></svg>`;
+ const c=chk(it),[s,e]=band(it),cov=coverage(it),ih=h-4,y0=2+s*ih,bh=Math.max(3,(e-s)*ih);
+ let o=open+`<rect x="1" y="1" width="${w-2}" height="${h-2}" fill="var(--paper)" stroke="${c==='unres'?'var(--red)':'var(--ink)'}" stroke-width="1.6"${c==='nil'?' stroke-dasharray="3 2.6"':''}/><path d="M4.5 2V${h-2}" stroke="var(--ink)" stroke-width=".8" opacity=".45"/>`;
+ if(c==='ok'||c==='chg'){o+=`<rect x="5.5" y="${y0}" width="${w-7.5}" height="${bh}" fill="${c==='chg'?'url(#hz)':'color-mix(in srgb,var(--ink) 24%,var(--paper))'}"/>`;
+  if(cov)o+=`<rect x="5.5" y="${y0}" width="${w-7.5}" height="${Math.max(1.5,bh*cov)}" fill="var(--red)"/>`;
+  if(it.r)o+=`<path d="M${w+1.5} ${y0+bh/2}l4.5-3.5v7z" fill="var(--ink)"/>`}
+ if(c==='unres')o+=`<text x="${w/2+1.5}" y="${h/2+5}" text-anchor="middle" font-family="system-ui" font-weight="800" font-size="${w*.85}" fill="var(--red)">!</text>`;
+ if(c==='nil')o+=`<text x="${w/2+1.5}" y="${h/2+4}" text-anchor="middle" font-family="system-ui" font-weight="700" font-size="${w*.7}" fill="var(--muted)">?</text>`;
+ return o+'</svg>'}
+const dot=(m,add)=>`<i class="dot ${m||'none'}${add?' add':''}"></i>`;
+const meter=v=>`<span class="meter" style="width:64px"><i style="width:${Math.round(v*100)}%"></i></span>`;
+
+// ---------- outline ----------
+const LX=i=>11+i*14;
+function lanes(p,br,kind=''){const nb=p.branches.length,w=LX(nb-1)+11;let h=`<span class="lanes" style="width:${w}px">`;
+ if(kind==='root'||kind==='end'){const x0=LX(0);let d='';for(let i=0;i<nb;i++)d+=kind==='root'?`M${x0} 29C${x0} 48 ${LX(i)} 40 ${LX(i)} 66`:`M${LX(i)} 0C${LX(i)} 18 ${x0} 10 ${x0} 29`;
+  h+=`<svg width="${w}" height="66"><path d="${d}" fill="none" stroke="var(--ink)" stroke-width="1.5"/></svg>`}
+ else for(let i=0;i<nb;i++)h+=`<i class="ln${i===br?' on':''}" style="left:${LX(i)}px"></i>`;
+ return h+'</span>'}
+function sig(p,it){if(it.kind==='choice'){const n=it.opts.filter(o=>p.items[o]).length;return`<span class="sig"><span class="meta">${n} options<br>1 picked</span>${keepBtn(it)}</span>`}
+ const c=chk(it),cov=coverage(it);let s='<span class="sig">';
+ if(it.kind!=='note')s+=cov==null?`<span class="meta">Read —</span>`:`${meter(cov)}<span class="meta">Read ${Math.round(cov*100)}%</span>`;
+ s+=`<span class="meta">${MARKS.find(m=>m[0]===(it.mark||'none'))[1]}</span>`;
+ if(c)s+=`<span class="meta${c==='ok'?'':' bad'}">${CHECK[c]}</span>`;
+ return s+keepBtn(it)+'</span>'}
+function keepBtn(it){if(!it.st||it.kind==='choice')return'';const lab=it.st==='del'?(it.keep?'Remove':'Keep it'):(it.keep?'Included':'Left out');
+ return`<button class="keep" data-keep="${it.id}" aria-pressed="${!!it.keep}" title="Include this change when you accept">${lab}</button>`}
+function stTag(it){return it.st==='add'?'<span class="tag red">+ Draft</span> ':it.st==='del'?'<span class="tag red">− Remove</span> ':it.st==='edit'?'<span class="tag red">~ Change</span> ':''}
+function itemRow(p,it,br,cls=''){const nu=nextUp(p);const c=chk(it);
+ const diff=p.rev>0&&it.st?' draft':'';const del=it.st==='del'&&it.keep?' del':'';
+ const after=prereqs(p,it).filter(id=>!it.in||!(p.items[it.in].after||[]).includes(id));
+ let meta=[];if(it.kind!=='choice'&&it.kind!=='note')meta.push(B[it.b].a);if(it.min)meta.push(hours(it.min));if(after.length)meta.push('After: '+after.map(id=>shortName(p,id)).join(' + '));
+ if(it.opt||(it.st==='edit'&&it.patch?.opt))meta.push('Optional');
+ return`<div class="row${cls}${diff}${del}" data-sel="${it.id}" ${S.sel===it.id?'aria-current="true"':''}>${lanes(p,br)}${dot(it.mark,it.st==='add')}${glyph(it)}
+ <button class="txt" data-sel="${it.id}">${stTag(it)}${nu&&nu.id===it.id?'<span class="tag red">Next up</span> ':''}${p.pin===it.id?'<span class="tag">Pinned</span> ':''}<b>${esc(title(it))}</b>
+ <span class="rng">${esc(rangeLabel(it)||it.why)}</span>${it.st==='edit'&&it.desc?`<span class="meta" style="color:var(--red)">Draft change: ${esc(it.desc)}</span>`:''}${it.ai&&(c==='nil'||c==='unres')?`<span class="meta">Agent says: ${esc(it.ai)}</span>`:''}<span class="meta">${esc(meta.join(' · '))}</span></button>${sig(p,it)}</div>`}
+function outline(p){let h=`<div class="tree" role="list">`;
+ h+=`<div class="row root">${lanes(p,-1,'root')}<i class="dot sq" style="left:${LX(0)}px"></i><span class="txt" style="padding-left:6px"><span class="kick">Goal</span><b>${esc(p.goal)}</b></span></div>`;
+ p.branches.forEach((name,br)=>{const its=p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br);if(!its.length)return;
+  h+=`<div class="row bh">${lanes(p,br)}<i class="dot sq" style="left:${LX(br)}px;width:10px;height:10px;margin-left:-5px;top:20px"></i><span class="txt" style="padding-left:8px"><b>${esc(name)}</b><span class="meta">${p.rev?branchStats(p,br):its.length+(its.length>1?' steps':' step')+' drafted'}</span></span></div>`;
+  for(const it of its){
+   if(it.kind==='choice'){h+=`<div class="row ch${p.rev>0&&it.st?' draft':''}" data-sel="${it.id}" ${S.sel===it.id?'aria-current="true"':''}>${lanes(p,br)}${glyph(it,16,30).replace('class="gl"','class="gl" style="margin:9px 12px 0 4px"')}<button class="txt" data-sel="${it.id}">${stTag(it)}<b>Read one of · ${esc(it.t.replace(/: read one$/,''))}</b>${it.after?`<span class="meta">After: ${esc(it.after.map(id=>shortName(p,id)).join(' + '))} — ${esc(it.afterWhy)}</span>`:''}</button>${sig(p,it)}</div>`;
+    const opts=it.opts.map(o=>p.items[o]).filter(Boolean);const picked=opts.filter(o=>o.id===it.pick),others=opts.filter(o=>o.id!==it.pick);
+    for(const o of picked)h+=itemRow(p,o,br,' opt');
+    if(others.length){if(S.showAlt[it.id])for(const o of others)h+=itemRow(p,o,br,' opt unpicked');
+     h+=`<div class="row more">${lanes(p,br)}<span style="width:32px;flex:none"></span><button class="txt" data-alt="${it.id}">${S.showAlt[it.id]?'Hide the other option':`Show ${others.length} other option${others.length>1?'s':''}`}</button></div>`}
+   }else h+=itemRow(p,it,br)}});
+ const end=p.seq.map(i=>p.items[i]).filter(it=>it&&it.br==='end');
+ for(const it of end)h+=itemRow(p,it,-1,' end').replace(/<span class="lanes"[\s\S]*?<\/span>/,lanes(p,-1,'end')).replace('class="dot ','style="left:'+LX(0)+'px" class="dot ');
+ return h+'</div>'}
+// put the learning dot on the row's own lane
+function placeDots(root){root.querySelectorAll('.row[data-sel]').forEach(r=>{const p=P(),it=p.items[r.dataset.sel];const d=r.querySelector(':scope>.dot');if(!d||!it||d.style.left)return;
+ const br=it.in?p.items[it.in].br:it.br;d.style.left=(br==='end'?LX(0):LX(br))+'px'})}
+
+// ---------- map ----------
+function wrap(s,n,max){const words=s.split(' '),out=[];let cur='';for(const w of words){if((cur+' '+w).trim().length>n){out.push(cur);cur=w}else cur=(cur+' '+w).trim()}out.push(cur);
+ if(out.length>max){out.length=max;out[max-1]=out[max-1].replace(/.{0,1}$/,'…')}return out.filter(Boolean)}
+function map(p){const nb=p.branches.length,avail=Math.max(340,($('#main').clientWidth||700)-36),colW=Math.max(150,Math.min(250,Math.floor(avail/nb))),W=colW*nb,slot=104,top=126;
+ const cols=p.branches.map((_,br)=>p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br));const depth=Math.max(1,...cols.map(c=>c.length));
+ const endY=top+depth*slot+34,H=endY+110,pos={};let svg='',edges='',gx=W/2;
+ cols.forEach((its,br)=>{const lx=br*colW+16;its.forEach((it,k)=>{pos[it.id]={x:lx,y:top+k*slot+20};if(it.kind==='choice')it.opts.forEach(o=>pos[o]=pos[it.id])})});
+ // trunk and branches
+ edges+=`<path d="M${gx} 58V76" stroke="var(--ink)" stroke-width="3"/>`;
+ cols.forEach((its,br)=>{const lx=br*colW+16;if(!its.length)return;const last=pos[its[its.length-1].id].y;
+  edges+=`<path d="M${gx} 76H${lx}V${endY-16}H${gx}V${endY}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linejoin="miter"/>`;
+  svg+=`<text class="bn" x="${lx+12}" y="98">${esc(p.branches[br].toUpperCase().slice(0,Math.floor(colW/7.4)))}</text>`});
+ // cross-branch "after" links
+ for(const it of Object.values(p.items)){const t=pos[it.id];if(!t||it.br==='end'||it.in)continue;for(const a of it.after||[]){const s=pos[a];if(!s||s.x===t.x)continue;
+  // orthogonal route: out of the gap under the source row, along the clear gutter left of the target lane
+  const gy=s.y+slot-28,gx2=t.x-12;edges+=`<path d="M${s.x} ${gy}H${gx2}V${t.y}H${t.x-9}" fill="none" stroke="var(--ink)" stroke-width="1.4" stroke-dasharray="4 3"/><path d="M${t.x-7} ${t.y}l-6-3.5v7z" fill="var(--ink)"/>`}}
+ // goal
+ svg+=`<g class="node" tabindex="0" role="button" aria-label="Goal"><rect x="${Math.max(4,gx-170)}" y="6" width="${Math.min(340,W-8)}" height="52" fill="var(--ink)"/>`+
+  wrap(p.goal,Math.floor(Math.min(340,W-8)/7.6),2).map((l,i)=>`<text class="t1" x="${gx}" y="${28+i*17}" text-anchor="middle" style="fill:var(--paper)">${esc(l)}</text>`).join('')+'</g>';
+ const nu=nextUp(p);
+ const node=(it,x,y,w)=>{const sh=it.kind==='choice'?p.items[it.pick]:it;if(!sh)return'';const c=chk(sh);const tl=Math.max(10,Math.floor((w-62)/6.8));
+  let g=`<g class="node${S.sel===it.id||S.sel===sh.id?' sel':''}" data-sel="${sh.id}" tabindex="0" role="button" aria-label="${esc(title(sh))}">`;
+  g+=`<rect x="${x+9}" y="${y-22}" width="${w-29}" height="${slot-12}" fill="var(--paper)"/><rect class="hit" x="${x-12}" y="${y-22}" width="${w-8}" height="${slot-8}"/>`;
+  if(it.st||sh.st)g+=`<rect x="${x-12}" y="${y-22}" width="${w-8}" height="${slot-8}" fill="none" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+  if(it.kind==='choice')g+=`<g transform="translate(${x+17},${y-14})" opacity=".45">${glyph(p.items[it.opts.find(o=>o!==it.pick)]||sh,20,54).replace(/class="gl"[^>]*>/,'>').replace('<svg','<g').replace('</svg>','</g>')}</g>`;
+  g+=`<g transform="translate(${x+12},${y-18})">${glyph(sh,20,54).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</g>`;
+  g+=`<circle cx="${x}" cy="${y}" r="7" fill="${sh.mark==='understood'?'var(--ink)':'var(--paper)'}" stroke="${it.st==='add'||sh.st==='add'?'var(--red)':'var(--ink)'}" stroke-width="2"/>`;
+  if(sh.mark==='learning')g+=`<path d="M${x} ${y-6}a6 6 0 0 0 0 12z" fill="var(--ink)"/>`;
+  if(sh.mark==='skipped')g+=`<path d="M${x-5} ${y+5}L${x+5} ${y-5}" stroke="var(--ink)" stroke-width="2"/>`;
+  let ty=y-8;const tx=x+44;
+  const kick=it.kind==='choice'?'READ ONE OF':nu&&nu.id===sh.id?'NEXT UP':it.st==='add'?'+ DRAFT':it.st==='del'?'− REMOVE':'';
+  if(kick){g+=`<text class="t3" x="${tx}" y="${ty}">${kick}</text>`;ty+=14}
+  for(const l of wrap(title(sh),tl,2)){g+=`<text class="t1" x="${tx}" y="${ty}"${it.st==='del'&&it.keep?' text-decoration="line-through"':''}>${esc(l)}</text>`;ty+=15}
+  const sub=c==='ok'||c==='chg'?rangeLabel(sh):CHECK[c]||'';for(const l of wrap(sub,tl,2)){g+=`<text class="t2" x="${tx}" y="${ty}"${c&&c!=='ok'?' style="fill:var(--red)"':''}>${esc(l)}</text>`;ty+=13}
+  return g+'</g>'};
+ cols.forEach((its,br)=>its.forEach(it=>{const q=pos[it.id];svg+=node(it,q.x,q.y,colW)}));
+ for(const it of p.seq.map(i=>p.items[i]).filter(it=>it&&it.br==='end'))svg+=node(it,gx,endY+8,Math.min(260,colW+60));
+ return`${W>avail+20?'<p class="meta" style="margin:8px 0 0">Scroll sideways to see every branch.</p>':''}<div class="mapwrap"><svg class="map" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Path map">${edges}${svg}</svg></div>`}
+
+// ---------- views ----------
+function pathView(p){const nu=nextUp(p);let h=`<div class="pane">`;
+ h+=`<div class="goal"><span class="kick">${p.rev?`Path · rev ${p.rev} · accepted ${esc(p.accepted)}`:'Draft path · not accepted yet'}</span><h2>${esc(p.goal)}</h2>
+ <div class="line meta"><span>${p.branches.length} branches</span><span>${readingOrder(p).filter(it=>!it.kind).length} readings</span><span>${p.hpw} h a week</span>${p.rev?`<span>about ${hours(Math.round(remaining(p)))} left</span>`:''}</div></div>`;
+ if(p.rev&&p.weeks){h+=`<div class="pace"><span class="weeks" aria-label="Week ${p.week} of ${p.weeks}">${Array.from({length:p.weeks},(_,i)=>`<i class="${i<p.week-1?'done':i===p.week-1?'now':''}"></i>`).join('')}</span>`;
+  h+=p.behind?`<p>Week ${p.week} of ${p.weeks}. You planned to finish Book I, Chapter IV last week. <b>Missed time does not pile up.</b></p><button class="outline" data-act="catchup">Catch me up</button>`:`<p>Week ${p.week} of ${p.weeks}. No backlog: a missed week moves the plan, it never doubles the next one.</p>`;h+='</div>'}
+ if(p.draft){const n=draftCount(p),k=keptCount(p),stale=p.rev&&p.draft.base!==p.rev;
+  h+=`<div class="draftbar"><span class="kick">Draft ${p.rev?`rev ${p.draft.rev} · ${n} change${n>1?'s':''}`:`· ${n} steps`} from ${AGENT.name}</span>
+  <p>${p.rev?`You asked: “${esc(p.draft.ask)}”. Your marks and reading are not touched.`:'Nothing is in your path until you accept. Leave out any step you don’t want.'}${stale?' <b>Your path changed after this draft. Check each change.</b>':''}</p>
+  <div class="acts"><button class="solid" data-act="accept" ${k?'':'disabled'}>Accept ${k} of ${n}${p.rev?'':' as rev 1'}</button><button class="outline" data-act="decline">Decline draft</button></div></div>`}
+ else if(nu){const cov=coverage(nu);h+=`<div class="next" aria-label="Next up">${glyph(nu,26,72)}<span class="kick">Next up${p.pin===nu.id?' · pinned by you':''}</span><strong>${esc(title(nu))}</strong><span class="rng">${esc(rangeLabel(nu))}</span>
+  <span class="meta">Read ${Math.round(cov*100)}% · ${MARKS.find(m=>m[0]===nu.mark)[1]} · ${CHECK.ok} · ${hours(Math.max(1,Math.round(nu.min*(1-cov))))} left</span>
+  <div class="acts"><button class="solid" data-open="${nu.id}">${cov>0?'Continue reading':'Start reading'}</button><button class="outline" data-sel="${nu.id}">Details</button></div></div>`}
+ else if(p.rev){const blocked=readingOrder(p).filter(it=>!it.kind&&live(it)&&!['understood','skipped'].includes(it.mark)&&!startable(it));
+  h+=`<div class="next none"><span class="kick">Next up</span><p><b>Nothing can start yet.</b> ${blocked.length?esc(blocked.map(it=>`${title(it)}: ${CHECK[chk(it)].toLowerCase()}`).join('; '))+'.':'You marked every step.'}</p></div>`}
+ const locked=p.drafts==='locked';
+ h+=`<div class="agent"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg><span class="who"><b>${AGENT.name}</b> can draft for this path: <b>${locked?'locked':'allowed'}</b>.<br><span class="meta">${AGENT.grant} · reads ${AGENT.scope.length} editions · until ${AGENT.until}</span></span>
+  <button class="link" data-act="lock">${locked?'Allow drafts':'Lock path'}</button><button class="link" data-act="agents">Manage access</button></div>`;
+ h+=`<div class="bar"><span class="seg" role="group" aria-label="Tree view"><button data-mode="outline" aria-pressed="${S.mode==='outline'}">Outline</button><button data-mode="map" aria-pressed="${S.mode==='map'}">Map</button></span><span class="grow"></span>
+  ${p.rev?`<button class="outline" data-act="ask" ${locked||p.draft?'disabled':''} title="${locked?'Drafts are locked for this path':''}">Ask for a draft</button>`:''}</div>`;
+ h+=S.mode==='map'?map(p):outline(p);
+ return h+`<p class="meta" style="margin-top:14px">Lines are branches. Dots are your learning marks. Book shapes show the range and how much you read. <button class="link" data-act="key" style="min-height:0;font:inherit">Key</button></p></div>`}
+
+function thumb(p){const nb=p.branches.length,w=64,h=84;let s=`<svg class="thumb" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect x="22" y="6" width="20" height="8" fill="var(--ink)"/>`;
+ p.branches.forEach((_,br)=>{const x=nb===1?32:12+br*(40/(nb-1));s+=`<path d="M32 14C32 22 ${x} 18 ${x} 26V62C${x} 70 32 66 32 74" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
+  p.seq.map(i=>p.items[i]).filter(it=>it&&it.br===br).forEach((it,k)=>{const sh=it.kind==='choice'?p.items[it.pick]:it;const m=sh?.mark;s+=`<circle cx="${x}" cy="${30+k*12}" r="3.6" fill="${m==='understood'?'var(--ink)':m==='learning'?'var(--red)':'var(--paper)'}" stroke="${it.st?'var(--red)':'var(--ink)'}" stroke-width="1.5"/>`})});
+ return s+`<rect x="27" y="72" width="10" height="8" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.5"/></svg>`}
+function homeView(){let h=`<div class="pane"><div class="acts" style="margin-top:16px"><button class="solid" data-go="new">New path from a goal</button></div><h2 class="h2">Your paths</h2>`;
+ for(const id of S.order){const p=S.paths[id];if(!p)continue;const nu=nextUp(p);
+  h+=`<div class="card">${thumb(p)}<div><span class="kick">${p.draft&&!p.rev?`Draft from ${AGENT.name} · waiting for you`:`Rev ${p.rev}${p.draft?' · draft waiting':''}${p.weeks?` · week ${p.week} of ${p.weeks}`:''}`}</span><h3>${esc(p.goal)}</h3>
+  <span class="meta">${nu?`Next up: ${esc(title(nu))}, ${esc(rangeLabel(nu))} · read ${Math.round(coverage(nu)*100)}%`:p.rev?'No step can start yet':`${draftCount(p)} steps to review`}</span>
+  <div class="acts">${nu?`<button class="solid" data-open="${nu.id}" data-pid="${id}">Resume</button>`:''}<button class="outline" data-path="${id}">${p.draft&&!p.rev?'Review draft':'Open path'}</button></div></div></div>`}
+ return h+`<p class="meta" style="margin-top:16px">Resume starts your Next up. Each path keeps its own learning marks. Reading coverage belongs to the book, so every path that uses it shares it.</p></div>`}
+function newView(){const f=S.form;const ex=['Why did Napoleon’s invasion of Russia fail in 1812?','Understand why some nations grow rich'];
+ let h=`<div class="pane"><h2 class="h2">New path from a goal</h2><label class="label" for="goalin" style="display:block;margin-top:14px">What do you want to understand?</label>
+ <textarea id="goalin" class="goalin" maxlength="80" placeholder="A question, a period, a field">${esc(f.goal)}</textarea><div class="meta">${f.goal.length}/80</div>
+ <div class="chips">${ex.map(e=>`<button class="chip" data-ex="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+ <div class="opts"><label><span>Time each week</span><select id="hpw">${[2,4,6].map(n=>`<option ${n==f.hpw?'selected':''} value="${n}">${n} hours</option>`).join('')}</select></label>
+ <label><span>Allow chapters, not only whole books</span><input type="checkbox" id="optCh" ${f.chapters?'checked':''}></label></div>
+ <div class="note"><b>${AGENT.name}</b> reads titles and contents of ${AGENT.scope.length} editions you allowed. It sends a draft. Your device checks each step against your books, and you accept. <button class="link" data-act="agents" style="min-height:0">Manage access</button></div>`;
+ if(f.notice)h+=`<div class="note warn">${f.notice}</div>`;
+ if(f.step>=0)h+=`<ol class="steps">${['Reading your goal','Looking at contents of War and Peace, The Wealth of Nations and one test book','Naming places by each book’s own contents','Checking every step on this device'].map((s,i)=>`<li class="${i<=f.step?'on':''}">${s}</li>`).join('')}</ol>`;
+ return h+`<div class="acts"><button class="solid" data-act="draft" ${f.step>=0?'disabled':''}>Ask for a draft</button><button class="outline" data-go="home">Cancel</button></div></div>`}
+
+// ---------- detail ----------
+function key(){const k=(sw,t)=>`<div><span class="sw">${sw}</span><span>${t}</span></div>`;
+ const g=(o)=>glyph(Object.assign({id:'k',b:'wn',r:['wn4','wn4']},o),16,44);
+ return`<div class="key"><h4>Book shape: range and reading</h4>${k(glyph({b:'wp',whole:1},16,44),'Whole book. The outline is the edition.')}${k(glyph({b:'moby',r:['m89','m89']},16,44),'A range. The grey band and the pointer show where it sits in the book.')}
+ ${k(g({}),'Red fill is reading coverage, from your furthest confirmed place. Rereading an earlier chapter never lowers it.')}
+ <h4>Check: can Ink find it?</h4>${k(g({}),'<b>Verified.</b> Contents entry and opening words match your copy.')}${k(glyph({b:'ostrom'},16,44),'<b>Not in library.</b> Title and author only. No range, can’t start.')}
+ ${k(glyph({b:'wp',check:'unres'},16,44),'<b>Unresolved.</b> The agent named a place your copy does not have.')}${k(g({check:'chg'}),'<b>Changed.</b> The text changed since the check. Check again.')}
+ <h4>Learning mark: only you set it</h4>${MARKS.map(([m,t])=>k(dot(m),t)).join('')}${k(dot('none',1),'In a draft. Not in your path yet.')}
+ <h4>Tree</h4>${k('<span class="glyphline" style="display:block;width:3px;height:40px;background:var(--ink)"></span>','A branch. Read branches in any order.')}${k(glyph({kind:'choice'},16,30),'Read one of. Picking one hides the others; nothing is deleted.')}
+ ${k('<span class="meta">After:</span>','A suggestion with a reason. It never locks a step.')}</div>`}
+function detailHtml(){const p=P();if(!p)return'';const close=`<button class="closeDetail" data-act="close" aria-label="Back to path"><svg class="ic" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`;
+ if(S.sel==='key'||!S.sel)return`<div class="dhead"><span class="label">${S.sel==='key'?'Key':'Path'}</span>${close}</div><div class="dbody">${!S.sel&&p.hist.length?`<div class="sec" style="margin-top:0"><span class="label">History · you own every revision</span><ol class="hist">${p.hist.map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div><div class="sec"><span class="label">Key</span></div>`:''}${key()}</div>`;
+ if(S.sel==='ask')return askHtml(p,close);
+ if(String(S.sel).startsWith('go:')){const it=p.items[S.sel.slice(3)];if(it)return handoffHtml(p,it,close);S.sel=null;return detailHtml()}
+ const it=p.items[S.sel];if(!it){S.sel=null;return detailHtml()}
+ const br=it.in?p.items[it.in].br:it.br,bname=br==='end'?'End of path':p.branches[br];
+ let h=`<div class="dhead"><span class="label">${it.st==='add'?'Draft step':it.kind==='choice'?'Choice':'Step'}</span>${close}</div><div class="dbody">`;
+ h+=`<span class="kick">${esc(bname)}${it.in?' · read one of':''}</span>${it.st?' '+stTag(it):''}<h3>${esc(title(it))}</h3>`;
+ if(it.st==='edit')h+=`<p class="note warn">Draft change: ${esc(it.desc)}</p>`;if(it.st==='del')h+=`<p class="note warn">${AGENT.name} suggests removing this step. Your marks on it would go with it.</p>`;
+ if(it.kind==='choice')return h+choiceHtml(p,it)+'</div>';
+ const c=chk(it),cov=coverage(it),b=it.kind?null:B[it.b];
+ if(b)h+=`<div class="by">${esc(b.a)}${b.lib?` · ${esc(b.ed)}`:''}</div>`;
+ if(b)h+=`<div class="rngbig">${glyph(it,22,60)}<div><b>${esc(rangeLabel(it))}</b>${c==='nil'?'<div class="meta">Ink can’t see the contents of a book you don’t have.</div>':it.r&&!it.part?`<div class="meta">Named by your edition’s contents. ${entries(it).length>1?entries(it).length+' entries, read in order':''}</div>`:''}</div></div>`;
+ if(it.ai&&c==='nil')h+=`<p class="ai">${AGENT.name} says: <b>${esc(it.ai)}</b>. Ink can’t check this name until the book is in your library.</p>`;
+ else if(it.ai&&c==='unres')h+=`<p class="ai">${AGENT.name} called it <b>${esc(it.ai)}</b> and quoted “${esc(it.aiQuote)}”. Your copy has no entry with that name, and the quote is not in it. Agents can invent chapter names.</p>`;
+ else if(it.ai)h+=`<p class="ai">${AGENT.name} called it “${esc(it.ai)}”. Ink shows your edition’s own name.</p>`;
+ if(S.picker===it.id)h+=pickerHtml(p,it);
+ // three signals
+ h+=`<div class="sigs">`;
+ if(!it.kind)h+=`<div><span class="label">Reading</span><div>${cov==null?'<b>—</b>':`${meter(cov).replace('width:64px','width:100%')}<b style="display:block;margin-top:6px">${Math.round(cov*100)}% of this range</b>`}<p>${cov==null?'Counts once the book is in your library and checked.':'From your furthest confirmed place in this edition. Shared with other paths that use it.'}</p></div></div>`;
+ h+=`<div><span class="label">Learning</span><div><div class="marks" role="group" aria-label="Learning mark">${MARKS.map(([m,t])=>`<button data-mark="${m}" aria-pressed="${(it.mark||'none')===m}" ${it.st==='add'?'disabled':''}>${dot(m)}${t}</button>`).join('')}</div><p>${it.st==='add'?'Accept the draft first.':'Only you set this. Finishing the reading does not set it.'}</p></div></div>`;
+ if(c){const msg={ok:'Contents entry and opening words match your copy.',nil:'Title and author only. Add the book and Ink will check the place.',unres:'Pick the right place from your copy’s contents, or leave the step out.',chg:'You replaced this book’s file on 12 Dec. The chapter text is different now.'}[c];
+  h+=`<div><span class="label">Check</span><div><span class="chk${c==='ok'?'':' bad'}">${c==='ok'?'✓':c==='nil'?'?':'!'} ${CHECK[c]}</span><p>${msg}</p>
+  ${c==='chg'?`<button class="outline" data-act="recheck" style="margin-top:8px">Check again</button>`:c==='unres'?`<button class="outline" data-act="pick" style="margin-top:8px">Choose from contents</button>`:c==='nil'?`<button class="outline" data-act="add" style="margin-top:8px">Add to library…</button>`:''}</div></div>`}
+ h+='</div>';
+ // actions
+ h+=`<div class="acts">`;
+ if(startable(it)&&live(it))h+=`<button class="solid" data-open="${it.id}">${cov>0?'Continue reading':'Start reading'}</button>`;
+ else if(!it.kind&&live(it))h+=`<button class="solid" disabled>${c==='nil'?'Not in your library':'Check first'}</button>`;
+ if(it.st)h+=`<button class="outline" data-keep="${it.id}" aria-pressed="${!!it.keep}">${it.st==='del'?(it.keep?'Keep this step':'Remove it'):(it.keep?'Leave out':'Include')}</button>`;
+ if(startable(it)&&live(it)&&p.pin!==it.id)h+=`<button class="outline" data-act="pin">Make next up</button>`;
+ if(p.pin===it.id)h+=`<button class="outline" data-act="unpin">Unpin</button>`;
+ if(b&&b.lib&&c!=='unres'&&S.picker!==it.id)h+=`<button class="outline" data-act="pick">Edit range</button>`;
+ if(live(it)&&!it.st&&it.kind!=='note')h+=`<button class="outline" data-act="remove">Remove</button>`;
+ h+='</div>';
+ if(it.kind==='note')h+=`<div class="sec"><span class="label">Your note</span><textarea id="noteTxt" style="width:100%;min-height:120px;border:var(--hair);border-radius:var(--radius);padding:10px;background:var(--paper);font:16px/1.4 var(--serif)" placeholder="Write your answer here. It stays on this device.">${esc(S.notes[p.id]||'')}</textarea></div>`;
+ const pre=prereqs(p,it);if(pre.length)h+=`<div class="sec"><span class="label">After</span>${pre.map(id=>`<button class="alt" data-sel="${p.items[id]?.kind==='choice'?p.items[id].pick:id}"><span class="grow"><b>${esc(shortName(p,id))}</b><span class="meta">${MARKS.find(m=>m[0]===markOf(p,id))[1]}</span></span></button>`).join('')}<p class="meta" style="margin-top:6px">Reason: ${esc(it.afterWhy||p.items[it.in]?.afterWhy)}. A suggestion only. Nothing is locked.</p></div>`;
+ h+=`<div class="sec"><span class="label">${it.by==='agent'?`Why · ${AGENT.name}’s reason`:'Why · your reason'}</span><p>${esc(it.why)}</p></div>`;
+ if(it.r&&(c==='ok'||c==='chg')){const q=TOC[it.r[0]].q;if(q)h+=`<div class="sec"><span class="label">Preview · opening words in your copy</span><p class="quote">${esc(q)}</p></div>`}
+ else if(c==='nil')h+=`<div class="sec"><span class="label">Preview</span><p class="meta">None. You don’t have this book, so Ink shows only the agent’s reason.</p></div>`;
+ if(it.in){const ch=p.items[it.in],others=ch.opts.filter(o=>o!==it.id&&p.items[o]);if(others.length)h+=`<div class="sec"><span class="label">Alternatives · read one of</span>${others.map(o=>{const x=p.items[o];return`<div class="alt">${glyph(x,14,38)}<span class="grow"><b>${esc(title(x))}</b><span class="meta">${esc(x.why)}</span></span>${ch.pick===it.id&&!ch.st?`<button class="outline" data-pick="${o}">Read this instead</button>`:''}</div>`}).join('')}</div>`;
+  if(ch.pick!==it.id&&!ch.st)h+=`<div class="acts"><button class="solid" data-pick="${it.id}">Read this one instead</button></div>`}
+ if(it.part)h+=`<div class="sec"><span class="label">Exact range · resolved by the engine</span><p class="meta">Bytes ${it.part.from}–${it.part.to} of ${it.part.of} in “Introduction”.</p><p class="mono">start ${esc(it.part.start)}</p><p class="mono">end ${esc(it.part.end)}</p></div>`;
+ if(startable(it)&&live(it))h+=`<div class="sec"><span class="label">Demo</span><button class="link" data-act="read">Simulate 10 minutes of reading</button><p class="meta">Coverage rises. Your learning mark stays the same.</p></div>`;
+ return h+'</div>'}
+function choiceHtml(p,it){let h=it.after?`<p>After <b>${esc(it.after.map(id=>shortName(p,id)).join(' + '))}</b>: ${esc(it.afterWhy)}.</p>`:'';
+ h+=`<div class="sec"><span class="label">Options</span>${it.opts.map(o=>{const x=p.items[o];if(!x)return'';return`<div class="alt">${glyph(x,14,38)}<span class="grow"><b>${esc(title(x))}</b><span class="meta">${esc(rangeLabel(x))} · ${CHECK[chk(x)]}</span></span>${it.pick===o?'<span class="tag">Picked</span>':`<button class="outline" data-pick="${o}">Pick</button>`}</div>`}).join('')}
+ <p class="meta" style="margin-top:8px">Picking one hides the other. Nothing is deleted, and you can switch back.</p></div>`;return h}
+function pickerHtml(p,it){const toc=B[it.b].toc;const opt=(sel)=>toc.map(r=>`<option value="${r[0]}" ${sel===r[0]?'selected':''}>${esc(r[1])}${r[2]?' · '+esc(r[2]):''}</option>`).join('');
+ return`<div class="picker"><span class="label">Choose from ${esc(B[it.b].t)} contents</span><label for="pFrom">From</label><select id="pFrom">${opt(it.r?.[0]||(it.b==='wp'?'wp9b':toc[0][0]))}</select>
+ <label for="pTo">To</label><select id="pTo">${opt(it.r?.[1]||(it.b==='wp'?'wp9b':toc[0][0]))}</select>
+ <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" id="pWhole" ${it.whole?'checked':''} style="width:20px;height:20px;accent-color:var(--red)"> Whole book</label>
+ <p class="meta">These are your edition’s own names. The sample lists a few entries.</p><div class="acts"><button class="solid" data-act="savePick">Use this range</button><button class="outline" data-act="cancelPick">Cancel</button></div></div>`}
+const ASKS=[['own','Use more of my books'],['short','Make it shorter'],['money','Go deeper on money']];
+function askHtml(p,close){return`<div class="dhead"><span class="label">Ask for a draft</span>${close}</div><div class="dbody"><h3>What should change?</h3>
+ <div class="chips">${ASKS.map(([k,t])=>`<button class="chip" data-askc="${k}" aria-pressed="${S.ask===k}">${t}</button>`).join('')}</div>
+ <p class="meta">${AGENT.name} sends a draft revision of rev ${p.rev}. It can’t change your path, your marks or your place in a book. It sees only whether you accept.</p>
+ <div class="acts"><button class="solid" data-act="sendAsk" ${S.ask?'':'disabled'}>Ask ${AGENT.name}</button></div></div>`}
+
+// ---------- actions ----------
+let toastT;
+function toast(msg,undo){const t=$('#toast'),b=t.querySelector('button');t.querySelector('p').textContent=msg;b.hidden=!undo;b.onclick=()=>{t.hidden=true;undo()};t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,7000)}
+function edit(desc,fn,bump=true){const p=P(),snap=clone(p);fn(p);if(bump&&p.rev){p.rev++;p.hist.push(`Rev ${p.rev} · ${desc}`)}
+ render();toast(desc+(bump&&p.rev?` Now rev ${p.rev}.`:''),()=>{S.paths[snap.id]=snap;render()})}
+function drop(p,id){delete p.items[id];p.seq=p.seq.filter(x=>x!==id);if(p.pin===id)p.pin=null;
+ for(const it of Object.values(p.items)){if(it.after)it.after=it.after.filter(a=>a!==id);
+  if(it.kind==='choice'&&it.opts.includes(id)){it.opts=it.opts.filter(o=>o!==id);if(it.pick===id)it.pick=it.opts[0];if(!it.opts.length)drop(p,it.id)}}}
+// the desktop study holds only the first three chapters of War and Peace and Moby-Dick
+const SAMPLE=new Set(['wp1','m1']);
+const inSample=it=>B[it.b].open&&it.r&&!it.part&&entries(it).every(e=>SAMPLE.has(e.id));
+function openBook(it){if(inSample(it)){if(EMBED)parent.postMessage({ink:'desktop',goal:B[it.b].open},'*');else window.open('desktop.html#'+B[it.b].open,'_blank','noopener');
+  toast(`Opening ${B[it.b].t} in the desktop study at ${rangeLabel(it)}.`);return}
+ S.sel='go:'+it.id;S.picker=null;render();$('#detail').scrollTop=0}
+function handoffHtml(p,it,close){const c=coverage(it),a=it.r?TOC[it.r[0]]:null,z=it.r?TOC[it.r[1]]:null;
+ return`<div class="dhead"><span class="label">Reading handoff</span><button data-sel="${it.id}" aria-label="Back to step"><svg class="ic" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>${close}</div><div class="dbody">
+ <span class="kick">${c>0?'Continue':'Start'} · ${hours(Math.max(1,Math.round(it.min*(1-c))))} left</span><h3>${esc(B[it.b].t)}</h3><div class="by">${esc(B[it.b].a)} · ${esc(B[it.b].ed)}</div>
+ <div class="rngbig">${glyph(it,26,72)}<div><b>${esc(rangeLabel(it))}</b><div class="meta">Starts at: ${esc(a?a.label:'the beginning')}${it.part?`, byte ${it.part.from}`:''}<br>Stops after: ${esc(z?z.label:'the end')}${it.part?`, byte ${it.part.to}`:''}<br>Read so far: ${Math.round(c*100)}%</div></div></div>
+ ${a&&a.q?`<div class="sec"><span class="label">Opens on these words</span><p class="quote">${esc(a.q)}</p></div>`:''}
+ <div class="sec"><span class="label">In the app</span><p>Ink opens your copy at the start of the range and shows the range end in the progress bar. Your place in the book moves only as you read.</p></div>
+ <div class="note warn">${B[it.b].open?`The studio sample of ${esc(B[it.b].t)} has only its first three chapters, so it can’t open ${esc(rangeLabel(it))}. Nothing was opened.`:`The studio sample doesn’t include ${esc(B[it.b].t)}. Nothing was opened.`}</div>
+ <div class="acts"><button class="solid" data-act="read" data-id="${it.id}">Simulate 10 minutes of reading</button><button class="outline" data-sel="${it.id}">Back to step</button></div>
+ <p class="meta" style="margin-top:10px">Reading raises coverage only. Your learning mark stays yours to set.</p></div>`}
+function openAgents(){if(EMBED)parent.postMessage({ink:'agents',goal:'paths'},'*');else window.open('agents.html#paths','_blank','noopener')}
+function makeDraft(p,k){const add=(it,before)=>{Object.assign(it,{st:'add',keep:true,mark:'none',by:'agent'});p.items[it.id]=it;p.seq.splice(p.seq.indexOf(before),0,it.id)};
+ const del=id=>{const it=p.items[id];if(it)Object.assign(it,{st:'del',keep:true})};
+ const ed=(id,patch,desc)=>{const it=p.items[id];if(it)Object.assign(it,{st:'edit',keep:true,patch,desc})};
+ if(k==='own'){add({id:'e9',br:2,b:'wn',r:['wn7','wn7'],min:30,after:['e1'],afterWhy:'prices only matter once specialists trade',ai:'Smith on market prices',why:'You own this. Smith shows how market prices move around a “natural” price. It replaces a book you don’t have.'},'e7');del('e7')}
+ if(k==='short'){del('e6');ed('e8',{t:'Your answer, half a page'},'Ask for half a page, not one page.')}
+ if(k==='money'){add({id:'e10',br:0,b:'wn',r:['wn5','wn5'],min:60,after:['e2'],afterWhy:'Smith’s next step after money',ai:'real and nominal price',why:'You own it. Smith separates what things cost in work from what they cost in money.'},'e5');
+  add({id:'e11',br:0,b:'graeber',min:50,after:['e2'],afterWhy:'argues against Smith’s barter story',ai:'the chapter “The Myth of Barter”',why:'An anthropologist argues that barter economies were never common.'},'e5')}
+ p.draft={rev:p.rev+1,base:p.rev,ask:ASKS.find(a=>a[0]===k)[1]}}
+function accept(){const p=P(),snap=clone(p);let k=0,n=0;
+ for(const it of Object.values(p.items)){if(!it.st||!p.items[it.id])continue;if(it.kind==='choice'){it.keep=true}else{n++;if(it.keep)k++}
+  if(it.st==='add'){if(it.keep)delete it.st;else drop(p,it.id)}
+  else if(it.st==='del'){if(it.keep)drop(p,it.id);else delete it.st}
+  else{if(it.keep)Object.assign(it,it.patch);delete it.st;delete it.patch;delete it.desc}
+  delete it.keep}
+ const first=!p.rev;p.rev=first?1:p.rev+1;p.draft=null;
+ if(first){p.accepted='today';p.week=1;p.weeks=Math.max(2,Math.ceil(remaining(p)/60/p.hpw))}
+ p.hist.push(`Rev ${p.rev} · You accepted ${k} of ${n} ${first?'steps':'changes'} from ${AGENT.name}.`);
+ const st=k===n?'accepted':'partlyAccepted';S.sel=null;render();$('#main').scrollTop=0;
+ toast(`Rev ${p.rev} saved. ${AGENT.name} sees only: ${st}${k<n?` (${k} of ${n})`:''}. It never sees check states or marks.`,()=>{S.paths[snap.id]=snap;render()})}
+function decline(){const p=P(),snap=clone(p);for(const it of Object.values(p.items)){if(it.st==='add')drop(p,it.id);else if(it.st){delete it.st;delete it.keep;delete it.patch;delete it.desc}}p.draft=null;S.sel=null;
+ if(!p.rev){delete S.paths[p.id];S.order=S.order.filter(x=>x!==p.id);S.view='home'}
+ render();toast(`Draft declined. ${AGENT.name} sees only: declined.`,()=>{S.paths[snap.id]=snap;if(!S.order.includes(snap.id))S.order.unshift(snap.id);S.view='path';S.pid=snap.id;render()})}
+function act(a,el){const p=P(),it=p&&p.items[el?.dataset.id||S.sel];
+ switch(a){
+ case'close':S.sel=null;S.picker=null;render();break;
+ case'key':S.sel=S.sel==='key'?null:'key';render();break;
+ case'agents':openAgents();toast(EMBED?'Opening agent access for paths.':'Opened agents.html#paths in a new tab.');break;
+ case'lock':edit(p.drafts==='locked'?`${AGENT.name} may send drafts for this path again.`:`Path locked. ${AGENT.name} can’t send drafts for it.`,q=>q.drafts=q.drafts==='locked'?'allowed':'locked',false);break;
+ case'catchup':edit('Today moved forward one week. Nothing was marked done, and nothing was added to this week.',q=>{q.behind=0;q.weeks++},false);break;
+ case'accept':accept();break;
+ case'decline':decline();break;
+ case'ask':S.sel='ask';S.ask=null;render();break;
+ case'sendAsk':{const snap=clone(p);makeDraft(p,S.ask);S.sel=null;render();$('#main').scrollTop=0;toast(`${AGENT.name} sent draft rev ${p.draft.rev}. Review it in the tree.`,()=>{S.paths[snap.id]=snap;render()});break}
+ case'recheck':edit(`Checked ${title(it)} on this device. The contents entry and opening words match.`,()=>{delete it.check},false);break;
+ case'pick':S.picker=it.id;render();break;
+ case'cancelPick':S.picker=null;render();break;
+ case'savePick':{const whole=$('#pWhole').checked;let a1=TOC[$('#pFrom').value],z=TOC[$('#pTo').value];if(a1.i>z.i)[a1,z]=[z,a1];
+  const wasUnres=it.check==='unres';S.picker=null;
+  edit(wasUnres?`Verified on this device: ${whole?'whole book':a1.label} matches your copy.`:`You changed the range of ${title(it)}.`,()=>{if(whole){it.r=null;it.whole=1}else{it.r=[a1.id,z.id];delete it.whole}delete it.part;if(wasUnres){delete it.check;it.keep=true}},!it.st);break}
+ case'add':toast(`Demo · Ink would open Import for ${B[it.b].t}. Nothing was added.`);break;
+ case'pin':edit(`${title(it)} is now your Next up. The path order did not change.`,q=>q.pin=it.id,false);break;
+ case'unpin':edit('Next up follows the path again.',q=>q.pin=null,false);break;
+ case'remove':S.sel=null;edit(`You removed ${title(it)}.`,q=>drop(q,it.id));break;
+ case'read':{const keys=it.part?[`${it.r[0]}@${it.part.from}-${it.part.to}`]:it.r?entries(it).map(e=>e.id):[it.b+':all'];const old=keys.map(k=>COV[k]||0);
+  let left=.25;for(const k of keys){const add=Math.min(left,1-(COV[k]||0));COV[k]=(COV[k]||0)+add;left-=add;if(left<=0)break}
+  render();toast(`Coverage is now ${Math.round(coverage(it)*100)}%. Your learning mark is still “${MARKS.find(m=>m[0]===it.mark)[1]}”.`,()=>{keys.forEach((k,i)=>COV[k]=old[i]);render()});break}
+ case'draft':newDraft();break;
+ }}
+function newDraft(){const f=S.form,g=f.goal.trim();f.notice=null;
+ if(!g){f.notice='Write a goal first.';render();return}
+ if(/rich|nation|market|money|econom|price|trade/i.test(g)&&!/napoleon|1812|russia/i.test(g)){f.notice='You already have a path for this goal. <button class="link" data-path="econ">Open it</button>';render();return}
+ if(!/napoleon|1812|russia|tolstoy|borodino|war and peace/i.test(g)){f.notice='This demo can draft one goal only: Napoleon in 1812. A real agent would draft yours. <button class="link" data-ex="Why did Napoleon’s invasion of Russia fail in 1812?">Use that goal</button>';render();return}
+ f.step=0;render();const tick=()=>{if(S.view!=='new'){f.step=-1;return}if(f.step<3){f.step++;render();setTimeout(tick,420);return}
+  const p=hist(f.chapters);p.goal=g.slice(0,80);p.hpw=+f.hpw;p.draft={rev:1,base:0,ask:g};S.paths.hist=p;S.order=['hist',...S.order.filter(x=>x!=='hist')];
+  f.step=-1;f.goal='';S.view='path';S.pid='hist';S.sel=null;S.mode='outline';render();$('#main').scrollTop=0};setTimeout(tick,420)}
+
+// ---------- render + events ----------
+function render(){const main=$('#main'),det=$('#detail'),key=S.view+S.pid,same=render.k===key,st=main.scrollTop,dst=det.scrollTop,sameSel=render.s===S.sel;
+ const p=P();$('#where').textContent=S.view==='path'&&p?(p.rev?'Path':'Draft path'):S.view==='new'?'New path':'Paths';
+ $('#keyBtn').hidden=S.view!=='path';$('#shell').classList.toggle('two',S.view==='path');
+ main.innerHTML=S.view==='path'&&p?pathView(p):S.view==='new'?newView():homeView();
+ if(S.view==='path'&&p){placeDots(main);det.innerHTML=detailHtml();det.classList.toggle('open',!!S.sel)}else{det.innerHTML='';det.classList.remove('open')}
+ $('#keyBtn').setAttribute('aria-pressed',S.sel==='key');
+ if(same)main.scrollTop=st;if(sameSel)det.scrollTop=dst;render.k=key;render.s=S.sel}
+function go(view,pid){S.view=view;if(pid)S.pid=pid;S.sel=null;S.picker=null;render();$('#main').scrollTop=0}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-keep],[data-open],[data-go],[data-path],[data-alt],[data-mode],[data-mark],[data-pick],[data-askc],[data-ex],[data-act],[data-sel]');if(!t)return;const d=t.dataset,p=P();
+ if(d.keep){const it=p.items[d.keep];if(it.check==='unres'&&!it.keep){S.sel=it.id;S.picker=it.id;render();toast('Choose the right place from your copy’s contents first.');return}it.keep=!it.keep;render();return}
+ if(d.open){if(d.pid&&(S.view!=='path'||S.pid!==d.pid)){S.view='path';S.pid=d.pid;S.mode='outline'}openBook(P().items[d.open]);return}
+ if(d.go){S.form.notice=null;go(d.go);return}
+ if(d.path){go('path',d.path);return}
+ if(d.alt){S.showAlt[d.alt]=!S.showAlt[d.alt];render();return}
+ if(d.mode){S.mode=d.mode;render();return}
+ if(d.mark){const it=p.items[S.sel];if(it.mark===d.mark)return;const lab=MARKS.find(m=>m[0]===d.mark)[1];edit(`Marked “${lab}”. Marks are yours alone and don’t change the revision.`,()=>it.mark=d.mark,false);return}
+ if(d.pick){const o=p.items[d.pick],ch=p.items[o.in];edit(`You chose ${title(o)}. The other option is hidden, not deleted.`,()=>{ch.pick=o.id});S.sel=o.id;render();return}
+ if(d.askc){S.ask=d.askc;render();return}
+ if(d.ex){S.form.goal=d.ex;S.form.notice=null;if(S.view!=='new')go('new');else render();return}
+ if(d.act){act(d.act,t);return}
+ if(d.sel){S.sel=d.sel;S.picker=null;render();if(innerWidth<900)$('#detail').scrollTop=0}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.sel){S.sel=null;S.picker=null;render()}
+ if((e.key==='Enter'||e.key===' ')&&e.target.matches('g[data-sel]')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+document.addEventListener('input',e=>{if(e.target.id==='goalin'){S.form.goal=e.target.value;e.target.nextElementSibling.textContent=e.target.value.length+'/80'}
+ if(e.target.id==='noteTxt')S.notes[S.pid]=e.target.value;
+ if(e.target.id==='hpw')S.form.hpw=+e.target.value;if(e.target.id==='optCh')S.form.chapters=e.target.checked});
+$('#keyBtn').onclick=()=>act('key');
+let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(S.mode==='map'&&S.view==='path')render()},120)});
+// deep links for review: #econ, #econ/map, #econ/e3, #hist, #test, #new, #econ/key
+(function boot(){const [a,b]=location.hash.slice(1).split('/');
+ if(a==='new')S.view='new';
+ else if(a==='hist'){const p=hist();p.draft={rev:1,base:0,ask:p.goal};S.paths.hist=p;S.order.unshift('hist');S.view='path';S.pid='hist'}
+ else if(S.paths[a]){S.view='path';S.pid=a}
+ if(b==='map')S.mode='map';else if(b&&S.view==='path')S.sel=b;
+ render()})();
+window.inkPaths={S,render,nextUp,coverage};
+</script>
+</body></html>
