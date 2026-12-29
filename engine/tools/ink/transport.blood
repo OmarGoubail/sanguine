@@ -1,0 +1,50 @@
+namespace ink
+
+// Cleartext never goes through DNS, even for localhost.
+priv layer LoopbackLookup: http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        if host == "localhost" { return ["127.0.0.1"] }
+        if host == "[::1]" { return ["::1"] }
+        if http.parse_ip(host) is .Some(.V4(addr)) && addr >> 24 == 127 { return [host.clone()] }
+        fail http.FetchError.BadAddress { addr: host.clone() }
+    }
+}
+
+fn transport_call(origin: str, pin: str, req: http.ClientRequest) -> (http.ClientResponse, str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let base = http.parse_url(origin) ?? fail sync_address_error()
+    let url = http.parse_url(req.url) ?? fail sync_address_error()
+    if base.target != "/" || origin.contains("#") || !http.same_origin(base, url) { fail sync_address_error() }
+    let clear = base.scheme is .Http
+    let expected: Option<[u8; 32]> = .None
+    if pin != "" {
+        if clear || pin.len() != 50 || !pin.starts_with("sha256:") { fail sync_pin_error() }
+        let bytes = std.enc.base64_decode_vec(pin[7..50], .UrlNoPad) ?? fail sync_pin_error()
+        if bytes.len() != 32 || std.enc.base64_str(bytes.view_of(), .UrlNoPad) != pin[7..50] { fail sync_pin_error() }
+        expected = .Some(tls.array32(bytes.view_of()))
+    }
+    let cfg = http.ClientFetchConfig { allow_http: clear, allow_private_ips: true }
+    let peer = tls.PeerSpki.Pending
+    let response = try {
+        if clear {
+            provide { LoopbackLookup } { http.fetch_peer(req, cfg, expected, mut peer)? }
+        } else {
+            provide { http.DnsLookup } { http.fetch_peer(req, cfg, expected, mut peer)? }
+        }
+    } catch {
+        _ => {
+            if peer is .Refused(digest) {
+                if pin != "" { fail sync_pin_error() }
+                fail SyncError {
+                    message: "The certificate is not trusted. Ask the operator for a library link.",
+                    peer: "sha256:${std.enc.base64_str(digest[0..32], .UrlNoPad)}",
+                }
+            }
+            fail sync_error("Cannot reach the library. Your local changes are still here.")
+        }
+    }
+    // The single-hop client returns 3xx to Sync for the same refusal as other non-2xx responses.
+    if clear { return (response, "") }
+    let .Authenticated(digest) = peer else { fail sync_pin_error() }
+    (response, "sha256:${std.enc.base64_str(digest[0..32], .UrlNoPad)}")
+}

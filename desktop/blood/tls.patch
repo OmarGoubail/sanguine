@@ -1,0 +1,223 @@
+Blood 0.0.23, https://github.com/anomalyco/blood, f3fc22cb0beab5bef698feaf274a7d472deb61af
+Apply with patch -p1 only to the private desktop build.
+
+MIT License
+
+Copyright (c) 2026 Anomaly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+--- a/pkg/tls/types.blood
++++ b/pkg/tls/types.blood
+@@ -954,8 +954,14 @@
+ }
+
++/// Refused is diagnostic only. Authentication requires CertificateVerify and Finished.
++@derive(Copy)
++pub enum PeerSpki { Pending, Refused { digest: [u8; 32] }, Authenticated { digest: [u8; 32] } }
++
+ /// The per-handshake client configuration. Roots are shared; the other fields are cloned when a
+ /// reusable `Client` starts a handshake.
+ priv struct ClientHandshakeConfig {
+     priv server_name: ServerName
++    priv pin: Option<[u8; 32]> = .None
++    priv report: Option<std.sync.Shared<std.sync.Mutex<PeerSpki>>> = .None
+     priv roots: std.sync.Shared<TrustStore>
+     priv alpn: Vec<str>
+--- a/pkg/tls/handshake.blood
++++ b/pkg/tls/handshake.blood
+@@ -42,4 +42,5 @@
+ priv struct Flight {
+     priv cfg: ClientHandshakeConfig
++    priv spki: Option<[u8; 32]> = .None
+     /// The time certificates are judged at.
+     priv now: std.time.Timestamp
+@@ -802,4 +803,9 @@
+     ClientHandshakeConfig {
+         server_name: cfg.server_name.clone(),
++        pin: cfg.pin,
++        report: match cfg.report {
++            .Some(r) => Option.Some(std.sync.Shared.share(r))
++            .None => Option.None
++        },
+         roots: std.sync.Shared.share<TrustStore>(cfg.roots),
+         alpn: cfg.alpn.clone(),
+@@ -809,8 +815,18 @@
+
+ priv fn hs_release_config(move cfg: ClientHandshakeConfig) {
+-    let ClientHandshakeConfig { roots, .. } = cfg
++    let ClientHandshakeConfig { roots, report, .. } = cfg
++    if move report is .Some(r) { std.sync.Shared.release_mutex(move r) }
+     std.sync.Shared.release<TrustStore>(move roots)
+ }
+
++/// Use a fresh report and client per exchange. The pin, if supplied, replaces PKI.
++pub fn Client.for_peer(move config: ClientConfig, pin: Option<[u8; 32]>, report: std.sync.Shared<std.sync.Mutex<PeerSpki>>) -> Client {
++    let ClientConfig { server_name, roots, alpn, sig_schemes } = config
++    Client { cfg: ClientHandshakeConfig {
++        server_name, roots: std.sync.Shared.new<TrustStore>(move roots), alpn, sig_schemes,
++        pin, report: .Some(std.sync.Shared.share(report)),
++    } }
++}
++
+ /// A client handshake for an owned per-handshake config, with nothing sent yet: the first `step`
+ /// writes ClientHello. `seed` is 32 fresh random bytes and `now` the certificate validation time.
+--- a/pkg/tls/handshake/wire.blood
++++ b/pkg/tls/handshake/wire.blood
+@@ -532,11 +532,35 @@
+     if certs.len() == 0 { fail RuleBroken { rule: Rule.Decode } }
+     let leaf_span: std.bytes.Span = certs[0]
+-    let verified_res: Result<Verified, CertRejected> = std.sync.Shared.with<TrustStore, Result<Verified, CertRejected>>(fl.cfg.roots, |roots: TrustStore| -> Result<Verified, CertRejected> {
+-        try { Result<Verified, CertRejected>.Ok { value: verify_server_chain(roots, msg, certs, fl.cfg.server_name, fl.now)? } }
+-        catch { err => Result<Verified, CertRejected>.Err { error: err } }
+-    })
+-    let verified: Verified = match verified_res {
+-        .Ok(value) => value
+-        .Err(error) => fail error
++    let der = span_bytes(msg, leaf_span)
++    // The pin replaces path validation only. Both branches require the same signed flight.
++    let verified: Verified = if fl.cfg.pin is .Some(pin) {
++        let .Some(report) = fl.cfg.report else { fail RuleBroken { rule: .InternalError } }
++        let leaf = Cert.parse(der)?
++        let digest = std.crypto.sha256(span_bytes(der, leaf.spki))
++        if pin != digest {
++            std.sync.Shared.with_mutex<PeerSpki, ()>(report, |mut p: PeerSpki| { p = .Refused(digest) })
++            fail CertRejected { fault: .UnknownIssuer, depth: 0 }
++        }
++        fl.spki = .Some(digest)
++        Verified { leaf, chain_len: 1 }
++    } else {
++        let result = std.sync.Shared.with<TrustStore, Result<Verified, CertRejected>>(fl.cfg.roots, |roots: TrustStore| -> Result<Verified, CertRejected> {
++            try { Result<Verified, CertRejected>.Ok { value: verify_server_chain(roots, msg, certs, fl.cfg.server_name, fl.now)? } }
++            catch { err => Result<Verified, CertRejected>.Err { error: err } }
++        })
++        match result {
++            .Ok(value) => {
++                if fl.cfg.report is .Some(_) { fl.spki = .Some(std.crypto.sha256(span_bytes(der, value.leaf.spki))) }
++                value
++            }
++            .Err(error) => {
++                if fl.cfg.report is .Some(report) {
++                    let leaf = Cert.parse(der)?
++                    let digest = std.crypto.sha256(span_bytes(der, leaf.spki))
++                    std.sync.Shared.with_mutex<PeerSpki, ()>(report, |mut p: PeerSpki| { p = .Refused(digest) })
++                }
++                fail error
++            }
++        }
+     }
+     if !x509_key_in_bounds(verified.leaf.key, leaf_span.len.to_u64()) { fail RuleBroken { rule: Rule.InternalError } }
+@@ -599,4 +623,8 @@
+     hs_check_finished(fl.transcript, fl.server_secret, msg)?
+     if trailing { fail RuleBroken { rule: Rule.KeyBoundary } }
++    if fl.cfg.report is .Some(report) {
++        let digest = fl.spki ?? fail RuleBroken { rule: .InternalError }
++        std.sync.Shared.with_mutex<PeerSpki, ()>(report, |mut p: PeerSpki| { p = .Authenticated(digest) })
++    }
+     fl.transcript.update(msg)
+     let alpn: Option<str> = match fl.alpn {
+--- a/pkg/http/client/live.blood
++++ b/pkg/http/client/live.blood
+@@ -645,4 +645,49 @@
+     }
+     defer fetch_client_close(move client)
++    let ClientResponse { status, headers: resp_headers, body: reply_body, .. } = client_fetch_response(req, parsed, headers, cfg, client)?
++    let alloc: Option<(BodyMintCap, u32, u32)> = Option.None
++    std.sync.Mutex.with<ClientFetchState, ()>(store, |mut st: ClientFetchState| {
++        alloc = client_fetch_alloc_slot(mut st, req.method, req.url, move reply_body)
++    })
++    match alloc {
++        .Some((cap, slot, gen)) => OpenedResponse.new(status, move resp_headers, BodyHandle.mint(cap, slot, gen)),
++        .None => fail ClientError.Request {
++            method: req.method,
++            url: req.url.clone(),
++            kind: RequestError.Transport { detail: "client body slot table exhausted" },
++        },
++    }
++}
++
++/// Single hop with a fresh TLS client. Refused is diagnostic only, never an HTTP response.
++pub fn fetch_peer(req: ClientRequest, cfg: ClientFetchConfig, pin: Option<[u8; 32]>, mut peer: tls.PeerSpki) -> ClientResponse
++    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
++    fails { ClientError } {
++    peer = .Pending
++    let parsed = client_fetch_parse_url(req.method, req.url)?
++    let headers = client_fetch_headers_str(req)?
++    defer std.text.zeroize(mut headers)
++    let report = std.sync.Shared.new_mutex<tls.PeerSpki>(.Pending)
++    defer {
++        peer = std.sync.Shared.with_mutex<tls.PeerSpki, tls.PeerSpki>(report, |mut p: tls.PeerSpki| { p })
++        std.sync.Shared.release_mutex(move report)
++    }
++    let client: Option<tls.Client> = if parsed.scheme is .Https {
++        let name = fetch_valid_host(parsed.host) ?? fail map_fetch_error_for(req.method, req.url, FetchError.BadUrl { url: req.url.clone() })
++        let roots = if pin is .Some(_) { tls.TrustStore.new() } else {
++            try { tls.TrustStore.system()? } catch { err => fail map_fetch_error_for(req.method, req.url, FetchError.Tls { err }) }
++        }
++        Option.Some(tls.Client.for_peer(tls.ClientConfig { server_name: name, roots, alpn: ["http/1.1"] }, pin, report))
++    } else {
++        if pin is .Some(_) { fail map_fetch_error_for(req.method, req.url, FetchError.Insecure { url: req.url.clone() }) }
++        Option.None
++    }
++    defer fetch_client_close(move client)
++    client_fetch_response(req, parsed, headers, cfg, client)?
++}
++
++priv fn client_fetch_response(req: ClientRequest, parsed: Url, headers: str, cfg: ClientFetchConfig, client: Option<tls.Client>) -> ClientResponse
++    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
++    fails { ClientError } {
+     let reader = Reader.new(req.max_response_bytes, req.method is .Head)
+     defer {
+@@ -682,16 +727,5 @@
+         },
+     }
+-    let alloc: Option<(BodyMintCap, u32, u32)> = Option.None
+-    std.sync.Mutex.with<ClientFetchState, ()>(store, |mut st: ClientFetchState| {
+-        alloc = client_fetch_alloc_slot(mut st, req.method, req.url, move reply_body)
+-    })
+-    match alloc {
+-        .Some((cap, slot, gen)) => OpenedResponse.new(status, move resp_headers, BodyHandle.mint(cap, slot, gen)),
+-        .None => fail ClientError.Request {
+-            method: req.method,
+-            url: req.url.clone(),
+-            kind: RequestError.Transport { detail: "client body slot table exhausted" },
+-        },
+-    }
++    ClientResponse { status, headers: resp_headers, body: reply_body, method: req.method, url: req.url.clone() }
+ }
+
+--- a/pkg/http/h1/fetch.blood
++++ b/pkg/http/h1/fetch.blood
+@@ -1197,5 +1197,16 @@
+     needs { std.sys.Net, std.sys.Clock, std.sys.Poll }
+     fails { http.FetchError } {
+-    let fd: std.os.Fd = fetch_dial(addrs, fetch_port(u), u.host, deadline)?
++    // Support a literal IPv6 loopback origin without changing DNS address selection.
++    let fd: std.os.Fd = if u.host == "[::1]" && addrs.len() == 1 && addrs[0] == "::1" {
++        fetch_check_cancel()?
++        let left = fetch_remaining(deadline)?
++        let timeout = std.os.Timespec { sec: (left / 1000000000).to_i64(), nsec: (left % 1000000000).to_i64() }
++        try { std.sys.Net.connect(std.sys.SocketAddr.localhost_v6(fetch_port(u)), .Some(timeout))? } catch {
++            err => {
++                if err.kind is .TimedOut || std.sys.Clock.now() >= deadline { fail FetchError.Timeout {} }
++                fail FetchError.Network { err }
++            },
++        }
++    } else { fetch_dial(addrs, fetch_port(u), u.host, deadline)? }
+     let (peer, poll): (std.os.Fd, std.sys.Poller) = try { prepare_socket(move fd)? } catch {
+         err => {

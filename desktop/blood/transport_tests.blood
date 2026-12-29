@@ -1,0 +1,57 @@
+// transport_test.py stages this test with the app and supplies disposable loopback servers.
+namespace ink
+
+priv fn transport_case(origin: str, pin: str, path: str, status: u16, expected: str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { http.InvalidHeader } {
+    let req = http.ClientRequest.post("$origin$path").with_bearer("fixture-token")?
+    req = req.with_json_body("{}")
+    try {
+        let (r, peer) = transport_call(origin, pin, req)?
+        assert status != 0 && r.status == status && peer == expected
+        assert (r.text() ?? "") == path
+    } catch {
+        SyncError { message, peer, .. } => {
+            if status != 0 || peer != expected { dbg(path.clone()); dbg(message.clone()); dbg(peer.clone()) }
+            assert status == 0 && peer == expected
+            if pin != "" { assert message == sync_pin_error().message }
+        }
+    }
+}
+
+test "transport: authenticate before sending HTTP" {
+    provide { std.sys.Host } {
+        let dir = std.sys.Env.var("TRANSPORT_FIXTURE") ?? ""
+        assert dir != ""
+        let ca = std.sys.Fs.read("$dir/ca.pem")?
+        let trusted = std.sys.Fs.read_text("$dir/trusted.url")?
+        let private_url = std.sys.Fs.read_text("$dir/private.url")?
+        let clear = std.sys.Fs.read_text("$dir/clear.url")?
+        let ipv6 = std.sys.Fs.read_text("$dir/ipv6.url")?
+        let trusted_pin = std.sys.Fs.read_text("$dir/trusted.pin")?
+        let private_pin = std.sys.Fs.read_text("$dir/private.pin")?
+        provide { std.sys.TlsRoots.Test, std.sys.Dns.Memory } {
+            std.sys.TlsRoots.Test.set_pem(ca.view_of())
+            std.sys.DnsTable.set("other.test", ["127.0.0.1"])
+            transport_case(trusted, "", "/trusted", 200, trusted_pin)?
+            transport_case(trusted.replace("127.0.0.1", "other.test"), "", "/wrong-name", 0, trusted_pin)?
+            transport_case(trusted, private_pin, "/wrong-pin", 0, "")?
+            transport_case(private_url, "", "/untrusted", 0, private_pin)?
+            transport_case(private_url, private_pin, "/pinned", 200, private_pin)?
+            transport_case(private_url, trusted_pin, "/wrong-private", 0, "")?
+            let auth = SyncAuth { origin: trusted.clone(), pin: trusted_pin.clone(), token: "fixture-token" }
+            let redirect = try sync_response(auth, "POST", "/redirect", "{}", 1024)
+            assert redirect is .Err(SyncError { status: 307, .. })
+            transport_case(clear, "", "/local", 200, "")?
+            transport_case(sync_origin(clear)?, "", "/literal", 200, "")?
+            transport_case(ipv6, "", "/ipv6", 200, "")?
+            // DNS points at the fixture, but that cannot make a name safe for cleartext.
+            transport_case(clear.replace("localhost", "other.test"), "", "/dns", 0, "")?
+            std.sys.DnsTable.set("127.0.0.1.invalid", ["127.0.0.1"])
+            transport_case(clear.replace("localhost", "127.0.0.1.invalid"), "", "/prefix", 0, "")?
+            transport_case(clear, private_pin, "/downgrade", 0, "")?
+            transport_case(trusted, "sha256:broken", "/invalid", 0, "")?
+            let cross = http.ClientRequest.get("$clear/other-origin")
+            assert (try transport_call(trusted, "", cross)) is .Err(_)
+        }
+    }
+}
