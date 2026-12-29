@@ -1,0 +1,106 @@
+namespace ink
+
+fn ReadingStats.add(mut stats: ReadingStats, day: std.time.Date, digest: str, ns: i64) {
+    if ns <= 0 { return }
+    let i = stats.days.ensure(std.time.format_date(day), Map.new())
+    let books = stats.days.values_view_mut()
+    let total = (books[i].get(digest) ?? 0.0) + ns.to_f64() / 1e9
+    books[i].insert(digest.clone(), std.num.min(total, 90000.0))
+}
+
+// Uptime measures the interval. Wall time only locates it on the calendar.
+// A short interval can cross one date boundary, even where DST skips midnight.
+fn ReadingStats.credit(mut stats: ReadingStats, digest: str, end: std.time.Timestamp, elapsed: u64) needs { std.sys.Clock } {
+    let start = end.ns - elapsed.to_i64()
+    let first = journal_local(std.time.Timestamp { ns: start })
+    let last = journal_local(end)
+    if first == last { stats.add(first, digest, elapsed.to_i64()); return }
+    let lo = start
+    let hi = end.ns
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if journal_local(std.time.Timestamp { ns: mid }) == first { lo = mid } else { hi = mid }
+    }
+    stats.add(first, digest, hi - start)
+    stats.add(last, digest, end.ns - hi)
+}
+
+// Called before an action and again when visibility has settled. Opening a
+// panel ends the interval; closing it starts a fresh one. Redraws do neither.
+fn journal_credit(mut s: State, op: str) -> bool needs { std.sys.Clock } {
+    let visible = s.visible && s.r.digest != "" && !s.r.pages.is_empty() && s.m.panel == "" &&
+        s.m.note == "" && !s.overlay && s.preview.is_none() && !s.journal.pause_unsaved
+    let stop = !visible || op == "close" || op == "library" || op == "view" || op == "panel" ||
+        op == "appearance" || op == "pause" || op == "open" || op == "import"
+    let input = op == "pointer" || op == "next" || op == "back" || op == "wheel"
+    let jump = op == "jump" || op == "return" || op == "mark" || op == "hit" || op == "follow" || op == "place"
+    let running = !s.journal.counting.is_empty()
+    if !running && stop { return false }
+    if running && !stop && !input && !jump && s.journal.counting == s.r.digest { return false }
+    let uptime = std.sys.Clock.now()
+    let start = s.journal.since
+    let book = move s.journal.counting
+    s.journal.counting = ""
+    let stats = std.json.decode<ReadingStats>(s.db.stats) ?? return false
+    if stats.paused || s.journal.pause_unsaved { return false }
+    if !stop { s.journal.counting = s.r.digest.clone(); s.journal.since = uptime }
+    if !running || jump || uptime <= start || uptime - start > 120_000_000_000 { return false }
+    stats.credit(book, std.sys.Clock.wall(), uptime - start)
+    s.db.stats = std.json.encode(stats)
+    true
+}
+
+fn journal_duration(n: f64) -> str {
+    if n > 0.0 && n < 1.0 { return "<1s" }
+    let seconds = n.to_u64()
+    if seconds >= 3600 { return "${seconds / 3600}h ${seconds / 60 % 60}m" }
+    if seconds >= 60 { return "${seconds / 60}m${seconds % 60}s" }
+    "${seconds}s"
+}
+
+fn journal_statistics(mut s: State) needs { std.sys.Clock } {
+    let stats = std.json.decode<ReadingStats>(s.db.stats) ?? { s.m.notice = "Cannot read reading history"; return }
+    let label = if stats.paused || s.journal.pause_unsaved { "Resume counting" } else { "Pause counting" }
+    s.m.controls = [["", label, "pause", "Clear history…", "panel Clear history"]]
+    let days = stats.days.keys()
+    days.sort()
+    days.reverse()
+    let by_book: Map<str, f64> = Map.new()
+    let sums: Map<str, f64> = Map.new()
+    let total = 0.0
+    for day in days {
+        let sum = 0.0
+        let .Some(books) = stats.days.get_view(day) else { continue }
+        books.for_each { digest, seconds =>
+            sum += seconds
+            by_book.insert(digest.clone(), (by_book.get(digest) ?? 0.0) + seconds)
+        }
+        if sum > 0.0 { sums.insert(day.clone(), sum); total += sum }
+    }
+    let date = journal_local(std.sys.Clock.wall())
+    let week = 0.0
+    let peak = 0.0
+    let bars: Vec<Vec<str>> = []
+    for i in 0..7u64 {
+        let day = std.time.add_days(date, i.to_i64() - 6)
+        let seconds = sums.get(std.time.format_date(day)) ?? 0.0
+        week += seconds
+        peak = std.num.max(peak, seconds)
+        bars.push([std.time.weekday_short(std.time.weekday(day)), journal_duration(seconds), "2.0"])
+    }
+    for i in 0..7u64 {
+        let day = std.time.add_days(date, i.to_i64() - 6)
+        let seconds = sums.get(std.time.format_date(day)) ?? 0.0
+        if seconds > 0.0 { bars[i][2] = std.text.fmt_f64_fixed(std.num.max(6.0, 96.0 * seconds / peak), 1) }
+    }
+    s.m.week = .Some(bars)
+    s.m.summary = .Some("${journal_duration(week)} in the last 7 days")
+    let unit = if sums.len() == 1 { "day" } else { "days" }
+    s.m.rows = [["${journal_duration(total)} total  ·  ${sums.len()} active $unit", "", "Estimated from reading activity. Gaps over two minutes do not count."]]
+    for b in s.db.books {
+        if by_book.get_view(b.digest) is .Some(seconds) && seconds > 0.0 {
+            s.m.rows.push([b.title.clone(), "open ${b.digest}", journal_duration(seconds)])
+        }
+    }
+    sums.for_each { day, seconds => s.m.rows.push([day.clone(), "", journal_duration(seconds)]) }
+}

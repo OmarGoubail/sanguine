@@ -1,0 +1,101 @@
+namespace ink
+
+// desktop.json v1 uses zero-based thought indices and one-based highlight reads.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase", deny_unknown_fields)
+struct JournalRead {
+    status: str = "Reading", started: str = "", ended: str = "", rating: u64 = 0,
+    liked: str = "", disliked: str = "", review: str = "", private: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase", deny_unknown_fields)
+struct Thought {
+    read: u64 = 0, chapter: str = "", position: str = "", date: str = "", text: str = "", private: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase", deny_unknown_fields)
+struct Journal {
+    reads: Vec<JournalRead> = [], thoughts: Vec<Thought> = [],
+    private: Map<str, bool> = Map.new(), notes: Map<str, str> = Map.new(),
+    highlight_reads: Map<str, u64> = Map.new(), locations: Map<str, str> = Map.new(),
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase", deny_unknown_fields)
+struct ReadingStats {
+    days: Map<str, Map<str, f64>> = Map.new(), paused: bool = false,
+}
+
+fn journals(raw: str) -> Map<str, Journal> fails { InkError } {
+    let bad = InkError { message: "Cannot read the journal. No entries were changed." }
+    if (try std.json.decode<Map<str, Journal>>(raw)) is .Ok(decoded) { return decoded }
+    // An older desktop may have encoded nil collections as null. Only remove
+    // those members, never a null privacy flag or a value in the reader's text.
+    let legacy = std.json.decode<Map<str, Map<str, std.json.Value>>>(raw) ?? fail bad.clone()
+    legacy.for_each_mut { _, mut fields =>
+        for key in ["Reads", "Thoughts", "Private", "Notes", "HighlightReads", "Locations"] {
+            if fields.get_view(key) is .Some(v) && v.is_null() { let _ = fields.remove(key) }
+        }
+    }
+    std.json.decode<Map<str, Journal>>(std.json.encode(legacy)) ?? fail bad
+}
+
+fn journal_validate(journals: str, stats: str) fails { InkError } {
+    let _ = ink.journals(journals)?
+    let bad = InkError { message: "Cannot read reading history. No history was changed." }
+    let history = std.json.decode<ReadingStats>(stats) ?? fail bad.clone()
+    for day in history.days.keys_view() {
+        let _ = std.time.parse_date(day) ?? fail bad.clone()
+    }
+    for books in history.days.values_view() {
+        for seconds in books.values_view() {
+            if !seconds.is_finite() || seconds < 0.0 || seconds > 90000.0 { fail bad.clone() }
+        }
+    }
+}
+
+fn journal_local(t: std.time.Timestamp) -> std.time.Date needs { std.sys.Clock } {
+    (std.time.local(t) ?? std.time.utc(t)).date
+}
+
+fn today() -> str needs { std.sys.Clock } { std.time.format_date(journal_local(std.sys.Clock.wall())) }
+
+fn journal_date(value: str) -> str needs { std.sys.Clock } {
+    let time = std.time.parse_rfc3339(value) ?? return value.clone()
+    std.time.format_date(journal_local(time))
+}
+
+fn journal_day(value: str) -> str needs { std.sys.Clock } {
+    let d = std.time.parse_date(journal_date(value)) ?? return value.clone()
+    "${d.day.to_u64()} ${std.time.month_short(d.month)} ${d.year}"
+}
+
+fn Journal.read_of(j: Journal, h: Mark) -> u64 needs { std.sys.Clock } {
+    let n = j.highlight_reads.get(h.id) ?? 0
+    if n > 0 && n <= j.reads.len() { return n }
+    let day = journal_date(h.created)
+    let _ = std.time.parse_date(day) ?? return 0
+    let i = j.reads.len()
+    while i > 0 {
+        let r = j.reads[i - 1]
+        if r.started != "" && r.started <= day && (r.status == "Reading" || r.status == "Paused" || r.ended == "" || day <= r.ended) {
+            return i
+        }
+        i -= 1
+    }
+    0
+}
+
+// Freeze assignments before any date change or reread, including a same-day reread.
+fn ensure_journal(mut j: Journal, db: Library, digest: str) needs { std.sys.Clock } {
+    if j.reads.is_empty() { j.reads.push(JournalRead { started: today() }) }
+    for h in db.highlights {
+        if h.digest != digest { continue }
+        let saved = j.highlight_reads.get(h.id) ?? 0
+        if saved > 0 && saved <= j.reads.len() { continue }
+        let n = j.read_of(h)
+        if n > 0 { j.highlight_reads.insert(h.id.clone(), n) }
+    }
+}

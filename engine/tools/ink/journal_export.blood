@@ -1,0 +1,180 @@
+namespace ink
+
+const JOURNAL_FIELDS: [str; 8] = ["Status and dates", "Rating", "Liked and disliked", "Review", "Chapter thoughts", "Highlights", "Notes on highlights", "Previous reads"]
+
+struct JournalExport { plain: bool, batch: bool, body: str = "", omitted: u64 = 0 }
+
+fn JournalExport.text(e: JournalExport, value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let blank = false
+    for raw in value.replace("\r\n", "\n").replace("\r", "\n").trim().split("\n") {
+        let line = std.text.trim_end_view(raw)
+        if line == "" && blank { continue }
+        blank = line == ""
+        if !out.is_empty() { out.push_byte('\n') }
+        if e.plain { out.push_str(line); continue }
+        let first = line.len() - std.text.trim_start_view(line).len()
+        let number = first
+        while number < line.len() && std.text.is_ascii_digit(line.byte(number)) { number += 1 }
+        for i in 0..line.len() {
+            let c = line.byte(i)
+            if c == '\\' || c == '`' || c == '*' || c == '_' || c == '[' || c == ']' || c == '<' ||
+                (i == first && (c == '#' || c == '>' || c == '+' || c == '=' || c == '|' || c == '-')) ||
+                (i == number && i > first && (c == '.' || c == ')')) { out.push_byte('\\') }
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn JournalExport.head(mut e: JournalExport, level: u64, label: str) {
+    if !e.plain {
+        let prefix = std.text.repeat("#", if e.batch { level + 1 } else { level })
+        e.body.push("$prefix $label\n\n")
+    } else if level > 3 {
+        e.body.push("$label:\n\n")
+    } else {
+        let title = if level < 3 { std.text.upper(label) } else { label.clone() }
+        let rule = if level == 1 { "=" } else if level == 2 { "-" } else { "." }
+        e.body.push("$title\n${std.text.repeat(rule, std.num.min(60u64, std.text.char_count(title)))}\n")
+        if level != 1 { e.body.push("\n") }
+    }
+}
+
+fn JournalExport.fact(mut e: JournalExport, label: str, value: str) {
+    if value == "" { return }
+    if e.plain { e.body.push("$label: $value\n") } else { e.body.push("- **$label:** $value\n") }
+}
+
+fn Journal.note(j: Journal, h: Mark) -> str {
+    if j.notes.get_view(h.id) is .Some(note) { return note.to_owned() }
+    let extra = std.json.Cursor.new(h.extra)
+    let field = extra.field("note") ?? return ""
+    field.as_str() ?? ""
+}
+
+priv fn JournalExport.marks(mut e: JournalExport, db: Library, j: Journal, indices: Vec<u64>, level: u64, other: bool, notes: bool) needs { std.sys.Clock } {
+    e.head(level, if other { "Other highlights and notes" } else { "Highlights and notes" })
+    for i in indices {
+        let h = db.highlights[i]
+        let chapter = j.locations.get(h.id) ?? ""
+        let location = if chapter == "" { "Section ${h.spine + 1}" } else { e.text(chapter) }
+        let note = if notes { e.text(j.note(h)) } else { "" }
+        let date = journal_day(h.created)
+        let quote = e.text(h.quote)
+        if e.plain {
+            e.body.push("$location ($date)\n    ${quote.replace("\n", "\n    ")}\n")
+            if note != "" { e.body.push("    Note: ${note.replace("\n", "\n          ")}\n") }
+            e.body.push("\n")
+        } else {
+            e.body.push("> ${quote.replace("\n", "\n> ")}\n\n$location · $date\n\n")
+            if note != "" { e.body.push("**Note:** $note\n\n") }
+        }
+    }
+}
+
+fn JournalExport.book(mut e: JournalExport, db: Library, b: Book, j: Journal, options: JournalState) needs { std.sys.Clock } {
+    e.head(1, e.text(b.title))
+    let author = e.text(b.author)
+    if author != "" { e.body.push("by $author\n") }
+    if e.plain || author != "" { e.body.push("\n") }
+    let groups: Map<u64, Vec<u64>> = Map.new()
+    let notes = !options.omit.contains("Notes on highlights")
+    if !options.omit.contains("Highlights") {
+        for i in 0..db.highlights.len() {
+            let h = db.highlights[i]
+            if h.digest != b.digest { continue }
+            if !options.private && (j.private.get(h.id) ?? false) { e.omitted += 1; continue }
+            groups.push_entry(j.read_of(h), i)
+        }
+    }
+    let status = !options.omit.contains("Status and dates")
+    let n = j.reads.len()
+    while n > 0 {
+        let r = j.reads[n - 1]
+        let current = n == j.reads.len()
+        let level = if current { 2u64 } else { 4u64 }
+        let start = journal_day(r.started)
+        let end = journal_day(r.ended)
+        if !current {
+            if options.omit.contains("Previous reads") { break }
+            if n + 1 == j.reads.len() { e.head(2, "Previous reads") }
+            let span = if !status { "" } else if start == "" { ": ${r.status}" } else if end == "" { ": from $start" } else { ": $start to $end" }
+            e.head(3, "Read $n$span")
+        }
+        if status {
+            e.fact("Status", r.status)
+            if current && n > 1 {
+                let suffix = if n % 100 >= 11 && n % 100 <= 13 { "th" } else if n % 10 == 1 { "st" } else if n % 10 == 2 { "nd" } else if n % 10 == 3 { "rd" } else { "th" }
+                e.fact("Read", "$n$suffix time")
+            }
+            e.fact("Started", start)
+            if r.status != "Reading" { e.fact(r.status, end) }
+        }
+        // Desktop review privacy covers the rating and both impressions too.
+        let share = options.private || !r.private
+        if share && r.rating > 0 && !options.omit.contains("Rating") { e.fact("Rating", "${r.rating} of 5") }
+        if share && !options.omit.contains("Liked and disliked") {
+            e.fact("Liked", e.text(r.liked))
+            e.fact("Disliked", e.text(r.disliked))
+        }
+        if !e.body.ends_with("\n\n") { e.body.push("\n") }
+        if !share && (r.review != "" || r.liked != "" || r.disliked != "" || r.rating > 0) { e.omitted += 1 }
+        if share && !options.omit.contains("Review") && r.review.trim() != "" {
+            e.head(level, "Review")
+            e.body.push("${e.text(r.review)}\n\n")
+        }
+        if !options.omit.contains("Chapter thoughts") {
+            let first = true
+            for thought in j.thoughts {
+                if thought.read != n - 1 { continue }
+                if thought.private && !options.private { e.omitted += 1; continue }
+                if first { e.head(level, "Chapter thoughts"); first = false }
+                let chapter = e.text(thought.chapter)
+                let date = journal_day(thought.date)
+                let body = e.text(thought.text)
+                if e.plain {
+                    e.body.push("$chapter ($date)\n    ${body.replace("\n", "\n    ")}\n\n")
+                } else {
+                    if chapter != "" { e.head(level + 1, chapter) }
+                    if date != "" { e.body.push("*$date*\n\n") }
+                    e.body.push("$body\n\n")
+                }
+            }
+        }
+        if groups.get_view(n) is .Some(indices) { e.marks(db, j, indices, level, false, notes) }
+        n -= 1
+    }
+    if groups.get_view(0) is .Some(indices) { e.marks(db, j, indices, 2, true, notes) }
+}
+
+fn selected_export(db: Library, logs: Map<str, Journal>, options: JournalState) -> JournalExport needs { std.sys.Clock } {
+    let count = 0u64
+    for b in db.books { if options.selected.contains(b.digest) { count += 1 } }
+    let e = JournalExport { plain: options.plain, batch: count > 1 }
+    if count == 0 { return e }
+    let date = journal_day(today())
+    if e.batch {
+        let heading = if e.plain { "READING JOURNAL\n###############" } else { "# Reading journal" }
+        e.body.push("$heading\n\n$count books, exported from Sanguine on $date.\n\n")
+    }
+    for b in db.books {
+        if !options.selected.contains(b.digest) { continue }
+        if logs.get_view(b.digest) is .Some(j) { e.book(db, b, j, options) }
+        else { e.book(db, b, Journal {}, options) }
+    }
+    if !e.batch {
+        let footer = "Exported from Sanguine on $date."
+        e.body.push(if e.plain { footer } else { "*$footer*" })
+    }
+    e.body = std.text.trim_end(e.body)
+    e.body.push("\n")
+    e
+}
+
+fn save_export(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    defer std.sys.Fs.close(move file)?
+    std.sys.Fs.write_all(file, body)?
+    std.sys.Fs.sync(file, .Stable)?
+}

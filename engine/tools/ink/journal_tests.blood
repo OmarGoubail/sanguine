@@ -1,0 +1,202 @@
+namespace ink
+
+test "journal: selected books, private entries, exact previews and exclusive file creation" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("journal-export")?
+        defer tmp.close_quiet()
+        let path = tmp.join("journal.txt")?
+        provide { std.sys.Clock.Fixed } {
+            let s = State {}
+            s.db.books = [Book { digest: "a", title: "Moby-Dick", author: "Herman Melville" }, Book { digest: "b", title: "B" }]
+            s.db.journals = r#"{"a":{"Reads":[{"Started":"1969-12-02","Rating":4}],"Thoughts":[{"Text":"Secret thought","Private":true}],"Locations":null},"b":{"Reads":[{"Started":"1969-10-01","Private":true,"Review":"Secret review","Rating":2,"Liked":"Secret impression"}],"Private":{"x":true},"Notes":{"x":"Secret note"}}}"#
+            s.db.highlights = [Mark { digest: "b", id: "x", quote: "Secret quote" }]
+            let _ = journal_action(mut s, "journal", "a")?
+            let _ = journal_action(mut s, "edit", "Export")?
+            journal_view(mut s)
+            let expected = "# Moby-Dick\n\nby Herman Melville\n\n- **Status:** Reading\n- **Started:** 2 Dec 1969\n- **Rating:** 4 of 5\n\n*Exported from Sanguine on 1 Jan 1970.*\n"
+            assert s.m.summary == .Some(expected.clone())
+            let _ = journal_action(mut s, "export", "md")?
+            assert s.m.clipboard == expected
+            let _ = journal_action(mut s, "exportBook", "b")?
+            journal_view(mut s)
+            let _ = journal_action(mut s, "export", "md")?
+            assert s.m.clipboard.starts_with("# Reading journal\n\n2 books, exported from Sanguine on 1 Jan 1970.\n\n## Moby-Dick\n")
+            assert s.m.clipboard.ends_with("## B\n\n- **Status:** Reading\n- **Started:** 1 Oct 1969\n")
+            assert !s.m.clipboard.contains("Secret") && !s.m.clipboard.contains("private")
+            assert s.m.summary == .Some(s.m.clipboard.clone())
+            let _ = journal_action(mut s, "privacy", "")?
+            let _ = journal_action(mut s, "export", "text")?
+            for word in ["thought", "review", "impression", "quote", "note"] { assert s.m.clipboard.contains("Secret $word") }
+            let _ = journal_action(mut s, "edit", "Export")?
+            let _ = journal_action(mut s, "exportFormat", "text")?
+            journal_view(mut s)
+            s.m.input = path.clone()
+            let _ = journal_action(mut s, "export", "text")?
+            let file = std.sys.Fs.read_text(path)?
+            assert file == "MOBY-DICK\n=========\nby Herman Melville\n\nStatus: Reading\nStarted: 2 Dec 1969\nRating: 4 of 5\n\nExported from Sanguine on 1 Jan 1970.\n"
+            assert s.m.summary == .Some(file.clone())
+            assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
+            assert (try journal_action(mut s, "export", "md")) is .Err(_)
+            assert std.sys.Fs.read_text(path)? == file
+            let _ = journal_action(mut s, "exportBook", "a")?
+            assert (try journal_action(mut s, "export", "md")) is .Err(_)
+        }
+    }
+}
+
+test "journal: dates and rereads preserve locations, notes, and the original read" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        let s = State {}
+        s.db.books = [Book { digest: "a", title: "A" }]
+        s.db.journals = r#"{"a":{"HighlightReads":{"h":0}}}"#
+        s.db.highlights = [Mark { digest: "a", id: "h", spine: 3, quote: "One\nTwo", created: "1970-01-01T12:00:00Z" },
+            Mark { digest: "a", id: "old", quote: "Old", created: "1969-01-01T12:00:00Z" }]
+        let _ = journal_action(mut s, "journal", "a")?
+        let _ = journal_action(mut s, "note", "h")?
+        s.m.input = "My note"
+        assert journal_action(mut s, "annotate", "")?
+        let _ = journal_action(mut s, "panel", "Thought")?
+        s.m.input = "# Heading\r\n1. *stars* [link] <b>\n\n\n\nend  "
+        s.m.extra = "Part I"
+        assert journal_action(mut s, "write", "")?
+        let _ = journal_action(mut s, "edit", "Dates")?
+        let before = s.db.journals.clone()
+        s.m.extra = "1970-01-02"
+        assert (try journal_action(mut s, "dates", "")) is .Err(_)
+        assert s.db.journals == before
+        assert journal_action(mut s, "status", "Finished")?
+        s.m.input = "1969-02-29"
+        assert (try journal_action(mut s, "dates", "")) is .Err(_)
+        s.m.input = "1969-11-23"
+        s.m.extra = "1969-10-15"
+        assert (try journal_action(mut s, "dates", "")) is .Err(_)
+        s.m.extra = "1969-12-15"
+        assert journal_action(mut s, "dates", "")?
+        assert journal_action(mut s, "read", "new")?
+        let _ = journal_action(mut s, "edit", "Export")?
+        let _ = journal_action(mut s, "export", "md")?
+        assert s.m.clipboard.contains("- **Read:** 2nd time\n- **Started:** 1 Jan 1970\n\n## Previous reads\n\n### Read 1: 23 Nov 1969 to 15 Dec 1969")
+        assert s.m.clipboard.contains("##### Part I\n\n*1 Jan 1970*\n\n\\# Heading\n1\\. \\*stars\\* \\[link\\] \\<b>\n\nend\n")
+        assert s.m.clipboard.contains("#### Highlights and notes\n\n> One\n> Two\n\nSection 4 · 1 Jan 1970\n\n**Note:** My note")
+        assert s.m.clipboard.contains("## Other highlights and notes\n\n> Old")
+        let _ = journal_action(mut s, "exportField", "Notes on highlights")?
+        let _ = journal_action(mut s, "export", "text")?
+        assert s.m.clipboard.contains("Section 4 (1 Jan 1970)\n    One\n    Two\n") && !s.m.clipboard.contains("My note")
+        for field in JOURNAL_FIELDS { if field != "Notes on highlights" { let _ = journal_action(mut s, "exportField", field)? } }
+        let _ = journal_action(mut s, "export", "md")?
+        assert s.m.clipboard == "# A\n\n*Exported from Sanguine on 1 Jan 1970.*\n"
+    }
+}
+
+test "journal: reader thoughts keep their place and a highlight keeps its own chapter" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs } {
+        let s = State {}
+        s.db.books = [Book { digest: "a", title: "A" }]
+        s.r.digest = "a"
+        s.r.pages.push(Page { ok: true, progress: "where" })
+        s.m.chapter = "Chapter 1"
+        journal_open(mut s)
+        let mark = Mark { digest: "a", id: "h", quote: "Quoted", created: "1970-01-01" }
+        s.db.highlights.push(mark.clone())
+        journal_mark(mut s, mark, "Chapter 2")
+        let _ = journal_action(mut s, "panel", "Thought")?
+        assert s.m.extra == "Chapter 1"
+        s.m.input = "First draft"
+        let _ = journal_action(mut s, "privacy", "")?
+        assert journal_action(mut s, "write", "")?
+        s.r = Reader {}
+        let _ = journal_action(mut s, "journal", "a")?
+        let _ = journal_action(mut s, "thought", "0")?
+        assert s.m.input == "First draft" && s.journal.private
+        s.m.input = "Final draft"
+        assert journal_action(mut s, "write", "")?
+        journal_view(mut s)
+        assert s.m.rows.contains(["Read here", "place where", ""])
+        let _ = journal_action(mut s, "edit", "Export")?
+        let _ = journal_action(mut s, "export", "md")?
+        assert !s.m.clipboard.contains("draft") && s.m.clipboard.contains("> Quoted\n\nChapter 2 · 1 Jan 1970")
+        let _ = journal_action(mut s, "privacy", "")?
+        let _ = journal_action(mut s, "export", "md")?
+        assert s.m.clipboard.contains("Final draft") && !s.m.clipboard.contains("First draft") && !s.m.clipboard.contains("where")
+    }
+}
+
+// UTC+2 skips local midnight at the transition, jumping straight to 01:00.
+priv layer JournalZone: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 79_209_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { if t.ns < 79_200_000_000_000 { 7200 } else { 10800 } }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+test "journal: split at the actual local date boundary and chart seven calendar days" {
+    provide { JournalZone } {
+        let stats = ReadingStats {}
+        stats.credit("a", std.sys.Clock.wall(), 21_000_000_000)
+        assert stats.days.get("1970-01-01")?.get("a")? == 12.0
+        assert stats.days.get("1970-01-02")?.get("a")? == 9.0
+        assert journal_day("1970-01-01T22:00:09Z") == "2 Jan 1970"
+        stats.credit("b", std.time.parse_rfc3339("1969-12-27T12:00:00Z")?, 30_000_000_000)
+        stats.credit("b", std.time.parse_rfc3339("1969-12-26T12:00:00Z")?, 45_000_000_000)
+        let s = State {}
+        s.db.books = [Book { digest: "a", title: "A" }, Book { digest: "b", title: "B" }]
+        s.db.stats = std.json.encode(stats)
+        s.m.screen = "Statistics"
+        journal_view(mut s)
+        let bars = s.m.week ?? []
+        assert bars.len() == 7 && bars[0][0] == "Sat" && bars[6][0] == "Fri"
+        assert bars[0][1] == "30s" && bars[1][1] == "0s" && bars[5][1] == "12s" && bars[6][1] == "9s"
+        assert s.m.summary == .Some("51s in the last 7 days")
+        assert s.m.rows[0][0] == "1m36s total  ·  4 active days"
+        assert s.m.rows[1][2] == "21s" && s.m.rows[2][2] == "1m15s"
+    }
+}
+
+test "journal: stopped, idle and jumping intervals never contribute to the next page" {
+    provide { std.sys.Clock.Test, std.sys.MemFs } {
+        let s = State {}
+        s.r.digest = "book"
+        s.r.pages.push(Page { ok: true, progress: "where" })
+        journal_open(mut s)
+        std.sys.Clock.Test.advance(std.time.seconds(100))
+        assert !journal_credit(mut s, "resize")
+        std.sys.Clock.Test.advance(std.time.seconds(20))
+        assert journal_credit(mut s, "next")
+        std.sys.Clock.Test.advance(std.time.millis(120001))
+        assert !journal_credit(mut s, "wheel")
+        std.sys.Clock.Test.advance(std.time.seconds(7))
+        assert !journal_credit(mut s, "jump")
+        std.sys.Clock.Test.advance(std.time.seconds(11))
+        s.visible = false
+        assert journal_credit(mut s, "visibility")
+        std.sys.Clock.Test.advance(std.time.seconds(30))
+        assert !journal_credit(mut s, "pointer")
+        s.visible = true
+        s.m.panel = "Thought"
+        assert !journal_credit(mut s, "visibility")
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        s.m.panel = ""
+        assert !journal_credit(mut s, "visibility")
+        std.sys.Clock.Test.advance(std.time.millis(2500))
+        assert journal_credit(mut s, "close")
+        assert journal_action(mut s, "pause", "")?
+        assert !journal_credit(mut s, "visibility")
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        assert !journal_credit(mut s, "next")
+        assert (try journal_action(mut s, "clearStats", "")) is .Err(_)
+        let saved = std.json.decode<ReadingStats>(s.db.stats)?
+        assert saved.days.get("1970-01-01")?.get("book")? == 133.5
+        s.m.panel = "Clear history"
+        assert journal_action(mut s, "clearStats", "")?
+        let cleared = std.json.decode<ReadingStats>(s.db.stats)?
+        assert cleared.paused && cleared.days.is_empty() && s.db.journals.contains("book")
+    }
+}
+
+test "journal: reject damaged privacy flags and impossible history before saving" {
+    assert (try journal_validate(r#"{"a":{"Reads":[{"Private":null}]}}"#, "{}")) is .Err(_)
+    for bad in [r#"{"Days":{"2026-02-29":{}}}"#, r#"{"Days":{"2026-01-01":{"book":90001}}}"#, r#"{"Days":{"2026-01-01":{"book":-1}}}"#, r#"{"Version":2}"#] {
+        assert (try journal_validate("{}", bad)) is .Err(_)
+    }
+    journal_validate(r#"{"a":{"Thoughts":null,"Private":{"h":true}}}"#, r#"{"Paused":true,"Days":{"2026-01-01":{"book":90000}}}"#)?
+}

@@ -1,0 +1,109 @@
+namespace ink
+
+fn journal_view(mut s: State) needs { std.sys.Clock } {
+    if s.m.panel == "Clear history" {
+        s.m.rows = [["Clear all reading time on this device", "clearStats", "This cannot be undone."], ["Cancel", "escape", ""]]
+        return
+    }
+    if s.m.panel == "" && s.m.screen == "Statistics" { journal_statistics(mut s); return }
+    let logs = journals(s.db.journals) ?? { s.m.notice = "Cannot read the journal"; return }
+    if s.m.panel == "" {
+        let counts: Map<str, u64> = Map.new()
+        for h in s.db.highlights { counts.insert(h.digest.clone(), (counts.get(h.digest) ?? 0) + 1) }
+        for b in s.db.books {
+            let detail = b.author.clone()
+            if logs.get_view(b.digest) is .Some(j) && !j.reads.is_empty() {
+                let r = j.reads[j.reads.len() - 1]
+                let thoughts = if j.thoughts.len() == 1 { "1 thought" } else { "${j.thoughts.len()} thoughts" }
+                let n = counts.get(b.digest) ?? 0
+                let highlights = if n == 1 { "1 highlight" } else { "$n highlights" }
+                detail = "${r.status} · ${r.started} · $thoughts · $highlights"
+                if r.review != "" { detail.push(" · ${r.review}") }
+            }
+            s.m.rows.push([b.title.clone(), "journal ${b.digest}", detail])
+        }
+        return
+    }
+    if s.m.panel == "Export" {
+        let file = selected_export(s.db, logs, s.journal)
+        s.m.summary = .Some(file.body)
+        s.m.hint = "New file path, or leave blank to copy"
+        let format = if s.journal.plain { "Plain text" } else { "Markdown" }
+        s.m.controls = [[format, "Markdown", "exportFormat md", "Plain text", "exportFormat text"]]
+        let label = if s.journal.private { "Private entries: included" } else { "Private entries: excluded (${file.omitted})" }
+        s.m.rows = [[label, "privacy", "Toggle privacy for this export"]]
+        if s.journal.selected.is_empty() { s.m.rows.push(["Select at least one book", "", ""]) }
+        else if s.journal.plain { s.m.rows.push(["plain text", "export text", ""]) }
+        else { s.m.rows.push(["Markdown", "export md", ""]) }
+        for b in s.db.books {
+            let state = if s.journal.selected.contains(b.digest) { "Selected" } else { "Add to export" }
+            s.m.rows.push([b.title.clone(), "exportBook ${b.digest}", state])
+        }
+        for field in JOURNAL_FIELDS {
+            if field == "Notes on highlights" && s.journal.omit.contains("Highlights") { continue }
+            let state = if s.journal.omit.contains(field) { "Excluded" } else { "Included" }
+            s.m.rows.push([field.clone(), "exportField $field", state])
+        }
+        return
+    }
+    let .Some(j) = logs.get_view(s.chosen) else { s.m.rows = [["Reopen the journal", "escape", ""]]; return }
+    if s.r.digest == "" && s.m.screen == "Journal" {
+        for b in s.db.books {
+            if b.digest != s.chosen { continue }
+            s.m.title = b.title.clone()
+            let preview = JournalExport { plain: true, batch: false }
+            preview.book(s.db, b, j, JournalState { private: true })
+            s.m.summary = .Some(preview.body)
+            break
+        }
+    }
+    match s.m.panel {
+        "Dates" => {
+            s.m.hint = "Started · YYYY-MM-DD"
+            s.m.hint2 = "Ended · YYYY-MM-DD"
+            s.m.rows = [["Save dates", "dates", ""]]
+        }
+        "Impressions" => {
+            s.m.hint = "Liked"
+            s.m.hint2 = "Disliked"
+            s.m.rows = [["Save impressions", "details", "Uses the review privacy setting"]]
+        }
+        "Thought" | "Review" | "Highlight note" => {
+            s.m.hint = s.m.panel.clone()
+            if s.m.panel == "Thought" { s.m.hint2 = "Chapter" }
+            s.m.submit = match s.m.panel { "Thought" => "write", "Review" => "saveReview", _ => "annotate" }
+            let privacy = if s.journal.private { "Private · undo" } else { "Mark private" }
+            s.m.rows = [["Save", s.m.submit.clone(), ""], [privacy, "privacy", "Private entries stay out of exports by default."]]
+        }
+        "Reading log" => {
+            let i = s.journal.read
+            let .Some(r) = j.reads.get_view(i) else { s.m.rows = [["Reopen the journal", "escape", ""]]; return }
+            s.m.controls = [
+                [r.status.clone(), "Reading", "status Reading", "Paused", "status Paused", "Finished", "status Finished", "Stopped", "status Stopped"],
+                ["${r.rating}", "0", "rate 0", "1", "rate 1", "2", "rate 2", "3", "rate 3", "4", "rate 4", "5", "rate 5"],
+            ]
+            s.m.rows = [["Read ${i + 1} · ${r.status}", "edit Dates", "${r.started}  ${r.ended}"],
+                ["Review", "edit Review", r.review.clone()], ["Liked and disliked", "edit Impressions", "${r.liked}  ${r.disliked}"],
+                ["Add a thought", "panel Thought", ""], ["Export books…", "edit Export", ""]]
+            for at in 0..j.thoughts.len() {
+                let t = j.thoughts[at]
+                if t.read != i { continue }
+                s.m.rows.push([t.text.clone(), "thought $at", "${t.date} · ${t.chapter}"])
+                if t.position != "" { s.m.rows.push(["Read here", "place ${t.position}", ""]) }
+            }
+            for h in s.db.highlights {
+                if h.digest != s.chosen { continue }
+                let n = j.read_of(h)
+                if n != 0 && n != i + 1 { continue }
+                s.m.rows.push([h.quote.clone(), "note ${h.id}", "Edit note · ${j.note(h)}"])
+                s.m.rows.push(["Read here", "place ${h.start}", ""])
+            }
+            for at in 0..j.reads.len() {
+                let read = j.reads[at]
+                s.m.rows.push(["Read ${at + 1} · ${read.status}", "read $at", read.started.clone()])
+            }
+            s.m.rows.push(["Start a new read", "read new", "Keeps previous entries"])
+        }
+        _ => ()
+    }
+}

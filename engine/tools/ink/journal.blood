@@ -1,0 +1,201 @@
+namespace ink
+
+struct JournalState {
+    read: u64 = 0, thought: Option<u64> = .None, mark: str = "", private: bool = false,
+    selected: Set<str> = Set.new(), plain: bool = false, omit: Set<str> = Set.new(),
+    counting: str = "", since: u64 = 0, pause_unsaved: bool = false,
+}
+
+fn journal_open(mut s: State) needs { std.sys.Clock } {
+    let logs = journals(s.db.journals) ?? { s.m.notice = "Cannot read the journal"; return }
+    let log = logs.take_or(s.r.digest, Journal {})
+    ensure_journal(mut log, s.db, s.r.digest)
+    s.journal.read = log.reads.len() - 1
+    logs.insert(s.r.digest.clone(), log)
+    s.db.journals = std.json.encode(logs)
+    let _ = journal_credit(mut s, "visibility")
+}
+
+fn journal_mark(mut s: State, mark: Mark, chapter: str) needs { std.sys.Clock } {
+    let logs = journals(s.db.journals) ?? { s.m.notice = "Cannot read the journal"; return }
+    let log = logs.take_or(s.r.digest, Journal {})
+    ensure_journal(mut log, s.db, s.r.digest)
+    log.highlight_reads.insert(mark.id.clone(), log.reads.len())
+    log.locations.insert(mark.id.clone(), chapter.clone())
+    logs.insert(s.r.digest.clone(), log)
+    s.db.journals = std.json.encode(logs)
+}
+
+fn journal_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Clock, std.sys.Fs } fails { InkError } {
+    if op == "pause" || op == "clearStats" {
+        journal_validate("{}", s.db.stats)?
+        let stats = std.json.decode<ReadingStats>(s.db.stats) ?? fail InkError { message: "Cannot read reading history" }
+        if op == "pause" {
+            stats.paused = !(stats.paused || s.journal.pause_unsaved)
+            s.journal.pause_unsaved = false
+        } else {
+            if s.m.panel != "Clear history" { fail InkError { message: "Confirm before clearing reading history" } }
+            stats.days.clear()
+            if s.journal.pause_unsaved { stats.paused = true }
+            s.m.panel = ""
+        }
+        s.db.stats = std.json.encode(stats)
+        return true
+    }
+    if op == "privacy" { s.journal.private = !s.journal.private; return false }
+    let logs = journals(s.db.journals)?
+    if op == "journal" || op == "panel" && arg == "Thought" && s.r.digest != "" {
+        let d = if op == "journal" { arg.clone() } else { s.r.digest.clone() }
+        let _ = book_index(s.db, d)?
+        s.chosen = d
+        let j = logs.take_or(s.chosen, Journal {})
+        ensure_journal(mut j, s.db, s.chosen)
+        s.journal.read = j.reads.len() - 1
+        logs.insert(s.chosen.clone(), j)
+        if op == "journal" {
+            s.m.panel = "Reading log"
+            let next = std.json.encode(logs)
+            if next == s.db.journals { return false }
+            s.db.journals = next
+            return true
+        }
+    }
+    let .Some(entry) = logs.get_view(s.chosen) else { fail InkError { message: "Choose a book first" } }
+    let i = s.journal.read
+    let .Some(r) = entry.reads.get_view(i) else { fail InkError { message: "Select a read again" } }
+    let index = std.num.parse_u64(arg) ?? std.u64.MAX
+    if op == "panel" && arg == "Thought" {
+        s.m.panel = "Thought"
+        s.m.input = ""
+        s.m.extra = if s.r.digest != "" { s.m.chapter.clone() } else { "" }
+        s.journal.thought = .None
+        s.journal.private = false
+        return false
+    }
+    if op == "read" && arg != "new" {
+        if index >= entry.reads.len() { fail InkError { message: "Select a read again" } }
+        s.journal.read = index
+        return false
+    }
+    if op == "edit" {
+        s.m.input = ""
+        s.m.extra = ""
+        s.journal.private = false
+        match arg {
+            "Export" => {
+                s.journal.selected = Set.new()
+                let _ = s.journal.selected.insert(s.chosen.clone())
+                s.journal.omit = Set.new()
+                s.journal.plain = false
+            }
+            "Review" => { s.m.input = r.review.clone(); s.journal.private = r.private }
+            "Impressions" => { s.m.input = r.liked.clone(); s.m.extra = r.disliked.clone() }
+            "Dates" => { s.m.input = r.started.clone(); s.m.extra = r.ended.clone() }
+            _ => fail InkError { message: "Choose an entry" }
+        }
+        s.m.panel = arg.clone()
+        return false
+    }
+    if op == "thought" {
+        if index >= entry.thoughts.len() || entry.thoughts[index].read != i { fail InkError { message: "Choose a thought" } }
+        let t = entry.thoughts[index]
+        s.journal.thought = .Some(index)
+        s.m.panel = "Thought"
+        s.m.input = t.text.clone()
+        s.m.extra = t.chapter.clone()
+        s.journal.private = t.private
+        return false
+    }
+    if op == "place" {
+        s.openDigest = s.chosen.clone()
+        s.openProgress = arg.clone()
+        return false
+    }
+    if op == "note" {
+        for h in s.db.highlights {
+            if h.digest != s.chosen || h.id != arg { continue }
+            s.journal.mark = arg.clone()
+            s.m.panel = "Highlight note"
+            s.m.input = entry.note(h)
+            s.journal.private = entry.private.get(arg) ?? false
+            return false
+        }
+        fail InkError { message: "Choose a highlight" }
+    }
+    if op.starts_with("export") {
+        if s.m.panel != "Export" { fail InkError { message: "Open Export first" } }
+        if op == "exportBook" {
+            if !s.journal.selected.remove(arg) { let _ = s.journal.selected.insert(arg.clone()) }
+        } else if op == "exportField" {
+            if !s.journal.omit.remove(arg) { let _ = s.journal.omit.insert(arg.clone()) }
+        } else {
+            s.journal.plain = arg == "text"
+            if op == "exportFormat" { return false }
+            let file = selected_export(s.db, logs, s.journal)
+            if file.body == "" { fail InkError { message: "Select at least one book" } }
+            if s.m.input == "" {
+                s.m.clipboard = file.body
+                s.m.notice = "Copied journal"
+            } else {
+                save_export(s.m.input, file.body) catch {
+                    err => fail InkError { message: "Cannot save journal. Choose a new file path: $err" }
+                }
+                s.m.notice = "Exported journal"
+            }
+        }
+        return false
+    }
+    let j = logs.take_or(s.chosen, Journal {})
+    ensure_journal(mut j, s.db, s.chosen)
+    match op {
+        "read" => {
+            s.journal.read = j.reads.len()
+            j.reads.push(JournalRead { started: today() })
+        }
+        "status" => {
+            if arg != "Reading" && arg != "Paused" && arg != "Stopped" && arg != "Finished" { fail InkError { message: "Choose a status" } }
+            let end = if arg == "Reading" { "" } else { today() }
+            if end != "" && end < j.reads[i].started { fail InkError { message: "Check the start date" } }
+            j.reads[i].status = arg.clone()
+            j.reads[i].ended = end
+        }
+        "rate" => {
+            if index > 5 { fail InkError { message: "Choose a rating from 0 to 5" } }
+            j.reads[i].rating = index
+        }
+        "dates" => {
+            for date in [s.m.input.clone(), s.m.extra.clone()] {
+                if date != "" { let _ = std.time.parse_date(date) ?? fail InkError { message: "Use YYYY-MM-DD" } }
+            }
+            if s.m.extra != "" && (s.m.extra < s.m.input || j.reads[i].status == "Reading") {
+                fail InkError { message: "Check status and end date" }
+            }
+            j.reads[i].started = s.m.input.clone()
+            j.reads[i].ended = s.m.extra.clone()
+        }
+        "saveReview" => { j.reads[i].review = s.m.input.clone(); j.reads[i].private = s.journal.private }
+        "details" => { j.reads[i].liked = s.m.input.clone(); j.reads[i].disliked = s.m.extra.clone() }
+        "write" => {
+            if s.m.input.trim() == "" { fail InkError { message: "Write a thought first" } }
+            if s.journal.thought is .Some(at) {
+                if at >= j.thoughts.len() || j.thoughts[at].read != i { fail InkError { message: "Choose a thought" } }
+                j.thoughts[at].text = s.m.input.clone()
+                j.thoughts[at].chapter = s.m.extra.clone()
+                j.thoughts[at].private = s.journal.private
+            } else {
+                let position = if s.r.digest == s.chosen && !s.r.pages.is_empty() { s.r.pages[0].progress.clone() } else { "" }
+                j.thoughts.push(Thought { read: i, date: today(), text: s.m.input.clone(), chapter: s.m.extra.clone(), position, private: s.journal.private })
+            }
+        }
+        "annotate" => {
+            j.notes.insert(s.journal.mark.clone(), s.m.input.clone())
+            j.private.insert(s.journal.mark.clone(), s.journal.private)
+        }
+        _ => fail InkError { message: "Choose a journal action" }
+    }
+    logs.insert(s.chosen.clone(), j)
+    s.db.journals = std.json.encode(logs)
+    s.m.panel = "Reading log"
+    if s.r.digest != "" { s.m.panel = ""; s.m.notice = "Saved to Journal" }
+    true
+}
