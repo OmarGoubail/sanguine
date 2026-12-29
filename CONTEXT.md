@@ -15,5 +15,9 @@ _Avoid_: Furthest position
 
 **Furthest progress**: The highest fraction reported for the edition. This does not tell us where the reader wants to resume.
 
+**Highlight**: A passage the reader marks in an edition. The mark stays with its words when the page changes shape.
+
+**Return point**: The reading position before a jump. Returning goes there even if the reader turned pages after the jump.
+
 **Jacket**: Optional artwork that Ink can recolor. The original cover belongs to the book and remains available.
 _Avoid_: Replacement cover

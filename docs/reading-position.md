@@ -50,6 +50,22 @@ Verify the EPUB once at download. Compute the chapter fingerprint lazily once pe
 
 Keep `percentage` in [0, 1] for display and existing KOSync comparisons. A cheap estimate is `(spine + offset / chapterBytes) / spineCount` for nonempty text. Do not paginate the whole book. This estimate weights each spine entry equally and can differ from other readers.
 
+## Highlights identify a range, not a page
+
+Use `kind: annotation` and a stable UUID for each highlight. Keep it separate from the edition's `progressID`. The annotation has a `quote`, `spine`, `color` and `locator`.
+
+| Locator field | Meaning |
+| --- | --- |
+| `sanguine` | Integer `1` identifies this range format. |
+| `start` | A version 1 position at the first selected UTF-8 byte. |
+| `end` | A version 1 position immediately after the selected bytes. This can be the chapter length. |
+
+Both points must name the same spine entry and chapter fingerprint. The start must precede the end. Only the start is a resume point. Keep the exact selected text, up to 4096 UTF-8 bytes. Never relocate a mark by searching for a repeated quote.
+
+Use the current page's text geometry to draw marks. Only paint cells that overlap the saved range. For example, a mark ending at byte 206 excludes the cell starting at 206. Recompute the overlay when text reflows. Keep unsupported annotations separate from Sanguine highlights.
+
+Opening the contents, previewing a note or marking text does not move the reading position. A successful jump keeps a return point for the spread. Returning after a resize uses the original passage, not the old page dimensions.
+
 ## Offline changes must survive retries
 
 Save the local position and pending write together. Coalesce unsent turns before assigning an operation ID. Once sent, retry the exact request with the same ID. Queue later turns separately. A confirmed rewind can lower the chosen position without lowering `furthest`.
@@ -80,4 +96,4 @@ The current app token has broad access. Do not give it to an unattended agent. S
 
 Two local Blood processes and a disposable server exchanged the example above. The second process opened the downloaded EPUB offline at “With their frequent repetitions,” after resizing from 320 × 400 to 520 × 600 and changing type size from 20 to 26. An identical retry returned the same receipt. A stale write produced `needsReview`. An out-of-range offset in a separate fixture returned a reader without the requested point.
 
-Before adoption, test mismatched editions and parser versions, malformed tokens, blank lines, RTL, image-only pages, interrupted writes and replay on two devices. Highlight ranges need separate endpoint and selection rules. This trial covers a single resume point only.
+A separate trial marked the second “Café du soir” at bytes 66 to 79 (exclusive). The engine rejected a start inside `é`. A second process reopened the same occurrence at a narrower width and larger type size. Replaying the original save after deletion did not restore the mark.
