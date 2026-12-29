@@ -7,28 +7,36 @@ revision=f3fc22cb0beab5bef698feaf274a7d472deb61af
 mkdir -p ui/tools/ink/lib
 if [[ ! -f ui/pkg/ui/package.blood ]]; then
   if [[ -n ${BLOOD_SOURCE:-} ]]; then
-    git -C "$BLOOD_SOURCE" archive "$revision" LICENSE THIRD-PARTY-NOTICES.md pkg/ui pkg/abi pkg/verify | tar -x -C ui
+    git -C "$BLOOD_SOURCE" archive "$revision" LICENSE THIRD-PARTY-NOTICES.md pkg/{ui,abi,verify,html,http,tls,schedule} | tar -x -C ui
   else
     curl -fsSL "https://codeload.github.com/anomalyco/blood/tar.gz/$revision" -o blood.tgz
     echo 'c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9  blood.tgz' | shasum -a 256 -c -
     tar -xzf blood.tgz -C ui --strip-components=1 \
       "blood-$revision/LICENSE" "blood-$revision/THIRD-PARTY-NOTICES.md" \
-      "blood-$revision/pkg/ui" "blood-$revision/pkg/abi" "blood-$revision/pkg/verify"
+      "blood-$revision/pkg/"{ui,abi,verify,html,http,tls,schedule}
   fi
 fi
 cat > ui/workspace.blood <<'EOF'
 Workspace {
-    members: ["pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/abi", "pkg/verify", "tools/ink"]
+    members: ["pkg/*", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/tls/io", "tools/desk", "tools/ink"]
     toolchain: "0.0.23"
 }
 EOF
+cp -R "$root/engine/pkg/." ui/pkg/
+cp -R "$root/engine/tools/desk" ui/tools/
 cp "$root"/engine/tools/ink/*.blood ui/tools/ink/
-sed -e 's/, source: .Blood//g' -e 's/, allow_callbacks: \["blood_ui_live_relayout_cb"\]//' "$root/engine/tools/ink/package.blood" > ui/tools/ink/package.blood
+awk '/LockedDep \{/ {block=$0; next} block {block=block "\n" $0; if (/^    }/) {if (block ~ /name: "(image|zip|xml|brotli)"/) print block; block=""}; next} {print}' "$root/engine/package.lock" > ui/package.lock
+ln -s "$root/engine/assets" ui/assets
+ln -s "$root/prototypes" prototypes
+ln -s "$root/desktop" desktop
+sed -E -e '/name: "(ui|ui.tokens|http|tls|tls.io|schedule|verify)"/s/, source: .Blood//g' -e 's/, allow_callbacks: \["blood_ui_live_relayout_cb"\]//' "$root/engine/tools/ink/package.blood" > ui/tools/ink/package.blood
+(cd ui && patch -p1 < "$root/desktop/blood/tls.patch")
 if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/
   cp wgpu/lib/libwgpu_native.so ui/tools/ink/lib/
   cd ui/pkg/ui/linux
-  cp "$root"/desktop/blood/host/drop_{x11,wayland}.h .
+  cp "$root"/desktop/blood/host/drop_{x11,wayland,host}.h .
+  echo '#include "drop_host.h"' >> shell_linux.c
   awk '
     /^static void x11_set_identity/ {print "#include \"drop_x11.h\""; hooks++}
     {print}
@@ -58,7 +66,8 @@ if [[ $(uname) == Linux ]]; then
   mv wayland.new wayland_linux.c
 else
   cd ui/pkg/ui/mac
-  cp "$root"/desktop/blood/host/drop_mac.h .
+  cp "$root"/desktop/blood/host/drop_{mac,host}.h .
+  echo '#include "drop_host.h"' >> shell_mac.m
   # The reader has controls at the top left. Put the native traffic lights
   # above the content instead of drawing them over the Library button.
   awk '

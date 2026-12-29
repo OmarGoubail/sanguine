@@ -1,0 +1,155 @@
+namespace ink
+
+fn book_index(db: Library, digest: str) -> u64 fails { InkError } {
+    for i in 0..db.books.len() { if db.books[i].digest == digest { return i } }
+    fail InkError { message: "Book is not in the library" }
+}
+
+fn open_book(mut s: State, digest: str, at: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    let i = book_index(s.db,digest)?
+    store_verify(s.root,digest)?
+    s.chosen = digest.clone()
+    s.m.panel = ""; s.m.input = ""; s.m.note = ""; s.m.tab = "Contents"; s.m.exact = false
+    s.overlay = false; s.peek = false; s.preview = .None
+    s.r = Reader { digest: digest.clone(), handle: desk.Desktop.open(store_path(s.root,digest),s.m.font) }
+    errdefer { s.r = Reader {} }
+    s.r.layout = s.geometry()
+    let p = try { s.r.at(at)? } catch { InkError { message } => {
+        if at != "" { s.m.panel = "Position"; fail InkError { message: "Cannot open the saved position. It is still on disk" } }
+        fail InkError { message }
+    } }
+    s.r.spread(move p)?
+    s.r.toc = ask(mut s.r.handle,"contents","")?.items
+    s.r.counting = true
+    s.db.books[i].opened = now()
+    s.m.chapter = s.r.chapter()
+    journal_open(mut s)
+}
+
+fn reflow(mut s: State) needs { std.sys.Fs, std.sys.Env } fails { InkError } {
+    if s.r.digest == "" { return }
+    let g = s.geometry()
+    if g == s.r.layout { return }
+    let old = s.r.layout.clone()
+    let at = if s.r.scroll > 0 { s.db.books[book_index(s.db,s.r.digest)?].progress.clone() } else { s.r.pages[0].progress.clone() }
+    s.r.layout = move g
+    errdefer { s.r.layout = move old }
+    let p = s.r.at(at)?
+    s.r.spread(move p)?
+    s.r.previous.clear(); s.r.starts.clear(); s.r.total = 0; s.r.counting = true
+}
+
+fn position(mut s: State) -> bool fails { InkError } {
+    let i = book_index(s.db,s.r.digest)?
+    s.db.books[i].progress = s.r.pages[0].progress.clone()
+    s.db.books[i].percentage = s.r.pages[0].percentage
+    if s.r.scroll > 0 {
+        for j in 0..s.r.pages.len() {
+            let p = s.r.pages[j]
+            for c in p.cells {
+                if c[3] + j.to_i64()*s.r.advance >= s.r.scroll {
+                    s.db.books[i].progress = p.point(c[0]); s.db.books[i].percentage = p.percentage
+                    return true
+                }
+            }
+        }
+    }
+    true
+}
+
+fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.Env } fails { InkError } {
+    if s.m.note != "" && op != "follow" { s.m.note = ""; return false }
+    let old = s.r.pages[0].progress.clone()
+    let previous = op == "back" && !s.r.previous.is_empty()
+    let turn = op == "back" || op == "next"
+    let p = if previous { s.r.at(s.r.previous[s.r.previous.len()-1].clone())? }
+        else if turn {
+            let anchor = if op == "next" && s.r.layout.cols == 2 { s.r.pages[s.r.pages.len()-1].progress.clone() } else { old.clone() }
+            let _ = s.r.at(anchor)?
+            let page = ask(mut s.r.handle,op,"")?
+            if page.progress == anchor { return false }
+            if op == "back" && s.r.layout.cols == 2 { ask(mut s.r.handle,"back","")? } else { move page }
+        } else if op == "return" {
+            if s.r.back == "" { return false }
+            s.r.at(s.r.back.clone())?
+        } else if op == "open" { s.r.at(arg)? }
+        else { ask(mut s.r.handle,op,arg)? }
+    s.r.spread(move p)?
+    if previous { s.r.previous.truncate(s.r.previous.len()-1) }
+    if op == "next" { s.r.previous.push(old.clone()) }
+    if !turn {
+        s.r.previous.clear(); s.overlay = false
+        s.r.back = if op == "return" { "" } else { move old }
+        s.r.backLabel = s.m.chapter.clone()
+    }
+    s.m.note = ""; s.r.selected = .None; s.r.found = .None
+    position(mut s)?
+}
+
+fn Page.cell(p: Page, x: i64, y: i64) -> Option<u64> {
+    let best = 48i64
+    let hit: Option<u64> = .None
+    for i in 0..p.cells.len() {
+        let c = p.cells[i]
+        let dx = std.num.max(0i64,std.num.max(c[2]-x,x-c[2]-c[4]))
+        let dy = std.num.max(0i64,std.num.max(c[3]-y,y-c[3]-c[5]))
+        if dx+4*dy < best { hit = .Some(i); best = dx+4*dy }
+    }
+    hit
+}
+
+fn pointer(mut s: State, arg: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    if s.r.selected.is_some() { s.r.selected = .None; return false }
+    if s.m.note != "" { s.m.note = ""; return false }
+    if s.overlay { s.overlay = false; return false }
+    let a = std.text.split_whitespace(arg)
+    if a.len() != 5 { return false }
+    let i = std.text.parse_u64(a[0]) ?? return false
+    let x = 2*(std.text.parse_i64(a[1]) ?? return false); let y = 2*(std.text.parse_i64(a[2]) ?? return false)+s.r.scroll
+    let u = 2*(std.text.parse_i64(a[3]) ?? return false); let v = 2*(std.text.parse_i64(a[4]) ?? return false)+s.r.scroll
+    let drag = (x-u)*(x-u)+(y-v)*(y-v) > 100
+    let cut = s.r.advance+s.r.trim
+    if drag && (y >= cut) != (v >= cut) { return false }
+    if y >= cut { i += 1; y -= s.r.advance; v -= s.r.advance }
+    if i >= s.r.pages.len() { return false }
+    if s.r.pages.len() > 1 { let _ = s.r.at(s.r.pages[i].progress.clone())? }
+    let p = s.r.pages[i]
+    if drag {
+        let first = p.cell(x,y) ?? return false; let last = p.cell(u,v) ?? return false
+        let start = std.num.min(p.cells[first][0],p.cells[last][0]); let end = std.num.max(p.cells[first][1],p.cells[last][1])
+        if end-start > 4096 { fail InkError { message: "Select up to 4096 bytes" } }
+        let q = ask(mut s.r.handle,"quote",",\"start\":$start,\"end\":$end")?
+        if q.quote != "" { s.r.selected = .Some(Mark { digest: s.r.digest.clone(), start: p.point(start), end: p.point(end), quote: q.quote, spine: p.spine, color: "blue", created: now() }) }
+        return false
+    }
+    let xy = ",\"x\":$x,\"y\":$y"
+    let result = ask(mut s.r.handle,"note",xy)?
+    if result.link {
+        if result.note == "" { return navigate(mut s,"follow",xy)? }
+        s.m.note = result.note; s.r.follow = move xy; return false
+    }
+    if p.cell(x,y) is .Some(idx) {
+        for m in s.db.highlights {
+            if m.digest == s.r.digest && m.spine == p.spine && p.cells[idx][1] > offset(m.start) && p.cells[idx][0] < offset(m.end) {
+                s.r.selected = .Some(m.clone()); return false
+            }
+        }
+    }
+    if s.r.layout.style.flow != "Scroll" {
+        if i == 0 && x < p.width.to_i64()/4 { return navigate(mut s,"back","")? }
+        if i+1 == s.r.pages.len() && x > 3*p.width.to_i64()/4 { return navigate(mut s,"next","")? }
+    }
+    if s.preferences().quiet { s.peek = !s.peek }
+    false
+}
+
+fn wheel(mut s: State, delta: i64) -> bool needs { std.sys.Fs, std.sys.Env } fails { InkError } {
+    if delta == 0 { return false }
+    if s.r.layout.style.flow != "Scroll" { return navigate(mut s,if delta > 0 { "next" } else { "back" },"")? }
+    let y = s.r.scroll + 2*delta
+    if y >= s.r.advance && s.r.pages.len() > 1 {
+        y -= s.r.advance; let _ = navigate(mut s,"next","")?
+    } else if y < 0 && navigate(mut s,"back","")? { y += s.r.advance }
+    s.r.scroll = if s.r.pages.len() < 2 { 0 } else { std.num.max(0i64,std.num.min(s.r.advance-1,y)) }
+    position(mut s)?
+}

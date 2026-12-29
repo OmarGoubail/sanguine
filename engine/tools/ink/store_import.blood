@@ -5,7 +5,7 @@ fn store_path(root: str, digest: str) -> str { "$root/books/$digest/book.epub" }
 // A dropped symlink may point to a regular book. Never follow a symlink in the
 // library, or wait for a writer if a path points to a pipe.
 priv fn store_source(path: str, local: bool) -> std.os.Fd needs { std.sys.Fs } fails { InkError } {
-    let bad = InkError { message: "Choose a local EPUB file up to 1 GiB" }
+    let bad = InkError { message: "Choose a local EPUB file" }
     if path.contains("\0") || !std.text.ascii_lower_str(path).ends_with(".epub") { fail bad.clone() }
     let fd = std.sys.Fs.open(path, if local { .ReadNonBlock } else { .ReadNonBlockNoFollow }) ?? fail bad.clone()
     errdefer std.sys.Fs.close_quiet(move fd)

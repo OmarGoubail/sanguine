@@ -4,10 +4,23 @@ Package {
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "desk", allow_ffi: true, caps: [.Fs, .Env, .Stdio, .Clock] }
+        Dep { name: "bookfile", caps: [.Fs] }
+        Dep { name: "sanguine" }
+        Dep { name: "svg" }
+        Dep { name: "shape" }
+        Dep { name: "unicode" }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+        Dep { name: "schedule", source: .Blood, caps: [.Clock] }
     ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
     ffi: Ffi {
         symbols: ["ink_*"]
-        common: Link { lib_dirs: ["lib"], libs: ["inkstore", "desk"] }
-        macos: Link { frameworks: ["Security", "SystemConfiguration", "CoreFoundation"] }
+        linux: Link { lib_dirs: ["lib"] }
     }
 }

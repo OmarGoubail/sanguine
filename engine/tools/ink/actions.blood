@@ -1,0 +1,143 @@
+namespace ink
+
+fn highlight(mut s: State, color: str) -> bool needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { InkError } {
+    let mark = s.r.selected.clone() ?? return false
+    let fresh = mark.id == ""
+    if !fresh {
+        let found = false
+        for i in 0..s.db.highlights.len() {
+            let h = s.db.highlights[i]
+            if h.digest == mark.digest && h.id == mark.id && h.updated == mark.updated {
+                let _ = s.db.highlights.remove(i) ?? return false
+                found = true; break
+            }
+        }
+        if !found { fail InkError { message: "Highlight changed. Select it again" } }
+    }
+    if color != "remove" {
+        if fresh {
+            mark.id = uuid()
+            if mark.id == "" { fail InkError { message: "Could not assign a highlight ID" } }
+        }
+        mark.color = color.clone(); mark.updated = now()
+        s.db.highlights.push(mark.clone())
+        if fresh {
+            let chapter = s.r.chapter_at(mark.spine.to_i64(),offset(mark.start))
+            journal_mark(mut s,mark,chapter)
+        }
+    }
+    s.r.selected = .None
+    true
+}
+
+fn reader_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { InkError } {
+    let i = std.text.parse_u64(arg) ?? std.u64.MAX
+    match op {
+        "next" | "back" | "return" => return navigate(mut s,op,"")?,
+        "stay" => s.r.back = "", "header" => s.peek = !s.peek,
+        "tab" => {
+            if s.sidebar() && s.m.tab == arg { return appearance(mut s,"sidebar","") }
+            s.m.tab = arg.clone(); s.m.input = ""
+            if !s.sidebar() { return appearance(mut s,"sidebar","") }
+        },
+        "jump" => if i < s.r.toc.len() {
+            let h = s.r.toc[i]
+            let fields = ",\"spine\":${h.spine},\"fragment\":${std.json.encode(h.fragment)}"
+            return navigate(mut s,"jump",fields)?
+        },
+        "exact" => { s.m.exact = !s.m.exact; s.r.hits.clear(); s.r.cursor = ""; s.r.partial = false },
+        "find" | "more" => s.r.search(s.m.input,s.m.exact,op == "more")?,
+        "hit" => if i < s.r.hits.len() {
+            let h = s.r.hits[i].clone()
+            let changed = navigate(mut s,"open",h.openProgress)?
+            s.r.found = .Some(Mark { spine: h.spine, start: h.progress, end: h.endProgress, color: "outline" })
+            return changed
+        },
+        "mark" => {
+            let at = ""
+            for mark in s.db.highlights { if mark.digest == s.r.digest && mark.id == arg { at = mark.start.clone(); break } }
+            if at != "" { return navigate(mut s,"open",at)? }
+        },
+        "pointer" => return pointer(mut s,arg)?,
+        "follow" => return navigate(mut s,"follow",s.r.follow.clone())?,
+        "color" => return highlight(mut s,arg)?,
+        "copy" => if s.r.selected is .Some(h) { s.m.clipboard = h.quote.clone(); s.r.selected = .None },
+        "wheel" => return wheel(mut s,std.text.parse_i64(arg) ?? 0)?,
+        _ => (),
+    }
+    false
+}
+
+fn choose_file() -> str needs { std.sys.Env, std.sys.Process } fails { InkError } {
+    if (std.os.env("SANGUINE_SCRIPT") ?? "") != "" { fail InkError { message: "Enter an EPUB path in replay mode" } }
+    let cmd = if std.os.linux() {
+        std.sys.Command { program: "zenity", args: ["--file-selection","--title=Add EPUB","--file-filter=EPUB | *.epub *.EPUB"], cwd: "", stdout: .Capture, stderr: .Capture, timeout_ns: 0 }
+    } else {
+        std.sys.Command { program: "/usr/bin/osascript", args: ["-e","POSIX path of (choose file of type {\"org.idpf.epub-container\"})"], cwd: "", stdout: .Capture, stderr: .Capture, timeout_ns: 0 }
+    }
+    try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
+        std.sys.Nonzero { .. } => "",
+        _ => fail InkError { message: "No file chooser. Enter a path instead." },
+    }
+}
+
+fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus } fails { InkError } {
+    match op {
+        "review" => review_action(mut s,arg)?,
+        "sync" | "network" | "remoteRow" | "confirm" | "memberships" | "grantBook" => sync_action(mut s,op,arg)?,
+        "journal" | "read" | "status" | "rate" | "edit" | "saveReview" | "details" | "dates" | "privacy" | "thought" | "write" | "place" | "note" | "annotate" | "export" | "exportBook" | "exportField" | "exportFormat" | "pause" | "clearStats" => return journal_action(mut s,op,arg)?,
+        "open" | "restart" | "import" | "browse" | "drop" => {
+            let d = if op == "restart" { s.chosen.clone() } else { arg.clone() }
+            if op == "drop" {
+                if s.m.panel != "" { fail InkError { message: "Close the panel before dropping books" } }
+                let dropped = store_drop(s.root,mut s.db,arg)?
+                s.m.notice = dropped.notice
+                if dropped.digest == "" { return false }
+                d = dropped.digest
+            } else if op == "browse" || op == "import" {
+                let path = if op == "browse" { choose_file()? } else if arg == "" { s.m.input.trim() } else { arg.clone() }
+                if path == "" { return false }
+                d = store_import(s.root,mut s.db,path)?
+            }
+            let at = if op == "restart" { "" } else { s.db.books[book_index(s.db,d)?].progress.clone() }
+            // Keep admitted editions even if the saved point cannot open.
+            try { open_book(mut s,d,at)? } catch { InkError { message } => {
+                if op != "drop" && op != "import" && op != "browse" { fail InkError { message } }
+                s.m.notice = if s.m.notice == "" { message.clone() } else { "${s.m.notice} $message" }
+            } }
+            if op == "restart" { return position(mut s)? }
+            return true
+        },
+        "library" | "view" => {
+            s.r = Reader {}; s.m.panel = ""; s.m.note = ""; s.m.input = ""; s.m.extra = ""; s.filter = ""
+            s.overlay = false; s.peek = false; s.preview = .None
+            s.m.screen = if arg == "" { s.db.settings.view.clone() } else { arg.clone() }
+            match arg {
+                "Reading" | "Covers" | "Index" => { s.db.settings.view = arg.clone(); return true },
+                "Jackets" | "Paths" => review_action(mut s,"")?,
+                "Server" | "Agents" | "Devices" => sync_action(mut s,"view",arg)?,
+                _ => (),
+            }
+        },
+        "sort" => { s.db.settings.sort = arg.clone(); return true },
+        "filter" => s.filter = s.m.input.clone(),
+        "panel" => {
+            s.m.input = ""; s.m.extra = ""
+            if arg == "Thought" { return journal_action(mut s,op,arg)? }
+            s.m.panel = arg.clone()
+        },
+        "escape" => {
+            if s.r.selected.is_some() { s.r.selected = .None }
+            else if s.m.note != "" { s.m.note = "" }
+            else if s.preview.is_some() { return appearance(mut s,"done","") }
+            else if s.m.panel != "" { s.m.panel = "" }
+            else if s.overlay { s.overlay = false }
+            else if s.peek { s.peek = false }
+            else if s.r.back != "" { return navigate(mut s,"return","")? }
+            else { return action(mut s,"library","")? }
+        },
+        "appearance" | "done" | "cancel" | "theme" | "contrast" | "rules" | "corners" | "resetAppearance" | "quiet" | "sidebar" | "default" | "size" | "font" | "columns" | "flow" | "spacing" | "margins" | "align" | "reset" => return appearance(mut s,op,arg),
+        _ => if s.r.digest != "" { return reader_action(mut s,op,arg)? },
+    }
+    false
+}

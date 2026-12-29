@@ -1,0 +1,102 @@
+namespace ink
+
+fn State.preferences(s: State) -> Settings { s.preview.clone() ?? s.db.settings.clone() }
+fn Settings.style(p: Settings, digest: str) -> Typography {
+    for item in p.overrides { if item.digest == digest { return item.style.clone() } }
+    p.defaults.clone()
+}
+fn State.sidebar(s: State) -> bool {
+    let p = s.preferences()
+    s.r.digest != "" && (s.m.panel == "" || s.m.panel == "Appearance") && ((s.width >= 900 && !p.hidden && !p.quiet) || s.overlay)
+}
+fn State.geometry(s: State) -> Layout {
+    let p = s.preferences()
+    let t = p.style(s.r.digest)
+    let w = std.num.max(s.width, 680u64)
+    let h = std.num.max(s.height, 480u64)
+    if !p.quiet || s.peek { h -= 88 } else if s.m.notice != "" { h -= 36 }
+    if s.sidebar() { w -= 282 } else if s.m.panel != "" && s.m.panel != "Appearance" { w -= 360 }
+    let cols = 1u64
+    if t.flow == "Flip" && ((t.columns == "Auto" && w >= 45*t.size+128) || (t.columns == "Two" && w >= 720)) { cols = 2 }
+    Layout { w: 2*std.num.min(1050u64,w/cols), h: 2*std.num.min(1900u64,h), cols, style: move t }
+}
+
+fn appearance(mut s: State, op: str, arg: str) -> bool {
+    let p = s.preferences()
+    let t = p.style(s.r.digest)
+    match op {
+        "appearance" => { s.preview = .Some(move p); s.m.panel = "Appearance"; return false },
+        "done" => { s.preview = .None; s.m.panel = ""; s.m.notice = "Appearance saved" },
+        "cancel" => { s.preview = .None; s.m.panel = ""; s.m.notice = "Appearance put back as it was"; return false },
+        "theme" => p.theme = arg.clone(), "contrast" => p.soft = !p.soft,
+        "rules" => p.fine = !p.fine, "corners" => p.round = !p.round,
+        "resetAppearance" => { p.theme = "Blood"; p.soft = false; p.fine = false; p.round = false },
+        "quiet" => { p.quiet = !p.quiet; s.peek = false },
+        "sidebar" => {
+            if s.width < 900 || p.quiet { s.overlay = !s.overlay; return false }
+            p.hidden = !p.hidden
+        },
+        "default" => p.defaults = move t,
+        _ => {
+            match op {
+                "size" => {
+                    let steps: Vec<u64> = [14,16,18,20,22,24,28,32,36]
+                    for i in 0..steps.len() {
+                        let n = if arg == "-" { steps[steps.len()-1-i] } else { steps[i] }
+                        if (arg == "+" && n > t.size) || (arg == "-" && n < t.size) { t.size = n; break }
+                    }
+                    if s.preview is .None { s.m.notice = "${t.size} pt · this book" }
+                },
+                "font" => t.family = arg.clone(), "columns" => t.columns = arg.clone(),
+                "flow" => t.flow = if t.flow == "Flip" { "Scroll" } else { "Flip" },
+                "spacing" => t.spacing = arg.clone(), "margins" => t.margins = arg.clone(),
+                "align" => t.align = arg.clone(), "reset" => t = p.defaults.clone(),
+                _ => return false,
+            }
+            if s.r.digest == "" { p.defaults = move t } else {
+                for i in 0..p.overrides.len() {
+                    if p.overrides[i].digest == s.r.digest { let _ = p.overrides.swap_remove(i) ?? return false; break }
+                }
+                if t != p.defaults { p.overrides.push(Override { digest: s.r.digest.clone(), style: move t }) }
+            }
+        },
+    }
+    if s.preview is .Some(_) { s.preview = .Some(move p); return false }
+    s.db.settings = move p
+    true
+}
+
+fn appearance_controls(p: Settings, digest: str) -> Vec<Vec<str>> {
+    let t = p.style(digest)
+    let heading = if digest == "" { "DEFAULT TYPE" } else { "THIS BOOK" }
+    [[heading], ["${t.size} pt", "−", "size -", "+", "size +"],
+     [t.family, "Literata", "font Literata", "Fira Sans", "font Fira Sans"],
+     [t.columns, "Auto", "columns Auto", "One", "columns One", "Two", "columns Two"],
+     [t.flow, "Flip / Scroll", "flow"], [t.spacing, "Tight", "spacing Tight", "Normal", "spacing Normal", "Loose", "spacing Loose"],
+     [t.margins, "Small", "margins Small", "Normal", "margins Normal", "Large", "margins Large"],
+     [t.align, "Left", "align Left", "Justified", "align Justified"], ["", "Reset book", "reset", "Make default", "default"],
+     ["ALL BOOKS"], [p.theme.clone(), "Blood", "theme Blood", "Ink", "theme Ink", "Linen", "theme Linen"],
+     [p.theme.clone(), "Sage", "theme Sage", "Slate", "theme Slate", "Ember", "theme Ember", "Night", "theme Night"],
+     ["", "Contrast", "contrast", "Rules", "rules", "Corners", "corners"], ["", "Reset appearance", "resetAppearance"],
+     ["THIS DEVICE"], ["", "Quiet", "quiet", "Sidebar", "sidebar"]]
+}
+
+fn mix_rgb(a: u32, b: u32, n: u32) -> u32 {
+    let c = 0u32
+    for k in 0..3 {
+        let shift = k.to_u32()*8
+        let component = (((a >> shift) & 255)*(255-n) + ((b >> shift) & 255)*n + 127)/255
+        c = c | (component << shift)
+    }
+    c
+}
+fn Settings.palette(p: Settings) -> Vec<u32> {
+    let colors: Vec<u32> = match p.theme {
+        "Ink" => [0xffffff,0x101010,0x101010], "Linen" => [0xf6e7c9,0x392416,0x392416],
+        "Sage" => [0xd8e6d7,0x142f28,0x142f28], "Slate" => [0xdfe8f5,0x152d50,0x152d50],
+        "Ember" => [0x311a19,0xffd6b6,0xffd6b6], "Night" => [0x111519,0xe0e5ea,0xe0e5ea],
+        _ => [0xfff8f0,0x261518,0x991b32],
+    }
+    if p.soft { colors[1] = mix_rgb(colors[1],colors[0],51) }
+    move colors
+}

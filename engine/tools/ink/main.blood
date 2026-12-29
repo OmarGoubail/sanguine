@@ -1,34 +1,10 @@
 namespace ink
 
 extern service Native {
-    fn action(command: [u8], value: [u8], extra: [u8]) -> u64 = "ink_action"
-    fn read(mut out: [u8]) -> u64 = "ink_read"
-    fn pixels(index: u64, mut out: [u8]) -> u64 = "ink_pixels"
-    fn cover(digest: [u8], mut out: [u8]) -> u64 = "ink_cover"
-}
-
-@derive(std.Json)
-struct Model {
-    screen: str, panel: str, input: str, extra: str, notice: str, clipboard: str,
-    palette: Vec<u32>, fine: bool, round: bool, font: str, sort: str,
-    sidebar: bool, header: bool, reader: bool, title: str, tab: str, chapter: str,
-    progress: u64, back: str, note: str, selection: str, picked: bool,
-    pw: u64, ph: u64, texts: Vec<str>, exact: bool,
-    rows: Vec<Vec<str>>, books: Vec<Vec<str>>, controls: Vec<Vec<str>>,
-    hint: str, hint2: str, submit: str,
-    active: Option<str> = .None,
-    page: Option<str> = .None,
-    summary: Option<str> = .None,
-    week: Option<Vec<Vec<str>>> = .None,
-    coverRevision: u64, original: Option<str> = .None, jacket: Option<str> = .None,
+    fn take_drop(mut out: [u8]) -> u64 = "ink_take_drop"
 }
 
 enum Msg { Act(str), Edit(str), Extra(str), Down(i32, i32), Up(u64, i32, i32) }
-struct State {
-    covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false,
-    m: Model, images: Vec<ui.ImageId> = [], pending: Vec<str> = [],
-    x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780,
-}
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
@@ -41,28 +17,31 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     move cmds
 }
 
-fn read_model(n: u64) -> Option<Model> needs { Native, std.sys.Stdio } {
-    if n == 0 { return .None }
-    let data: Vec<u8> = []
-    data.resize_u8(n, 0)
-    if Native.read(mut data.view_of_mut()) != n { return .None }
-    try { .Some(std.json.decode_bytes<Model>(data.view_of())?) } catch {
-        err => { std.sys.Stdio.eprintln("Cannot decode library view: $err"); .None }
-    }
-}
-
-fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio } {
+fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus, PageCounts } {
     let vp = w.slab.v.vp()
     if vp.w.to_u64() != s.width || vp.h.to_u64() != s.height {
         s.width = vp.w.to_u64(); s.height = vp.h.to_u64()
         s.pending.push("resize ${s.width} ${s.height}")
     }
+    let drop: Vec<u8> = []
+    let n = Native.take_drop(mut drop.view_of_mut())
+    if n > 0 {
+        drop.resize_u8(n, 0)
+        if Native.take_drop(mut drop.view_of_mut()) == n { s.pending.push("drop ${std.bytes.to_str(drop.view_of()) ?? ""}") }
+    }
     if s.pending.is_empty() { s.pending.push("tick") }
-    for c in s.pending {
-        let n = Native.action(c, s.m.input, s.m.extra)
-        if n == 0 && c == "tick" { continue }
-        let .Some(m) = read_model(n) else { return false }
-        s.m = move m
+    if PageCounts.take() is .Some(count) && count.path == store_path(s.root,s.r.digest) && count.layout == s.r.layout {
+        s.r.starts = count.starts
+        s.r.total = 0
+        for starts in s.r.starts { s.r.total += starts.len() }
+        refresh_model(mut s)
+        w.invalidate()
+    }
+    let commands = move s.pending
+    s.pending = []
+    for c in commands {
+        if !dispatch(mut s,c) { continue }
+        refresh_model(mut s)
         if c == "tab Search" && s.m.sidebar { s.focus_search = true }
         let compare = s.m.panel == "Jacket preview"
         if !s.m.reader && (s.m.screen == "Reading" || s.m.screen == "Covers" || compare) {
@@ -70,13 +49,16 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
             for i in 0..count {
                 if i >= 24 { break }
                 if i >= s.covers.len() { s.covers.push(ui.ImageId.none()); s.jackets.push("") }
-                let digest = if !compare { s.m.books[i][2] } else if i == 0 { s.m.original ?? "" } else { s.m.jacket ?? "" }
-                let key = "$digest:${s.m.coverRevision}:${s.m.palette[0]}:${s.m.palette[1]}:${s.m.palette[2]}"
+                let digest = if !compare { s.m.books[i][2].clone() } else if i == 0 { s.m.original.clone() ?? "" } else { s.m.jacket.clone() ?? "" }
+                let key = "$digest:${s.review.generation}:${s.m.coverRevision}:${s.m.palette[0]}:${s.m.palette[1]}:${s.m.palette[2]}"
                 if key == s.jackets[i] { continue }
                 s.jackets[i] = move key
-                let rgba: Vec<u8> = []
-                rgba.resize_u8(290 * 408 * 4, 0)
-                if Native.cover(digest, mut rgba.view_of_mut()) != 0 {
+                let rgba = review_cover(mut s,digest)
+                if rgba.is_empty() {
+                    let source = if digest.starts_with("original:") { digest[9..].clone() } else { digest.clone() }
+                    rgba = store_cover(s.root,source)
+                }
+                if rgba.len() == 290*408*4 {
                     s.covers[i] = sh.replace_image(s.covers[i], rgba.view_of(), 290, 408)
                 } else {
                     if !s.covers[i].is_none() { sh.release_image(s.covers[i]) }
@@ -85,23 +67,55 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
             }
         }
         let _ = sh.set_title(if s.m.reader { "${s.m.title} · Sanguine" } else { "Sanguine · Library" })
-        if s.m.clipboard != "" { let _ = sh.clipboard_write(s.m.clipboard) }
+        if s.m.clipboard != "" && !sh.clipboard_write(s.m.clipboard) && (std.os.env("SANGUINE_SCRIPT") ?? "") == "" {
+            s.m.notice = "Clipboard unavailable. Nothing was copied."
+        }
         for i in 0..s.m.texts.len() {
-            let pixels: Vec<u8> = []
-            pixels.resize_u8(s.m.pw * s.m.ph * 4, 0)
-            if Native.pixels(i, mut pixels.view_of_mut()) != pixels.len() { return false }
+            let pixels = paint(s,i)
             if s.images.len() <= i { s.images.push(ui.ImageId.none()) }
             s.images[i] = sh.replace_image(s.images[i], pixels.view_of(), s.m.pw, s.m.ph)
             if s.images[i].is_none() { return false }
         }
         w.invalidate()
     }
-    s.pending.clear()
+    if s.r.counting {
+        let job = CountJob { path: store_path(s.root,s.r.digest), font: s.m.font.clone(), layout: s.r.layout.clone() }
+        if PageCounts.submit(move job) { s.r.counting = false }
+    }
     true
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, SyncChannels, CountChannels } {
+        let root = std.os.env("SANGUINE_HOME") ?? ""
+        if root == "" {
+            if (std.os.env("SANGUINE_SCRIPT") ?? "") != "" { return 1 }
+            let home = std.os.env("HOME") ?? return 1
+            let base = if std.os.linux() { std.os.env("XDG_CONFIG_HOME") ?? "$home/.config" } else { "$home/Library/Application Support" }
+            if base.is_empty() { base = "$home/.config" }
+            if !(std.sys.Fs.exists(base) ?? return 3) { std.sys.Fs.create_dir_mode(base, 448) ?? return 3 }
+            root = "$base/Sanguine Blood"
+        }
+        try {
+            let fd = store_lock(root)?
+            defer std.sys.Fs.close_quiet(std.os.from_raw(fd))
+            let db = store_load(root)?
+            let s = State { root: move root, db: move db }
+            scope {
+                let worker = fork { provide { std.sys.Env.Snapshot } { sync_worker() } }
+                let counter = fork { provide { std.sys.Env.Snapshot } { count_worker() } }
+                let result = provide { ui.WindowHost, Native } { run_window(mut s) }
+                SyncBus.stop()
+                PageCounts.stop()
+                std.tasks.Task.cancel(move counter)
+                std.tasks.Task.cancel(move worker)
+                result
+            }
+        } catch { InkError { message } => { std.sys.Stdio.eprintln(message); 3u8 } }
+    }
+}
+
+fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus, PageCounts } {
         let script = std.os.env("SANGUINE_SCRIPT") ?? ""
         let headless = script != ""
         if headless && (std.os.env("SANGUINE_HOME") ?? "") == "" { return 1 }
@@ -110,10 +124,13 @@ pub fn main() -> u8 {
         if !sh.is_open() { return 2 }
         defer sh.close()
         let _ = sh.set_min_size(680.0, 480.0)
-        let .Some(m) = read_model(Native.action("init", "", "")) else { return 3 }
-        defer { let _ = Native.action("close", "", "") }
-        let _ = sh.font(ui.FACE_USER, "${m.font}-Bold.ttf", 2u8)
-        let s = State { m: move m }
+        let exe = (std.os.argv0_bytes() ?? return 3).to_str() ?? return 3
+        let dir = (std.text.rsplit_once(exe,"/") ?? return 3).before
+        let resources = if std.os.linux() { dir.clone() } else { "$dir/../Resources" }
+        s.m.font = std.os.env("SANGUINE_FONT") ?? "$resources/fonts/Literata"
+        s.m.screen = s.db.settings.view.clone()
+        defer { let _ = dispatch(mut s,"close") }
+        let _ = sh.font(ui.FACE_USER, "${s.m.font}-Bold.ttf", 2u8)
         for path in std.os.args() { s.pending.push("import $path") }
         if s.pending.is_empty() { s.pending.push("init") }
         let w = ui.Scene.open<Msg>(256, 1120.0, 780.0)
@@ -134,12 +151,19 @@ pub fn main() -> u8 {
             }
             if headless {
                 if i == lines.len() { return if i > 0 { 0 } else { 5 } }
-                if !replay(lines[i], mut w, mut s, sh) { return 6 }
+                if !replay(lines[i], mut w, mut s, sh) { std.sys.Stdio.eprintln("Replay failed: ${lines[i]} (${s.m.notice})"); return 6 }
                 i += 1
             } else {
                 let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
-                if !sh.poll_inputs_with(24, mut into, mut w, mut s, ui.OutlineText {}, draw, on) { return 0 }
+                let count = sh.poll_window(24, mut into, mut w, ui.OutlineText {})
+                for j in 0..count {
+                    if into[j].kind == ui.engine.EV_FOCUS || into[j].kind == ui.engine.EV_BLUR {
+                        s.visible = into[j].kind == ui.engine.EV_FOCUS
+                        s.pending.push("visibility")
+                    }
+                    if !sh.route_event_with(into[j],mut w,mut s,draw,on) { return 0 }
+                }
+                if w.quit { return 0 }
             }
         }
-    }
 }

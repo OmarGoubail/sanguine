@@ -1,0 +1,47 @@
+namespace ink
+
+// A layout change supersedes the previous request. The window never blocks
+// on page counts, and the counter never borrows the live reading cursor.
+struct CountJob { path: str, font: str, layout: Layout }
+struct CountResult { path: str, layout: Layout, starts: Vec<Vec<u64>> }
+
+shareable service PageCounts {
+    fn submit(move job: CountJob) -> bool
+    fn next() -> Option<CountJob>
+    fn stale() -> bool
+    fn publish(move result: CountResult)
+    fn take() -> Option<CountResult>
+    fn stop()
+}
+layer CountChannels: PageCounts {
+    let jobs: std.sync.Channel<CountJob> = std.sync.Channel.new(1)
+    defer release_counts(move jobs)
+    let replies: std.sync.Channel<CountResult> = std.sync.Channel.new(1)
+    defer release_results(move replies)
+    fn submit(move job: CountJob) -> bool { jobs.try_send(move job) is .Ok(_) }
+    fn next() -> Option<CountJob> { .Some(jobs.recv() ?? return .None) }
+    fn stale() -> bool { jobs.is_closed() || jobs.len() != 0 }
+    fn publish(move result: CountResult) { let _ = replies.send(move result) }
+    fn take() -> Option<CountResult> { if replies.try_recv() is .Ok(r) { .Some(move r) } else { .None } }
+    fn stop() { jobs.close(); replies.close() }
+}
+fn release_counts(move q: std.sync.Channel<CountJob>) { std.sync.Channel.release(move q) }
+fn release_results(move q: std.sync.Channel<CountResult>) { std.sync.Channel.release(move q) }
+
+fn count_worker() needs { PageCounts, std.sys.Fs, std.sys.Env } {
+    while PageCounts.next() is .Some(job) {
+        let handle = desk.Desktop.open(job.path,job.font)
+        let starts: Vec<Vec<u64>> = []
+        let fields = job.layout.fields()
+        for i in 0..10000 {
+            if PageCounts.stale() { break }
+            let page = ask(mut handle,"paginate","$fields,\"spine\":$i") ?? break
+            if page.spine != i { break }
+            starts.push(page.starts)
+            if starts.len() == page.spineCount {
+                PageCounts.publish(CountResult { path: job.path.clone(), layout: job.layout.clone(), starts: move starts })
+                break
+            }
+        }
+    }
+}

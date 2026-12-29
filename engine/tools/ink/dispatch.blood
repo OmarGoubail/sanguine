@@ -1,0 +1,69 @@
+namespace ink
+
+// A sync checkpoint can arrive between a gesture and its save. Rebase a
+// disjoint edit once, never replay an action (it may export a file or send).
+fn persist(root: str, before: Library, mut db: Library) needs { std.sys.Fs } fails { InkError } {
+    try { store_save(root,mut db)? } catch { InkError { message } => {
+        let latest = store_load(root)?
+        if latest.revision == before.revision || latest.revision <= db.revision { fail InkError { message } }
+        let expected = before.clone()
+        expected.revision = latest.revision
+        if before.sync == db.sync { expected.sync = latest.sync.clone(); db.sync = latest.sync.clone() }
+        if std.json.encode(expected) != std.json.encode(latest) { fail InkError { message } }
+        db.revision = latest.revision
+        store_save(root,mut db)?
+    } }
+}
+
+fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Stdio, SyncBus } {
+    let parts = std.text.split_once(command," ") ?? std.text.Pair { before: command.clone(), after: "" }
+    let op = parts.before
+    let tick = op == "tick"
+    if tick {
+        try {
+            let network = sync_poll(mut s)?
+            let review = review_poll(mut s)?
+            if !network && !review && s.openDigest == "" { return false }
+        } catch { InkError { message } => { s.m.notice = message; return true } }
+    } else { s.m.notice = "" }
+    s.m.clipboard = ""
+    let before = s.db.clone()
+    let journal = s.journal.clone()
+    let model = s.m.clone()
+    let preview = s.preview.clone()
+    let selected = s.r.selected.clone()
+    let old = if s.r.pages.is_empty() { "" } else { s.r.pages[0].progress.clone() }
+    let oldDigest = s.r.digest.clone()
+    let save = journal_credit(mut s,op)
+    let writing = false
+    try {
+        if !tick && action(mut s,op,parts.after)? { save = true }
+        if s.openDigest != "" {
+            let d = move s.openDigest; s.openDigest = ""
+            let at = move s.openProgress; s.openProgress = ""
+            open_book(mut s,d,at)?
+            save = true
+        }
+        reflow(mut s)?
+        if op != "close" && journal_credit(mut s,"visibility") { save = true }
+        if save { writing = true; persist(s.root,before,mut s.db)? }
+    } catch { InkError { message } => {
+        s.db = store_load(s.root) ?? before.clone()
+        s.journal = move journal
+        if op == "pause" { s.journal.pause_unsaved = true }
+        if s.m.panel != "Position" {
+            s.m = move model; s.preview = move preview
+            if oldDigest != s.r.digest { s.r = Reader {} }
+            else if old != "" {
+                s.r.selected = move selected
+                if old != s.r.pages[0].progress || s.geometry() != s.r.layout {
+                    s.r.layout = s.geometry()
+                    try { let page = s.r.at(old)?; s.r.spread(move page)? } catch { _ => s.r = Reader {} }
+                }
+            }
+        }
+        s.m.notice = if writing { "Not saved: $message" } else { message.clone() }
+        if op == "close" || op == "init" || op == "import" { std.sys.Stdio.eprintln(s.m.notice) }
+    } }
+    true
+}

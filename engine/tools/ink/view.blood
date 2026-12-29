@@ -115,6 +115,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p) }) }) { mut v =>
         keys(mut v, m)
         if m.reader { reader(mut v, t, s) } else { library(mut v, t, s) }
-        if m.notice != "" { v.row("notice", ui.Box { pad: ui.Insets.xy(16.0, 7.0), style: v.style(ui.Style { bg: .Some(t.accent) }) }) { mut v => label(mut v, "message", m.notice, p) } }
+        if !m.reader && m.notice != "" { v.row("notice", ui.Box { pad: ui.Insets.xy(16.0, 7.0), style: v.style(ui.Style { bg: .Some(t.accent) }) }) { mut v => label(mut v, "message", m.notice, p) } }
     }
 }

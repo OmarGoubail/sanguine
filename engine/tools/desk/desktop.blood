@@ -1,0 +1,19 @@
+namespace desk
+
+// A Blood caller owns its session directly, without the mobile ABI's global
+// handle, reply buffer and copy step. Use the same request and file limits.
+pub struct Desktop { session: Mobile }
+
+pub fn Desktop.open(path: str, font: str) -> Desktop {
+    Desktop { session: Mobile { path: path.clone(), prefix: font.clone(), stamp: .None, open: [], reply: std.bytes.Bytes.new() } }
+}
+
+pub fn Desktop.request(mut d: Desktop, line: str) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Env } {
+    if d.session.failed { return error("reopen this book") }
+    let reply = respond(mut d.session, line)
+    if reply.len() > MOBILE_REPLY {
+        d.session.failed = true
+        return error("page exceeds response limit")
+    }
+    move reply
+}

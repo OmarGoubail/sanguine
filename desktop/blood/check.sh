@@ -99,13 +99,13 @@ click 822 358
 panel Export
 click 817 362
 capture $out/$scale-export.png
-click 807 215
+click 807 250
 notice Copied journal
-click 810 150
+click 810 190
 click 850 106
 text $work/$scale.md
 capture $out/$scale-save.png
-click 807 215
+click 807 250
 notice Exported journal
 key Escape
 click 305 111
@@ -118,3 +118,20 @@ EOF
   grep -q 'Moby Dick' "$work/$scale.md"
   grep -q 'War and Peace' "$work/$scale.md"
 done
+export SANGUINE_HOME="$work/drop"
+cat > "$work/script" <<EOF
+drop file://$root/prototypes/assets/books/moby.epub|https://example.invalid/bad.epub|file://$root/prototypes/assets/books/warpeace.epub
+notice Skipped 1 item. Drop local EPUB files only.
+title War and Peace
+books 2
+capture $out/drop-cover.png
+click 62 226
+capture $out/drop-before.png
+drop file://$root/README.md|file://$root/prototypes/assets/books/warpeace.epub
+notice Skipped 1 item. Choose a local EPUB file.
+title War and Peace
+capture $out/drop-text.png
+EOF
+"$app"
+printf 'books 2\n' > "$work/script"
+"$app"

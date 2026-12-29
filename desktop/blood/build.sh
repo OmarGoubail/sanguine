@@ -47,24 +47,12 @@ EOF
   *) exit 1 ;;
 esac
 "$root/desktop/blood/stage.sh"
-lib="$work/ui/tools/ink/lib"
-(cd "$root/engine" && blood check tools/ink && blood build desk --emit staticlib --rt-prefix deskrt --emit-header "$lib/desk.h" -o "$lib/libdesk.a")
-(cd "$root/desktop/blood" && CGO_ENABLED=1 go build -trimpath -buildmode=c-archive -o "$lib/libinkstore.a" .)
 (cd ui && blood build ink.main -o "$bin/Sanguine")
 mkdir -p "$resources/fonts" "$resources/licenses"
 cp "$root"/engine/assets/fonts/*.ttf "$resources/fonts/"
 cp "$root"/engine/licenses/*.txt "$resources/licenses/"
 cp ui/LICENSE "$resources/licenses/Blood.txt"
 cp ui/THIRD-PARTY-NOTICES.md "$resources/licenses/"
-go_license="$(go env GOROOT)/LICENSE"
-if [[ ! -f $go_license ]]; then go_license=/usr/share/licenses/go/LICENSE; fi
-cp "$go_license" "$resources/licenses/Go.txt"
-(
-  cd "$root/desktop/blood"
-  cp "$(go list -m -f '{{.Dir}}' github.com/fogleman/gg)/LICENSE.md" "$resources/licenses/gg.md"
-  cp "$(go list -m -f '{{.Dir}}' github.com/golang/freetype)/licenses/ftl.txt" "$resources/licenses/FreeType.txt"
-  cp "$(go list -m -f '{{.Dir}}' golang.org/x/image)/LICENSE" "$resources/licenses/x-image.txt"
-)
 if [[ $(uname) == Darwin ]]; then
   codesign --force --sign - --timestamp=none "$out/Sanguine.app"
   codesign --verify --strict "$out/Sanguine.app"

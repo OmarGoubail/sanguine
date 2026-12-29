@@ -1,0 +1,55 @@
+namespace ink
+
+@derive(Show)
+struct InkError { message: str }
+
+@derive(std.Json)
+struct Book {
+    digest: str = "", title: str = "", author: str = "", size: u64 = 0,
+    added: str = "", opened: str = "", progress: str = "", percentage: f64 = 0.0, serverID: u64 = 0,
+}
+@derive(std.Json)
+struct Mark {
+    digest: str = "", id: str = "", start: str = "", end: str = "", quote: str = "",
+    spine: u64 = 0, color: str = "yellow", created: str = "", updated: str = "", extra: str = "{}",
+}
+@derive(std.Json, Eq)
+struct Typography {
+    size: u64 = 20, family: str = "Literata", spacing: str = "Normal", margins: str = "Normal",
+    align: str = "Left", columns: str = "Auto", flow: str = "Flip",
+}
+@derive(std.Json)
+struct Override { digest: str, style: Typography }
+@derive(std.Json)
+struct Settings {
+    theme: str = "Blood", soft: bool = false, fine: bool = false, round: bool = false,
+    quiet: bool = false, hidden: bool = false, defaults: Typography = Typography {},
+    overrides: Vec<Override> = [], view: str = "Reading", sort: str = "Recent",
+}
+@derive(std.Json)
+struct Library {
+    books: Vec<Book> = [], highlights: Vec<Mark> = [], settings: Settings = Settings {},
+    journals: str = "{}", stats: str = "{}", sync: str = "{}", revision: u64 = 0, version: u64 = 2,
+}
+
+struct Model {
+    screen: str = "Reading", panel: str = "", input: str = "", extra: str = "", notice: str = "", clipboard: str = "",
+    palette: Vec<u32> = [], fine: bool = false, round: bool = false, font: str = "", sort: str = "Recent",
+    sidebar: bool = false, header: bool = true, reader: bool = false, title: str = "", tab: str = "Contents", chapter: str = "",
+    progress: u64 = 0, back: str = "", note: str = "", selection: str = "", picked: bool = false,
+    pw: u64 = 0, ph: u64 = 0, texts: Vec<str> = [], exact: bool = false,
+    rows: Vec<Vec<str>> = [], books: Vec<Vec<str>> = [], controls: Vec<Vec<str>> = [],
+    hint: str = "", hint2: str = "", submit: str = "", active: Option<str> = .None,
+    page: Option<str> = .None, summary: Option<str> = .None, week: Option<Vec<Vec<str>>> = .None,
+    coverRevision: u64 = 0, original: Option<str> = .None, jacket: Option<str> = .None,
+}
+
+struct State {
+    root: str = "", db: Library = Library {}, m: Model = Model {}, chosen: str = "",
+    sync: SyncState = SyncState {}, review: ReviewState = ReviewState {}, journal: JournalState = JournalState {},
+    openDigest: str = "", openProgress: str = "", r: Reader = Reader {}, visible: bool = true,
+    filter: str = "", overlay: bool = false, peek: bool = false, preview: Option<Settings> = .None,
+    covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false,
+    images: Vec<ui.ImageId> = [], pending: Vec<str> = [],
+    x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780,
+}

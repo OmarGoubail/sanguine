@@ -1,0 +1,91 @@
+namespace ink
+
+fn library_rows(db: Library, filter: str) -> Vec<Vec<str>> {
+    let result: Vec<Vec<str>> = []
+    let books = db.books.clone()
+    let order = db.settings.sort.clone()
+    books.sort_by(|a: Book,b: Book| -> std.Ordering {
+        match order {
+            "Title" => std.text.cmp(a.title,b.title), "Author" => std.text.cmp(a.author,b.author),
+            "Progress" => if a.percentage > b.percentage { .Less } else if a.percentage < b.percentage { .Greater } else { .Equal },
+            _ => std.text.cmp(if b.opened > b.added { b.opened } else { b.added }, if a.opened > a.added { a.opened } else { a.added }),
+        }
+    })
+    let term = filter.lower()
+    for b in books {
+        if !term.is_empty() && !"${b.title} ${b.author}".lower().contains(term) { continue }
+        let status = if b.serverID == 0 { "On this device" } else { "Synced copy" }
+        if b.progress != "" { status = "$status  ·  ${(100.0*b.percentage+0.5).to_u64()}%" }
+        result.push([b.title.clone(),b.author.clone(),b.digest.clone(),move status])
+    }
+    move result
+}
+
+fn reader_rows(mut m: Model, r: Reader, db: Library) {
+    for b in db.books { if b.digest == r.digest { m.title = b.title.clone(); break } }
+    let page = r.pages[0]
+    m.progress = (100.0 * page.percentage + 0.5).to_u64()
+    if r.total > 0 && page.spine < r.starts.len() {
+        let n = 0u64
+        for i in 0..page.spine { n += r.starts[i].len() }
+        let pos = offset(page.progress)
+        for start in r.starts[page.spine] { if start.to_i64() <= pos { n += 1 } }
+        m.page = .Some("${std.num.max(n,1u64)} / ${r.total}")
+    }
+    m.pw = r.layout.w; m.ph = r.layout.h
+    if r.back != "" { m.back = r.backLabel.clone() }
+    if r.selected is .Some(mark) { m.selection = mark.quote.clone(); m.picked = mark.id != "" }
+    for i in 0..std.num.min(r.layout.cols,r.pages.len()) { m.texts.push(r.pages[i].text.clone()) }
+    if !m.sidebar { return }
+    if m.tab == "Contents" {
+        for i in 0..r.toc.len() {
+            let h = r.toc[i]
+            let indent = std.text.repeat("  ",std.num.min(h.depth,5u64))
+            m.rows.push(["$indent${h.label}",if h.spine < 0 { "" } else { "jump $i" },""])
+        }
+        m.active = .Some("jump ${r.current}")
+    } else if m.tab == "Highlights" {
+        for h in db.highlights { if h.digest == r.digest { m.rows.push([h.quote.clone(),"mark ${h.id}",h.color.clone()]) } }
+    } else if m.tab == "Search" {
+        m.hint = "Search in book"; m.submit = "find"
+        for i in 0..r.hits.len() {
+            let h = r.hits[i]
+            m.rows.push(["${h.before}${h.quote}${h.after}","hit $i",h.quote.clone()])
+        }
+        if r.cursor != "" { m.rows.push(["More results","more",""]) }
+        if r.partial { m.rows.push(["Incomplete results","",""]) }
+    }
+}
+
+fn refresh_model(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    let p = s.preferences()
+    s.m.reader = !s.r.digest.is_empty()
+    s.m.palette = p.palette(); s.m.fine = p.fine; s.m.round = p.round; s.m.sort = p.sort.clone()
+    s.m.header = !p.quiet || s.peek; s.m.sidebar = s.sidebar()
+    s.m.title = ""; s.m.chapter = ""; s.m.progress = 0; s.m.back = ""; s.m.selection = ""; s.m.picked = false
+    s.m.texts.clear(); s.m.rows.clear(); s.m.books.clear(); s.m.controls.clear()
+    s.m.hint = ""; s.m.hint2 = ""; s.m.submit = ""; s.m.active = .None; s.m.page = .None
+    s.m.summary = .None; s.m.week = .None; s.m.original = .None; s.m.jacket = .None
+    if s.m.reader {
+        s.m.chapter = s.r.chapter()
+        reader_rows(mut s.m,s.r,s.db)
+    } else { s.m.books = library_rows(s.db,s.filter) }
+    match s.m.panel {
+        "" => if !s.m.reader {
+            match s.m.screen {
+                "Journal" | "Statistics" => journal_view(mut s),
+                "Devices" | "Agents" | "Server" => sync_view(mut s),
+                "Jackets" | "Paths" => review_view(mut s),
+                _ => s.m.submit = "filter",
+            }
+        },
+        "Import" => {
+            s.m.hint = "Path to an EPUB"; s.m.submit = "import"
+            s.m.rows = [["Choose a file…","browse",""],["Open EPUB at this path","import",""]]
+        },
+        "Position" => s.m.rows = [["Start from the beginning","restart",""],["Library","library",""]],
+        "Appearance" => s.m.controls = appearance_controls(p,s.r.digest),
+        "Reading log" | "Dates" | "Thought" | "Review" | "Highlight note" | "Export" | "Impressions" | "Clear history" => journal_view(mut s),
+        _ => if s.m.panel.starts_with("Jacket") || s.m.panel.starts_with("Path") { review_view(mut s) } else { sync_view(mut s) },
+    }
+}

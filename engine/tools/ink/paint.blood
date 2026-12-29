@@ -1,0 +1,66 @@
+namespace ink
+
+fn paint(s: State, index: u64) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    pixels.resize_u8(s.m.pw*s.m.ph*4,0)
+    let lut: Vec<u32> = []
+    for n in 0..256 { lut.push(mix_rgb(s.m.palette[1],s.m.palette[0],n.to_u32())) }
+    let marks: Vec<Mark> = []
+    for h in s.db.highlights { if h.digest == s.r.digest { marks.push(h.clone()) } }
+    if s.r.selected is .Some(h) { if h.id == "" { marks.push(h.clone()) } }
+    if s.r.found is .Some(h) { marks.push(h.clone()) }
+    paint_page(mut pixels,s.r.pages[index],lut,marks,s.m.palette[2],-s.r.scroll,0)
+    if s.r.layout.style.flow == "Scroll" && s.r.pages.len() > 1 {
+        paint_page(mut pixels,s.r.pages[1],lut,marks,s.m.palette[2],s.r.advance-s.r.scroll,s.r.trim)
+    }
+    move pixels
+}
+
+fn paint_page(mut pixels: Vec<u8>, page: Page, lut: Vec<u32>, marks: Vec<Mark>, accent: u32, shift: i64, trim: i64) {
+    let w = page.width
+    let first = std.num.max(trim,-shift).to_u64()*w
+    let last = (page.height.to_i64()-std.num.max(0i64,shift)).to_u64()*w
+    if first >= last { return }
+    let j = (first.to_i64()+shift*w.to_i64()).to_u64()*4
+    for i in first..last {
+        let c = lut[page.gray[i].to_u64()]
+        pixels[j] = (c>>16).to_u8(); pixels[j+1] = ((c>>8)&255).to_u8(); pixels[j+2] = (c&255).to_u8(); pixels[j+3] = 255
+        j += 4
+    }
+    for mark in marks {
+        if mark.spine != page.spine { continue }
+        let lo = offset(mark.start); let hi = offset(mark.end)
+        let tint: u32 = match mark.color {
+            "green" => 0x5cbf73, "blue" => 0x4d9eea, "red" => 0xe6555c, "purple" => 0xa86bd9, _ => 0xfacc33,
+        }
+        // Adjacent letters overlap. Merge each line before tinting it.
+        let spans: Vec<Span> = []
+        for c in page.cells {
+            if c[1] <= lo || c[0] >= hi { continue }
+            let l = std.num.max(c[2],0i64); let r = std.num.min(c[2]+c[4],w.to_i64())
+            let t = std.num.max(0i64,c[3]+shift); let b = std.num.min(page.height.to_i64(),c[3]+c[5]+shift)
+            if r <= l || b <= t { continue }
+            let n = spans.len()
+            if n > 0 && spans[n-1].t == t && spans[n-1].b == b && spans[n-1].r+1 >= l && spans[n-1].l <= r+1 {
+                spans[n-1].l = std.num.min(spans[n-1].l,l); spans[n-1].r = std.num.max(spans[n-1].r,r)
+            } else { spans.push(Span { l,r,t,b }) }
+        }
+        for span in spans {
+            for y in span.t.to_u64()..span.b.to_u64() {
+                for x in span.l.to_u64()..span.r.to_u64() {
+                    let k = (y*w+x)*4
+                    if mark.color == "outline" {
+                        if x >= span.l.to_u64()+3 && x+3 < span.r.to_u64() && y >= span.t.to_u64()+3 && y+3 < span.b.to_u64() { continue }
+                        pixels[k] = (accent>>16).to_u8(); pixels[k+1] = ((accent>>8)&255).to_u8(); pixels[k+2] = (accent&255).to_u8()
+                    } else {
+                        for channel in 0..3 {
+                            let value = (tint >> (16u32-8*channel.to_u32())) & 255
+                            pixels[k+channel] = ((pixels[k+channel].to_u32()*2+value)/3).to_u8()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+struct Span { l: i64, r: i64, t: i64, b: i64 }

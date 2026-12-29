@@ -7,9 +7,9 @@ Run `desktop/blood/build.sh OUT_DIR` from the checkout root. Use an empty output
 | Linux x86-64 | C compiler, unzip, Vulkan driver, Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig development headers | `Sanguine/Sanguine` | `Sanguine-linux.tar.gz` |
 | macOS 14+ | Xcode command line tools and Metal | `Sanguine.app/Contents/MacOS/Sanguine` | `Sanguine-mac.zip` |
 
-Both builds need Blood 0.0.23, Go 1.23 or later with cgo, Bash, curl, tar and shasum. The first build needs network access. The script verifies the Blood sources and the Linux wgpu-native download. Set `BLOOD_SOURCE` to an absolute path to a Blood Git clone with the locked revision to skip the source download. Set `WGPU_ZIP` to an absolute path to the Linux x86-64 v29.0.1.1 release zip to reuse it. Only the temporary build copy receives the native file drop hooks.
+Both builds need Blood 0.0.23, Bash, curl, tar, patch and shasum. The first build needs network access. The script verifies the Blood sources and the Linux wgpu-native download. Set `BLOOD_SOURCE` to the absolute path of a Blood Git clone with the locked revision to skip the source download. Set `WGPU_ZIP` to the absolute path of the Linux x86-64 v29.0.1.1 release zip to reuse it.
 
-`engine/tools/ink` draws the window with Blood UI. It uses Metal on macOS and Vulkan on Linux. The application links the `desk` EPUB engine and the Go library in `desktop/blood` directly. The Go library owns the reading handles, private files, journal and sync requests. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
+`engine/tools/ink` implements the app in Blood. It calls the `desk` EPUB engine directly. Blood UI uses Metal on macOS and Vulkan on Linux. Only the temporary build copy receives the native file drop hooks and the Blood HTTPS patch for server key checks. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
 
 ## Build and check a disposable copy
 
@@ -25,13 +25,23 @@ desktop/blood/check.sh "$bin" "$out/captures"
 env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" prototypes/assets/books/moby.epub
 ```
 
-To check the Go client and reader against the real engine and a temporary loopback server:
+To test against a temporary loopback server, use a fresh build directory. On Linux, set `WGPU_ZIP` first. Run the tests in the same private Blood workspace as the app. The optional HTTPS fixtures need Python 3 and OpenSSL 3.
 
 ```sh
+root=$PWD
 out=$(mktemp -d)
-(cd engine && blood build desk --emit staticlib --rt-prefix deskrt -o "$out/libdesk.a")
 (cd server && blood build sanguine_server.main -o "$out/test-server")
-(cd desktop/blood && CGO_LDFLAGS="$out/libdesk.a -lm" SANGUINE_TEST_SERVER="$out/test-server" go test -race -count=1 ./...)
+(
+  cd "$out" || exit 1
+  if [ "$(uname)" = Linux ]; then unzip -q "$WGPU_ZIP" -d wgpu; fi
+  "$root/desktop/blood/stage.sh" || exit 1
+  cd ui || exit 1
+  unset SANGUINE_SERVER_CONFIG
+  export SANGUINE_TEST_SERVER="$out/test-server" SANGUINE_TEST_EPUB="$root/engine/bench/controlled/hiawatha.epub"
+  export LD_LIBRARY_PATH="$PWD/tools/ink/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  BLOOD_TEST_VM=1 BLOOD_NO_VERDICT_CACHE=1 blood test tools/ink || exit 1
+  python3 "$root/desktop/blood/transport_test.py"
+)
 ```
 
 ## Use the Blood reader
@@ -44,7 +54,7 @@ The Blood reader uses a separate `Sanguine Blood` folder in the user configurati
 
 ## Swift reference and shared iOS code
 
-The rest of this guide describes the previous macOS target and its data formats. The Blood build does not use Swift or launch a helper process.
+The rest of this guide describes the previous macOS target and its data formats. The Blood build does not use Swift or launch a separate reader process.
 
 A native macOS reader for Sanguine. Swift with SwiftUI and AppKit, macOS 14 or later. The Blood engine draws every page. The app talks to it through the `desk` process described in [engine/tools/desk/README.md](../engine/tools/desk/README.md).
 
