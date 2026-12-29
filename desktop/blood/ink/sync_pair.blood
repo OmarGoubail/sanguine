@@ -31,8 +31,9 @@ fn sync_waiting(p: SyncPair) -> SyncReply {
         return SyncReply { message: "Compare the entire key with the library operator first.", rows: [
             SyncRow { title: "Trust this key", detail: p.auth.pin.clone(), action: SyncRequest { op: "trust", id: p.auth.pin.clone() } }, cancel] }
     }
-    SyncReply { message: "Pairing code: ${p.user_code}", rows: [
-        SyncRow { title: "Check approval", detail: p.auth.origin.clone(), action: SyncRequest { op: "poll" } }, cancel] }
+    let card = pairing_card(p.auth.origin,p.auth.pin,p.user_code,p.expires) ?? return SyncReply { message: "Invalid pairing request.", rows: [cancel] }
+    SyncReply { message: "", pairing: .Some(move card), rows: [
+        SyncRow { title: "Check approval", action: SyncRequest { op: "poll" } }, cancel] }
 }
 
 fn sync_private_origin(origin: str) -> bool {

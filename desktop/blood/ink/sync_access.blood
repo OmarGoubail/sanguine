@@ -22,7 +22,7 @@ struct SyncRequest {
 }
 
 struct SyncRow { title: str, detail: str = "", action: SyncRequest = SyncRequest {} }
-struct SyncReply { message: str, rows: Vec<SyncRow> = [] }
+struct SyncReply { message: str, rows: Vec<SyncRow> = [], pairing: Option<PairingCard> = .None }
 
 fn sync_uuid(s: str) -> bool {
     if s.len() != 36 { return false }

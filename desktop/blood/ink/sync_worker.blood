@@ -3,6 +3,7 @@ namespace ink
 struct SyncState {
     busy: bool = false, message: str = "", rows: Vec<SyncRow> = [], target: SyncRow = SyncRow { title: "" },
     grant: GrantDraft = GrantDraft {},
+    pairing: Option<PairingCard> = .None,
     reopen: str = "", next_view: str = "",
 }
 

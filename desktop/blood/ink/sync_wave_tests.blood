@@ -20,8 +20,9 @@ priv fn sync_test_start(cmd: std.sys.Command, port: u16) -> std.sys.IoChild
 priv fn sync_test_pair(owner: str, other: str, url: str) -> str
     needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
     let p = sync_run(other,SyncRequest { op: "pair", value: url.clone(), extra: "Other reader" })?
-    let code = p.message.replace("Pairing code: ","")
-    let lookup = sync_run(owner,SyncRequest { op: "lookup", value: code })?
+    let card = p.pairing ?? fail sync_bad()
+    assert card.payload == "sanguine://pair?v=1&o=$url&code=${sync_code(card.code)?}"
+    let lookup = sync_run(owner,SyncRequest { op: "lookup", value: card.code.clone() })?
     let _ = sync_run(owner,lookup.rows[0].action)?
     let _ = sync_run(other,p.rows[0].action)?
     sync_credentials(other)?.device_id

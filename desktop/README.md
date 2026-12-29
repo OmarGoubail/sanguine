@@ -21,6 +21,8 @@ desktop/blood/build.sh "$out"
 bin="$out/Sanguine/Sanguine"
 if [ "$(uname)" = Darwin ]; then bin="$out/Sanguine.app/Contents/MacOS/Sanguine"; fi
 desktop/blood/check.sh "$bin" "$out/captures"
+# Optional: decode pairing screenshots with Python 3 and ZBar (zbarimg).
+python3 desktop/blood/pairing_test.py "$bin" "$out/pairing"
 # Optional interactive launch. Use a fresh home, with no linked library.
 env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" prototypes/assets/books/moby.epub
 ```
@@ -50,6 +52,8 @@ out=$(mktemp -d)
 Open local EPUBs from the command line, drop them on the window, or choose **Add EPUB**. Linux uses Zenity for the optional file picker. You can always enter a path. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
 
 Journal → Reading log → Export books starts with one book and excludes private entries. Select additional books to include them. A blank path copies the export. A new path saves it. The reader will not replace an existing file.
+
+In Devices, choose **Pair** and enter the library address or link. The desktop creates the QR code locally. It includes the library address, optional public key pin and eight-letter code. The owner can also enter the letters in **Devices → Approve**. Compare both codes before approval. Choose **Check approval** on the new device. For links of 300 bytes or more, use the letters alone.
 
 The Blood reader uses a separate `Sanguine Blood` folder in the user configuration directory. It stores books by SHA-256 and replaces `desktop.json` atomically. The reading state and local sync state share one file. `SANGUINE_HOME` overrides the folder and requires mode 700. Never point both apps at the same folder. To test migration, use a private copy of `books`, `library.json`, `settings.json`, `highlights`, `journal` and `stats.json`. The reader imports these files when `desktop.json` does not exist. It does not migrate Swift sync queues. Finish outstanding sync operations in the old app before migration. Pair separately in Devices.
 

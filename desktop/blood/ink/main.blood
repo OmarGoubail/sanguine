@@ -43,6 +43,18 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
         if !dispatch(mut s,c) { continue }
         refresh_model(mut s)
         if c == "tab Search" && s.m.sidebar { s.focus_search = true }
+        if s.sync.pairing is .Some(card) && !s.m.reader && s.m.panel == "" && (s.m.screen == "Devices" || s.m.screen == "Server") {
+            if s.qr.is_none() {
+                let (pixels,width) = pairing_pixels(card.payload)
+                if width > 0 {
+                    s.qr = sh.upload_image(pixels.view_of(),width,width)
+                    s.qr_size = width.to_f32()/2.0
+                }
+            }
+        } else if !s.qr.is_none() {
+            sh.release_image(s.qr)
+            s.qr = ui.ImageId.none()
+        }
         let compare = s.m.panel == "Jacket preview"
         if !s.m.reader && (s.m.screen == "Reading" || s.m.screen == "Covers" || compare) {
             let count = if compare { 2u64 } else { s.m.books.len() }
@@ -137,6 +149,7 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
         let ev = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
         let lines = if headless { std.text.lines(std.sys.Fs.read_text(script) ?? "") } else { Vec.new<str>() }
         let i = 0u64
+        let waits = 0u64
         loop {
             if !update(mut s, mut sh, mut w) { return 4 }
             let kind = w.step_host_with(s, mut sh, draw)
@@ -151,6 +164,13 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
             }
             if headless {
                 if i == lines.len() { return if i > 0 { 0 } else { 5 } }
+                if lines[i] == "wait sync" {
+                    if !s.sync.busy { waits = 0; i += 1; continue }
+                    if waits >= 500 { std.sys.Stdio.eprintln("Replay timed out waiting for sync"); return 6 }
+                    std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                    waits += 1
+                    continue
+                }
                 if !replay(lines[i], mut w, mut s, sh) { std.sys.Stdio.eprintln("Replay failed: ${lines[i]} (${s.m.notice})"); return 6 }
                 i += 1
             } else {

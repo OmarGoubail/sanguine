@@ -59,11 +59,16 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
     if op != "sync" && op != "view" { s.m.panel = ""; s.m.input = ""; s.m.extra = "" }
 }
 
-fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs } fails { InkError } {
+fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs, std.sys.Clock } fails { InkError } {
+    if s.sync.pairing is .Some(card) && std.sys.Clock.wall().ns / 1000000000 >= card.expires {
+        s.sync = SyncState { message: "Pairing code expired. Request a new code." }
+        return true
+    }
     let .Some(reply) = SyncBus.take() else { return false }
     s.sync.busy = false
     s.sync.message = move reply.message
     s.sync.rows = move reply.rows
+    s.sync.pairing = move reply.pairing
     s.m.notice = s.sync.message.clone()
     // A failed POST can still have a durable preflight checkpoint.
     s.db = store_load(s.root)?
