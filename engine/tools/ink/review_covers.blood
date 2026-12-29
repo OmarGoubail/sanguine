@@ -1,0 +1,142 @@
+namespace ink
+
+fn review_source(agent: str) -> str { if agent == "" { "Local file, unverified" } else { "Agent “$agent”" } }
+
+priv fn jackets(r: ReviewState, books: Vec<Book>) -> Vec<JacketDraft> {
+    if r.remote { return r.server.clone() }
+    let shown: Vec<JacketDraft> = []
+    for j in 0..r.data.drafts.len() {
+        let d = r.data.drafts[r.data.drafts.len()-1-j].clone()
+        if d.status != r.filter && !(d.status == "discarded" && r.filter == "skipped") { continue }
+        d.title = "Book not on this device"
+        if review_book(books,d.book) is .Some(b) { d.title = b.title.clone(); d.authors = [b.author.clone()] }
+        shown.push(move d)
+    }
+    shown
+}
+
+fn review_cover(mut s: State,key: str) -> Vec<u8> needs { std.sys.Fs } {
+    if key.starts_with("original:") { return [] }
+    if !s.review.loaded {
+        s.review.data = review_load(s.root) ?? return []
+        s.review.loaded = true
+    }
+    if key.starts_with("jacket:") {
+        for d in jackets(s.review,s.db.books) {
+            if d.reviewID != key[7..] || d.issue != "" { continue }
+            let j = compile_jacket(d.spec,d.book,d.title,d.authors,s.db.settings.theme) ?? return []
+            return jacket_pixels(j,s.m.font)
+        }
+    } else if s.review.data.jackets.get_view(key) is .Some(id) {
+        for d in s.review.data.drafts {
+            if d.reviewID != id || d.book != key || d.status != "accepted" || d.issue != "" { continue }
+            let b = review_book(s.db.books,key) ?? return []
+            let j = compile_jacket(d.spec,key,b.title,[b.author.clone()],s.db.settings.theme) ?? return []
+            return jacket_pixels(j,s.m.font)
+        }
+    }
+    []
+}
+
+fn jacket_action(mut s: State,op: str,i: u64) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, SyncBus } fails { InkError } {
+    if op == "library" || op == "local" || op == "pending" || op == "accepted" || op == "skipped" {
+        if op == "library" || op == "local" {
+            s.review.remote = op == "library"
+            s.review.undo = .None; s.review.receipt = ""; s.review.expires = 0
+        } else { s.review.filter = op.clone() }
+        s.review.message = ""; s.review.server.clear(); s.m.panel = ""
+        if s.review.remote {
+            if s.review.owner == "" { s.review.message = "Only a paired owner can review library drafts."; return }
+            let q = ReviewJob { kind: "jackets", status: s.review.filter.clone() }
+            submit_review(mut s.review,s.root,move q)?
+        }
+        return
+    }
+    let shown = jackets(s.review,s.db.books)
+    if op == "preview" {
+        if i >= shown.len() { fail choose_again() }
+        s.review.preview = shown[i].reviewID.clone(); s.m.panel = "Jacket preview"
+        return
+    }
+    let all = op == "acceptAll" || op == "skipAll"
+    let accept = op == "accept" || op == "acceptAll"
+    if !all && !accept && op != "skip" && op != "original" { fail choose_again() }
+    if all && s.m.panel != "" || !all && s.m.panel != "Jacket preview" { fail choose_again() }
+    let changed = Set.new<str>()
+    let next = s.review.data.clone()
+    let q = ReviewJob { kind: "decide" }
+    for d in shown {
+        if !all && d.reviewID != s.review.preview { continue }
+        if op == "original" {
+            if d.status != "accepted" { fail choose_again() }
+            if s.review.remote {
+                if d.serverID == 0 { fail choose_again() }
+                q.kind = "original"; q.original = d.serverID
+            } else if (next.jackets.remove(d.book) ?? "") != d.reviewID { fail choose_again() }
+            let _ = changed.insert(d.reviewID.clone())
+            break
+        }
+        if d.status != "pending" { fail choose_again() }
+        if accept && (d.issue != "" || d.shapes == 0) {
+            if all { continue }
+            fail InkError { message: "This drawing failed its local check." }
+        }
+        let _ = changed.insert(d.reviewID.clone())
+        if s.review.remote {
+            q.decision.items.push(JacketChoice { draft: d.reviewID.clone(), action: if accept { "accept" } else { "skip" } })
+        } else if accept { next.jackets.insert(d.book.clone(),d.reviewID.clone()) }
+    }
+    if changed.len() == 0 { fail choose_again() }
+    if s.review.remote {
+        if q.decision.items.len() > 200 { fail InkError { message: "The library accepts up to 200 drafts per decision." } }
+        if q.kind == "decide" { q.decision.decisionID = uuid() }
+        submit_review(mut s.review,s.root,move q)?
+        s.review.server.clear(); s.review.expires = 0; s.review.receipt = ""
+    } else {
+        if op != "original" {
+            for k in 0..next.drafts.len() {
+                if changed.contains(next.drafts[k].reviewID) { next.drafts[k].status = if accept { "accepted" } else { "skipped" } }
+            }
+        }
+        save_decision(mut s.review,s.root,move next,"")?
+        s.m.notice = "Updated ${changed.len()} jacket drafts on this device."
+    }
+    s.m.panel = ""
+}
+
+fn jacket_view(mut m: Model,r: ReviewState,books: Vec<Book>,theme: str) {
+    let shown = jackets(r,books)
+    let preview = m.panel == "Jacket preview"
+    if !preview {
+        let source = if r.remote { "On the library" } else { "On this device" }
+        let filter = match r.filter { "accepted" => "Accepted", "skipped" => "Skipped", _ => "Waiting" }
+        m.controls.push([source,"On this device","review local","On the library","review library","Check for drafts","review refresh"])
+        m.controls.push([filter,"Waiting","review pending","Accepted","review accepted","Skipped","review skipped"])
+    }
+    let ready = 0u64
+    for i in 0..shown.len() {
+        let d = shown[i]
+        let current = (r.data.jackets.get(d.book) ?? "") == d.reviewID
+        let status = d.status.clone()
+        if !r.remote && status == "accepted" { status = if current { "In use" } else { "Replaced" } }
+        let detail = if d.issue != "" { "Refused: ${d.issue}" } else { "$status · ${d.shapes} shapes · checked on this device" }
+        if d.issue == "" { ready += 1 }
+        if !preview {
+            m.rows.push([d.title.clone(),"review preview $i","${review_source(d.agent)} · $detail"])
+        } else if d.reviewID == r.preview {
+            m.title = d.title.clone(); m.original = .Some("original:${d.book}"); m.jacket = .Some("jacket:${d.reviewID}")
+            if d.status == "pending" {
+                if d.issue == "" { m.controls.push(["","Accept","review accept","Skip","review skip"]) }
+                else { m.controls.push(["","Skip","review skip"]) }
+            } else if d.status == "accepted" && (r.remote || current) { m.controls.push(["","Use original cover","review original"]) }
+            m.rows.push([review_source(d.agent),"",detail])
+        }
+    }
+    if !preview && r.filter == "pending" && shown.len() > 1 {
+        if ready > 0 { m.controls.push(["","Accept all $ready","review acceptAll","Skip all","review skipAll"]) }
+        else { m.controls.push(["","Skip all","review skipAll"]) }
+    }
+    if !preview && shown.is_empty() && r.message == "" { m.rows.push(["No jackets here","","Agent drafts wait for your approval. The original stays with the book."]) }
+    m.controls.push([theme.clone(),"Blood","theme Blood","Ink","theme Ink","Linen","theme Linen"])
+    m.controls.push([theme.clone(),"Sage","theme Sage","Slate","theme Slate","Ember","theme Ember","Night","theme Night"])
+}

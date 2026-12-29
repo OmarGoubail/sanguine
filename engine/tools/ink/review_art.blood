@@ -1,0 +1,25 @@
+namespace ink
+
+// The engine rasterizer is monochrome. Give each color channel its own pass.
+// Only generated fill/stroke attributes change. Clear the lower strip before
+// painting book metadata so repeated shapes cannot overprint the title.
+fn jacket_pixels(j: CompiledJacket, font: str) -> Vec<u8> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read("$font-Bold.ttf") ?? return []
+    let face = shape.Font.load(move data) ?? return []
+    let fonts: Vec<shape.Font> = [move face]
+    let labels = j.labels.replace(" letter-spacing=\"1\"", "")
+    let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" preserveAspectRatio=\"none\" viewBox=\"0 0 140 208\"><rect width=\"140\" height=\"208\" fill=\"${j.bg}\"/>${j.art}<rect y=\"112\" width=\"140\" height=\"96\" fill=\"${j.bg}\"/>$labels</svg>"
+    let out = Vec.filled<u8>(290 * 408 * 4, 255u8)
+    for channel in 0..3u64 {
+        let layer = source.clone()
+        for color in [j.palette.ink.clone(), j.palette.paper.clone(), j.palette.accent.clone()] {
+            if color.is_empty() { continue }
+            let start = channel * 2 + 1
+            let pair = color[start..start+2]
+            layer = layer.replace("=\"$color\"", "=\"#$pair$pair$pair\"")
+        }
+        let picture = svg.render(layer, 290, 408, svg.Limits.standard(), fonts.view_of()) ?? return []
+        for i in 0..picture.gray.len() { out[4*i+channel] = picture.gray[i] }
+    }
+    out
+}

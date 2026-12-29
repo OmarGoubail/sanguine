@@ -1,0 +1,122 @@
+namespace ink
+
+@derive(std.Json)
+struct PlaceCheck { state: str = "Checking…", reason: str = "", range: Option<PathRange> = .None }
+
+priv fn earlier(a: sanguine.Location, b: sanguine.Location) -> bool {
+    a.spine < b.spine || a.spine == b.spine && a.offset < b.offset
+}
+
+fn resume_step(r: PathRange, saved: str) -> str {
+    let .Point { at: a, digest: first } = sanguine.Saved.decode(r.start) ?? .Foreign else { return r.start.clone() }
+    let .Point { at: b, digest: last } = sanguine.Saved.decode(r.end) ?? .Foreign else { return r.start.clone() }
+    let .Point { at, digest } = sanguine.Saved.decode(saved) ?? .Foreign else { return r.start.clone() }
+    if !earlier(at,a) && earlier(at,b) && (at.spine != a.spine || digest == first) && (at.spine != b.spine || digest == last) {
+        return saved.clone()
+    }
+    r.start.clone()
+}
+
+priv fn unresolved(reason: str) -> PlaceCheck { PlaceCheck { state: "Unresolved", reason: reason.clone() } }
+
+// Reopen accepted ranges from their stored fingerprints. Never silently relocate
+// a changed chapter using its title or a quote from the previous edition.
+fn resolve_step(book: sanguine.Book, toc: Vec<sanguine.TocEntry>, n: PathNode, stored: bool) -> PlaceCheck needs { sanguine.Entries } {
+    if stored {
+        let .Some(r) = n.range else { return unresolved("No saved range.") }
+        let .Point { at: a, .. } = sanguine.Saved.decode(r.start) ?? .Foreign else { return unresolved("Invalid start.") }
+        let .Point { at: b, .. } = sanguine.Saved.decode(r.end) ?? .Foreign else { return unresolved("Invalid end.") }
+        if !earlier(a,b) { return unresolved("Empty range.") }
+        for saved in [r.start.clone(), r.end.clone()] {
+            let .Point { at, digest } = sanguine.Saved.decode(saved) ?? .Foreign else { return unresolved("Invalid range.") }
+            let chapter = book.locate(at.spine, "") ?? return unresolved("Chapter missing.")
+            if chapter.digest != digest || at.offset > chapter.chapter_bytes || at == a && at.offset == chapter.chapter_bytes {
+                return PlaceCheck { state: "Changed", reason: "The chapter differs from the saved range." }
+            }
+        }
+        return PlaceCheck { state: "Verified", reason: "Checked against this copy.", range: .Some(r.clone()) }
+    }
+    if n.contents.is_empty() { return unresolved("No place.") }
+    let last = 0u64
+    for place in n.contents {
+        let i = for j in 0..toc.len() {
+            if toc[j].target is .Some(t) && t.spine == place.spine && (t.fragment ?? "") == place.fragment { break j }
+        } else { toc.len() }
+        if i == toc.len() { return unresolved("No matching entry for “${place.label}”.") }
+        if toc[i].label != place.label { return unresolved("This copy calls that entry “${toc[i].label}”.") }
+        if i < last { return unresolved("The end precedes the start.") }
+        last = i
+    }
+    let start = book.locate(n.contents[0].spine,n.contents[0].fragment) ?? return unresolved("Cannot locate the chapter start.")
+    let .Some(final_entry) = toc[last].target else { return unresolved("No final chapter.") }
+    let boundary = final_entry.spine + 1
+    let end: Option<sanguine.Located> = .None
+    for i in last+1..toc.len() {
+        if toc[i].depth > toc[last].depth { continue }
+        let .Some(t) = toc[i].target else { continue }
+        let p = book.locate(t.spine,t.fragment ?? "") ?? return unresolved("Cannot locate the following chapter.")
+        if p.at.offset > 0 { end = .Some(move p) } else { boundary = p.at.spine }
+        break
+    }
+    while end.is_none() && boundary > final_entry.spine {
+        boundary -= 1
+        let p = book.locate(boundary,"") ?? continue
+        p.at.offset = p.chapter_bytes
+        end = .Some(move p)
+    }
+    let .Some(stop) = end else { return unresolved("Cannot locate the end.") }
+    if !earlier(start.at,stop.at) { return unresolved("The range is empty.") }
+    if n.startQuote != "" {
+        let found = false
+        for spine in start.at.spine..stop.at.spine+1 {
+            let cursor: Option<sanguine.Location> = .None
+            let rounds = 0u64
+            loop {
+                let hits = book.search(n.startQuote,true,.Some(spine),60,cursor) ?? return unresolved("Cannot search this chapter.")
+                if !hits.skipped.is_empty() { return unresolved("Cannot search this chapter.") }
+                for hit in hits.hits {
+                    if earlier(hit.at,start.at) || !earlier(hit.at,stop.at) { continue }
+                    if found { return unresolved("The quote appears more than once in this range.") }
+                    found = true
+                }
+                if hits.next.is_none() { break }
+                rounds += 1
+                if rounds >= 64 || hits.next == cursor { return unresolved("Search incomplete.") }
+                cursor = hits.next
+            }
+        }
+        if !found { return unresolved("The quote is not in this range.") }
+    }
+    let span = PathRange { start: start.at.progress(start.digest), end: stop.at.progress(stop.digest) }
+    PlaceCheck { state: "Verified", reason: "Spine ${start.at.spine}, byte ${start.at.offset} to spine ${stop.at.spine}, byte ${stop.at.offset}", range: .Some(move span) }
+}
+
+fn check_places(root: str, nodes: Vec<PathNode>, stored: bool) -> Map<str,PlaceCheck> needs { std.sys.Fs } {
+    let checks = Map.new<str,PlaceCheck>()
+    let editions = Set.new<str>()
+    for n in nodes {
+        if n.kind != "reading" { continue }
+        if n.candidate.is_some() || !review_digest(n.edition) {
+            checks.insert(n.id.clone(), PlaceCheck { state: "Not in library", reason: "A suggested book has no verified copy." })
+            continue
+        }
+        if !editions.insert(n.edition.clone()) { continue }
+        try {
+            store_verify(root,n.edition)?
+            provide { bookfile.Open(store_path(root,n.edition)) } {
+                let book = sanguine.Book.open()?
+                let toc = book.contents()?
+                for current in nodes {
+                    if current.edition == n.edition { checks.insert(current.id.clone(), resolve_step(book,toc,current,stored)) }
+                }
+            }
+        } catch {
+            _ => {
+                for current in nodes {
+                    if current.edition == n.edition { checks.insert(current.id.clone(), unresolved("This copy is missing or changed.")) }
+                }
+            }
+        }
+    }
+    checks
+}

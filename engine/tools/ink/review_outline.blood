@@ -1,0 +1,203 @@
+namespace ink
+
+struct OutlineRow { index: u64, number: str, layer: u64 = 0 }
+
+priv fn walk_outline(nodes: Vec<PathNode>, parent: str, prefix: str, depth: u64, mut rows: Vec<OutlineRow>) {
+    if depth > 6 { return }
+    let ordinal = 0u64
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        if n.parent != parent { continue }
+        ordinal += 1
+        let number = "$prefix$ordinal"
+        rows.push(OutlineRow { index: i, number: number.clone() })
+        if n.kind == "branch" || n.kind == "choice" { walk_outline(nodes,n.id,"$number.",depth+1,mut rows) }
+    }
+}
+
+priv fn choice_of(nodes: Vec<PathNode>,i: u64) -> u64 {
+    let p = node_index(nodes,nodes[i].parent)
+    if p < nodes.len() && nodes[p].kind == "choice" { return p }
+    i
+}
+
+fn prerequisites(nodes: Vec<PathNode>,i: u64) -> Vec<Requirement> {
+    let deps = nodes[i].deps.clone()
+    let p = choice_of(nodes,i)
+    if p != i { for req in nodes[p].deps { deps.push(req.clone()) } }
+    deps
+}
+
+fn path_outline(nodes: Vec<PathNode>,layered: bool) -> Vec<OutlineRow> {
+    let rows: Vec<OutlineRow> = []
+    walk_outline(nodes,"","",1,mut rows)
+    if !layered { return rows }
+    let numbers = Vec.filled<str>(nodes.len(),"")
+    for row in rows { numbers[row.index] = row.number.clone() }
+    let out: Vec<OutlineRow> = []
+    let levels = Vec.filled<u64>(nodes.len(),std.u64.MAX)
+    for layer in 0..nodes.len() {
+        let added = false
+        for i in 0..nodes.len() {
+            if levels[i] != std.u64.MAX { continue }
+            let ready = for dep in prerequisites(nodes,i) {
+                let j = node_index(nodes,dep.id)
+                if j < nodes.len() && levels[choice_of(nodes,j)] >= layer { break false }
+            } else { true }
+            if !ready { continue }
+            added = true; levels[i] = layer
+            if nodes[i].kind != "branch" && i == choice_of(nodes,i) { out.push(OutlineRow { index: i, number: numbers[i].clone(), layer }) }
+        }
+        if !added { break }
+    }
+    out
+}
+
+fn mark_of(f: PathFile,id: str) -> str { (f.marks.get(id) ?? PathMark {}).mark.clone() }
+
+fn next_up(f: PathFile,checks: Map<str,PlaceCheck>) -> u64 {
+    let nodes = f.path.nodes
+    let next = std.u64.MAX
+    for row in path_outline(nodes,false) {
+        let n = nodes[row.index]
+        let mark = mark_of(f,n.id)
+        if mark == "understood" || mark == "skipped" { continue }
+        if n.kind != "step" && !(n.kind == "reading" && n.range.is_some() && (checks.get(n.id) ?? PlaceCheck {}).state == "Verified") { continue }
+        if n.id == f.path.next { return row.index }
+        if next != std.u64.MAX { continue }
+        if choice_of(nodes,row.index) != row.index {
+            let done = for sibling in nodes { if sibling.parent == n.parent && mark_of(f,sibling.id) == "understood" { break true } } else { false }
+            if done { continue }
+        }
+        next = row.index
+    }
+    next
+}
+
+priv fn mark_label(f: PathFile,id: str) -> str {
+    match mark_of(f,id) { "learning" => "Learning", "understood" => "Understood", "skipped" => "Skipped", _ => "Not started" }
+}
+
+fn path_view(mut m: Model,r: ReviewState,books: Vec<Book>) {
+    if m.panel == "" {
+        m.controls.push(["","Check for drafts","review refresh"])
+        for i in 0..r.data.proposals.len() {
+            let d = r.data.proposals[i]
+            if waiting(r,d) { m.rows.push([d.title.clone(),"review draft $i","Draft · ${review_source(d.serverAgent)} · ${d.steps.len()} steps"]) }
+        }
+        for i in 0..r.data.paths.len() {
+            let f = r.data.paths[i]
+            m.rows.push([f.path.title.clone(),"review path $i","Revision ${f.revision} · ${f.path.nodes.len()} steps"])
+        }
+        if m.rows.is_empty() && r.message == "" { m.rows.push(["Read toward a goal","","An agent can suggest a path. You choose which steps to keep."]) }
+        return
+    }
+    let items = path_items(r)
+    let f = items.file
+    let nodes = items.nodes
+    let lines: Vec<str> = [f.path.title.clone()]
+    let next = std.u64.MAX
+    let left = r.left.get(r.selected) ?? []
+    if r.draft {
+        if items.proposal >= r.data.proposals.len() { return }
+        let d = r.data.proposals[items.proposal]
+        if f.id == "" { lines[0] = d.title.clone() }
+        lines.push("Draft · ${review_source(d.serverAgent)}")
+        if d.serverAgent != "" { lines.push("Your decision stays here. The library still counts this toward the agent’s 200 waiting drafts.") }
+        else { lines.push("Any local app could have written this file. No grant verifies it.") }
+        let chosen = step_selection(r,f,d)
+        let label = "Accept ${chosen.kept.len()} of ${d.steps.len()}"
+        let command = "review acceptPath"
+        if f.revision != d.baseRevision {
+            lines.push("Written for revision ${d.baseRevision}. Check the current revision ${f.revision} below.")
+            label = "Accept into revision ${f.revision}"; command.push(" ${f.revision}")
+        }
+        if r.request != "" { lines.push("Checking chapters against your copies…") }
+        else if !chosen.kept.is_empty() { m.controls.push(["",label,command]) }
+        m.controls.push(["","Decline on this device","review decline"])
+        for text in chosen.dropped { lines.push(text.clone()) }
+    } else {
+        let done = 0u64; let count = 0u64
+        for n in nodes {
+            if n.kind == "reading" { count += 1; if mark_of(f,n.id) == "understood" { done += 1 } }
+        }
+        lines.push("Revision ${f.revision} · $done of $count readings understood")
+        let pending = for i in 0..r.data.proposals.len() {
+            let d = r.data.proposals[i]
+            if d.tree == f.id && waiting(r,d) { break i }
+        } else { r.data.proposals.len() }
+        if pending < r.data.proposals.len() { m.controls.push(["","Review waiting draft","review draft $pending"]) }
+        else if r.request != "" { lines.push("Checking your copies…") }
+        else {
+            next = next_up(f,r.checks)
+            if next < nodes.len() {
+                let n = nodes[next]
+                lines.push("Next up: ${n.title}")
+                let label = "Mark done"
+                if n.kind == "reading" {
+                    label = "Start reading"
+                    if n.range is .Some(span) && review_book(books,n.edition) is .Some(b) && resume_step(span,b.progress) == b.progress { label = "Continue reading" }
+                }
+                m.controls.push(["",label,"review next"])
+            } else { lines.push("Nothing can start yet. Steps are marked or need a verified book.") }
+        }
+    }
+    let mode = if r.layered { "Map" } else { "Outline" }
+    m.controls.push([mode.clone(),"Outline","review outline","Map","review map"])
+    if r.node < nodes.len() {
+        let n = nodes[r.node]
+        let c = r.checks.get(n.id) ?? PlaceCheck {}
+        lines.push(""); lines.push(n.title.clone())
+        if n.kind == "reading" {
+            lines.push("${c.state} · ${c.reason}")
+            if review_book(books,n.edition) is .Some(b) { lines.push(b.title.clone()) }
+            for p in n.contents { lines.push(p.label.clone()) }
+            if n.candidate is .Some(book) { lines.push(std.text.join(book.authors,", ")) }
+        }
+        if n.startQuote != "" { lines.push("Starts near: “${n.startQuote}”") }
+        if n.note != "" { lines.push("AI says: ${n.note}") }
+        for req in prerequisites(nodes,r.node) {
+            let j = node_index(nodes,req.id)
+            if j < nodes.len() { lines.push("After “${nodes[j].title}”: ${req.reason}") }
+        }
+        if r.draft && r.node >= f.path.nodes.len() && (n.edition == "" || c.range.is_some()) {
+            let label = if left.contains(n.id) { "Include" } else { "Leave out" }
+            m.controls.push(["",label,"review toggle"])
+        }
+        if !r.draft && (n.kind == "reading" || n.kind == "step") {
+            let mark = mark_label(f,n.id)
+            m.controls.push([mark.clone(),"Not started","review mark none","Learning","review mark learning"])
+            m.controls.push([mark,"Understood","review mark understood","Skipped","review mark skipped"])
+            if c.range.is_some() { m.controls.push(["","Open at this step","review open"]) }
+        }
+        m.active = .Some("review node ${r.node}")
+    }
+    lines.push(""); lines.push(mode)
+    let last = std.u64.MAX
+    for row in path_outline(nodes,r.layered) {
+        let n = nodes[row.index]
+        let c = r.checks.get(n.id) ?? PlaceCheck {}
+        let status = if n.kind == "choice" { "Read one of these" } else { n.kind.clone() }
+        if r.layered && last != row.layer { last = row.layer; lines.push("Layer ${last+1}") }
+        if r.draft && row.index >= f.path.nodes.len() {
+            if n.edition != "" && c.range.is_none() { status = c.state.clone() }
+            else if left.contains(n.id) { status = "Left out" }
+            else { status = "Included · $status" }
+        } else if n.kind == "reading" || n.kind == "step" {
+            status = mark_label(f,n.id)
+            if n.kind == "reading" && !r.draft && c.range.is_none() { status = c.state.clone() }
+        }
+        if row.index == next { status = "Next up · $status" }
+        let title = "${row.number}  ${n.title}"
+        lines.push("$title · $status")
+        m.rows.push([title,"review node ${row.index}",status])
+        if r.layered {
+            if n.kind == "choice" { for child in nodes { if child.parent == n.id { lines.push("    ${child.title}") } } }
+            for req in n.deps {
+                let j = node_index(nodes,req.id)
+                if j < nodes.len() { lines.push("After “${nodes[j].title}”: ${req.reason}") }
+            }
+        }
+    }
+    m.summary = .Some(std.text.join(lines,"\n"))
+}

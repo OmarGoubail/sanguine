@@ -1,0 +1,172 @@
+namespace ink
+
+struct PathItems { proposal: u64 = std.u64.MAX, file: PathFile = PathFile {}, nodes: Vec<PathNode> = [] }
+
+fn path_items(r: ReviewState) -> PathItems {
+    let items = PathItems {}
+    let tree = r.selected.clone()
+    if r.draft {
+        for i in 0..r.data.proposals.len() {
+            let d = r.data.proposals[i]
+            if d.reviewID == r.selected && waiting(r,d) { items.proposal = i; tree = d.tree.clone(); break }
+        }
+        if items.proposal == std.u64.MAX { return items }
+    }
+    let index = path_index(r.data.paths,tree)
+    if index < r.data.paths.len() {
+        items.file = r.data.paths[index].clone()
+        items.nodes = items.file.path.nodes.clone()
+    }
+    if r.draft {
+        for n in r.data.proposals[items.proposal].steps { items.nodes.push(n.clone()) }
+    }
+    items
+}
+
+fn select_path(mut s: State,id: str,draft: bool) needs { std.sys.Random, SyncBus } fails { InkError } {
+    s.review.selected = id.clone(); s.review.draft = draft; s.review.node = std.u64.MAX
+    s.review.checks.clear()
+    if id == "" { s.m.panel = ""; return }
+    s.m.panel = if draft { "Path draft" } else { "Path" }
+    let items = path_items(s.review)
+    let q = ReviewJob { kind: "places", stored: !draft }
+    for i in 0..items.nodes.len() {
+        if draft && i < items.file.path.nodes.len() { continue }
+        let n = items.nodes[i]
+        if n.kind == "reading" { q.nodes.push(n.clone()) }
+    }
+    if !q.nodes.is_empty() { submit_review(mut s.review,s.root,move q)? }
+}
+
+struct Selection { kept: Vec<PathNode> = [], dropped: Vec<str> = [] }
+
+fn step_selection(r: ReviewState,f: PathFile,d: PathDraft) -> Selection {
+    let result = Selection {}
+    let left = r.left.get(d.reviewID) ?? []
+    let names = Map.new<str,str>()
+    let known = Set.new<str>()
+    for n in f.path.nodes { let _ = known.insert(n.id.clone()) }
+    for n in d.steps {
+        names.insert(n.id.clone(),n.title.clone())
+        if left.contains(n.id) { continue }
+        let step = n.clone()
+        step.range = .None
+        if n.edition != "" {
+            let c = r.checks.get(n.id) ?? continue
+            if c.state != "Verified" || c.range.is_none() { continue }
+            step.range = move c.range
+        }
+        let _ = known.insert(n.id.clone())
+        result.kept.push(move step)
+    }
+    for i in 0..result.kept.len() {
+        let step = result.kept[i].clone()
+        if step.parent != "" && !known.contains(step.parent) {
+            let parent = names.get(step.parent) ?? step.parent.clone()
+            result.dropped.push("“${step.title}” moves to the top level without “$parent”.")
+            result.kept[i].parent = ""
+        }
+        result.kept[i].deps.clear()
+        for dep in step.deps {
+            if known.contains(dep.id) { result.kept[i].deps.push(dep.clone()) }
+            else {
+                let name = names.get(dep.id) ?? dep.id.clone()
+                result.dropped.push("“${step.title}” no longer waits for “$name”.")
+            }
+        }
+    }
+    result
+}
+
+priv fn decide_path(mut s: State,items: PathItems,decline: bool,confirm: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, SyncBus } fails { InkError } {
+    let i = items.proposal
+    if i >= s.review.data.proposals.len() { fail choose_again() }
+    let d = s.review.data.proposals[i].clone()
+    let next = s.review.data.clone()
+    let message = "Declined on this device only."
+    let id = ""
+    next.proposals[i].status = "declined"
+    if !decline {
+        let f = items.file.clone()
+        if d.tree == "" {
+            f.id = uuid(); f.path.title = d.title.clone()
+        }
+        if f.id == "" || f.path.agentDrafts == "locked" { fail choose_again() }
+        if f.revision != d.baseRevision && confirm != "${f.revision}" { fail InkError { message: "Review revision ${f.revision} before accepting." } }
+        let selection = step_selection(s.review,f,d)
+        if selection.kept.is_empty() { fail InkError { message: "Choose at least one verified step." } }
+        for n in selection.kept {
+            f.path.nodes.push(n.clone())
+            next.proposals[i].acceptedSteps.push(n.id.clone())
+        }
+        check_tree(f.path.nodes) catch { e => fail InkError { message: e.message.clone() } }
+        f.revision += 1
+        message = "Accepted ${selection.kept.len()} of ${d.steps.len()} steps on this device only."
+        if selection.dropped.len() > 0 { message.push(" Removed ${selection.dropped.len()} links.") }
+        f.history.push(PathRevision { revision: f.revision, at: now(), note: message.clone(), path: f.path.clone() })
+        id = f.id.clone()
+        let index = path_index(next.paths,id)
+        if index == next.paths.len() { next.paths.push(move f) } else { next.paths[index] = move f }
+        next.proposals[i].status = if selection.kept.len() == d.steps.len() { "accepted" } else { "partlyAccepted" }
+    }
+    if d.serverAgent != "" { message.push(" The library still lists this as pending.") }
+    save_decision(mut s.review,s.root,move next,d.reviewID)?
+    s.m.notice = move message
+    select_path(mut s,id,false)?
+}
+
+fn path_action(mut s: State,op: str,param: str,index: u64) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, SyncBus } fails { InkError } {
+    if op == "draft" || op == "path" {
+        let id = ""
+        if op == "draft" {
+            if index >= s.review.data.proposals.len() || !waiting(s.review,s.review.data.proposals[index]) { fail choose_again() }
+            id = s.review.data.proposals[index].reviewID.clone()
+        } else {
+            if index >= s.review.data.paths.len() { fail choose_again() }
+            id = s.review.data.paths[index].id.clone()
+        }
+        s.review.undo = .None; s.review.expires = 0
+        select_path(mut s,id,op == "draft")?
+        return
+    }
+    if !s.m.panel.starts_with("Path") || s.review.selected == "" { fail choose_again() }
+    let items = path_items(s.review)
+    if op == "outline" || op == "map" { s.review.layered = op == "map"; s.review.node = std.u64.MAX; return }
+    if op == "acceptPath" || op == "decline" { decide_path(mut s,items,op == "decline",param)?; return }
+    if op == "node" {
+        if index >= items.nodes.len() { fail choose_again() }
+        s.review.node = if index == s.review.node { std.u64.MAX } else { index }
+        return
+    }
+    let i = if op == "next" { next_up(items.file,s.review.checks) } else { s.review.node }
+    if i >= items.nodes.len() { fail choose_again() }
+    let n = items.nodes[i]
+    let c = s.review.checks.get(n.id) ?? PlaceCheck {}
+    if s.review.draft {
+        if op != "toggle" || i < items.file.path.nodes.len() || n.edition != "" && c.range.is_none() { fail choose_again() }
+        let left = s.review.left.get(s.review.selected) ?? []
+        let pos = for j in 0..left.len() { if left[j] == n.id { break j } } else { left.len() }
+        if pos == left.len() { left.push(n.id.clone()) } else { let _ = left.remove(pos) ?? fail choose_again() }
+        s.review.left.insert(s.review.selected.clone(),move left)
+        return
+    }
+    if n.kind != "step" && n.kind != "reading" { fail choose_again() }
+    if op == "open" || op == "next" && n.kind == "reading" {
+        let .Some(span) = c.range else { fail choose_again() }
+        if c.state != "Verified" || c.range != n.range { fail choose_again() }
+        let b = review_book(s.db.books,n.edition) ?? fail choose_again()
+        s.openProgress = resume_step(span,b.progress)
+        s.openDigest = b.digest.clone()
+        return
+    }
+    if op != "mark" && op != "next" { fail choose_again() }
+    let mark = if op == "next" { "understood" } else { param.clone() }
+    let next = s.review.data.clone()
+    let j = path_index(next.paths,s.review.selected)
+    if j == next.paths.len() { fail choose_again() }
+    if mark == "none" { let _ = next.paths[j].marks.remove(n.id) }
+    else if mark == "understood" || mark == "learning" || mark == "skipped" { next.paths[j].marks.insert(n.id.clone(),PathMark { mark, on: now() }) }
+    else { fail choose_again() }
+    save_decision(mut s.review,s.root,move next,"")?
+    s.m.notice = "Learning mark saved. Reading progress is separate."
+}

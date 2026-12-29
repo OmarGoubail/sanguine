@@ -1,0 +1,165 @@
+namespace ink
+
+struct ReviewState {
+    data: ReviewData = ReviewData {}, loaded: bool = false, owner: str = "", request: str = "",
+    listed: Map<str,str> = Map.new(), server: Vec<JacketDraft> = [], remote: bool = false,
+    filter: str = "pending", message: str = "", preview: str = "", generation: u64 = 0,
+    selected: str = "", draft: bool = false, node: u64 = std.u64.MAX, layered: bool = false,
+    checks: Map<str,PlaceCheck> = Map.new(), left: Map<str,Vec<str>> = Map.new(),
+    undo: Option<ReviewData> = .None, receipt: str = "", expires: u64 = 0, reopen: str = "",
+}
+
+fn choose_again() -> InkError { InkError { message: "Refresh and choose this draft again." } }
+
+fn waiting(r: ReviewState,d: PathDraft) -> bool {
+    if d.status != "pending" { return false }
+    if !d.inbox.starts_with("server:") { return true }
+    d.reviewID != "" && (r.listed.get("${d.inbox}/${d.draftID}") ?? "") == d.reviewID
+}
+
+fn submit_review(mut r: ReviewState,root: str,move q: ReviewJob) needs { std.sys.Random, SyncBus } fails { InkError } {
+    q.request = uuid()
+    if q.request == "" { fail choose_again() }
+    q.root = root.clone()
+    q.owner = r.owner.clone()
+    if !SyncBus.submit_review(std.json.encode(q)) { fail InkError { message: "The library is busy. Try again shortly." } }
+    r.request = q.request.clone()
+    if q.kind != "places" { r.message = "Checking the library…" }
+}
+
+fn save_decision(mut r: ReviewState,root: str,move next: ReviewData,reopen: str) needs { std.sys.Clock, std.sys.Fs } fails { InkError } {
+    review_save(root,next)?
+    r.undo = .Some(move r.data)
+    r.data = move next
+    r.reopen = reopen.clone()
+    r.receipt = ""
+    r.expires = std.sys.Clock.now() + 9000000000
+    r.generation += 1
+}
+
+priv fn forget_review(mut r: ReviewState) {
+    r.request = ""; r.server.clear(); r.listed.clear(); r.message = ""
+    r.receipt = ""; r.undo = .None; r.expires = 0; r.selected = ""; r.preview = ""
+}
+
+priv fn confirm_owner(mut s: State) needs { std.sys.Fs, std.sys.Env } fails { InkError } {
+    if s.review.owner != "" && review_owner(s.root) != s.review.owner {
+        forget_review(mut s.review)
+        s.m.panel = ""
+        fail choose_again()
+    }
+}
+
+fn review_poll(mut s: State) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, SyncBus } fails { InkError } {
+    let incoming = SyncBus.take_review()
+    if s.m.reader || s.m.screen != "Jackets" && s.m.screen != "Paths" {
+        if s.review.request != "" || s.review.expires != 0 || !s.review.server.is_empty() || s.review.listed.len() > 0 { forget_review(mut s.review) }
+        return false
+    }
+    let expired = s.review.expires != 0 && std.sys.Clock.now() >= s.review.expires
+    if expired { s.review.undo = .None; s.review.receipt = ""; s.review.expires = 0 }
+    let .Some(raw) = incoming else { return expired }
+    let result = std.json.decode<ReviewReply>(raw) ?? fail choose_again()
+    if result.request == "" || result.request != s.review.request { return expired }
+    s.review.request = ""; s.review.message = ""
+    confirm_owner(mut s)?
+    if result.error != "" { s.review.message = result.error.clone(); return true }
+    if result.kind == "places" {
+        s.review.checks = move result.checks
+    } else if result.kind == "jackets" {
+        s.review.server = move result.jackets
+        s.review.generation += 1
+    } else if result.kind == "paths" {
+        let data = s.review.data.clone()
+        let listed = Map.new<str,str>()
+        for d in result.paths {
+            take_review(mut data,s.db.books,d.body,d.inbox,d.reviewID,d.agent)
+            listed.insert("${d.inbox}/${d.draftID}",d.reviewID.clone())
+        }
+        if !result.paths.is_empty() { review_save(s.root,data)? }
+        s.review.data = move data
+        s.review.listed = move listed
+    } else {
+        if result.kind == "decide" {
+            s.review.receipt = result.decisionID.clone()
+            s.review.expires = std.sys.Clock.now() + 9000000000
+            s.m.notice = "Decision saved on the library."
+        } else if result.kind == "undo" {
+            s.m.notice = "Undone on the library."
+            if result.untouched.len() > 0 { s.m.notice.push(" Kept ${result.untouched.len()} later changes.") }
+        } else { s.m.notice = "Original cover restored on the library." }
+        let q = ReviewJob { kind: "jackets", status: s.review.filter.clone() }
+        submit_review(mut s.review,s.root,move q)?
+    }
+    true
+}
+
+fn review_action(mut s: State,arg: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, SyncBus } fails { InkError } {
+    // On a view change the model still describes the previous screen until refresh_model.
+    if s.m.reader && arg != "" || s.m.screen != "Jackets" && s.m.screen != "Paths" { fail choose_again() }
+    if arg == "" || arg == "refresh" {
+        forget_review(mut s.review)
+        s.m.panel = ""; s.review.loaded = false
+        s.review.data = review_inbox(s.root,s.db.books)?
+        s.review.loaded = true; s.review.generation += 1
+        let owner = review_owner(s.root)
+        if owner != s.review.owner {
+            s.review.remote = owner != ""; s.review.filter = "pending"
+            s.review.owner = owner.clone(); s.review.left.clear()
+        }
+        if owner != "" && (s.m.screen == "Paths" || s.review.remote) {
+            let q = if s.m.screen == "Paths" { ReviewJob { kind: "paths" } } else { ReviewJob { kind: "jackets", status: s.review.filter.clone() } }
+            submit_review(mut s.review,s.root,move q)?
+        }
+        return
+    }
+    if !s.review.loaded { fail choose_again() }
+    confirm_owner(mut s)?
+    if s.review.request != "" { fail InkError { message: "Wait for the check to finish." } }
+    if arg == "undo" {
+        if std.sys.Clock.now() >= s.review.expires { fail choose_again() }
+        if s.review.receipt != "" {
+            let q = ReviewJob { kind: "undo", decision: JacketDecision { decisionID: s.review.receipt.clone() } }
+            submit_review(mut s.review,s.root,move q)?
+            s.review.server.clear(); s.review.receipt = ""; s.m.panel = ""
+        } else {
+            let .Some(before) = s.review.undo else { fail choose_again() }
+            // Do not overwrite a later change made outside this review session.
+            let current = store_optional("${s.root}/blood-review.json")? ?? fail choose_again()
+            if current != std.json.encode(s.review.data) { fail InkError { message: "The review changed. Nothing was undone." } }
+            review_save(s.root,before)?
+            s.review.data = before.clone(); s.review.undo = .None; s.review.generation += 1
+            s.m.notice = "Undone on this device."
+            if s.m.screen == "Jackets" { s.m.panel = "" }
+            else if s.review.reopen != "" {
+                let id = s.review.reopen.clone()
+                select_path(mut s,id,true)?
+            }
+        }
+        s.review.expires = 0
+        return
+    }
+    let tokens = arg.split(" ")
+    if tokens.is_empty() || tokens.len() > 2 { fail choose_again() }
+    let param = if tokens.len() == 2 { tokens[1].clone() } else { "" }
+    let i = std.num.parse_u64(param) ?? std.u64.MAX
+    if s.m.screen == "Paths" { path_action(mut s,tokens[0],param,i)? }
+    else { jacket_action(mut s,tokens[0],i)? }
+}
+
+fn review_view(mut s: State) {
+    if !s.review.loaded { return }
+    if s.review.expires != 0 && s.review.request == "" { s.m.controls.push(["","Undo","review undo"]) }
+    if s.m.screen == "Paths" { path_view(mut s.m,s.review,s.db.books) }
+    else { jacket_view(mut s.m,s.review,s.db.books,s.db.settings.theme) }
+    if s.m.panel != "" { return }
+    if s.review.message != "" { s.m.rows.push([s.review.message.clone(),"",""]) }
+    let n = 0u64
+    for j in 0..s.review.data.rejected.len() {
+        let item = s.review.data.rejected[s.review.data.rejected.len()-1-j]
+        if item.inbox.starts_with("server:") && !s.review.listed.contains("${item.inbox}/${item.draftID}") { continue }
+        s.m.rows.push(["Refused · ${item.status} ${item.code}","",item.message.clone()])
+        n += 1
+        if n == 8 { break }
+    }
+}

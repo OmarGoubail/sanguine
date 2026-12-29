@@ -1,0 +1,189 @@
+namespace ink
+
+@derive(std.Json)
+struct JacketDraft {
+    reviewID: str, inbox: str = "", draftID: str = "", body: str = "", status: str = "pending",
+    book: str, spec: str, shapes: u64 = 0, issue: str = "",
+    serverID: u64 = 0, agent: str = "", title: str = "", authors: Vec<str> = [],
+}
+@derive(std.Json)
+struct ReviewRefusal { inbox: str, draftID: str = "", message: str, status: u16, code: str }
+@derive(std.Json)
+struct ReviewData {
+    drafts: Vec<JacketDraft> = [], jackets: Map<str,str> = Map.new(), rejected: Vec<ReviewRefusal> = [],
+    proposals: Vec<PathDraft> = [], paths: Vec<PathFile> = [],
+}
+@derive(std.Json)
+priv struct SwiftProposals { drafts: Vec<PathDraft> = [], rejected: Vec<ReviewRefusal> = [] }
+
+fn review_book(books: Vec<Book>, key: str) -> Option<Book> {
+    for b in books {
+        if b.digest == key || b.serverID > 0 && "${b.serverID}" == key { return .Some(b.clone()) }
+    }
+    .None
+}
+
+fn check_drawing(mut d: JacketDraft) {
+    try {
+        let j = compile_jacket(d.spec,d.book,"",[],"Blood")?
+        d.shapes = j.shapes
+        d.issue = ""
+    } catch { e => { d.shapes = 0; d.issue = e.message.clone() } }
+}
+
+fn review_load(root: str) -> ReviewData needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Cannot read review data. No drafts have changed." }
+    let data = ReviewData {}
+    if store_optional("$root/blood-review.json")? is .Some(json) {
+        data = std.json.decode<ReviewData>(json) ?? fail bad.clone()
+    } else {
+        // Read Swift files only until the first local save. Reconstruct proposal
+        // nodes from the original body, never from a new file in the agent inbox.
+        for name in ["agent","paths"] {
+            let path = "$root/$name"
+            if !(std.sys.Fs.exists(path) ?? fail bad.clone()) { continue }
+            if !((std.sys.Fs.lstat(path) ?? fail bad.clone()).kind is .Dir) { fail bad.clone() }
+        }
+        if store_optional("$root/agent/jackets.json")? is .Some(json) {
+            data = std.json.decode<ReviewData>(json) ?? fail bad.clone()
+        }
+        if std.sys.Fs.exists("$root/paths") ?? fail bad.clone() {
+            for file in std.sys.Fs.list("$root/paths") ?? fail bad.clone() {
+                if !file.name.ends_with(".json") { continue }
+                let text = store_optional("$root/paths/${file.name}")? ?? continue
+                let f = std.json.decode<PathFile>(text) ?? fail bad.clone()
+                check_tree(f.path.nodes) ?? fail bad.clone()
+                data.paths.push(move f)
+            }
+        }
+        if store_optional("$root/agent/paths.json")? is .Some(json) {
+            let legacy = std.json.decode<SwiftProposals>(json) ?? fail bad.clone()
+            for d in legacy.drafts {
+                let copy = d.clone()
+                let env = std.json.Value.parse(d.body) ?? fail bad.clone()
+                let path = env.get_view("path") ?? fail bad.clone()
+                let steps = path.get_view("steps") ?? fail bad.clone()
+                for i in 0..copy.steps.len() {
+                    let v = steps.at_view(i) ?? fail bad.clone()
+                    let n = copy.steps[i].clone()
+                    n.title = sync_field(v,"label")
+                    n.startQuote = sync_field(v,"quote")
+                    if n.candidate is .Some(c) { n.title = c.title.clone() }
+                    if n.edition != "" {
+                        n.contents.push(std.json.decode<PathPlace>(v.encode()) ?? fail bad.clone())
+                        if v.get_view("end") is .Some(last) { n.contents.push(std.json.decode<PathPlace>(last.encode()) ?? fail bad.clone()) }
+                    }
+                    copy.steps[i] = move n
+                }
+                data.proposals.push(move copy)
+            }
+            for refusal in legacy.rejected { data.rejected.push(refusal.clone()) }
+        }
+    }
+    for i in 0..data.drafts.len() { check_drawing(mut data.drafts[i]) }
+    data
+}
+
+fn review_save(root: str, data: ReviewData) needs { std.sys.Fs } fails { InkError } {
+    store_write_private("$root/blood-review.json",std.json.encode(data))?
+}
+
+priv fn receive_draft(mut data: ReviewData, books: Vec<Book>, v: std.json.Value, inbox: str, rid: str, agent: str) fails { DraftError } {
+    let id = sync_field(v,"draftID")
+    if !sync_uuid(id) || id != std.text.lower(id) { fail draft_error("/draftID","invalid_draft_id") }
+    let canonical = v.encode()
+    let reused = DraftError { status: 409, code: "draft_id_reused", pointer: "/draftID", message: "/draftID was used for another draft" }
+    if v.get_view("path") is .Some(path) {
+        draft_keys(v,"",["draftID","path"])?
+        for d in data.proposals {
+            if d.draftID == id && d.inbox == inbox {
+                if d.body != canonical { fail reused.clone() }
+                return
+            }
+            if d.reviewID == rid { fail reused.clone() }
+        }
+        let d = PathDraft { reviewID: rid.clone(), draftID: id, inbox: inbox.clone(), serverAgent: agent.clone(), body: canonical, title: "", baseRevision: 0 }
+        parse_path(mut d,path,books,data.paths)?
+        data.proposals.push(move d)
+        return
+    }
+    if inbox.starts_with("server:") { fail draft_error("/path","missing_field") }
+    draft_keys(v,"",["draftID","book","spec"])?
+    for d in data.drafts {
+        if d.draftID == id && d.inbox == inbox {
+            if d.body != canonical { fail reused.clone() }
+            return
+        }
+    }
+    let b = review_book(books,draft_string(v,"book","")?) ?? fail DraftError { status: 404, code: "not_in_scope", pointer: "/book", message: "/book is not in scope" }
+    let spec = (v.get_view("spec") ?? fail draft_error("/spec","missing_field")).encode()
+    let art = compile_jacket(spec,b.digest,"",[],"Blood") catch {
+        e => fail DraftError { status: e.status, code: e.code.clone(), pointer: "/spec${e.pointer}", message: "/spec${e.message}" }
+    }
+    data.drafts.push(JacketDraft { reviewID: rid.clone(), inbox: inbox.clone(), draftID: id, book: b.digest.clone(), spec, body: canonical, shapes: art.shapes })
+}
+
+fn take_review(mut data: ReviewData, books: Vec<Book>, body: str, inbox: str, rid: str, agent: str) {
+    let id = ""
+    try {
+        if body.len() > 65536 { fail draft_error("/","too_large") }
+        let v = std.json.Value.parse(body) ?? fail draft_error("/","invalid_json")
+        id = sync_field(v,"draftID")
+        if !v.get_view("path").is_some() && body.len() > 16384 { fail draft_error("/","too_large") }
+        receive_draft(mut data,books,v,inbox,rid,agent)?
+    } catch {
+        e => {
+            if inbox.starts_with("server:") {
+                for prev in data.rejected { if prev.inbox == inbox && prev.draftID == id { return } }
+            }
+            data.rejected.push(ReviewRefusal { inbox: inbox.clone(), draftID: id, message: sync_clean(e.message), code: e.code.clone(), status: e.status })
+            while data.rejected.len() > 200 { let _ = data.rejected.remove(0) ?? break }
+        }
+    }
+}
+
+priv fn inbox_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > 40 || s.starts_with("server:") { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == ':' || c == '-') { return false }
+    }
+    true
+}
+
+fn review_inbox(root: str, books: Vec<Book>) -> ReviewData needs { std.sys.Fs, std.sys.Random } fails { InkError } {
+    let data = review_load(root)?
+    let dir = "$root/agent/inbox"
+    let bad = InkError { message: "Cannot read draft inbox." }
+    for path in ["$root/agent",dir.clone()] {
+        if !(std.sys.Fs.exists(path) ?? fail bad.clone()) { std.sys.Fs.create_dir_mode(path,448) ?? fail bad.clone() }
+        if !((std.sys.Fs.lstat(path) ?? fail bad.clone()).kind is .Dir) { fail bad.clone() }
+    }
+    let files: Vec<str> = []
+    for folder in std.sys.Fs.list(dir) ?? fail bad.clone() {
+        let base = "$dir/${folder.name}"
+        if !((std.sys.Fs.lstat(base) ?? fail bad.clone()).kind is .Dir) { continue }
+        for file in std.sys.Fs.list(base) ?? fail bad.clone() {
+            if !file.name.ends_with(".json") { continue }
+            let path = "$base/${file.name}"
+            let info = std.sys.Fs.lstat(path) ?? fail bad.clone()
+            if info.kind is .Dir { continue }
+            if !inbox_name(folder.name) {
+                data.rejected.push(ReviewRefusal { inbox: "-", status: 400, code: "bad_folder", message: "Unusable inbox folder" })
+            } else if !(info.kind is .File) || info.len > 65536 {
+                data.rejected.push(ReviewRefusal { inbox: folder.name.clone(), status: 413, code: "too_large", message: "Not a plain file or larger than 64 KiB" })
+            } else {
+                let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,65537) ?? fail bad.clone()
+                let rid = uuid()
+                if rid == "" { fail bad.clone() }
+                take_review(mut data,books,bytes.into_str() ?? "",folder.name,rid,"")
+            }
+            while data.rejected.len() > 200 { let _ = data.rejected.remove(0) ?? break }
+            files.push(move path)
+        }
+    }
+    if !files.is_empty() {
+        review_save(root,data)?
+        for path in files { std.sys.Fs.remove(path) ?? fail InkError { message: "Could not remove a processed draft." } }
+    }
+    data
+}

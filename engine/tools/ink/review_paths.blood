@@ -1,0 +1,208 @@
+namespace ink
+
+@derive(std.Json)
+struct PathPlace { label: str, spine: u64, fragment: str }
+@derive(std.Json, Eq)
+struct PathRange { start: str, end: str }
+@derive(std.Json)
+struct PathCandidate { title: str, authors: Vec<str>, identifiers: Vec<str> = [] }
+@derive(std.Json)
+struct Requirement { id: str, reason: str }
+@derive(std.Json)
+struct PathNode {
+    id: str, kind: str, parent: str = "", title: str = "",
+    @std.Json(rename: "requires") deps: Vec<Requirement> = [],
+    edition: str = "", note: str = "", startQuote: str = "", contents: Vec<PathPlace> = [],
+    range: Option<PathRange> = .None, candidate: Option<PathCandidate> = .None,
+}
+@derive(std.Json)
+struct PathDraft {
+    reviewID: str, draftID: str, inbox: str, body: str, serverAgent: str = "", status: str = "pending",
+    title: str, tree: str = "", baseRevision: u64, steps: Vec<PathNode> = [], acceptedSteps: Vec<str> = [],
+}
+@derive(std.Json)
+struct ReadingPath {
+    title: str = "", next: str = "", goal: str = "", state: str = "active", agentDrafts: str = "allowed", nodes: Vec<PathNode> = [],
+}
+@derive(std.Json)
+struct PathRevision { revision: u64, at: str, note: str, path: ReadingPath }
+@derive(std.Json)
+struct PathMark { mark: str = "none", on: str = "" }
+@derive(std.Json)
+struct PathFile {
+    id: str = "", revision: u64 = 0, path: ReadingPath = ReadingPath {},
+    marks: Map<str,PathMark> = Map.new(), history: Vec<PathRevision> = [],
+}
+
+// Same Unicode controls and candidate limits as server/path_drafts.blood.
+
+priv fn plain_text(s: str, at: str, limit: u64) fails { DraftError } {
+    if std.text.char_count(s) > limit { fail draft_error(at, "invalid_text") }
+    let visible = false
+    for c in s.chars() {
+        // ZWNJ and ZWJ shape words and emoji without changing reading order.
+        if c == 0x200c || c == 0x200d { continue }
+        if !std.text.is_whitespace(c) { visible = true }
+        // Reject other Unicode 15.1 Cc, Cf and line/paragraph separators.
+        if c < 0x20 || c == 0x3c || c == 0x3e || (c >= 0x7f && c <= 0x9f) || c == 0xad
+            || (c >= 0x600 && c <= 0x605) || c == 0x61c || c == 0x6dd || c == 0x70f
+            || c == 0x890 || c == 0x891 || c == 0x8e2 || c == 0x180e
+            || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e)
+            || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206f)
+            || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb) || c == 0x110bd || c == 0x110cd
+            || (c >= 0x13430 && c <= 0x1343f) || (c >= 0x1bca0 && c <= 0x1bca3)
+            || (c >= 0x1d173 && c <= 0x1d17a) || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f) {
+            fail draft_error(at, "invalid_text")
+        }
+    }
+    if !visible { fail draft_error(at, "invalid_text") }
+}
+
+priv fn path_text(v: std.json.Value, key: str, at: str, limit: u64) -> str fails { DraftError } {
+    let s = draft_string(v, key, at)?
+    plain_text(s, "$at/$key", limit)?
+    s
+}
+
+priv fn check_candidate(v: std.json.Value, at: str) fails { DraftError } {
+    draft_keys(v, at, ["title", "authors", "identifiers"])?
+    let _ = path_text(v, "title", at, 80)?
+    for key in ["authors", "identifiers"] {
+        let .Some(list) = v.get_view(key) else {
+            if key == "authors" { fail draft_error("$at/authors", "expected_array") }
+            continue
+        }
+        if !list.is_array() { fail draft_error("$at/$key", "expected_array") }
+        if list.len() > 10 { fail draft_error("$at/$key", "too_many_items") }
+        for i in 0..list.len() {
+            let item = list.at_view(i) ?? fail draft_error("$at/$key/$i", "expected_string")
+            let s = item.as_str() ?? fail draft_error("$at/$key/$i", "expected_string")
+            plain_text(s, "$at/$key/$i", 120)?
+        }
+    }
+}
+
+priv fn path_place(v: std.json.Value, at: str) -> PathPlace fails { DraftError } {
+    let label = path_text(v,"label",at,120)?
+    let spine = draft_uint(v,"spine",at)?
+    if spine > 100000 { fail draft_error("$at/spine", "invalid_spine") }
+    let fragment = draft_string(v,"fragment",at)?
+    if fragment.len() > 200 { fail draft_error("$at/fragment", "invalid_fragment") }
+    for c in fragment.chars() { if c <= 32 || c == 127 { fail draft_error("$at/fragment", "invalid_fragment") } }
+    PathPlace { label, spine, fragment }
+}
+
+priv fn path_step(v: std.json.Value, at: str, books: Vec<Book>) -> PathNode fails { DraftError } {
+    let n = PathNode { id: path_text(v,"id",at,120)?, kind: draft_string(v,"kind",at)? }
+    if n.kind == "reading" {
+        if v.get_view("note").is_some() { n.note = path_text(v,"note",at,280)? }
+        if v.get_view("candidate") is .Some(c) {
+            draft_keys(v,at,["id","kind","label","parent","requires","note","candidate"])?
+            if v.get_view("label").is_some() { let _ = path_text(v,"label",at,120)? }
+            check_candidate(c,"$at/candidate")?
+            n.candidate = .Some(std.json.decode<PathCandidate>(c.encode()) ?? fail draft_error("$at/candidate", "invalid_candidate"))
+            n.title = draft_string(c,"title",at)?
+        } else {
+            draft_keys(v,at,["id","kind","label","parent","requires","note","edition","spine","fragment","end","quote"])?
+            n.edition = draft_string(v,"edition",at)?
+            let known = for b in books { if b.digest == n.edition { break true } } else { false }
+            if !review_digest(n.edition) || !known { fail draft_error("$at/edition", "unknown_edition") }
+            n.contents.push(path_place(v,at)?)
+            n.title = n.contents[0].label.clone()
+            if v.get_view("end") is .Some(p) {
+                draft_keys(p,"$at/end",["label","spine","fragment"])?
+                n.contents.push(path_place(p,"$at/end")?)
+            }
+            if v.get_view("quote").is_some() { n.startQuote = path_text(v,"quote",at,200)? }
+        }
+    } else if n.kind == "step" || n.kind == "branch" || n.kind == "choice" {
+        draft_keys(v,at,["id","kind","label","parent","requires"])?
+        n.title = path_text(v,"label",at,120)?
+    } else { fail draft_error("$at/kind", "invalid_kind") }
+    if v.get_view("parent") is .Some(p) && !p.is_null() { n.parent = path_text(v,"parent",at,120)? }
+    if v.get_view("requires") is .Some(deps) {
+        if !deps.is_array() || deps.len() > 8 { fail draft_error("$at/requires", "invalid_dependencies") }
+        for i in 0..deps.len() {
+            let ptr = "$at/requires/$i"
+            let dep = deps.at_view(i) ?? fail draft_error(ptr,"expected_object")
+            draft_keys(dep,ptr,["id","reason"])?
+            n.deps.push(Requirement { id: path_text(dep,"id",ptr,120)?, reason: path_text(dep,"reason",ptr,120)? })
+        }
+    }
+    n
+}
+
+fn path_index(paths: Vec<PathFile>, id: str) -> u64 {
+    for i in 0..paths.len() { if paths[i].id == id { return i } }
+    paths.len()
+}
+
+fn node_index(nodes: Vec<PathNode>, id: str) -> u64 {
+    for i in 0..nodes.len() { if nodes[i].id == id { return i } }
+    nodes.len()
+}
+
+// Check the combined tree again on acceptance. Sibling drafts can introduce
+// the same ID. A six-level outline and an acyclic prerequisite graph are separate rules.
+fn check_tree(nodes: Vec<PathNode>) fails { DraftError } {
+    let ids = Map.new<str,u64>()
+    for i in 0..nodes.len() {
+        if nodes[i].id == "" || ids.contains(nodes[i].id) { fail draft_error("/path/steps/$i/id","duplicate_id") }
+        ids.insert(nodes[i].id.clone(), i)
+    }
+    let remaining: Vec<u64> = []
+    let ready: Vec<u64> = []
+    let children = Vec.filled<Vec<u64>>(nodes.len(), [])
+    for i in 0..nodes.len() {
+        let p = nodes[i].parent.clone()
+        let depth = 1u64
+        while p != "" {
+            let j = ids.get(p) ?? fail draft_error("/path/steps/$i/parent","unknown_parent")
+            depth += 1
+            if depth > 6 || (nodes[j].kind != "branch" && nodes[j].kind != "choice") { fail draft_error("/path/steps/$i/parent","invalid_parent") }
+            p = nodes[j].parent.clone()
+        }
+        remaining.push(nodes[i].deps.len())
+        if remaining[i] == 0 { ready.push(i) }
+        for req in nodes[i].deps {
+            let j = ids.get(req.id) ?? fail draft_error("/path/steps/$i/requires","unknown_dependency")
+            children[j].push(i)
+        }
+    }
+    let i = 0u64
+    while i < ready.len() {
+        for j in children[ready[i]] {
+            remaining[j] -= 1
+            if remaining[j] == 0 { ready.push(j) }
+        }
+        i += 1
+    }
+    if ready.len() != nodes.len() { fail draft_error("/path/steps","dependency_cycle") }
+}
+
+fn parse_path(mut d: PathDraft, v: std.json.Value, books: Vec<Book>, paths: Vec<PathFile>) fails { DraftError } {
+    if v.encode().len() > 16384 { fail draft_error("/path","too_large") }
+    draft_keys(v,"/path",["format","title","tree","baseRevision","steps"])?
+    if draft_string(v,"format","/path")? != "sanguine-path/1" { fail draft_error("/path/format","must be sanguine-path/1") }
+    d.title = path_text(v,"title","/path",80)?
+    d.baseRevision = draft_uint(v,"baseRevision","/path")?
+    let tree = v.get_view("tree") ?? fail draft_error("/path/tree","missing_field")
+    let nodes: Vec<PathNode> = []
+    if !tree.is_null() {
+        d.tree = path_text(v,"tree","/path",120)?
+        let i = path_index(paths,d.tree)
+        if i == paths.len() { fail draft_error("/path/tree","unknown_tree") }
+        if paths[i].path.agentDrafts == "locked" { fail draft_error("/path/tree","path_locked") }
+        nodes = paths[i].path.nodes.clone()
+    }
+    if d.baseRevision > 1073741824 || d.tree == "" && d.baseRevision != 0 { fail draft_error("/path/baseRevision","invalid_revision") }
+    let steps = v.get_view("steps") ?? fail draft_error("/path/steps","missing_field")
+    if !steps.is_array() || steps.len() == 0 { fail draft_error("/path/steps","must hold at least one step") }
+    if steps.len() > 20 { fail draft_error("/path/steps","too_many_steps") }
+    for i in 0..steps.len() {
+        let step = steps.at_view(i) ?? fail draft_error("/path/steps/$i","expected_object")
+        let n = path_step(step,"/path/steps/$i",books)?
+        nodes.push(n.clone()); d.steps.push(move n)
+    }
+    check_tree(nodes)?
+}

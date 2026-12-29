@@ -1,0 +1,44 @@
+namespace ink
+
+@derive(std.Json)
+priv struct JacketCase {
+    name: str, body: str, theme: str, title: str, authors: Vec<str>, ok: bool,
+    bookEdition: str = "", hash: str = "", svgSHA256: str = "", svgBytes: u64 = 0,
+    shapes: u64 = 0, error: Option<DraftError> = .None,
+}
+@derive(std.Json)
+priv struct JacketCases { cases: Vec<JacketCase> }
+
+test "review: Studio jacket hashes, SVG, refusal details and native pixels" {
+    provide { std.sys.Host } {
+        let list = std.json.decode<JacketCases>(std.sys.Fs.read_text("../desktop/Fixtures/jackets.json")?)?
+        assert list.cases.len() == 51
+        for c in list.cases {
+            let ed = c.bookEdition.clone()
+            if ed == "" {
+                let parsed: Option<std.json.Value> = try std.json.Value.parse(c.body)
+                if parsed is .Some(v) { ed = draft_string(v, "edition", "") ?? "" }
+            }
+            try {
+                let j = compile_jacket(c.body, ed, c.title, c.authors, c.theme)?
+                assert c.ok && j.spec_hash == c.hash && j.shapes == c.shapes
+                assert j.svg.len() == c.svgBytes && review_hash(j.svg) == c.svgSHA256
+                if c.name == "steppe in Blood" {
+                    let pixels = jacket_pixels(j, "assets/fonts/Literata")
+                    assert pixels.len() == 290*408*4
+                    let sun = (71u64*290 + 203)*4
+                    assert pixels[sun] == 153 && pixels[sun+1] == 27 && pixels[sun+2] == 50
+                    let has_text = for i in 260u64*290..390u64*290 { if pixels[4*i+1] < 100 { break true } } else { false }
+                    assert has_text
+                }
+            } catch {
+                e => {
+                    let .Some(expected) = c.error else { dbg(c.name); dbg(e); assert false; continue }
+                    if e.message != expected.message { dbg(c.name); dbg(e.message.clone()) }
+                    assert !c.ok && e.status == expected.status && e.code == expected.code
+                    assert e.pointer == expected.pointer && e.message == expected.message
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,290 @@
+namespace ink
+
+// Adapted from server/jackets.blood, with the desktop's geometry bounds.
+struct CompiledJacket { svg: str, spec_hash: str, shapes: u64, seen_revision: u64, art: str, labels: str, bg: str, palette: JacketPalette }
+
+struct JacketPalette { paper: str, ink: str, accent: str = "", ground: str }
+
+priv fn jacket_palette(theme: str, ground: str) -> JacketPalette fails { DraftError } {
+    if theme == "Blood" { return JacketPalette { paper: "#fff8f0", ink: "#261518", accent: "#991b32", ground: ground.clone() } }
+    let pair = if theme == "Ink" { ("#ffffff", "#101010") }
+        else if theme == "Linen" { ("#f6e7c9", "#392416") }
+        else if theme == "Sage" { ("#d8e6d7", "#142f28") }
+        else if theme == "Slate" { ("#dfe8f5", "#152d50") }
+        else if theme == "Ember" { ("#311a19", "#ffd6b6") }
+        else if theme == "Night" { ("#111519", "#e0e5ea") }
+        else { fail draft_error("/theme", "invalid_theme") }
+    JacketPalette { paper: pair.0.clone(), ink: pair.1.clone(), ground: ground.clone() }
+}
+
+priv fn jacket_role(v: std.json.Value, key: str, at: str, optional: bool) -> str fails { DraftError } {
+    if optional && v.get_view(key).is_none() { return "none" }
+    let role = draft_string(v, key, at)?
+    if role == "paper" || role == "ink" || role == "accent" || (optional && role == "none") { return role }
+    fail draft_error("$at/$key", "invalid_role")
+}
+
+priv fn jacket_color(p: JacketPalette, role: str) -> str {
+    if role == "none" { return "none" }
+    if role == "paper" { return p.paper.clone() }
+    if role == "accent" && !p.accent.is_empty() { return p.accent.clone() }
+    // Ink and accent coincide in a two-colour theme. Preserve deliberate knockouts.
+    if p.accent.is_empty() && p.ground != "paper" && role != p.ground { return p.paper.clone() }
+    p.ink.clone()
+}
+
+// Round once, before hashing or expanding repeats. Emit only decimal digits, minus and dot.
+priv fn hundredths(n: f64, at: str, lo: f64, hi: f64) -> i64 fails { DraftError } {
+    if !n.is_finite() { fail draft_error(at, "invalid_number") }
+    if n < lo || n > hi { fail draft_error(at, "must be from ${decimal_text((lo*100.0).to_i64())} to ${decimal_text((hi*100.0).to_i64())}") }
+    (n * 100.0 + 0.5).floor().to_i64()
+}
+
+priv fn decimal_text(n: i64) -> str {
+    let sign = if n < 0 { "-" } else { "" }
+    let abs = if n < 0 { -n } else { n }
+    let whole = abs / 100
+    let fraction = abs % 100
+    if fraction == 0 { return "$sign$whole" }
+    if fraction % 10 == 0 { return "$sign$whole.${fraction / 10}" }
+    if fraction < 10 { return "$sign$whole.0$fraction" }
+    "$sign$whole.$fraction"
+}
+
+priv fn jacket_number(v: std.json.Value, key: str, at: str, default_value: i64) -> i64 fails { DraftError } {
+    let .Some(field) = v.get_view(key) else { return default_value }
+    let n = field.as_f64() ?? fail draft_error("$at/$key", "invalid_number")
+    if key == "width" { return hundredths(n, "$at/$key", 0.5, 8.0)? }
+    if key == "w" || key == "h" { return hundredths(n, "$at/$key", 0.0, 180.0)? }
+    if key == "r" || key == "rx" || key == "ry" { return hundredths(n, "$at/$key", 0.0, 120.0)? }
+    if key == "rotate" { return hundredths(n, "$at/$key", -180.0, 180.0)? }
+    if key == "dx" || key == "dy" { return hundredths(n, "$at/$key", -140.0, 140.0)? }
+    hundredths(n, "$at/$key", -40.0, 180.0)?
+}
+
+priv fn jacket_path(d: str, at: str) -> str fails { DraftError } {
+    if d.len() > 2048 { fail draft_error(at, "invalid_path") }
+    let tokens = std.text.split_whitespace(d)
+    if tokens.is_empty() || tokens[0] != "M" || d.contains("\t") || d.contains("\n") || d.contains("\r") { fail draft_error(at, "invalid_path") }
+    let i: u64 = 0
+    let commands: u64 = 0
+    let out = ""
+    while i < tokens.len() {
+        let cmd = tokens[i]
+        let count = if cmd == "M" || cmd == "L" { 2u64 }
+            else if cmd == "H" || cmd == "V" { 1u64 }
+            else if cmd == "Q" { 4u64 }
+            else if cmd == "C" { 6u64 }
+            else if cmd == "Z" { 0u64 }
+            else { fail draft_error(at, "invalid_path") }
+        commands += 1
+        if commands > 128 || i + count >= tokens.len() { fail draft_error(at, "invalid_path") }
+        if i != 0 { out.push(" ") }
+        out.push(cmd)
+        i += 1
+        for _ in 0..count {
+            let token = tokens[i]
+            let start = if token.starts_with("-") { 1u64 } else { 0u64 }
+            let dot = false
+            if token.len() <= start { fail draft_error(at, "invalid_path") }
+            for j in start..token.len() {
+                let b = token.byte(j)
+                if b == '.' && !dot && j > start && j + 1 < token.len() { dot = true }
+                else if b < '0' || b > '9' { fail draft_error(at, "invalid_path") }
+            }
+            let n = std.num.parse_f64(token) ?? fail draft_error(at, "invalid_path")
+            out.push(" ${decimal_text(hundredths(n, at, -40.0, 180.0)?)}")
+            i += 1
+        }
+    }
+    out
+}
+
+/// Each fragment carries its canonical JSON for the spec hash, never for rendering.
+priv struct JacketArt { svg: str, normalized: str, count: u64 = 1 }
+
+priv fn draw_shape(v: std.json.Value, at: str, p: JacketPalette) -> JacketArt fails { DraftError } {
+    let kind = draft_string(v, "kind", at)?
+    if kind == "repeat" { fail draft_error("$at/kind", "a repeat cannot hold a repeat") }
+    let fields: Vec<str> = if kind == "rect" { ["x", "y", "w", "h"] }
+        else if kind == "circle" { ["cx", "cy", "r"] }
+        else if kind == "ellipse" { ["cx", "cy", "rx", "ry"] }
+        else if kind == "line" { ["x1", "y1", "x2", "y2"] }
+        else if kind == "polygon" || kind == "polyline" { ["points"] }
+        else if kind == "path" { ["d"] }
+        else { fail draft_error("$at/kind", "invalid_shape") }
+    let allowed: Vec<str> = ["kind", "stroke", "width"]
+    if kind != "line" { allowed.push("fill") }
+    for key in fields { allowed.push(key.clone()) }
+    draft_keys(v, at, allowed.view_of())?
+    let fill = jacket_role(v, "fill", at, true)?
+    let stroke = jacket_role(v, "stroke", at, true)?
+    if stroke == "none" && v.get_view("width").is_some() { fail draft_error("$at/width", "missing_stroke") }
+    if fill == "none" && stroke == "none" { fail draft_error(at, if kind == "line" { "missing_stroke" } else { "empty_shape" }) }
+    let width = if stroke == "none" { "0" } else { decimal_text(jacket_number(v, "width", at, 200)?) }
+    let svg = "<$kind"
+    let norm = "{\"kind\":\"$kind\""
+    for key in fields {
+        let ptr = "$at/$key"
+        let value = v.get_view(key) ?? fail draft_error(ptr, "missing_field")
+        if key == "points" {
+            if !value.is_array() || value.len() < 2 || value.len() > 64 { fail draft_error(ptr, "invalid_points") }
+            svg.push(" points=\"")
+            norm.push(",\"points\":[")
+            for i in 0..value.len() {
+                let pair = value.at_view(i) ?? fail draft_error("$ptr/$i", "invalid_pair")
+                if !pair.is_array() || pair.len() != 2 { fail draft_error("$ptr/$i", "invalid_pair") }
+                if i > 0 { svg.push(" "); norm.push(",") }
+                norm.push("[")
+                for j in 0..2u64 {
+                    let item = pair.at_view(j) ?? fail draft_error("$ptr/$i/$j", "invalid_number")
+                    let n = item.as_f64() ?? fail draft_error("$ptr/$i/$j", "invalid_number")
+                    let text = decimal_text(hundredths(n, "$ptr/$i/$j", -40.0, 180.0)?)
+                    if j > 0 { svg.push(","); norm.push(",") }
+                    svg.push(text); norm.push(text)
+                }
+                norm.push("]")
+            }
+            svg.push("\""); norm.push("]")
+        } else if key == "d" {
+            let d = jacket_path(draft_string(v, key, at)?, ptr)?
+            svg.push(" d=\"$d\"")
+            norm.push(",\"d\":\"$d\"")
+        } else {
+            let n = jacket_number(v, key, at, 0)?
+            let name = if key == "w" { "width" } else if key == "h" { "height" } else { key.clone() }
+            let text = decimal_text(n)
+            svg.push(" $name=\"$text\"")
+            norm.push(",\"$key\":$text")
+        }
+    }
+    svg.push(" fill=\"${jacket_color(p, fill)}\" stroke=\"${jacket_color(p, stroke)}\"")
+    if stroke != "none" { svg.push(" stroke-width=\"$width\"") }
+    svg.push("/>")
+    norm.push(",\"fill\":\"$fill\",\"stroke\":\"$stroke\",\"width\":$width}")
+    JacketArt { svg, normalized: norm }
+}
+
+priv fn jacket_art(v: std.json.Value, at: str, p: JacketPalette, remaining: u64, budget: u64) -> JacketArt fails { DraftError } {
+    if draft_string(v, "kind", at)? != "repeat" {
+        if remaining == 0 { fail draft_error(at, "too_many_shapes") }
+        return draw_shape(v, at, p)?
+    }
+    draft_keys(v, at, ["kind", "count", "dx", "dy", "rotate", "cx", "cy", "shape"])?
+    let count = draft_uint(v, "count", at)?
+    if count < 2 || count > 24 { fail draft_error("$at/count", "invalid_repeat") }
+    if count > remaining { fail draft_error("$at/count", "too_many_shapes") }
+    let dx = jacket_number(v, "dx", at, 0)?
+    let dy = jacket_number(v, "dy", at, 0)?
+    let rotate = jacket_number(v, "rotate", at, 0)?
+    let cx = decimal_text(jacket_number(v, "cx", at, 7000)?)
+    let cy = decimal_text(jacket_number(v, "cy", at, 5600)?)
+    let child = v.get_view("shape") ?? fail draft_error("$at/shape", "missing_field")
+    let art = draw_shape(child, "$at/shape", p)?
+    // Reject dense paths before multiplying them. Charge each transform as we go.
+    let bytes = count * art.svg.len()
+    if bytes > budget { fail draft_error(at, "svg_too_large") }
+    let svg = ""
+    for i in 0..count.to_i64() {
+        let group = "<g transform=\"translate(${decimal_text(dx * i)} ${decimal_text(dy * i)}) rotate(${decimal_text(rotate * i)} $cx $cy)\">"
+        bytes += group.len() + 4
+        if bytes > budget { fail draft_error(at, "svg_too_large") }
+        svg.push(group); svg.push(art.svg); svg.push("</g>")
+    }
+    let normalized = "{\"kind\":\"repeat\",\"count\":$count,\"dx\":${decimal_text(dx)},\"dy\":${decimal_text(dy)},\"rotate\":${decimal_text(rotate)},\"cx\":$cx,\"cy\":$cy,\"shape\":${art.normalized}}"
+    JacketArt { svg, normalized, count }
+}
+
+priv fn jacket_escape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    xml.escape_attr(mut out, s)
+    out.to_str() ?? ""
+}
+
+priv fn jacket_cut(s: str, limit: u64, more: bool) -> str {
+    // Count scalars to bound the escaped bytes, but cut only at grapheme boundaries.
+    if !more && s.len() <= 4 * limit && std.text.char_count(s) <= limit { return jacket_escape(s) }
+    let end: u64 = 0
+    let left = limit - 1
+    while end < s.len() && left > 0 {
+        let next = std.text.next_grapheme(s, end)
+        let size = std.text.char_count(s[end..next])
+        if size > left { break }
+        end = next
+        left -= size
+    }
+    jacket_escape("${s[0..end]}…")
+}
+
+priv fn jacket_text(title: str, authors: Vec<str>, color: str) -> str {
+    let words = std.text.split_whitespace(title)
+    if words.is_empty() { words.push("Untitled") }
+    let limit: u64 = 12
+    for word in words { if std.text.char_count(word) > 12 { limit = 15; break } }
+    let size = if limit == 12 { 19i64 } else { 15i64 }
+    let lines: Vec<str> = []
+    let line = ""
+    for word in words {
+        if !line.is_empty() && std.text.char_count(line) + 1 + std.text.char_count(word) > limit {
+            lines.push(line.clone())
+            line = ""
+            if lines.len() == 3 { break }
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    let more = lines.len() == 3
+    if !more { lines.push(move line) }
+    let svg = ""
+    for i in 0..lines.len() {
+        let y = decimal_text(12600 + size * 100 + i.to_i64() * size * 110)
+        let text = jacket_cut(lines[i], limit, more && i == 2)
+        svg.push("<text x=\"12\" y=\"$y\" font-family=\"Georgia,serif\" font-weight=\"700\" font-size=\"$size\" fill=\"$color\">$text</text>")
+    }
+    let by = jacket_cut(std.text.upper(std.text.join(authors, ", ")), 26, false)
+    svg.push("<text x=\"12\" y=\"200\" font-family=\"ui-monospace,monospace\" font-size=\"8\" letter-spacing=\"1\" fill=\"$color\">$by</text>")
+    svg
+}
+
+/// Compile only the typed spec. Metadata comes from the current book, never the agent.
+fn compile_jacket(spec: str, edition: str, title: str, authors: Vec<str>, theme: str) -> CompiledJacket fails { DraftError } {
+    let v = parse_draft(spec)?
+    draft_keys(v, "", ["format", "edition", "seenRevision", "ground", "title", "shapes"])?
+    if draft_string(v, "format", "")? != "sanguine-jacket/1" { fail draft_error("/format", "invalid_format") }
+    let id = draft_string(v, "edition", "")?
+    if !review_digest(id) { fail draft_error("/edition", "invalid_edition") }
+    if id != edition { fail draft_error("/edition", "edition_mismatch") }
+    let seen = draft_uint(v, "seenRevision", "")?
+    if seen > 2147483648 { fail draft_error("/seenRevision", "invalid_revision") }
+    let ground = jacket_role(v, "ground", "", false)?
+    let role = jacket_role(v, "title", "", false)?
+    if ground == role { fail draft_error("/title", "no_contrast") }
+    let p = jacket_palette(theme, ground)?
+    let shapes = v.get_view("shapes") ?? fail draft_error("/shapes", "missing_shapes")
+    if !shapes.is_array() || shapes.len() == 0 { fail draft_error("/shapes", "invalid_shapes") }
+    if shapes.len() > 48 { fail draft_error("/shapes", "too_many_shapes") }
+    let count: u64 = 0
+    let art = ""
+    let norm = "{\"format\":\"sanguine-jacket/1\",\"edition\":\"$id\",\"seenRevision\":$seen,\"ground\":\"$ground\",\"title\":\"$role\",\"shapes\":["
+    for i in 0..shapes.len() {
+        let item = shapes.at_view(i) ?? fail draft_error("/shapes/$i", "invalid_shape")
+        // Reserve 8 KiB for framing and escaped book metadata, even before a title edit.
+        let budget = 120u64 * 1024 - art.len()
+        let part = jacket_art(item, "/shapes/$i", p, 400 - count, budget)?
+        if part.svg.len() > budget { fail draft_error("/shapes/$i", "svg_too_large") }
+        count += part.count
+        art.push(part.svg)
+        if i != 0 { norm.push(",") }
+        norm.push(part.normalized)
+    }
+    norm.push("]}")
+    let bg = jacket_color(p, ground)
+    let fg = jacket_color(p, role)
+    let label = jacket_cut(title, 200, false)
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 208\" width=\"140\" height=\"208\" role=\"img\" aria-label=\"Jacket for $label\">"
+    svg.push("<rect x=\"0\" y=\"0\" width=\"140\" height=\"208\" fill=\"$bg\"/><svg x=\"0\" y=\"0\" width=\"140\" height=\"112\" viewBox=\"0 0 140 112\" overflow=\"hidden\">$art</svg>")
+    let labels = "<path d=\"M 6 118 H 134\" fill=\"none\" stroke=\"$fg\" stroke-width=\"3\"/>${jacket_text(title, authors, fg)}"
+    svg.push("$labels</svg>")
+    if svg.len() > 128 * 1024 { fail draft_error("/", "svg_too_large") }
+    CompiledJacket { svg, spec_hash: review_hash(norm), shapes: count, seen_revision: seen, art, labels, bg, palette: p }
+}

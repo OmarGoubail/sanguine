@@ -1,0 +1,121 @@
+namespace ink
+
+@derive(std.Json)
+struct JacketChoice { draft: str, action: str }
+@derive(std.Json)
+struct JacketDecision { decisionID: str = "", items: Vec<JacketChoice> = [] }
+@derive(std.Json)
+struct ReviewJob {
+    root: str = "", owner: str = "", kind: str, status: str = "pending", request: str = "",
+    decision: JacketDecision = JacketDecision {}, original: u64 = 0,
+    nodes: Vec<PathNode> = [], stored: bool = false,
+}
+@derive(std.Json)
+struct ListedPath { inbox: str, agent: str, reviewID: str, draftID: str, body: str }
+@derive(std.Json)
+struct ReviewReply {
+    request: str = "", kind: str = "", error: str = "", decisionID: str = "", untouched: Vec<u64> = [],
+    jackets: Vec<JacketDraft> = [], paths: Vec<ListedPath> = [], checks: Map<str,PlaceCheck> = Map.new(),
+}
+@derive(std.Json)
+priv struct JacketBook { id: u64, digest: str, title: str, authors: Vec<str> = [] }
+@derive(std.Json)
+priv struct JacketCatalog { items: Vec<JacketBook>, total: u64, offset: u64 }
+@derive(std.Json)
+priv struct DecisionReceipt { decisionID: str, untouched: Vec<u64> = [] }
+
+// A proposal, its decision and its undo belong to one pairing. Do not pass
+// credentials through the worker queue, the UI model or the review database.
+fn review_identity(auth: SyncAuth) -> str {
+    let parts: Vec<str> = [auth.origin.clone(),auth.pin.clone(),auth.token.clone()]
+    review_hash(std.json.encode(parts))
+}
+
+fn review_owner(root: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let auth = sync_owner(root) ?? return ""
+    review_identity(auth)
+}
+
+fn review_worker(job: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let q = std.json.decode<ReviewJob>(job) ?? return ""
+    let reply = ReviewReply { kind: q.kind.clone(), request: q.request.clone() }
+    if q.kind == "places" {
+        reply.checks = check_places(q.root,q.nodes,q.stored)
+    } else {
+        review_rpc(q,mut reply) catch { e => reply.error = e.message.clone() }
+    }
+    std.json.encode(reply)
+}
+
+priv fn review_rpc(q: ReviewJob, mut reply: ReviewReply) needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let a = sync_owner(q.root)?
+    if review_identity(a) != q.owner { fail sync_error("Pairing changed. Refresh drafts.") }
+    if q.kind == "original" && q.original > 0 {
+        let _ = sync_owner_call(a,"PUT","/v1/books/${q.original}/jacket",r#"{"draft":null}"#)?
+        return
+    }
+    if q.kind == "undo" || q.kind == "decide" {
+        let id = q.decision.decisionID
+        if !sync_uuid(id) || q.decision.items.len() > 200 { fail sync_bad() }
+        let path = if q.kind == "undo" { "/v1/jackets/decisions/$id/undo" } else { "/v1/jackets/decisions" }
+        let body = if q.kind == "undo" { "{}" } else { std.json.encode(q.decision) }
+        let text = sync_owner_call(a,"POST",path,body)?
+        let receipt = std.json.decode<DecisionReceipt>(text) ?? fail sync_bad()
+        if receipt.decisionID != id { fail sync_bad() }
+        reply.decisionID = id.clone()
+        reply.untouched = move receipt.untouched
+        return
+    }
+    if q.kind != "jackets" && q.kind != "paths" { fail sync_bad() }
+    if q.status != "pending" && q.status != "accepted" && q.status != "skipped" { fail sync_bad() }
+    let books = Map.new<u64,JacketBook>()
+    if q.kind == "jackets" {
+        loop {
+            let text = sync_owner_call(a,"GET","/v1/books?limit=100&offset=${books.len()}","")?
+            let page = std.json.decode<JacketCatalog>(text) ?? fail sync_bad()
+            if page.offset != books.len() || page.total > 100000 || page.items.len() > 100 { fail sync_bad() }
+            for b in page.items {
+                if b.id == 0 || books.contains(b.id) || !review_digest(b.digest) { fail sync_bad() }
+                books.insert(b.id,b.clone())
+            }
+            if books.len() == page.total { break }
+            if books.len() > page.total || page.items.is_empty() { fail sync_bad() }
+        }
+    }
+    let seen = Set.new<str>()
+    let offset = 0u64
+    while offset < 10000 {
+        let text = sync_owner_call(a,"GET","/v1/${q.kind}/drafts?status=${q.status}&offset=$offset","")?
+        let page = std.json.Value.parse(text) ?? fail sync_bad()
+        let drafts = page.get_view("drafts") ?? fail sync_bad()
+        if !drafts.is_array() || drafts.len() > 100 { fail sync_bad() }
+        for i in 0..drafts.len() {
+            let v = drafts.at_view(i) ?? fail sync_bad()
+            let id = sync_field(v,"id")
+            let client = sync_field(v,"draftID")
+            let grant = sync_field(v,"agent")
+            if id == "" || grant == "" || !seen.insert(id.clone()) || sync_field(v,"status") != q.status { fail sync_bad() }
+            let name = sync_clean(sync_field(v,"agentName"))
+            if name == "" { name = "Agent" }
+            if q.kind == "paths" {
+                let path = v.get_view("path") ?? fail sync_bad()
+                let body = "{\"draftID\":${std.json.encode(client)},\"path\":${path.encode()}}"
+                reply.paths.push(ListedPath { inbox: "server:$grant", agent: name, reviewID: id, draftID: client, body })
+            } else {
+                let book = (v.get_view("book") ?? fail sync_bad()).as_u64() ?? fail sync_bad()
+                if book == 0 { fail sync_bad() }
+                let spec = (v.get_view("spec") ?? fail sync_bad()).encode()
+                let d = JacketDraft { reviewID: id, agent: name, book: "", serverID: book, spec, status: q.status.clone() }
+                if books.get_view(book) is .Some(b) {
+                    d.book = b.digest.clone(); d.title = sync_clean(b.title)
+                    for author in b.authors { d.authors.push(sync_clean(author)) }
+                    check_drawing(mut d)
+                } else { d.title = "Library book $book"; d.issue = "Unknown library book" }
+                reply.jackets.push(move d)
+            }
+        }
+        offset += drafts.len()
+        if drafts.len() < 100 { return }
+    }
+    fail sync_bad()
+}

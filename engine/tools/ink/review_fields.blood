@@ -1,0 +1,84 @@
+namespace ink
+
+// Adapted from server/draft_fields.blood. Match the desktop's refusal details.
+fn review_hash(bytes: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+fn review_digest(s: str) -> bool {
+    s.len() == 64 && std.enc.is_lower_hex(s)
+}
+
+/// Pointers are relative to the spec or path, not the HTTP envelope.
+@derive(Show, std.Json)
+struct DraftError { status: u16 = 422, code: str, pointer: str, message: str = "" }
+
+fn draft_error(pointer: str, code: str) -> DraftError {
+    let p = if pointer.is_empty() { "/" } else { pointer.clone() }
+    let reason = if code == "invalid_json" { "is not valid JSON" }
+        else if code == "not_allowed" { "is not allowed" }
+        else if code == "missing_field" { "is required" }
+        else if code == "expected_object" { "must be an object" }
+        else if code == "expected_string" { "must be a string" }
+        else if code == "expected_integer" { "must be a whole number" }
+        else if code == "invalid_format" { "must be sanguine-jacket/1" }
+        else if code == "invalid_edition" { "must be 64 lowercase hex characters" }
+        else if code == "invalid_number" { "must be a finite number" }
+        else if code == "invalid_path" { "may use only M L H V Q C Z, numbers and spaces" }
+        else if code == "invalid_role" { "must be paper, ink, accent or none" }
+        else if code == "no_contrast" { "must differ from ground" }
+        else if code == "invalid_shapes" { "must hold at least one shape" }
+        else if code == "missing_stroke" { "needs a stroke" }
+        else if code == "empty_shape" { "draws nothing: set fill or stroke" }
+        else if code == "too_many_shapes" { if p == "/shapes" { "holds more than 48 shapes" } else { "makes more than 400 shapes" } }
+        else if code == "invalid_repeat" { "must be from 2 to 24" }
+        else if code == "edition_mismatch" { "names another edition" }
+        else if code == "too_large" { "is larger than 16 KiB" }
+        else if code == "svg_too_large" { "draws more than the SVG budget" }
+        else if code == "invalid_draft_id" { "must be a lowercase UUID" }
+        else if code == "unknown_tree" { "names no path" }
+        else if code == "path_locked" { "does not take drafts" }
+        else if code == "unknown_edition" { "is not a known edition" }
+        else if code == "duplicate_id" { "is used twice" }
+        else if code == "too_many_steps" { "holds more than 20 steps" }
+        else if code == "dependency_cycle" { "makes a cycle" }
+        else { code.replace("_", " ") }
+    let name = match code {
+        "too_many_shapes" | "not_allowed" | "edition_mismatch" | "too_large" | "svg_too_large" | "invalid_draft_id" => code.clone(),
+        "invalid_text" | "unknown_tree" | "path_locked" | "unknown_edition" | "duplicate_id" | "too_many_steps" | "too_many_items" => code.clone(),
+        "invalid_repeat" => "too_many_shapes",
+        _ => if p.starts_with("/path") { "invalid" } else { "jacket_invalid" },
+    }
+    let status = if code == "too_large" { 413u16 } else if code == "edition_mismatch" || code == "path_locked" { 409u16 } else { 422u16 }
+    DraftError { status, code: name, message: "$p $reason", pointer: p }
+}
+
+fn parse_draft(text: str) -> std.json.Value fails { DraftError } {
+    if text.len() > 16384 { fail draft_error("/", "too_large") }
+    std.json.Value.parse(text) ?? fail draft_error("/", "invalid_json")
+}
+
+/// Do not let two consumers pick different values from a repeated key.
+fn draft_keys(v: std.json.Value, at: str, allowed: [str]) fails { DraftError } {
+    let .Object { keys, .. } = v else { fail draft_error(at, "expected_object") }
+    let seen: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let ok = for name in allowed { if key == name { break true } } else { false }
+        if !ok || seen.contains(key) {
+            let part = key.replace("~", "~0").replace("/", "~1")
+            fail draft_error("$at/$part", "not_allowed")
+        }
+        seen.push(key.clone())
+    }
+}
+
+fn draft_string(v: std.json.Value, key: str, at: str) -> str fails { DraftError } {
+    let field = v.get_view(key) ?? fail draft_error("$at/$key", "missing_field")
+    field.as_str() ?? fail draft_error("$at/$key", "expected_string")
+}
+
+fn draft_uint(v: std.json.Value, key: str, at: str) -> u64 fails { DraftError } {
+    let field = v.get_view(key) ?? fail draft_error("$at/$key", "missing_field")
+    field.as_u64() ?? fail draft_error("$at/$key", "expected_integer")
+}

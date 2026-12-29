@@ -1,0 +1,207 @@
+namespace ink
+
+// Tests never fall back to machine credentials, even when the environment
+// points to a real library. Drive the worker queue one request at a time.
+priv fn review_fixture(root: str,screen: str) -> State needs { std.sys.Fs } fails { InkError } {
+    store_private_dir("$root/blood-access")?
+    store_write_private("$root/blood-access/paired-before","yes")?
+    State { root: root.clone(), m: Model { screen: screen.clone(), font: "assets/fonts/Literata" } }
+}
+
+priv fn step_worker(mut s: State) needs { SyncBus, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.TlsRoots } fails { InkError } {
+    assert s.review.request != ""
+    let .Some(.Review(job)) = SyncBus.next() else { fail choose_again() }
+    SyncBus.finish_review(review_worker(job))
+    assert review_poll(mut s)?
+    assert s.review.message == ""
+}
+
+priv fn path_envelope(id: str,tree: str,rev: u64,steps: str) -> str {
+    "{\"draftID\":\"$id\",\"path\":{\"format\":\"sanguine-path/1\",\"tree\":$tree,\"baseRevision\":$rev,\"title\":\"Voyages\",\"steps\":[$steps]}}"
+}
+
+test "review: readers cannot queue library drafts, changed credentials invalidate jobs and replies" {
+    provide { std.sys.Host, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = review_fixture(tmp.path(),"Jackets")?
+        let file = "${s.root}/blood-access/device.json"
+        let id = uuid()
+        let auth = SyncAuth { device_id: id.clone(), origin: "http://127.0.0.1:1", role: "reader", token: "sgd_${id}_test", scopes: ["books"] }
+        store_write_private(file,std.json.encode(auth))?
+        for screen in ["Paths","Jackets"] {
+            s.m.screen = screen.clone()
+            review_action(mut s,"")?
+            if screen == "Jackets" { review_action(mut s,"library")? }
+            assert s.review.request == "" && s.review.owner == ""
+        }
+        auth.role = "owner"
+        store_write_private(file,std.json.encode(auth))?
+        review_action(mut s,"refresh")?
+        let .Some(.Review(job)) = SyncBus.next() else { assert false; return }
+        let q = std.json.decode<ReviewJob>(job)?
+        assert !job.contains(auth.token) && q.kind == "jackets" && q.request == s.review.request
+        let result = ReviewReply { kind: "jackets", request: q.request.clone(), jackets: [JacketDraft { reviewID: uuid(), book: "", spec: "" }] }
+        auth.token.push("-changed")
+        store_write_private(file,std.json.encode(auth))?
+        assert std.json.decode<ReviewReply>(review_worker(job))?.error.contains("Pairing changed")
+        SyncBus.finish_review(std.json.encode(result))
+        assert (try review_poll(mut s)) is .Err(_) && s.review.server.is_empty()
+        review_action(mut s,"refresh")?
+        let current = s.review.request.clone()
+        SyncBus.finish_review(std.json.encode(result))
+        assert !review_poll(mut s)? && s.review.request == current && s.review.server.is_empty()
+        auth.role = "reader"
+        store_write_private(file,std.json.encode(auth))?
+        let .Some(.Review(queued)) = SyncBus.next() else { assert false; return }
+        assert std.json.decode<ReviewReply>(review_worker(queued))?.error.contains("owner")
+    }
+}
+
+test "review: local cover intake, replay, rejection, preview, original and undo" {
+    provide { std.sys.Host, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = review_fixture(tmp.path(),"Jackets")?
+        let digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        s.db.books.push(Book { digest: digest.clone(), title: "The sea", author: "Herman Melville" })
+        let spec = "{\"format\":\"sanguine-jacket/1\",\"edition\":\"$digest\",\"seenRevision\":0,\"ground\":\"paper\",\"title\":\"ink\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":20,\"fill\":\"accent\"}]}"
+        let body = "{\"draftID\":\"${uuid()}\",\"book\":\"$digest\",\"spec\":$spec}"
+        let base = "${s.root}/agent/inbox/not-a-grant"
+        std.sys.Fs.make_dir_all(base)?
+        std.sys.write_text("$base/a.json",body)?
+        std.sys.write_text("$base/b.json",body)?
+        review_action(mut s,"")?
+        assert s.review.data.drafts.len() == 1 && !std.sys.Fs.exists("$base/a.json")?
+        std.sys.write_text("$base/c.json",body.replace(":98",":4"))?
+        std.sys.write_text("$base/d.json",body.replace(":98",":4,\"cx\":98").replace(s.review.data.drafts[0].draftID,uuid()))?
+        review_action(mut s,"refresh")?
+        assert s.review.data.drafts.len() == 1 && s.review.data.rejected.len() == 2
+        review_view(mut s)
+        assert s.m.rows[0][2].contains("unverified") && !s.m.rows[0][2].contains("not-a-grant")
+        review_action(mut s,"preview 0")?
+        review_view(mut s)
+        let key = s.m.jacket.clone() ?? ""
+        assert !review_cover(mut s,key).is_empty() && review_cover(mut s,digest).is_empty()
+        for cmd in ["accept","refresh","accepted","preview 0","original"] { review_action(mut s,cmd)? }
+        assert review_cover(mut s,digest).is_empty()
+        review_action(mut s,"undo")?
+        assert !review_cover(mut s,digest).is_empty()
+        assert review_load(s.root)?.jackets.get(digest)? == s.review.data.drafts[0].reviewID
+    }
+}
+
+test "review: stale revisions require confirmation and cannot add conflicting IDs" {
+    provide { std.sys.Host, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = review_fixture(tmp.path(),"Paths")?
+        review_action(mut s,"")?
+        let first = r#"{"id":"one","kind":"step","label":"Ships"}"#
+        take_review(mut s.review.data,[],path_envelope(uuid(),"null",0,first),"local",uuid(),"")
+        for cmd in ["draft 0","acceptPath","node 0","mark learning"] { review_action(mut s,cmd)? }
+        let tree = std.json.encode(s.review.selected)
+        for id in ["two","two","three"] {
+            take_review(mut s.review.data,[],path_envelope(uuid(),tree,1,first.replace("one",id)),"local",uuid(),"")
+        }
+        let cycle = r#"{"id":"a","kind":"step","label":"A","requires":[{"id":"b","reason":"B"}]},{"id":"b","kind":"step","label":"B","requires":[{"id":"a","reason":"A"}]}"#
+        take_review(mut s.review.data,[],path_envelope(uuid(),tree,1,cycle),"local",uuid(),"")
+        assert s.review.data.rejected.len() == 1
+        for cmd in ["draft 1","acceptPath","draft 2"] { review_action(mut s,cmd)? }
+        assert (try review_action(mut s,"acceptPath 2")) is .Err(_)
+        review_action(mut s,"draft 3")?
+        assert (try review_action(mut s,"acceptPath")) is .Err(_)
+        assert s.review.data.paths[0].revision == 2
+        review_action(mut s,"acceptPath 2")?
+        assert s.review.data.paths[0].revision == 3
+        review_action(mut s,"undo")?
+        let db = review_load(s.root)?
+        assert db.paths[0].revision == 2 && db.paths[0].history.len() == 2
+        assert mark_of(db.paths[0],"one") == "learning" && db.proposals[3].status == "pending"
+    }
+}
+
+test "review: real EPUB quotes, partial acceptance, mark and open without moving saved progress" {
+    provide { std.sys.Host, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = review_fixture(tmp.path(),"Paths")?
+        let bytes = std.sys.Fs.read("../prototypes/assets/books/moby.epub")?
+        let digest = review_hash(bytes.view_of())
+        std.sys.Fs.make_dir_all("${s.root}/books/$digest")?
+        let path = store_path(s.root,digest)
+        std.sys.Fs.write(path,bytes)?
+        let start = ""
+        let label = ""
+        provide { bookfile.Open(path) } {
+            let book = sanguine.Book.open()?
+            for h in book.contents()? {
+                if !h.label.contains("Loomings") { continue }
+                let .Some(t) = h.target else { continue }
+                label = std.json.encode(h.label)
+                let fragment = std.json.encode(t.fragment ?? "")
+                start = "\"kind\":\"reading\",\"edition\":\"$digest\",\"spine\":${t.spine},\"fragment\":$fragment"
+                break
+            }
+        }
+        assert start != ""
+        s.db.books.push(Book { digest: digest.clone(), progress: "previous" })
+        let steps = "{\"kind\":\"branch\",\"id\":\"topic\",\"label\":\"Ocean\"},{\"id\":\"one\",\"parent\":\"topic\",$start,\"label\":$label,\"quote\":\"Call me Ishmael\"},{\"id\":\"wrong\",$start,\"label\":\"Wrong title\"},{\"id\":\"many\",$start,\"label\":$label,\"quote\":\"the\"},{\"id\":\"task\",\"kind\":\"step\",\"label\":\"Compare\",\"requires\":[{\"id\":\"wrong\",\"reason\":\"Read first\"}]}"
+        review_action(mut s,"")?
+        take_review(mut s.review.data,s.db.books,path_envelope(uuid(),"null",0,steps),"local",uuid(),"")
+        review_action(mut s,"draft 0")?
+        assert (try review_action(mut s,"acceptPath")) is .Err(_)
+        step_worker(mut s)?
+        assert s.review.checks.get("one")?.state == "Verified"
+        assert s.review.checks.get("wrong")?.state == "Unresolved" && s.review.checks.get("many")?.state == "Unresolved"
+        review_action(mut s,"node 0")?; review_action(mut s,"toggle")?
+        review_view(mut s)
+        assert (s.m.summary.clone() ?? "").contains("top level") && (s.m.summary.clone() ?? "").contains("no longer waits")
+        for cmd in ["acceptPath","undo","decline","undo","acceptPath","node 0","mark understood"] {
+            review_action(mut s,cmd)?
+            if s.review.request != "" { step_worker(mut s)? }
+        }
+        let f = s.review.data.paths[0].clone()
+        assert f.path.nodes.len() == 2 && f.path.nodes[0].parent == "" && f.path.nodes[1].deps.is_empty()
+        assert next_up(f,s.review.checks) == 1
+        for cmd in ["undo","map","next"] { review_action(mut s,cmd)? }
+        let .Some(span) = f.path.nodes[0].range else { assert false; return }
+        assert s.openDigest == digest && s.openProgress == span.start && s.db.books[0].progress == "previous"
+        // Use the verified chapter's real bounds. Its last byte is inside; the end is not.
+        let .Point { at: first, digest: fingerprint } = sanguine.Saved.decode(span.start)? else { assert false; return }
+        let .Point { at: last, .. } = sanguine.Saved.decode(span.end)? else { assert false; return }
+        assert first.spine == last.spine && first.offset > 0 && first.offset + 1 < last.offset
+        first.offset -= 1; last.offset -= 1
+        for outside in [first.progress(fingerprint),span.end.clone(),last.progress(digest)] {
+            s.db.books[0].progress = outside.clone()
+            review_action(mut s,"next")?
+            assert s.openProgress == span.start && s.db.books[0].progress == outside
+        }
+        s.db.books[0].progress = last.progress(fingerprint)
+        review_action(mut s,"next")?
+        assert s.openProgress == last.progress(fingerprint)
+    }
+}
+
+test "review: a Swift path retains its marks and source files after accepting a pending addition" {
+    provide { std.sys.Host, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = review_fixture(tmp.path(),"Paths")?
+        let original = r#"{"id":"old","revision":1,"marks":{"one":{"mark":"learning","on":"2026-01-01T00:00:00Z"}},"path":{"format":"sanguine-path/1","title":"Ocean","nodes":[{"id":"one","title":"Waves","kind":"step"}]},"history":[]}"#
+        let step = r#"{"id":"two","kind":"step","label":"Ships","requires":[{"id":"one","reason":"Observe"}]}"#
+        let id = uuid()
+        let body = path_envelope(id,std.json.encode("old"),1,step)
+        let legacy = "{\"drafts\":[{\"reviewID\":\"${uuid()}\",\"inbox\":\"local\",\"draftID\":\"$id\",\"tree\":\"old\",\"title\":\"Voyages\",\"baseRevision\":1,\"status\":\"pending\",\"body\":${std.json.encode(body)},\"steps\":[$step]}]}"
+        std.sys.Fs.make_dir_all("${s.root}/paths")?
+        std.sys.Fs.make_dir_all("${s.root}/agent")?
+        std.sys.write_text("${s.root}/paths/old.json",original)?
+        std.sys.write_text("${s.root}/agent/paths.json",legacy)?
+        for cmd in ["","draft 0","acceptPath","refresh"] { review_action(mut s,cmd)? }
+        let f = s.review.data.paths[0]
+        assert f.revision == 2 && f.path.nodes[1].title == "Ships" && f.path.nodes[1].deps[0].id == "one"
+        assert mark_of(f,"one") == "learning"
+        assert std.sys.Fs.read_text("${s.root}/paths/old.json")? == original
+        assert std.sys.Fs.read_text("${s.root}/agent/paths.json")? == legacy
+    }
+}
