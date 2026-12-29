@@ -1,0 +1,51 @@
+namespace ink
+
+test "sync grants only the chosen live library editions, operations and duration" {
+    provide { SyncChannels } {
+        defer SyncBus.stop()
+        let first = sync_hash("one")
+        let second = sync_hash("two")
+        let book = SyncBook { id: 1, uuid: "", edition: "", progressID: "", title: "First", authors: [], size: 1, digest: first.clone(), trashed: false }
+        let log = SyncLog { books: [book.clone(), SyncBook { id: 2, title: "Second", digest: second.clone(), ..book.clone() },
+            SyncBook { id: 3, digest: sync_hash("trash"), trashed: true, ..book.clone() }] }
+        let s = State { m: Model { screen: "Agents" }, db: Library { sync: std.json.encode(log), books: [Book { digest: sync_hash("local") }] } }
+        sync_action(mut s,"grantBook","start")?
+        assert (try sync_action(mut s,"network","grant")) is .Err(_)
+        for other in [sync_hash("trash"),sync_hash("local"),"books.delete","2592001"] {
+            assert (try sync_action(mut s,"grantBook",other)) is .Err(_)
+        }
+        sync_action(mut s,"grantBook","all")?
+        let defaults = grant_request(s)?
+        assert defaults.id == "86400" && defaults.extra == "books.details,jackets.draft" && defaults.digest == "$first,$second"
+        sync_action(mut s,"grantBook","all")?
+        assert (try grant_request(s)) is .Err(_)
+        sync_action(mut s,"grantBook",second)?
+        sync_action(mut s,"grantBook","books.details")?
+        sync_action(mut s,"grantBook","jackets.draft")?
+        assert (try sync_action(mut s,"network","grant")) is .Err(_)
+        sync_action(mut s,"grantBook","paths.draft")?
+        s.m.input = "  "
+        assert (try sync_action(mut s,"network","grant")) is .Err(_)
+        s.m.input = "  Path helper  "
+        for seconds in ["3600","2592000","86400","604800"] {
+            sync_action(mut s,"grantBook",seconds)?
+            assert grant_request(s)?.id == seconds
+        }
+        sync_action(mut s,"network","grant")?
+        let .Some(.Library(_,req)) = SyncBus.next() else { assert false; return }
+        assert req.value == "Path helper" && req.extra == "paths.draft" && req.id == "604800" && req.digest == second
+    }
+}
+
+test "sync blocks reader grants and invalid permissions before contacting the library" {
+    provide { std.sys.Host } {
+        let req = SyncRequest { op: "grant", id: "3600", digest: sync_hash("book"), value: "Helper", extra: "books.details" }
+        let reader = SyncAuth { role: "reader", token: "test" }
+        let .Err(e) = try sync_admin(reader,req) else { assert false; return }
+        assert e.status == 403
+        for op in ["","books.details,books.text","grants.manage","jackets.accept","paths.draft,notes.read"] {
+            assert (try grant_validate(SyncRequest { extra: op.clone(), ..req.clone() })) is .Err(_)
+        }
+        assert (try grant_validate(SyncRequest { id: "2592001", ..req.clone() })) is .Err(_)
+    }
+}

@@ -1,0 +1,123 @@
+namespace ink
+
+// Snapshot the synced catalog, including editions that are not downloaded.
+// Even “all” sends only the digests the owner saw when choosing access.
+struct GrantDraft {
+    books: Vec<SyncBook> = [], selected: Set<str> = Set.new(),
+    operations: Vec<str> = ["books.details","jackets.draft"], seconds: str = "86400",
+}
+
+fn grant_operation(op: str) -> str {
+    match op {
+        "books.details" => "Read book details", "books.contents" => "Read chapter titles",
+        "jackets.draft" => "Draft jackets", "paths.draft" => "Draft learning paths", _ => "",
+    }
+}
+
+fn grant_duration(seconds: str) -> str {
+    match seconds {
+        "3600" => "1 hour", "86400" => "1 day", "604800" => "7 days", "2592000" => "30 days", _ => "",
+    }
+}
+
+fn grant_choose(mut s: State, arg: str) fails { InkError } {
+    let stale = InkError { message: "Open Grant access again." }
+    if s.m.screen != "Agents" { fail stale.clone() }
+    if arg == "start" {
+        let log = sync_log(s.db.sync) catch { e => fail InkError { message: e.message.clone() } }
+        let draft = GrantDraft {}
+        for b in log.books {
+            if !b.trashed && sync_digest(b.digest) { draft.books.push(SyncBook { title: sync_clean(b.title), ..b.clone() }) }
+        }
+        draft.books.sort_by(|a: SyncBook,b: SyncBook| -> std.Ordering { std.text.cmp(a.title.lower(),b.title.lower()) })
+        s.sync.grant = move draft
+        s.m.panel = "Grant access"
+        s.m.input = "Jacket helper"
+        return
+    }
+    if s.m.panel != "Grant access" { fail stale.clone() }
+    if grant_duration(arg) != "" { s.sync.grant.seconds = arg.clone(); return }
+    if grant_operation(arg) != "" {
+        for i in 0..s.sync.grant.operations.len() {
+            if s.sync.grant.operations[i] == arg { let _ = s.sync.grant.operations.remove(i) ?? fail stale.clone(); return }
+        }
+        s.sync.grant.operations.push(arg.clone())
+        return
+    }
+    if arg == "all" {
+        if s.sync.grant.selected.len() == s.sync.grant.books.len() { s.sync.grant.selected = Set.new() }
+        else { for b in s.sync.grant.books { let _ = s.sync.grant.selected.insert(b.digest.clone()) } }
+        return
+    }
+    for b in s.sync.grant.books {
+        if b.digest == arg {
+            if !s.sync.grant.selected.remove(arg) { let _ = s.sync.grant.selected.insert(arg.clone()) }
+            return
+        }
+    }
+    fail stale.clone()
+}
+
+fn grant_request(s: State) -> SyncRequest fails { InkError } {
+    let draft = s.sync.grant
+    if s.m.screen != "Agents" || s.m.panel != "Grant access" { fail InkError { message: "Open Grant access first." } }
+    let editions: Vec<str> = []
+    for b in draft.books { if draft.selected.contains(b.digest) { editions.push(b.digest.clone()) } }
+    let req = SyncRequest { op: "grant", value: s.m.input.trim().clone(), digest: std.text.join(editions,","),
+        extra: std.text.join(draft.operations,","), id: draft.seconds.clone() }
+    grant_validate(req) catch { e => fail InkError { message: e.message.clone() } }
+    req
+}
+
+fn grant_validate(req: SyncRequest) fails { SyncError } {
+    if req.value.trim() == "" || req.value.len() > 64 || sync_clean(req.value) != req.value { fail sync_error("Enter a short agent name.") }
+    if req.digest == "" { fail sync_error("Choose at least one book.") }
+    for d in req.digest.split(",") { if !sync_digest(d) { fail sync_error("Choose a library book.") } }
+    if req.extra == "" { fail sync_error("Choose at least one operation.") }
+    for op in req.extra.split(",") { if grant_operation(op) == "" { fail sync_error("Choose an allowed operation.") } }
+    if req.id != "" && grant_duration(req.id) == "" { fail sync_error("Choose when access ends.") }
+}
+
+fn grant_view(mut m: Model, draft: GrantDraft) {
+    m.hint = "Agent name"
+    let summary = "Access for ${grant_duration(draft.seconds)}\n"
+    m.controls = [["ALLOWED OPERATIONS"]]
+    for op in ["books.details","books.contents","jackets.draft","paths.draft"] {
+        let label = grant_operation(op)
+        let on = draft.operations.contains(op)
+        m.controls.push([if on { label.clone() } else { "" },label.clone(),"grantBook $op"])
+        if on {
+            summary.push("\n$label")
+            if op == "books.details" { summary.push(": title, authors, series, language, description and collection names.") }
+        }
+    }
+    if draft.operations.is_empty() { summary.push("\nChoose at least one operation.") }
+    if draft.operations.contains("books.details") || draft.operations.contains("books.contents") {
+        summary.push("\n\nThe agent may send book details to its model provider.")
+    }
+    summary.push("\nNo book text, files, covers, notes, reading progress or library changes.")
+    m.controls.push(["ACCESS ENDS AFTER"])
+    let times: Vec<str> = [grant_duration(draft.seconds)]
+    for id in ["3600","86400","604800","2592000"] { times.push(grant_duration(id)); times.push("grantBook $id") }
+    m.controls.push(move times)
+    let n = draft.selected.len()
+    let total = draft.books.len()
+    summary.push("\n\n$n of $total books selected. New books stay out.")
+    if total == 0 { summary.push("\nSync with the library to see its books.") }
+    else {
+        m.controls.push(["BOOKS  ·  $n OF $total"])
+        let actions: Vec<str> = ["Create connect code",if n == total { "Clear all" } else { "Select all" },"grantBook all"]
+        if n > 0 && !draft.operations.is_empty() {
+            actions.push("Create connect code"); actions.push("network grant")
+            summary.push("\nThe code works once for 10 minutes. You can revoke access at any time.\n")
+        } else if n == 0 { summary.push("\nChoose at least one book.") }
+        m.controls.push(move actions)
+        for b in draft.books {
+            let selected = draft.selected.contains(b.digest)
+            let mark = if selected { "✓" } else { "○" }
+            m.rows.push(["$mark  ${b.title}","grantBook ${b.digest}",std.text.join(b.authors,", ")])
+            if selected { summary.push("\n${b.title}") }
+        }
+    }
+    m.summary = .Some(move summary)
+}

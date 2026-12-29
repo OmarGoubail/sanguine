@@ -208,13 +208,10 @@ fn sync_admin(a: SyncAuth, req: SyncRequest) -> SyncReply
             SyncReply { message: if rows.is_empty() { "No agents have access." } else { "Agent access" }, rows }
         },
         "grant" => {
+            grant_validate(req)?
+            let expiry = if req.id == "" { "86400" } else { req.id.clone() }
             let editions = req.digest.split(",")
-            for d in editions { if !sync_digest(d) { fail sync_error("Select books to share first.") } }
             let ops = req.extra.split(",")
-            for op in ops {
-                if op != "books.details" && op != "books.contents" && op != "jackets.draft" && op != "paths.draft" { fail sync_error("Select the operations to allow.") }
-            }
-            let expiry = if req.id == "" { 86400u64 } else { std.num.parse_u64(req.id) ?? fail sync_bad() }
             let body = "{\"name\":${std.json.encode(req.value)},\"operations\":${std.json.encode(ops)},\"editions\":${std.json.encode(editions)},\"expires_in\":$expiry}"
             let v = std.json.Value.parse(sync_call(a,"POST","/v1/agents",body)?) ?? fail sync_bad()
             let code = sync_field(v,"code")

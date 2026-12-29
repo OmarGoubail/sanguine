@@ -34,20 +34,9 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
             if req.op == "approve" { req.held = true }
         },
         "memberships" => req = SyncRequest { op: "status", digest: arg.clone() },
-        "grantBook" => {
-            for b in s.db.books {
-                if b.digest == arg {
-                    s.m.panel = "Grant access"
-                    s.m.input = ""
-                    s.m.extra = "books.details"
-                    s.sync.target = SyncRow { title: b.title.clone(), action: SyncRequest { digest: arg.clone() } }
-                    return
-                }
-            }
-            fail stale.clone()
-        },
+        "grantBook" => { grant_choose(mut s,arg)?; return },
         "network" => match arg {
-            "grant" => { req.digest = s.sync.target.action.digest.clone(); req.extra = req.extra.replace(" ","") },
+            "grant" => req = grant_request(s)?,
             "rename" => req.id = s.sync.target.action.id.clone(),
             "disconnect" | "forget" | "revoke" | "revokeGrant" | "discard" => {
                 if arg == "disconnect" || arg == "forget" {
@@ -126,19 +115,16 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             }
             s.m.rows = [[t.title.clone(),"",t.detail.clone()],[label,"confirm",""],["Cancel","escape",""]]
         },
-        "Grant access" => {
-            s.m.hint = "Agent name"
-            s.m.hint2 = "Operations, separated by commas"
-            s.m.rows = [[t.title.clone(),"","books.details, books.contents, jackets.draft, paths.draft"],["Share this book for one day","network grant",""]]
-        },
-        "Share book" | "Collections" => {
-            let cmd = if s.m.panel == "Share book" { "grantBook" } else { "memberships" }
-            for b in s.db.books { s.m.rows.push([b.title.clone(),"$cmd ${b.digest}",b.author.clone()]) }
+        "Grant access" => grant_view(mut s.m,s.sync.grant),
+        "Collections" => {
+            for b in s.db.books { s.m.rows.push([b.title.clone(),"memberships ${b.digest}",b.author.clone()]) }
         },
         _ => {
             s.m.controls = match s.m.screen {
                 "Devices" => [["","Pair","panel Pair","Approve","panel Approve","Refresh","network devices"]],
-                "Agents" => [["","Grant access","panel Share book","Refresh","network agents"]],
+                "Agents" => if (try sync_owner(s.root)) is .Ok(_) {
+                    [["","Grant access","grantBook start","Refresh","network agents"]]
+                } else { [["","Refresh","network agents"]] },
                 _ => [["","Sync now","sync","Catalog","network status"],["","New collection","panel New collection","Edit membership","panel Collections"]],
             }
             if s.m.screen == "Devices" {
