@@ -13,6 +13,10 @@ priv struct Request {
     progress: Option<str> = .None,
     x: Option<f64> = .None,
     y: Option<f64> = .None,
+    spine: Option<u64> = .None,
+    fragment: Option<str> = .None,
+    start: Option<u64> = .None,
+    end: Option<u64> = .None,
 }
 
 /// A request the reader cannot carry out. The open book keeps its page and position.
@@ -97,13 +101,71 @@ priv fn resize(mut d: Session, q: Request) needs { sanguine.Entries } fails { Re
     let _ = d.reader.load_pictures()?
 }
 
-/// The text of the note that the link under (`x`, `y`) leads to, or empty. Neither the page nor the position moves.
-priv fn note(d: Session, q: Request) -> str needs { sanguine.Entries } fails { Refused, zip.Error, std.sys.IoError, xml.Error } {
-    let .Some(x) = q.x else { fail Refused { reason: "note needs x" } }
-    let .Some(y) = q.y else { fail Refused { reason: "note needs y" } }
-    let .Some(link) = d.reader.link_at(x.to_f32(), y.to_f32()) else { return "" }
-    let .Some(n) = d.reader.note(d.book, link)? else { return "" }
-    note_text(n.chapter)
+/// The link drawn under the request's (`x`, `y`), if any.
+priv fn link_under(d: Session, q: Request) -> Option<sanguine.Link> fails { Refused } {
+    let .Some(x) = q.x else { fail Refused { reason: "${q.op} needs x" } }
+    let .Some(y) = q.y else { fail Refused { reason: "${q.op} needs y" } }
+    if !(x == x && y == y) { fail Refused { reason: "x and y must be numbers" } }
+    d.reader.link_at(x.to_f32(), y.to_f32())
+}
+
+/// Whether the link under (`x`, `y`) leads into the book, and the text of the note it names, or empty. Neither the
+/// page nor the position moves.
+priv fn note(d: Session, q: Request) -> (bool, str) needs { sanguine.Entries } fails { Refused, zip.Error, std.sys.IoError, xml.Error } {
+    let .Some(link) = link_under(d, q)? else { return (false, "") }
+    let inside = d.book.resolve(d.reader.bookmark().spine, link.href) is .Some(_)
+    let .Some(n) = d.reader.note(d.book, link)? else { return (inside, "") }
+    (true, note_text(n.chapter))
+}
+
+/// Follows the link under (`x`, `y`) to its place in the book, with that place at the top of the page.
+priv fn follow(mut d: Session, q: Request) needs { sanguine.Entries } fails { Refused, zip.Error, std.sys.IoError, xml.Error } {
+    let .Some(link) = link_under(d, q)? else { fail Refused { reason: "no link at this point" } }
+    if !d.reader.follow(d.book, link)? { fail Refused { reason: "the link leads outside the book or to a place it does not have" } }
+    d.at = d.reader.bookmark()
+}
+
+/// Opens spine entry `spine` at its start, or with element `fragment` at the top of the page.
+priv fn jump(mut d: Session, q: Request) needs { sanguine.Entries } fails { Refused, zip.Error, std.sys.IoError, xml.Error } {
+    let .Some(spine) = q.spine else { fail Refused { reason: "jump needs spine" } }
+    let f = q.fragment ?? ""
+    let fragment: Option<str> = if f.is_empty() { .None } else { .Some(f.clone()) }
+    if spine >= d.book.spine.len() { fail Refused { reason: "spine entry $spine is outside the book, which has ${d.book.spine.len()}" } }
+    if !d.reader.jump(d.book, spine, fragment)? { fail Refused { reason: "spine entry $spine has no text${if f.is_empty() { "" } else { " or no element \"$f\"" }}" } }
+    d.at = d.reader.bookmark()
+}
+
+/// The book's table of contents. A heading without a place in the book has spine -1.
+priv fn contents(d: Session) -> std.bytes.Bytes needs { sanguine.Entries } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"ok\":true,\"items\":[")
+    let toc = d.book.contents()?
+    for i in 0..toc.len() {
+        let e = toc[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"label\":")
+        std.json.push_str_with(mut out, e.label, std.json.PutStrOptions {})
+        out.push_str(",\"depth\":${e.depth},\"spine\":")
+        if e.target is .Some(t) {
+            out.push_str("${t.spine},\"fragment\":")
+            std.json.push_str_with(mut out, t.fragment ?? "", std.json.PutStrOptions {})
+        } else { out.push_str("-1,\"fragment\":\"\"") }
+        out.push_byte('}')
+    }
+    out.push_str("]}\n")
+    out
+}
+
+/// Bytes `start..end` of the text of the chapter in view.
+priv fn quote(d: Session, q: Request) -> std.bytes.Bytes fails { Refused } {
+    let .Some(start) = q.start else { fail Refused { reason: "quote needs start" } }
+    let .Some(end) = q.end else { fail Refused { reason: "quote needs end" } }
+    let text = d.reader.quote(start, end) catch { sanguine.BadRange { reason } => fail Refused { reason } }
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"ok\":true,\"quote\":")
+    std.json.push_str_with(mut out, text, std.json.PutStrOptions {})
+    out.push_str("}\n")
+    out
 }
 
 /// A note's paragraphs, one a line. A seam inside a paragraph keeps the text between its two parts.
@@ -141,7 +203,14 @@ priv fn page(mut d: Session) -> std.bytes.Bytes {
     std.json.push_str_with(mut out, d.at.progress(digest), std.json.PutStrOptions {})
     out.push_str(",\"percentage\":${share},\"text\":")
     std.json.push_str_with(mut out, d.reader.page_text(), std.json.PutStrOptions {})
-    out.push_str(",\"spine\":${d.at.spine}}\n")
+    out.push_str(",\"spine\":${d.at.spine},\"cells\":[")
+    let cells = d.reader.page_cells()
+    for i in 0..cells.len() {
+        let c = cells[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("[${c.start},${c.end},${c.x},${c.y},${c.w},${c.h},${c.row}]")
+    }
+    out.push_str("]}\n")
     out
 }
 
@@ -163,17 +232,23 @@ priv fn answer(line: [u8], mut open: Vec<Session>, prefix: str) -> std.bytes.Byt
             open.push(move d)
             return page(mut open[0])
         }
-        if q.op != "next" && q.op != "back" && q.op != "resize" && q.op != "note" { fail Refused { reason: "unknown op \"${q.op}\"" } }
+        let known: Vec<str> = ["next", "back", "resize", "note", "contents", "jump", "follow", "quote"]
+        if !known.contains(q.op) { fail Refused { reason: "unknown op \"${q.op}\"" } }
         if open.is_empty() { fail Refused { reason: "no book is open" } }
         if q.op == "note" {
-            let text = note(open[0], q)?
+            let (link, text) = note(open[0], q)?
             let out = std.bytes.Bytes.new()
-            out.push_str("{\"ok\":true,\"note\":")
+            out.push_str("{\"ok\":true,\"link\":${if link { "true" } else { "false" }},\"note\":")
             std.json.push_str_with(mut out, text, std.json.PutStrOptions {})
             out.push_str("}\n")
             return out
         }
-        if q.op == "resize" { resize(mut open[0], q)? } else { turn(mut open[0], q.op == "back")? }
+        if q.op == "contents" { return contents(open[0])? }
+        if q.op == "quote" { return quote(open[0], q)? }
+        if q.op == "resize" { resize(mut open[0], q)? }
+        else if q.op == "jump" { jump(mut open[0], q)? }
+        else if q.op == "follow" { follow(mut open[0], q)? }
+        else { turn(mut open[0], q.op == "back")? }
         page(mut open[0])
     } catch {
         Refused { reason } => error(reason),
