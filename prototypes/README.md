@@ -1,5 +1,7 @@
 # Sanguine reading prototypes
 
+Open [the settings field guide](studio/guide.html) directly. To compare desktop, phone and e-reader, run `python3 -I studio/build.py` from `prototypes/`. Open `dist/ink-studio.html` offline. The studio uses sample data and browser layout. Restart resets the selected demo.
+
 The current prototype is **Ink with the Blood theme**. Open `dist/ink.html` after the rebuild below. The library, queue and theme choices are local samples. The original comparison is still available in `dist/sanguine-prototypes.html`.
 
 Interactive design prototypes for a Sanguine reading app on iOS, Android and desktop. They compare two directions on the same book. The pages, the note and the contents come from the Sanguine engine. Library data, themes and system chrome are simulated. Nothing here changes the Sanguine app or engine.

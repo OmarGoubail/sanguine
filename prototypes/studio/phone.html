@@ -1,0 +1,1089 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sanguine · Ink phone</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#e6e5e2;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1b1b1b;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid #2a62d9;outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* stage */
+#stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:24px;padding:16px}
+#wrap{position:relative;flex:none}
+#frame{position:absolute;left:0;top:0;transform-origin:0 0;border-radius:44px;box-shadow:0 0 0 10px #151515,0 0 0 11px #555,0 20px 50px #0005}
+#frame.android{border-radius:28px}
+body.fill #stage{padding:0}
+body.fill #frame{border-radius:0;box-shadow:none}
+body.fill .sys .island{display:none}
+.hw{position:absolute;width:6px;border-radius:3px;background:#333;border:0}
+.hw:hover{background:#991b32}
+body.fill .hw{display:none}
+/* phone */
+#phone{position:absolute;inset:0;overflow:hidden;border-radius:inherit;isolation:isolate;
+ --rule-w:3px;--rule:var(--rule-w) solid var(--ink);--hair:1px solid var(--ink);--radius:6px;--ui:1;
+ --muted:color-mix(in srgb,var(--ink) 70%,var(--paper));--soft:color-mix(in srgb,var(--ink) 8%,var(--paper));--press:color-mix(in srgb,var(--ink) 20%,var(--paper));
+ --mono:ui-monospace,"SF Mono","Roboto Mono",Menlo,Consolas,monospace;--serif:"Literata","Iowan Old Style","Palatino Linotype",Georgia,serif;
+ background:var(--paper);color:var(--ink);font-size:calc(15px*var(--ui))}
+#phone.fine{--rule-w:1px}
+.sys{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font:600 15px system-ui;z-index:30;background:var(--paper)}
+.ios .sys{height:50px;padding-top:8px}
+.android .sys{height:32px;font:500 13px system-ui;padding:0 16px}
+.sys .island{position:absolute;left:50%;top:11px;width:122px;height:34px;margin-left:-61px;border-radius:20px;background:#000;color:#fff;font:700 10px var(--mono);letter-spacing:1px}
+.android .sys .island{top:6px;width:20px;height:20px;margin-left:-10px;border-radius:50%}
+.android .sys .island span{display:none}
+.navbar{position:absolute;left:0;right:0;bottom:0;z-index:30;display:flex;align-items:center;justify-content:center;background:var(--paper)}
+.ios .navbar{height:30px;pointer-events:none;background:transparent}
+.ios .navbar:after{content:'';width:134px;height:5px;border-radius:3px;background:var(--ink)}
+.android .navbar{height:44px;justify-content:space-around;border-top:1px solid var(--soft)}
+.android .navbar button{width:72px;height:44px;display:grid;place-items:center}
+.quietSys .sys{display:none}
+.android.quietSys .navbar{display:none}
+.ios.quietSys .navbar:after{opacity:.25}
+#app{position:absolute;left:0;right:0;top:var(--top);bottom:var(--bot);overflow:hidden}
+#layer{position:absolute;left:0;right:0;top:var(--top);bottom:var(--bot);pointer-events:none;z-index:20}
+#layer>*{pointer-events:auto}
+/* Ink parts */
+.mast{display:flex;align-items:center;height:60px;border-bottom:var(--rule);padding-left:18px;flex:none}
+.mast h1{flex:1;margin:0;font:700 32px/1 var(--serif);letter-spacing:-1.4px;color:var(--red)}
+.mast h1.sm{font-size:24px;letter-spacing:-.6px}
+.mast>button{height:100%;min-width:54px;border-left:var(--hair);display:grid;place-items:center}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+.label{font:700 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase}
+.section{display:flex;align-items:center;justify-content:space-between;height:44px;font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red)}
+.section small,.meta{font:12px var(--mono);letter-spacing:0;color:var(--muted);text-transform:none}
+.solid{display:flex;align-items:center;justify-content:center;gap:10px;min-height:46px;padding:0 16px;background:var(--red);color:var(--paper);border-radius:var(--radius);font-weight:650}
+.outline{display:flex;align-items:center;justify-content:center;min-height:46px;padding:0 14px;border:var(--hair);border-radius:var(--radius);font-weight:600}
+.link{text-decoration:underline;text-underline-offset:3px;min-height:44px;padding:0 4px;font-weight:600}
+.jacket{display:block;width:100%;height:auto;border:1px solid var(--ink);background:var(--paper)}
+.meter{display:block;height:6px;border:var(--hair);flex:1}
+.meter i{display:block;height:100%;background:var(--red)}
+.scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+/* library */
+.shelf{position:absolute;inset:0;display:flex;flex-direction:column}
+.shelf .body{flex:1;min-height:0;padding:0 18px 18px}
+.syncline{font:12px var(--mono);padding:7px 18px;border-bottom:var(--hair);display:flex;gap:8px;align-items:center}
+.syncline:before{content:'';width:8px;height:8px;border-radius:50%;background:var(--red)}
+.hero{display:flex;gap:16px;text-align:left;width:100%;padding:4px 0 16px}
+.hero .jacket{width:108px;flex:none}
+.hero strong{display:block;font:700 25px/1.05 var(--serif);letter-spacing:-.6px;margin-bottom:5px}
+.hero .who{color:var(--muted);font-size:14px}
+.hero .where{display:block;margin:12px 0 8px;font-size:14px}
+.row{display:flex;align-items:center;gap:12px;width:100%;min-height:62px;border-top:var(--hair);text-align:left;padding:6px 0}
+.row b{display:block;font:700 17px/1.15 var(--serif)}
+.row .who{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.row .grow{flex:1;min-width:0}
+.row .tag{font:600 11px var(--mono);padding:3px 6px;border:var(--hair);border-radius:var(--radius);white-space:nowrap}
+.row .tag.red{background:var(--red);color:var(--paper);border-color:var(--red)}
+.row .num{font:12px var(--mono);color:var(--muted);width:20px}
+.covers{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:16px 14px}
+.covers button{text-align:left;min-width:0;position:relative}
+.covers .meta{display:block;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cloud{position:absolute;right:4px;top:4px;width:26px;height:26px;border-radius:50%;background:var(--paper);border:var(--hair);display:grid;place-items:center}
+.cloud .ic{width:16px;height:16px}
+.tools{display:flex;border-bottom:var(--hair);height:48px;flex:none}
+.tools input,.tools select{flex:1;min-width:0;border:0;background:var(--paper);padding:0 12px;font-size:16px}
+.tools select{flex:none;width:31%;border-left:var(--hair);font-size:14px}
+.tabs{display:flex;height:60px;border-top:var(--rule);flex:none}
+.tabs button{flex:1;display:grid;place-content:center;justify-items:center;gap:3px;border-left:var(--hair);font:600 11px var(--mono);letter-spacing:1px;text-transform:uppercase}
+.tabs button:first-child{border:0}
+.tabs [aria-pressed=true]{background:var(--red);color:var(--paper)}
+/* reader */
+.reader{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--paper)}
+.rhead,.rfoot{flex:none;height:30px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 var(--mx);font:11px var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden}
+.rhead span:first-child{text-transform:uppercase;letter-spacing:1px}
+.rfoot .ticks{flex:1;height:3px;background:var(--soft);position:relative}
+.rfoot .ticks i{position:absolute;top:-2px;width:1px;height:7px;background:var(--muted)}
+.rfoot .ticks b{position:absolute;left:0;top:0;bottom:0;background:var(--ink)}
+.quiet .rhead,.quiet .rfoot{visibility:hidden}
+.quiet .rhead{height:14px}.quiet .rfoot{height:18px}
+.vp{position:relative;flex:1;min-height:0;margin:0 var(--mx);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.vp.scrollmode{overflow-y:auto;overflow-x:hidden;touch-action:pan-y;scrollbar-width:none}
+.flow{font-family:var(--font);font-size:var(--fs);line-height:var(--lh);text-align:var(--al);hyphens:var(--hy);-webkit-hyphens:var(--hy);column-fill:auto;orphans:2;widows:2}
+.flow p{margin:0;text-indent:1.4em}
+.flow h2+p,.flow .part+h2+p{text-indent:0}
+.flow h2{margin:0 0 1.2em;padding-top:1.6em;font:700 1.15em/1.2 var(--font);text-align:center;break-before:column;letter-spacing:.5px}
+.flow .part{font:12px var(--mono);text-align:center;letter-spacing:2px;text-transform:uppercase;color:var(--muted);padding-top:2.4em;break-before:column}
+.flow .part+h2{break-before:avoid;padding-top:.8em}
+.flow .first{break-before:auto!important}
+.flow .end{margin-top:2em;text-align:center;font:12px var(--mono);color:var(--muted)}
+mark{color:inherit;border-radius:2px;padding:0 .02em;background:color-mix(in srgb,var(--hl) 42%,transparent)}
+.ul mark{background:none;text-decoration:underline 3px var(--hl);text-underline-offset:3px}
+mark.sel{background:color-mix(in srgb,var(--red) 28%,transparent);outline:1px solid var(--red)}
+.ret{position:absolute;left:10px;right:10px;bottom:calc(var(--rfoot) + 6px);display:flex;align-items:stretch;min-height:48px;background:var(--paper);border:2px solid var(--red);border-radius:var(--radius);box-shadow:0 4px 14px #0002;z-index:4}
+.ret>button:first-child{flex:1;display:flex;align-items:center;gap:10px;padding:4px 10px;text-align:left;min-width:0}
+.ret>button:first-child span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.ret b{color:var(--red)}
+.offer{position:absolute;left:10px;right:10px;top:34px;display:flex;align-items:stretch;min-height:48px;background:var(--red);color:var(--paper);border-radius:var(--radius);z-index:4;box-shadow:0 4px 14px #0003}
+.offer>button:first-child{flex:1;text-align:left;padding:4px 12px;font-size:14px}
+.offer>button:last-child{width:48px;border-left:1px solid color-mix(in srgb,var(--paper) 40%,transparent);display:grid;place-items:center}
+.ret>button:last-child{width:48px;border-left:var(--hair);display:grid;place-items:center}
+/* chrome */
+.ctop,.cbot{position:absolute;left:0;right:0;background:var(--paper);z-index:6}
+.ctop{top:0;display:flex;align-items:center;height:56px;border-bottom:var(--rule)}
+.ctop>button{height:100%;min-width:52px;display:grid;place-items:center}
+.ctop>button+button{border-left:var(--hair)}
+.ctop .ttl{flex:1;min-width:0;padding:0 8px;border-left:var(--hair);height:100%;display:flex;flex-direction:column;justify-content:center}
+.ctop .ttl b{font:700 16px/1.1 var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctop .ttl small{font:11px var(--mono);color:var(--muted)}
+.cbot{bottom:0;border-top:var(--rule)}
+.scrub{display:flex;align-items:center;gap:10px;padding:8px 14px 2px;font:12px var(--mono)}
+.scrub input{flex:1;accent-color:var(--red);height:32px}
+.cbtns{display:flex;height:58px}
+.cbtns button{flex:1;display:grid;place-content:center;justify-items:center;gap:3px;font:600 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;border-left:var(--hair)}
+.cbtns button:first-child{border:0}
+.cbtns [aria-pressed=true]{background:var(--red);color:var(--paper)}
+.aa{font:700 20px/1 var(--serif);letter-spacing:-1px;text-transform:none}
+.preview{position:absolute;left:12px;right:12px;bottom:calc(100% + 8px);background:var(--paper);border:2px solid var(--ink);border-radius:var(--radius);padding:10px 12px;box-shadow:0 6px 20px #0003}
+.preview p{margin:4px 0 10px;font:15px/1.35 var(--serif)}
+.preview .btns{display:flex;gap:8px}.preview .btns>*{flex:1}
+/* sheets */
+.scrim{position:absolute;inset:0;background:#0004;z-index:8}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:86%;display:flex;flex-direction:column;background:var(--paper);border-top:var(--rule);z-index:9;box-shadow:0 -10px 30px #0003}
+.sheet.aasheet{max-height:62%}
+.sheet .sh{display:flex;align-items:center;min-height:52px;padding:0 6px 0 16px;border-bottom:var(--hair);flex:none;gap:8px}
+.sheet .sh h2{flex:1;margin:0;font:700 21px/1.1 var(--serif);color:var(--red)}
+.sheet .sh .meta{display:block}
+.sheet .sb{flex:1;min-height:0;padding:4px 16px 12px}
+.sheet .sf{flex:none;border-top:var(--hair);padding:8px 12px 10px;display:grid;gap:6px}
+.sheet .sf .two{display:flex;gap:8px}.sheet .sf .two>*{flex:1}
+.sheet .sf .links{display:flex;justify-content:space-between}
+.grp{display:flex;align-items:baseline;justify-content:space-between;margin:14px 0 2px;border-bottom:var(--hair);padding-bottom:4px}
+.grp span:first-child{font:700 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--red)}
+.scope{font:600 10px var(--mono);letter-spacing:.6px;text-transform:uppercase;padding:2px 5px;border:var(--hair);border-radius:3px;white-space:nowrap;color:var(--muted)}
+.ctl{padding:10px 0;border-bottom:1px solid var(--soft)}
+.ctl .lh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px}
+.ctl .lh>span:first-child{font-weight:650}
+.ctl .help{font-size:13px;color:var(--muted);margin:4px 0 0}
+.ctl .help b{color:var(--ink)}
+.ctl .fallback{font:12px var(--mono);color:var(--red);margin-top:4px}
+.seg{display:flex;border:var(--hair);border-radius:var(--radius);overflow:hidden;margin-top:6px}
+.seg button{flex:1;min-height:44px;padding:0 6px;border-left:var(--hair);font-weight:600;font-size:14px}
+.seg button:first-child{border:0}
+.seg [aria-pressed=true]{background:var(--red);color:var(--paper)}
+.seg button[data-drawn=no]{background:repeating-linear-gradient(135deg,var(--red) 0 6px,color-mix(in srgb,var(--red) 75%,var(--paper)) 6px 12px)}
+.step{display:flex;align-items:center;border:var(--hair);border-radius:var(--radius);overflow:hidden}
+.step button{width:52px;height:44px;font:700 20px var(--serif)}
+.step output{min-width:64px;text-align:center;border-left:var(--hair);border-right:var(--hair);line-height:44px;font:600 14px var(--mono)}
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:10px;padding:6px 4px 4px}
+.sw button{height:58px;border:1px solid var(--ink);border-radius:var(--radius);display:grid;place-content:center;font:700 20px/1 var(--serif);position:relative}
+.sw button small{font:600 9px var(--mono);letter-spacing:.3px}
+.sw [aria-pressed=true]{outline:3px solid var(--red);outline-offset:2px}
+.fontbtn{font-family:var(--f)!important}
+.switch{position:relative;width:52px;height:32px;border-radius:16px;border:2px solid var(--ink);flex:none}
+.switch:after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:left .12s}
+.switch[aria-checked=true]{background:var(--red);border-color:var(--red)}
+.switch[aria-checked=true]:after{left:23px;background:var(--paper)}
+.switch:disabled{opacity:.4}
+details.more>summary{min-height:44px;display:flex;align-items:center;font-weight:650;cursor:pointer;list-style:none;gap:8px}
+details.more>summary:before{content:'+';font:700 18px var(--mono);width:16px}
+details.more[open]>summary:before{content:'–'}
+/* sidebar */
+.side{position:absolute;top:0;bottom:0;width:min(86%,340px);background:var(--paper);z-index:9;display:flex;flex-direction:column;box-shadow:0 0 30px #0004}
+.side.L{left:0;border-right:var(--rule)}.side.R{right:0;border-left:var(--rule)}
+.side.docked{box-shadow:none;z-index:3}
+.side .tabs{border-top:0;border-bottom:var(--rule);height:52px}
+.side .list{flex:1;min-height:0}
+.toc{display:flex;width:100%;align-items:center;min-height:52px;border-bottom:var(--hair);padding:0 16px;text-align:left;gap:10px}
+.toc.cur{font-weight:700;color:var(--red)}
+.toc.part{min-height:36px;font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.hli{display:block;width:100%;text-align:left;padding:12px 16px 12px 22px;border-bottom:var(--hair);position:relative}
+.hli:before{content:'';position:absolute;left:10px;top:12px;bottom:12px;width:5px;background:var(--hl);border-radius:2px}
+.hli q{font:15px/1.35 var(--serif);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hli .note{display:block;margin-top:4px;font-size:13px}
+.empty{padding:24px 18px;color:var(--muted)}
+/* selection bar */
+.selbar{position:absolute;left:8px;right:8px;z-index:7;background:var(--ink);color:var(--paper);border-radius:var(--radius);display:flex;flex-wrap:wrap;align-items:center;padding:4px;gap:2px;box-shadow:0 8px 24px #0005}
+.selbar button{min-width:44px;height:44px;display:grid;place-items:center;font:600 13px system-ui;padding:0 8px;border-radius:4px}
+.selbar .dot{width:26px;height:26px;border-radius:50%;background:var(--hl);border:2px solid var(--paper)}
+.selbar [aria-pressed=true] .dot{box-shadow:0 0 0 3px var(--red)}
+.selbar .sep{width:1px;height:28px;background:color-mix(in srgb,var(--paper) 40%,transparent);margin:0 2px}
+/* toast, hud, dialog */
+#toast{position:absolute;left:12px;right:12px;bottom:calc(var(--bot) + 12px);z-index:40;display:none;align-items:center;gap:6px;min-height:52px;padding:4px 4px 4px 14px;background:var(--ink);color:var(--paper);border-radius:var(--radius);box-shadow:0 8px 24px #0005}
+#toast.on{display:flex}
+#toast span{flex:1;font-size:14px}
+#toast button{min-height:44px;padding:0 12px;font-weight:700;text-decoration:underline;color:var(--paper)}
+.hud{position:absolute;z-index:45;display:none;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.hud.on{display:flex}
+.hud .bar{width:44px;height:150px;border-radius:22px;background:#2b2b2bdd;position:relative;overflow:hidden}
+.hud .bar i{position:absolute;left:0;right:0;bottom:0;background:#fff}
+.hud .why{font:600 11px system-ui;background:#2b2b2bee;color:#fff;padding:6px 8px;border-radius:8px;max-width:150px;text-align:center}
+.ios .hud{left:10px;top:120px}
+.android .hud{right:10px;top:150px}
+.android .hud .bar{border-radius:12px;background:#e9e3ee;width:40px}.android .hud .bar i{background:#5b4b8a}
+.dialog{position:absolute;left:18px;right:18px;top:50%;transform:translateY(-50%);z-index:10;background:var(--paper);border:var(--rule);border-radius:var(--radius);padding:16px}
+.dialog h3{margin:0 0 8px;font:700 20px var(--serif);color:var(--red)}
+.dialog p{margin:0 0 12px;font-size:14px}
+.dialog textarea{width:100%;min-height:110px;border:var(--hair);border-radius:var(--radius);background:var(--paper);padding:10px;font:16px/1.4 var(--serif)}
+.dialog .two{display:flex;gap:8px;margin-top:10px}.dialog .two>*{flex:1}
+.card{display:block;width:100%;text-align:left;border:var(--hair);border-radius:var(--radius);padding:12px;margin:10px 0}
+.card b{display:block;font:700 16px var(--serif)}
+.card q{display:block;font:15px/1.35 var(--serif);margin:6px 0 10px;color:var(--muted)}
+/* settings */
+.set .body{padding:0 16px 30px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 16px;border-bottom:var(--hair);flex:none;scrollbar-width:none}
+.chips button{flex:none;min-height:36px;padding:0 12px;border:var(--hair);border-radius:18px;font:600 12px var(--mono)}
+.chips [aria-current=true]{background:var(--red);color:var(--paper);border-color:var(--red)}
+.srow{padding:12px 0;border-bottom:1px solid var(--soft);position:relative}
+.srow.dis .lh>span:first-child,.srow.dis .help{opacity:.55}
+.srow .lh{display:flex;align-items:center;gap:8px;min-height:32px}
+.srow .lh>span:first-child{flex:1;font-weight:650}
+.srow .help{font-size:13px;color:var(--muted);margin:3px 0 0}
+.srow .why{font-size:13px;margin:8px 0 0;padding:8px 10px;border-left:3px solid var(--red);background:var(--soft)}
+.info{width:44px;height:44px;margin:-6px -8px -6px 0;display:grid;place-items:center;flex:none}
+.info span{width:22px;height:22px;border:1.5px solid currentColor;border-radius:50%;display:grid;place-items:center;font:700 12px var(--serif);font-style:italic}
+.infobox{margin-top:8px;padding:10px 12px;border:var(--hair);border-radius:var(--radius);font-size:13px;display:grid;grid-template-columns:auto 1fr;gap:4px 10px}
+.infobox dt{font:600 11px var(--mono);text-transform:uppercase;color:var(--muted);padding-top:2px}
+.infobox dd{margin:0}
+.here{position:absolute;right:0;top:-12px;background:var(--red);color:var(--paper);font:700 10px var(--mono);letter-spacing:1px;padding:3px 6px;border-radius:3px}
+.flash{animation:fl 1.6s}
+@keyframes fl{0%,60%{background:color-mix(in srgb,var(--red) 18%,transparent)}100%{background:transparent}}
+.arm{margin-top:10px;padding:12px;border:2px dashed var(--red);border-radius:var(--radius)}
+.arm p{margin:0 0 8px;font-size:14px}
+.arm .sim{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.arm .sim .label{color:var(--muted)}
+.sample{border:var(--hair);border-radius:var(--radius);padding:12px 14px;margin-top:8px;font-family:var(--font);font-size:var(--fs);line-height:var(--lh);text-align:var(--al);hyphens:var(--hy)}
+.sample .label{display:block;color:var(--muted);margin-bottom:6px;font-size:10px}
+.resetbar{display:flex;justify-content:flex-end;padding-top:6px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;font-size:12.5px}
+.cmp div{border:var(--hair);border-radius:var(--radius);padding:8px}
+.cmp b{display:block;font:700 11px var(--mono);text-transform:uppercase;margin-bottom:3px}
+.prog{height:8px;border:var(--hair);margin:12px 0}.prog i{display:block;height:100%;background:var(--red);transition:width .2s linear}
+/* test panel */
+#ctl{flex:none;width:300px;max-height:calc(100vh - 32px);overflow:auto;background:#fff;border:1px solid #bbb;border-radius:10px;padding:12px 14px;font-size:13px;color:#1b1b1b}
+#ctl h2{font:700 16px Georgia;margin:0 0 2px}
+#ctl h3{font:700 10px ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase;color:#666;margin:12px 0 5px}
+#ctl p{margin:4px 0;color:#555;font-size:12px}
+#ctl .b{display:flex;flex-wrap:wrap;gap:5px}
+#ctl .b button{border:1px solid #999;border-radius:6px;min-height:36px;padding:0 10px;background:#f6f6f6;font-size:13px}
+#ctl .b button[aria-pressed=true]{background:#991b32;color:#fff;border-color:#991b32}
+body.fill #ctl{position:fixed;left:6px;right:6px;top:6px;width:auto;max-height:78vh;z-index:100;display:none;box-shadow:0 10px 40px #0007}
+body.fill #ctl.open{display:block}
+#ctlClose{display:none;float:right;min-height:36px;padding:0 10px;border:1px solid #999;border-radius:6px}
+body.fill #ctlClose{display:block}
+.testpill{display:none}
+body.fill .testpill{display:block;opacity:.8;position:absolute;left:0;top:42%;z-index:60;font:700 9px var(--mono);letter-spacing:1px;background:#000;color:#fff;border-radius:0 8px 8px 0;width:14px;height:64px;padding:0;writing-mode:vertical-rl}
+@media (max-width:700px){#stage{gap:0}}
+</style></head><body>
+<div id="stage">
+ <div id="wrap"><div id="frame">
+  <button class="hw" id="hwUp" aria-label="Simulated Volume Up button"></button>
+  <button class="hw" id="hwDown" aria-label="Simulated Volume Down button"></button>
+  <div id="phone">
+   <div class="sys" aria-hidden="true"><span id="clock">9:41</span><span class="island"></span><span>▮▮▮ 87%</span></div>
+   <button class="testpill" id="testpill" aria-expanded="false" aria-controls="ctl">TEST</button>
+   <main id="app"></main>
+   <div id="layer"></div>
+   <div class="hud" id="hud" aria-hidden="true"><div class="bar"><i></i></div><div class="why"></div></div>
+   <div id="toast" role="status" aria-live="polite"><span></span></div>
+   <nav class="navbar" id="navbar"></nav>
+  </div>
+ </div></div>
+ <aside id="ctl" aria-label="Prototype test controls"></aside>
+</div>
+<div id="live" class="vh" aria-live="polite"></div>
+<script>
+const TEXT={"warpeace":{"chapters":[{"title":"Chapter I","part":"Book One: 1805","p":["“Well, Prince, so Genoa and Lucca are now just family estates of the Buonapartes. But I warn you, if you don’t tell me that this means war, if you still try to defend the infamies and horrors perpetrated by that Antichrist—I really believe he is Antichrist—I will have nothing more to do with you and you are no longer my friend, no longer my ‘faithful slave,’ as you call yourself! But how do you do? I see I have frightened you—sit down and tell me all the news.”","It was in July, 1805, and the speaker was the well-known Anna Pávlovna Schérer, maid of honor and favorite of the Empress Márya Fëdorovna. With these words she greeted Prince Vasíli Kurágin, a man of high rank and importance, who was the first to arrive at her reception. Anna Pávlovna had had a cough for some days. She was, as she said, suffering from la grippe; grippe being then a new word in St. Petersburg, used only by the elite.","All her invitations without exception, written in French, and delivered by a scarlet-liveried footman that morning, ran as follows:","“If you have nothing better to do, Count (or Prince), and if the prospect of spending an evening with a poor invalid is not too terrible, I shall be very charmed to see you tonight between 7 and 10—Annette Schérer.”","“Heavens! what a virulent attack!” replied the prince, not in the least disconcerted by this reception. He had just entered, wearing an embroidered court uniform, knee breeches, and shoes, and had stars on his breast and a serene expression on his flat face. He spoke in that refined French in which our grandfathers not only spoke but thought, and with the gentle, patronizing intonation natural to a man of importance who had grown old in society and at court. He went up to Anna Pávlovna, kissed her hand, presenting to her his bald, scented, and shining head, and complacently seated himself on the sofa.","“First of all, dear friend, tell me how you are. Set your friend’s mind at rest,” said he without altering his tone, beneath the politeness and affected sympathy of which indifference and even irony could be discerned.","“Can one be well while suffering morally? Can one be calm in times like these if one has any feeling?” said Anna Pávlovna. “You are staying the whole evening, I hope?”","“And the fete at the English ambassador’s? Today is Wednesday. I must put in an appearance there,” said the prince. “My daughter is coming for me to take me there.”","“I thought today’s fete had been canceled. I confess all these festivities and fireworks are becoming wearisome.”","“If they had known that you wished it, the entertainment would have been put off,” said the prince, who, like a wound-up clock, by force of habit said things he did not even wish to be believed.","“Don’t tease! Well, and what has been decided about Novosíltsev’s dispatch? You know everything.”","“What can one say about it?” replied the prince in a cold, listless tone. “What has been decided? They have decided that Buonaparte has burnt his boats, and I believe that we are ready to burn ours.”","Prince Vasíli always spoke languidly, like an actor repeating a stale part. Anna Pávlovna Schérer on the contrary, despite her forty years, overflowed with animation and impulsiveness. To be an enthusiast had become her social vocation and, sometimes even when she did not feel like it, she became enthusiastic in order not to disappoint the expectations of those who knew her. The subdued smile which, though it did not suit her faded features, always played round her lips expressed, as in a spoiled child, a continual consciousness of her charming defect, which she neither wished, nor could, nor considered it necessary, to correct.","In the midst of a conversation on political matters Anna Pávlovna burst out:","“Oh, don’t speak to me of Austria. Perhaps I don’t understand things, but Austria never has wished, and does not wish, for war. She is betraying us! Russia alone must save Europe. Our gracious sovereign recognizes his high vocation and will be true to it. That is the one thing I have faith in! Our good and wonderful sovereign has to perform the noblest role on earth, and he is so virtuous and noble that God will not forsake him. He will fulfill his vocation and crush the hydra of revolution, which has become more terrible than ever in the person of this murderer and villain! We alone must avenge the blood of the just one.... Whom, I ask you, can we rely on?... England with her commercial spirit will not and cannot understand the Emperor Alexander’s loftiness of soul. She has refused to evacuate Malta. She wanted to find, and still seeks, some secret motive in our actions. What answer did Novosíltsev get? None. The English have not understood and cannot understand the self-abnegation of our Emperor who wants nothing for himself, but only desires the good of mankind. And what have they promised? Nothing! And what little they have promised they will not perform! Prussia has always declared that Buonaparte is invincible, and that all Europe is powerless before him.... And I don’t believe a word that Hardenburg says, or Haugwitz either. This famous Prussian neutrality is just a trap. I have faith only in God and the lofty destiny of our adored monarch. He will save Europe!”","She suddenly paused, smiling at her own impetuosity.","“I think,” said the prince with a smile, “that if you had been sent instead of our dear Wintzingerode you would have captured the King of Prussia’s consent by assault. You are so eloquent. Will you give me a cup of tea?”","“In a moment. À propos,” she added, becoming calm again, “I am expecting two very interesting men tonight, le Vicomte de Mortemart, who is connected with the Montmorencys through the Rohans, one of the best French families. He is one of the genuine émigrés, the good ones. And also the Abbé Morio. Do you know that profound thinker? He has been received by the Emperor. Had you heard?”","“I shall be delighted to meet them,” said the prince. “But tell me,” he added with studied carelessness as if it had only just occurred to him, though the question he was about to ask was the chief motive of his visit, “is it true that the Dowager Empress wants Baron Funke to be appointed first secretary at Vienna? The baron by all accounts is a poor creature.”","Prince Vasíli wished to obtain this post for his son, but others were trying through the Dowager Empress Márya Fëdorovna to secure it for the baron.","Anna Pávlovna almost closed her eyes to indicate that neither she nor anyone else had a right to criticize what the Empress desired or was pleased with.","“Baron Funke has been recommended to the Dowager Empress by her sister,” was all she said, in a dry and mournful tone.","As she named the Empress, Anna Pávlovna’s face suddenly assumed an expression of profound and sincere devotion and respect mingled with sadness, and this occurred every time she mentioned her illustrious patroness. She added that Her Majesty had deigned to show Baron Funke beaucoup d’estime, and again her face clouded over with sadness.","The prince was silent and looked indifferent. But, with the womanly and courtierlike quickness and tact habitual to her, Anna Pávlovna wished both to rebuke him (for daring to speak as he had done of a man recommended to the Empress) and at the same time to console him, so she said:","“Now about your family. Do you know that since your daughter came out everyone has been enraptured by her? They say she is amazingly beautiful.”","The prince bowed to signify his respect and gratitude.","“I often think,” she continued after a short pause, drawing nearer to the prince and smiling amiably at him as if to show that political and social topics were ended and the time had come for intimate conversation—“I often think how unfairly sometimes the joys of life are distributed. Why has fate given you two such splendid children? I don’t speak of Anatole, your youngest. I don’t like him,” she added in a tone admitting of no rejoinder and raising her eyebrows. “Two such charming children. And really you appreciate them less than anyone, and so you don’t deserve to have them.”","And she smiled her ecstatic smile.","“I can’t help it,” said the prince. “Lavater would have said I lack the bump of paternity.”","“Don’t joke; I mean to have a serious talk with you. Do you know I am dissatisfied with your younger son? Between ourselves” (and her face assumed its melancholy expression), “he was mentioned at Her Majesty’s and you were pitied....”","The prince answered nothing, but she looked at him significantly, awaiting a reply. He frowned.","“What would you have me do?” he said at last. “You know I did all a father could for their education, and they have both turned out fools. Hippolyte is at least a quiet fool, but Anatole is an active one. That is the only difference between them.” He said this smiling in a way more natural and animated than usual, so that the wrinkles round his mouth very clearly revealed something unexpectedly coarse and unpleasant.","“And why are children born to such men as you? If you were not a father there would be nothing I could reproach you with,” said Anna Pávlovna, looking up pensively.","“I am your faithful slave and to you alone I can confess that my children are the bane of my life. It is the cross I have to bear. That is how I explain it to myself. It can’t be helped!”","He said no more, but expressed his resignation to cruel fate by a gesture. Anna Pávlovna meditated.","“Have you never thought of marrying your prodigal son Anatole?” she asked. “They say old maids have a mania for matchmaking, and though I don’t feel that weakness in myself as yet, I know a little person who is very unhappy with her father. She is a relation of yours, Princess Mary Bolkónskaya.”","Prince Vasíli did not reply, though, with the quickness of memory and perception befitting a man of the world, he indicated by a movement of the head that he was considering this information.","“Do you know,” he said at last, evidently unable to check the sad current of his thoughts, “that Anatole is costing me forty thousand rubles a year? And,” he went on after a pause, “what will it be in five years, if he goes on like this?” Presently he added: “That’s what we fathers have to put up with.... Is this princess of yours rich?”","“Her father is very rich and stingy. He lives in the country. He is the well-known Prince Bolkónski who had to retire from the army under the late Emperor, and was nicknamed ‘the King of Prussia.’ He is very clever but eccentric, and a bore. The poor girl is very unhappy. She has a brother; I think you know him, he married Lise Meinen lately. He is an aide-de-camp of Kutúzov’s and will be here tonight.”","“Listen, dear Annette,” said the prince, suddenly taking Anna Pávlovna’s hand and for some reason drawing it downwards. “Arrange that affair for me and I shall always be your most devoted slave-slafe with an f, as a village elder of mine writes in his reports. She is rich and of good family and that’s all I want.”","And with the familiarity and easy grace peculiar to him, he raised the maid of honor’s hand to his lips, kissed it, and swung it to and fro as he lay back in his armchair, looking in another direction.","“Attendez,” said Anna Pávlovna, reflecting, “I’ll speak to Lise, young Bolkónski’s wife, this very evening, and perhaps the thing can be arranged. It shall be on your family’s behalf that I’ll start my apprenticeship as old maid.”"]},{"title":"Chapter II","part":"Book One: 1805","p":["Anna Pávlovna’s drawing room was gradually filling. The highest Petersburg society was assembled there: people differing widely in age and character but alike in the social circle to which they belonged. Prince Vasíli’s daughter, the beautiful Hélène, came to take her father to the ambassador’s entertainment; she wore a ball dress and her badge as maid of honor. The youthful little Princess Bolkónskaya, known as la femme la plus séduisante de Pétersbourg, * was also there. She had been married during the previous winter, and being pregnant did not go to any large gatherings, but only to small receptions. Prince Vasíli’s son, Hippolyte, had come with Mortemart, whom he introduced. The Abbé Morio and many others had also come.","* The most fascinating woman in Petersburg.","To each new arrival Anna Pávlovna said, “You have not yet seen my aunt,” or “You do not know my aunt?” and very gravely conducted him or her to a little old lady, wearing large bows of ribbon in her cap, who had come sailing in from another room as soon as the guests began to arrive; and slowly turning her eyes from the visitor to her aunt, Anna Pávlovna mentioned each one’s name and then left them.","Each visitor performed the ceremony of greeting this old aunt whom not one of them knew, not one of them wanted to know, and not one of them cared about; Anna Pávlovna observed these greetings with mournful and solemn interest and silent approval. The aunt spoke to each of them in the same words, about their health and her own, and the health of Her Majesty, “who, thank God, was better today.” And each visitor, though politeness prevented his showing impatience, left the old woman with a sense of relief at having performed a vexatious duty and did not return to her the whole evening.","The young Princess Bolkónskaya had brought some work in a gold-embroidered velvet bag. Her pretty little upper lip, on which a delicate dark down was just perceptible, was too short for her teeth, but it lifted all the more sweetly, and was especially charming when she occasionally drew it down to meet the lower lip. As is always the case with a thoroughly attractive woman, her defect—the shortness of her upper lip and her half-open mouth—seemed to be her own special and peculiar form of beauty. Everyone brightened at the sight of this pretty young woman, so soon to become a mother, so full of life and health, and carrying her burden so lightly. Old men and dull dispirited young ones who looked at her, after being in her company and talking to her a little while, felt as if they too were becoming, like her, full of life and health. All who talked to her, and at each word saw her bright smile and the constant gleam of her white teeth, thought that they were in a specially amiable mood that day.","The little princess went round the table with quick, short, swaying steps, her workbag on her arm, and gaily spreading out her dress sat down on a sofa near the silver samovar, as if all she was doing was a pleasure to herself and to all around her. “I have brought my work,” said she in French, displaying her bag and addressing all present. “Mind, Annette, I hope you have not played a wicked trick on me,” she added, turning to her hostess. “You wrote that it was to be quite a small reception, and just see how badly I am dressed.” And she spread out her arms to show her short-waisted, lace-trimmed, dainty gray dress, girdled with a broad ribbon just below the breast.","“Soyez tranquille, Lise, you will always be prettier than anyone else,” replied Anna Pávlovna.","“You know,” said the princess in the same tone of voice and still in French, turning to a general, “my husband is deserting me? He is going to get himself killed. Tell me what this wretched war is for?” she added, addressing Prince Vasíli, and without waiting for an answer she turned to speak to his daughter, the beautiful Hélène.","“What a delightful woman this little princess is!” said Prince Vasíli to Anna Pávlovna.","One of the next arrivals was a stout, heavily built young man with close-cropped hair, spectacles, the light-colored breeches fashionable at that time, a very high ruffle, and a brown dress coat. This stout young man was an illegitimate son of Count Bezúkhov, a well-known grandee of Catherine’s time who now lay dying in Moscow. The young man had not yet entered either the military or civil service, as he had only just returned from abroad where he had been educated, and this was his first appearance in society. Anna Pávlovna greeted him with the nod she accorded to the lowest hierarchy in her drawing room. But in spite of this lowest-grade greeting, a look of anxiety and fear, as at the sight of something too large and unsuited to the place, came over her face when she saw Pierre enter. Though he was certainly rather bigger than the other men in the room, her anxiety could only have reference to the clever though shy, but observant and natural, expression which distinguished him from everyone else in that drawing room.","“It is very good of you, Monsieur Pierre, to come and visit a poor invalid,” said Anna Pávlovna, exchanging an alarmed glance with her aunt as she conducted him to her.","Pierre murmured something unintelligible, and continued to look round as if in search of something. On his way to the aunt he bowed to the little princess with a pleased smile, as to an intimate acquaintance.","Anna Pávlovna’s alarm was justified, for Pierre turned away from the aunt without waiting to hear her speech about Her Majesty’s health. Anna Pávlovna in dismay detained him with the words: “Do you know the Abbé Morio? He is a most interesting man.”","“Yes, I have heard of his scheme for perpetual peace, and it is very interesting but hardly feasible.”","“You think so?” rejoined Anna Pávlovna in order to say something and get away to attend to her duties as hostess. But Pierre now committed a reverse act of impoliteness. First he had left a lady before she had finished speaking to him, and now he continued to speak to another who wished to get away. With his head bent, and his big feet spread apart, he began explaining his reasons for thinking the abbé’s plan chimerical.","“We will talk of it later,” said Anna Pávlovna with a smile.","And having got rid of this young man who did not know how to behave, she resumed her duties as hostess and continued to listen and watch, ready to help at any point where the conversation might happen to flag. As the foreman of a spinning mill, when he has set the hands to work, goes round and notices here a spindle that has stopped or there one that creaks or makes more noise than it should, and hastens to check the machine or set it in proper motion, so Anna Pávlovna moved about her drawing room, approaching now a silent, now a too-noisy group, and by a word or slight rearrangement kept the conversational machine in steady, proper, and regular motion. But amid these cares her anxiety about Pierre was evident. She kept an anxious watch on him when he approached the group round Mortemart to listen to what was being said there, and again when he passed to another group whose center was the abbé.","Pierre had been educated abroad, and this reception at Anna Pávlovna’s was the first he had attended in Russia. He knew that all the intellectual lights of Petersburg were gathered there and, like a child in a toyshop, did not know which way to look, afraid of missing any clever conversation that was to be heard. Seeing the self-confident and refined expression on the faces of those present he was always expecting to hear something very profound. At last he came up to Morio. Here the conversation seemed interesting and he stood waiting for an opportunity to express his own views, as young people are fond of doing."]},{"title":"Chapter III","part":"Book One: 1805","p":["Anna Pávlovna’s reception was in full swing. The spindles hummed steadily and ceaselessly on all sides. With the exception of the aunt, beside whom sat only one elderly lady, who with her thin careworn face was rather out of place in this brilliant society, the whole company had settled into three groups. One, chiefly masculine, had formed round the abbé. Another, of young people, was grouped round the beautiful Princess Hélène, Prince Vasíli’s daughter, and the little Princess Bolkónskaya, very pretty and rosy, though rather too plump for her age. The third group was gathered round Mortemart and Anna Pávlovna.","The vicomte was a nice-looking young man with soft features and polished manners, who evidently considered himself a celebrity but out of politeness modestly placed himself at the disposal of the circle in which he found himself. Anna Pávlovna was obviously serving him up as a treat to her guests. As a clever maître d’hôtel serves up as a specially choice delicacy a piece of meat that no one who had seen it in the kitchen would have cared to eat, so Anna Pávlovna served up to her guests, first the vicomte and then the abbé, as peculiarly choice morsels. The group about Mortemart immediately began discussing the murder of the Duc d’Enghien. The vicomte said that the Duc d’Enghien had perished by his own magnanimity, and that there were particular reasons for Buonaparte’s hatred of him.","“Ah, yes! Do tell us all about it, Vicomte,” said Anna Pávlovna, with a pleasant feeling that there was something à la Louis XV in the sound of that sentence: “Contez nous çela, Vicomte.”","The vicomte bowed and smiled courteously in token of his willingness to comply. Anna Pávlovna arranged a group round him, inviting everyone to listen to his tale.","“The vicomte knew the duc personally,” whispered Anna Pávlovna to one of the guests. “The vicomte is a wonderful raconteur,” said she to another. “How evidently he belongs to the best society,” said she to a third; and the vicomte was served up to the company in the choicest and most advantageous style, like a well-garnished joint of roast beef on a hot dish.","The vicomte wished to begin his story and gave a subtle smile.","“Come over here, Hélène, dear,” said Anna Pávlovna to the beautiful young princess who was sitting some way off, the center of another group.","The princess smiled. She rose with the same unchanging smile with which she had first entered the room—the smile of a perfectly beautiful woman. With a slight rustle of her white dress trimmed with moss and ivy, with a gleam of white shoulders, glossy hair, and sparkling diamonds, she passed between the men who made way for her, not looking at any of them but smiling on all, as if graciously allowing each the privilege of admiring her beautiful figure and shapely shoulders, back, and bosom—which in the fashion of those days were very much exposed—and she seemed to bring the glamour of a ballroom with her as she moved toward Anna Pávlovna. Hélène was so lovely that not only did she not show any trace of coquetry, but on the contrary she even appeared shy of her unquestionable and all too victorious beauty. She seemed to wish, but to be unable, to diminish its effect.","“How lovely!” said everyone who saw her; and the vicomte lifted his shoulders and dropped his eyes as if startled by something extraordinary when she took her seat opposite and beamed upon him also with her unchanging smile.","“Madame, I doubt my ability before such an audience,” said he, smilingly inclining his head.","The princess rested her bare round arm on a little table and considered a reply unnecessary. She smilingly waited. All the time the story was being told she sat upright, glancing now at her beautiful round arm, altered in shape by its pressure on the table, now at her still more beautiful bosom, on which she readjusted a diamond necklace. From time to time she smoothed the folds of her dress, and whenever the story produced an effect she glanced at Anna Pávlovna, at once adopted just the expression she saw on the maid of honor’s face, and again relapsed into her radiant smile.","The little princess had also left the tea table and followed Hélène.","“Wait a moment, I’ll get my work.... Now then, what are you thinking of?” she went on, turning to Prince Hippolyte. “Fetch me my workbag.”","There was a general movement as the princess, smiling and talking merrily to everyone at once, sat down and gaily arranged herself in her seat.","“Now I am all right,” she said, and asking the vicomte to begin, she took up her work.","Prince Hippolyte, having brought the workbag, joined the circle and moving a chair close to hers seated himself beside her.","Le charmant Hippolyte was surprising by his extraordinary resemblance to his beautiful sister, but yet more by the fact that in spite of this resemblance he was exceedingly ugly. His features were like his sister’s, but while in her case everything was lit up by a joyous, self-satisfied, youthful, and constant smile of animation, and by the wonderful classic beauty of her figure, his face on the contrary was dulled by imbecility and a constant expression of sullen self-confidence, while his body was thin and weak. His eyes, nose, and mouth all seemed puckered into a vacant, wearied grimace, and his arms and legs always fell into unnatural positions.","“It’s not going to be a ghost story?” said he, sitting down beside the princess and hastily adjusting his lorgnette, as if without this instrument he could not begin to speak.","“Why no, my dear fellow,” said the astonished narrator, shrugging his shoulders.","“Because I hate ghost stories,” said Prince Hippolyte in a tone which showed that he only understood the meaning of his words after he had uttered them.","He spoke with such self-confidence that his hearers could not be sure whether what he said was very witty or very stupid. He was dressed in a dark-green dress coat, knee breeches of the color of cuisse de nymphe effrayée, as he called it, shoes, and silk stockings.","The vicomte told his tale very neatly. It was an anecdote, then current, to the effect that the Duc d’Enghien had gone secretly to Paris to visit Mademoiselle George; that at her house he came upon Bonaparte, who also enjoyed the famous actress’ favors, and that in his presence Napoleon happened to fall into one of the fainting fits to which he was subject, and was thus at the duc’s mercy. The latter spared him, and this magnanimity Bonaparte subsequently repaid by death.","The story was very pretty and interesting, especially at the point where the rivals suddenly recognized one another; and the ladies looked agitated.","“Charming!” said Anna Pávlovna with an inquiring glance at the little princess.","“Charming!” whispered the little princess, sticking the needle into her work as if to testify that the interest and fascination of the story prevented her from going on with it.","The vicomte appreciated this silent praise and smiling gratefully prepared to continue, but just then Anna Pávlovna, who had kept a watchful eye on the young man who so alarmed her, noticed that he was talking too loudly and vehemently with the abbé, so she hurried to the rescue. Pierre had managed to start a conversation with the abbé about the balance of power, and the latter, evidently interested by the young man’s simple-minded eagerness, was explaining his pet theory. Both were talking and listening too eagerly and too naturally, which was why Anna Pávlovna disapproved.","“The means are ... the balance of power in Europe and the rights of the people,” the abbé was saying. “It is only necessary for one powerful nation like Russia—barbaric as she is said to be—to place herself disinterestedly at the head of an alliance having for its object the maintenance of the balance of power of Europe, and it would save the world!”","“But how are you to get that balance?” Pierre was beginning.","At that moment Anna Pávlovna came up and, looking severely at Pierre, asked the Italian how he stood Russian climate. The Italian’s face instantly changed and assumed an offensively affected, sugary expression, evidently habitual to him when conversing with women.","“I am so enchanted by the brilliancy of the wit and culture of the society, more especially of the feminine society, in which I have had the honor of being received, that I have not yet had time to think of the climate,” said he.","Not letting the abbé and Pierre escape, Anna Pávlovna, the more conveniently to keep them under observation, brought them into the larger circle."]}]},"moby":{"chapters":[{"title":"Loomings","part":"Chapter 1","p":["Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people’s hats off—then, I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in this. If they but knew it, almost all men in their degree, some time or other, cherish very nearly the same feelings towards the ocean with me.","There now is your insular city of the Manhattoes, belted round by wharves as Indian isles by coral reefs—commerce surrounds it with her surf. Right and left, the streets take you waterward. Its extreme downtown is the battery, where that noble mole is washed by waves, and cooled by breezes, which a few hours previous were out of sight of land. Look at the crowds of water-gazers there.","Circumambulate the city of a dreamy Sabbath afternoon. Go from Corlears Hook to Coenties Slip, and from thence, by Whitehall, northward. What do you see?—Posted like silent sentinels all around the town, stand thousands upon thousands of mortal men fixed in ocean reveries. Some leaning against the spiles; some seated upon the pier-heads; some looking over the bulwarks of ships from China; some high aloft in the rigging, as if striving to get a still better seaward peep. But these are all landsmen; of week days pent up in lath and plaster—tied to counters, nailed to benches, clinched to desks. How then is this? Are the green fields gone? What do they here?","But look! here come more crowds, pacing straight for the water, and seemingly bound for a dive. Strange! Nothing will content them but the extremest limit of the land; loitering under the shady lee of yonder warehouses will not suffice. No. They must get just as nigh the water as they possibly can without falling in. And there they stand—miles of them—leagues. Inlanders all, they come from lanes and alleys, streets and avenues—north, east, south, and west. Yet here they all unite. Tell me, does the magnetic virtue of the needles of the compasses of all those ships attract them thither?","Once more. Say you are in the country; in some high land of lakes. Take almost any path you please, and ten to one it carries you down in a dale, and leaves you there by a pool in the stream. There is magic in it. Let the most absent-minded of men be plunged in his deepest reveries—stand that man on his legs, set his feet a-going, and he will infallibly lead you to water, if water there be in all that region. Should you ever be athirst in the great American desert, try this experiment, if your caravan happen to be supplied with a metaphysical professor. Yes, as every one knows, meditation and water are wedded for ever.","But here is an artist. He desires to paint you the dreamiest, shadiest, quietest, most enchanting bit of romantic landscape in all the valley of the Saco. What is the chief element he employs? There stand his trees, each with a hollow trunk, as if a hermit and a crucifix were within; and here sleeps his meadow, and there sleep his cattle; and up from yonder cottage goes a sleepy smoke. Deep into distant woodlands winds a mazy way, reaching to overlapping spurs of mountains bathed in their hill-side blue. But though the picture lies thus tranced, and though this pine-tree shakes down its sighs like leaves upon this shepherd’s head, yet all were vain, unless the shepherd’s eye were fixed upon the magic stream before him. Go visit the Prairies in June, when for scores on scores of miles you wade knee-deep among Tiger-lilies—what is the one charm wanting?—Water—there is not a drop of water there! Were Niagara but a cataract of sand, would you travel your thousand miles to see it? Why did the poor poet of Tennessee, upon suddenly receiving two handfuls of silver, deliberate whether to buy him a coat, which he sadly needed, or invest his money in a pedestrian trip to Rockaway Beach? Why is almost every robust healthy boy with a robust healthy soul in him, at some time or other crazy to go to sea? Why upon your first voyage as a passenger, did you yourself feel such a mystical vibration, when first told that you and your ship were now out of sight of land? Why did the old Persians hold the sea holy? Why did the Greeks give it a separate deity, and own brother of Jove? Surely all this is not without meaning. And still deeper the meaning of that story of Narcissus, who because he could not grasp the tormenting, mild image he saw in the fountain, plunged into it and was drowned. But that same image, we ourselves see in all rivers and oceans. It is the image of the ungraspable phantom of life; and this is the key to it all.","Now, when I say that I am in the habit of going to sea whenever I begin to grow hazy about the eyes, and begin to be over conscious of my lungs, I do not mean to have it inferred that I ever go to sea as a passenger. For to go as a passenger you must needs have a purse, and a purse is but a rag unless you have something in it. Besides, passengers get sea-sick—grow quarrelsome—don’t sleep of nights—do not enjoy themselves much, as a general thing;—no, I never go as a passenger; nor, though I am something of a salt, do I ever go to sea as a Commodore, or a Captain, or a Cook. I abandon the glory and distinction of such offices to those who like them. For my part, I abominate all honorable respectable toils, trials, and tribulations of every kind whatsoever. It is quite as much as I can do to take care of myself, without taking care of ships, barques, brigs, schooners, and what not. And as for going as cook,—though I confess there is considerable glory in that, a cook being a sort of officer on ship-board—yet, somehow, I never fancied broiling fowls;—though once broiled, judiciously buttered, and judgmatically salted and peppered, there is no one who will speak more respectfully, not to say reverentially, of a broiled fowl than I will. It is out of the idolatrous dotings of the old Egyptians upon broiled ibis and roasted river horse, that you see the mummies of those creatures in their huge bake-houses the pyramids.","No, when I go to sea, I go as a simple sailor, right before the mast, plumb down into the forecastle, aloft there to the royal mast-head. True, they rather order me about some, and make me jump from spar to spar, like a grasshopper in a May meadow. And at first, this sort of thing is unpleasant enough. It touches one’s sense of honor, particularly if you come of an old established family in the land, the Van Rensselaers, or Randolphs, or Hardicanutes. And more than all, if just previous to putting your hand into the tar-pot, you have been lording it as a country schoolmaster, making the tallest boys stand in awe of you. The transition is a keen one, I assure you, from a schoolmaster to a sailor, and requires a strong decoction of Seneca and the Stoics to enable you to grin and bear it. But even this wears off in time.","What of it, if some old hunks of a sea-captain orders me to get a broom and sweep down the decks? What does that indignity amount to, weighed, I mean, in the scales of the New Testament? Do you think the archangel Gabriel thinks anything the less of me, because I promptly and respectfully obey that old hunks in that particular instance? Who ain’t a slave? Tell me that. Well, then, however the old sea-captains may order me about—however they may thump and punch me about, I have the satisfaction of knowing that it is all right; that everybody else is one way or other served in much the same way—either in a physical or metaphysical point of view, that is; and so the universal thump is passed round, and all hands should rub each other’s shoulder-blades, and be content.","Again, I always go to sea as a sailor, because they make a point of paying me for my trouble, whereas they never pay passengers a single penny that I ever heard of. On the contrary, passengers themselves must pay. And there is all the difference in the world between paying and being paid. The act of paying is perhaps the most uncomfortable infliction that the two orchard thieves entailed upon us. But being paid,—what will compare with it? The urbane activity with which a man receives money is really marvellous, considering that we so earnestly believe money to be the root of all earthly ills, and that on no account can a monied man enter heaven. Ah! how cheerfully we consign ourselves to perdition!","Finally, I always go to sea as a sailor, because of the wholesome exercise and pure air of the fore-castle deck. For as in this world, head winds are far more prevalent than winds from astern (that is, if you never violate the Pythagorean maxim), so for the most part the Commodore on the quarter-deck gets his atmosphere at second hand from the sailors on the forecastle. He thinks he breathes it first; but not so. In much the same way do the commonalty lead their leaders in many other things, at the same time that the leaders little suspect it. But wherefore it was that after having repeatedly smelt the sea as a merchant sailor, I should now take it into my head to go on a whaling voyage; this the invisible police officer of the Fates, who has the constant surveillance of me, and secretly dogs me, and influences me in some unaccountable way—he can better answer than any one else. And, doubtless, my going on this whaling voyage, formed part of the grand programme of Providence that was drawn up a long time ago. It came in as a sort of brief interlude and solo between more extensive performances. I take it that this part of the bill must have run something like this:","“Grand Contested Election for the Presidency of the United States. “WHALING VOYAGE BY ONE ISHMAEL. “BLOODY BATTLE IN AFFGHANISTAN.”","Though I cannot tell why it was exactly that those stage managers, the Fates, put me down for this shabby part of a whaling voyage, when others were set down for magnificent parts in high tragedies, and short and easy parts in genteel comedies, and jolly parts in farces—though I cannot tell why this was exactly; yet, now that I recall all the circumstances, I think I can see a little into the springs and motives which being cunningly presented to me under various disguises, induced me to set about performing the part I did, besides cajoling me into the delusion that it was a choice resulting from my own unbiased freewill and discriminating judgment.","Chief among these motives was the overwhelming idea of the great whale himself. Such a portentous and mysterious monster roused all my curiosity. Then the wild and distant seas where he rolled his island bulk; the undeliverable, nameless perils of the whale; these, with all the attending marvels of a thousand Patagonian sights and sounds, helped to sway me to my wish. With other men, perhaps, such things would not have been inducements; but as for me, I am tormented with an everlasting itch for things remote. I love to sail forbidden seas, and land on barbarous coasts. Not ignoring what is good, I am quick to perceive a horror, and could still be social with it—would they let me—since it is but well to be on friendly terms with all the inmates of the place one lodges in.","By reason of these things, then, the whaling voyage was welcome; the great flood-gates of the wonder-world swung open, and in the wild conceits that swayed me to my purpose, two and two there floated into my inmost soul, endless processions of the whale, and, mid most of them all, one grand hooded phantom, like a snow hill in the air."]},{"title":"The Carpet-Bag","part":"Chapter 2","p":["I stuffed a shirt or two into my old carpet-bag, tucked it under my arm, and started for Cape Horn and the Pacific. Quitting the good city of old Manhatto, I duly arrived in New Bedford. It was a Saturday night in December. Much was I disappointed upon learning that the little packet for Nantucket had already sailed, and that no way of reaching that place would offer, till the following Monday.","As most young candidates for the pains and penalties of whaling stop at this same New Bedford, thence to embark on their voyage, it may as well be related that I, for one, had no idea of so doing. For my mind was made up to sail in no other than a Nantucket craft, because there was a fine, boisterous something about everything connected with that famous old island, which amazingly pleased me. Besides though New Bedford has of late been gradually monopolising the business of whaling, and though in this matter poor old Nantucket is now much behind her, yet Nantucket was her great original—the Tyre of this Carthage;—the place where the first dead American whale was stranded. Where else but from Nantucket did those aboriginal whalemen, the Red-Men, first sally out in canoes to give chase to the Leviathan? And where but from Nantucket, too, did that first adventurous little sloop put forth, partly laden with imported cobblestones—so goes the story—to throw at the whales, in order to discover when they were nigh enough to risk a harpoon from the bowsprit?","Now having a night, a day, and still another night following before me in New Bedford, ere I could embark for my destined port, it became a matter of concernment where I was to eat and sleep meanwhile. It was a very dubious-looking, nay, a very dark and dismal night, bitingly cold and cheerless. I knew no one in the place. With anxious grapnels I had sounded my pocket, and only brought up a few pieces of silver,—So, wherever you go, Ishmael, said I to myself, as I stood in the middle of a dreary street shouldering my bag, and comparing the gloom towards the north with the darkness towards the south—wherever in your wisdom you may conclude to lodge for the night, my dear Ishmael, be sure to inquire the price, and don’t be too particular.","With halting steps I paced the streets, and passed the sign of “The Crossed Harpoons”—but it looked too expensive and jolly there. Further on, from the bright red windows of the “Sword-Fish Inn,” there came such fervent rays, that it seemed to have melted the packed snow and ice from before the house, for everywhere else the congealed frost lay ten inches thick in a hard, asphaltic pavement,—rather weary for me, when I struck my foot against the flinty projections, because from hard, remorseless service the soles of my boots were in a most miserable plight. Too expensive and jolly, again thought I, pausing one moment to watch the broad glare in the street, and hear the sounds of the tinkling glasses within. But go on, Ishmael, said I at last; don’t you hear? get away from before the door; your patched boots are stopping the way. So on I went. I now by instinct followed the streets that took me waterward, for there, doubtless, were the cheapest, if not the cheeriest inns.","Such dreary streets! blocks of blackness, not houses, on either hand, and here and there a candle, like a candle moving about in a tomb. At this hour of the night, of the last day of the week, that quarter of the town proved all but deserted. But presently I came to a smoky light proceeding from a low, wide building, the door of which stood invitingly open. It had a careless look, as if it were meant for the uses of the public; so, entering, the first thing I did was to stumble over an ash-box in the porch. Ha! thought I, ha, as the flying particles almost choked me, are these ashes from that destroyed city, Gomorrah? But “The Crossed Harpoons,” and “The Sword-Fish?”—this, then must needs be the sign of “The Trap.” However, I picked myself up and hearing a loud voice within, pushed on and opened a second, interior door.","It seemed the great Black Parliament sitting in Tophet. A hundred black faces turned round in their rows to peer; and beyond, a black Angel of Doom was beating a book in a pulpit. It was a negro church; and the preacher’s text was about the blackness of darkness, and the weeping and wailing and teeth-gnashing there. Ha, Ishmael, muttered I, backing out, Wretched entertainment at the sign of ‘The Trap!’","Moving on, I at last came to a dim sort of light not far from the docks, and heard a forlorn creaking in the air; and looking up, saw a swinging sign over the door with a white painting upon it, faintly representing a tall straight jet of misty spray, and these words underneath—“The Spouter Inn:—Peter Coffin.”","Coffin?—Spouter?—Rather ominous in that particular connexion, thought I. But it is a common name in Nantucket, they say, and I suppose this Peter here is an emigrant from there. As the light looked so dim, and the place, for the time, looked quiet enough, and the dilapidated little wooden house itself looked as if it might have been carted here from the ruins of some burnt district, and as the swinging sign had a poverty-stricken sort of creak to it, I thought that here was the very spot for cheap lodgings, and the best of pea coffee.","It was a queer sort of place—a gable-ended old house, one side palsied as it were, and leaning over sadly. It stood on a sharp bleak corner, where that tempestuous wind Euroclydon kept up a worse howling than ever it did about poor Paul’s tossed craft. Euroclydon, nevertheless, is a mighty pleasant zephyr to any one in-doors, with his feet on the hob quietly toasting for bed. “In judging of that tempestuous wind called Euroclydon,” says an old writer—of whose works I possess the only copy extant—“it maketh a marvellous difference, whether thou lookest out at it from a glass window where the frost is all on the outside, or whether thou observest it from that sashless window, where the frost is on both sides, and of which the wight Death is the only glazier.” True enough, thought I, as this passage occurred to my mind—old black-letter, thou reasonest well. Yes, these eyes are windows, and this body of mine is the house. What a pity they didn’t stop up the chinks and the crannies though, and thrust in a little lint here and there. But it’s too late to make any improvements now. The universe is finished; the copestone is on, and the chips were carted off a million years ago. Poor Lazarus there, chattering his teeth against the curbstone for his pillow, and shaking off his tatters with his shiverings, he might plug up both ears with rags, and put a corn-cob into his mouth, and yet that would not keep out the tempestuous Euroclydon. Euroclydon! says old Dives, in his red silken wrapper—(he had a redder one afterwards) pooh, pooh! What a fine frosty night; how Orion glitters; what northern lights! Let them talk of their oriental summer climes of everlasting conservatories; give me the privilege of making my own summer with my own coals.","But what thinks Lazarus? Can he warm his blue hands by holding them up to the grand northern lights? Would not Lazarus rather be in Sumatra than here? Would he not far rather lay him down lengthwise along the line of the equator; yea, ye gods! go down to the fiery pit itself, in order to keep out this frost?","Now, that Lazarus should lie stranded there on the curbstone before the door of Dives, this is more wonderful than that an iceberg should be moored to one of the Moluccas. Yet Dives himself, he too lives like a Czar in an ice palace made of frozen sighs, and being a president of a temperance society, he only drinks the tepid tears of orphans.","But no more of this blubbering now, we are going a-whaling, and there is plenty of that yet to come. Let us scrape the ice from our frosted feet, and see what sort of a place this “Spouter” may be."]},{"title":"The Spouter-Inn","part":"Chapter 3","p":["Entering that gable-ended Spouter-Inn, you found yourself in a wide, low, straggling entry with old-fashioned wainscots, reminding one of the bulwarks of some condemned old craft. On one side hung a very large oilpainting so thoroughly besmoked, and every way defaced, that in the unequal crosslights by which you viewed it, it was only by diligent study and a series of systematic visits to it, and careful inquiry of the neighbors, that you could any way arrive at an understanding of its purpose. Such unaccountable masses of shades and shadows, that at first you almost thought some ambitious young artist, in the time of the New England hags, had endeavored to delineate chaos bewitched. But by dint of much and earnest contemplation, and oft repeated ponderings, and especially by throwing open the little window towards the back of the entry, you at last come to the conclusion that such an idea, however wild, might not be altogether unwarranted.","But what most puzzled and confounded you was a long, limber, portentous, black mass of something hovering in the centre of the picture over three blue, dim, perpendicular lines floating in a nameless yeast. A boggy, soggy, squitchy picture truly, enough to drive a nervous man distracted. Yet was there a sort of indefinite, half-attained, unimaginable sublimity about it that fairly froze you to it, till you involuntarily took an oath with yourself to find out what that marvellous painting meant. Ever and anon a bright, but, alas, deceptive idea would dart you through.—It’s the Black Sea in a midnight gale.—It’s the unnatural combat of the four primal elements.—It’s a blasted heath.—It’s a Hyperborean winter scene.—It’s the breaking-up of the icebound stream of Time. But at last all these fancies yielded to that one portentous something in the picture’s midst. That once found out, and all the rest were plain. But stop; does it not bear a faint resemblance to a gigantic fish? even the great leviathan himself?","In fact, the artist’s design seemed this: a final theory of my own, partly based upon the aggregated opinions of many aged persons with whom I conversed upon the subject. The picture represents a Cape-Horner in a great hurricane; the half-foundered ship weltering there with its three dismantled masts alone visible; and an exasperated whale, purposing to spring clean over the craft, is in the enormous act of impaling himself upon the three mast-heads.","The opposite wall of this entry was hung all over with a heathenish array of monstrous clubs and spears. Some were thickly set with glittering teeth resembling ivory saws; others were tufted with knots of human hair; and one was sickle-shaped, with a vast handle sweeping round like the segment made in the new-mown grass by a long-armed mower. You shuddered as you gazed, and wondered what monstrous cannibal and savage could ever have gone a death-harvesting with such a hacking, horrifying implement. Mixed with these were rusty old whaling lances and harpoons all broken and deformed. Some were storied weapons. With this once long lance, now wildly elbowed, fifty years ago did Nathan Swain kill fifteen whales between a sunrise and a sunset. And that harpoon—so like a corkscrew now—was flung in Javan seas, and run away with by a whale, years afterwards slain off the Cape of Blanco. The original iron entered nigh the tail, and, like a restless needle sojourning in the body of a man, travelled full forty feet, and at last was found imbedded in the hump.","Crossing this dusky entry, and on through yon low-arched way—cut through what in old times must have been a great central chimney with fireplaces all round—you enter the public room. A still duskier place is this, with such low ponderous beams above, and such old wrinkled planks beneath, that you would almost fancy you trod some old craft’s cockpits, especially of such a howling night, when this corner-anchored old ark rocked so furiously. On one side stood a long, low, shelf-like table covered with cracked glass cases, filled with dusty rarities gathered from this wide world’s remotest nooks. Projecting from the further angle of the room stands a dark-looking den—the bar—a rude attempt at a right whale’s head. Be that how it may, there stands the vast arched bone of the whale’s jaw, so wide, a coach might almost drive beneath it. Within are shabby shelves, ranged round with old decanters, bottles, flasks; and in those jaws of swift destruction, like another cursed Jonah (by which name indeed they called him), bustles a little withered old man, who, for their money, dearly sells the sailors deliriums and death.","Abominable are the tumblers into which he pours his poison. Though true cylinders without—within, the villanous green goggling glasses deceitfully tapered downwards to a cheating bottom. Parallel meridians rudely pecked into the glass, surround these footpads’ goblets. Fill to this mark, and your charge is but a penny; to this a penny more; and so on to the full glass—the Cape Horn measure, which you may gulp down for a shilling.","Upon entering the place I found a number of young seamen gathered about a table, examining by a dim light divers specimens of skrimshander. I sought the landlord, and telling him I desired to be accommodated with a room, received for answer that his house was full—not a bed unoccupied. “But avast,” he added, tapping his forehead, “you haint no objections to sharing a harpooneer’s blanket, have ye? I s’pose you are goin’ a-whalin’, so you’d better get used to that sort of thing.”","I told him that I never liked to sleep two in a bed; that if I should ever do so, it would depend upon who the harpooneer might be, and that if he (the landlord) really had no other place for me, and the harpooneer was not decidedly objectionable, why rather than wander further about a strange town on so bitter a night, I would put up with the half of any decent man’s blanket.","“I thought so. All right; take a seat. Supper?—you want supper? Supper’ll be ready directly.”","I sat down on an old wooden settle, carved all over like a bench on the Battery. At one end a ruminating tar was still further adorning it with his jack-knife, stooping over and diligently working away at the space between his legs. He was trying his hand at a ship under full sail, but he didn’t make much headway, I thought.","At last some four or five of us were summoned to our meal in an adjoining room. It was cold as Iceland—no fire at all—the landlord said he couldn’t afford it. Nothing but two dismal tallow candles, each in a winding sheet. We were fain to button up our monkey jackets, and hold to our lips cups of scalding tea with our half frozen fingers. But the fare was of the most substantial kind—not only meat and potatoes, but dumplings; good heavens! dumplings for supper! One young fellow in a green box coat, addressed himself to these dumplings in a most direful manner.","“My boy,” said the landlord, “you’ll have the nightmare to a dead sartainty.”","“Landlord,” I whispered, “that aint the harpooneer is it?”","“Oh, no,” said he, looking a sort of diabolically funny, “the harpooneer is a dark complexioned chap. He never eats dumplings, he don’t—he eats nothing but steaks, and he likes ’em rare.”","“The devil he does,” says I. “Where is that harpooneer? Is he here?”","“He’ll be here afore long,” was the answer.","I could not help it, but I began to feel suspicious of this “dark complexioned” harpooneer. At any rate, I made up my mind that if it so turned out that we should sleep together, he must undress and get into bed before I did.","Supper over, the company went back to the bar-room, when, knowing not what else to do with myself, I resolved to spend the rest of the evening as a looker on.","Presently a rioting noise was heard without. Starting up, the landlord cried, “That’s the Grampus’s crew. I seed her reported in the offing this morning; a three years’ voyage, and a full ship. Hurrah, boys; now we’ll have the latest news from the Feegees.”","A tramping of sea boots was heard in the entry; the door was flung open, and in rolled a wild set of mariners enough. Enveloped in their shaggy watch coats, and with their heads muffled in woollen comforters, all bedarned and ragged, and their beards stiff with icicles, they seemed an eruption of bears from Labrador. They had just landed from their boat, and this was the first house they entered. No wonder, then, that they made a straight wake for the whale’s mouth—the bar—when the wrinkled little old Jonah, there officiating, soon poured them out brimmers all round. One complained of a bad cold in his head, upon which Jonah mixed him a pitch-like potion of gin and molasses, which he swore was a sovereign cure for all colds and catarrhs whatsoever, never mind of how long standing, or whether caught off the coast of Labrador, or on the weather side of an ice-island.","The liquor soon mounted into their heads, as it generally does even with the arrantest topers newly landed from sea, and they began capering about most obstreperously.","I observed, however, that one of them held somewhat aloof, and though he seemed desirous not to spoil the hilarity of his shipmates by his own sober face, yet upon the whole he refrained from making as much noise as the rest. This man interested me at once; and since the sea-gods had ordained that he should soon become my shipmate (though but a sleeping-partner one, so far as this narrative is concerned), I will here venture upon a little description of him. He stood full six feet in height, with noble shoulders, and a chest like a coffer-dam. I have seldom seen such brawn in a man. His face was deeply brown and burnt, making his white teeth dazzling by the contrast; while in the deep shadows of his eyes floated some reminiscences that did not seem to give him much joy. His voice at once announced that he was a Southerner, and from his fine stature, I thought he must be one of those tall mountaineers from the Alleghanian Ridge in Virginia. When the revelry of his companions had mounted to its height, this man slipped away unobserved, and I saw no more of him till he became my comrade on the sea. In a few minutes, however, he was missed by his shipmates, and being, it seems, for some reason a huge favourite with them, they raised a cry of “Bulkington! Bulkington! where’s Bulkington?” and darted out of the house in pursuit of him.","It was now about nine o’clock, and the room seeming almost supernaturally quiet after these orgies, I began to congratulate myself upon a little plan that had occurred to me just previous to the entrance of the seamen.","No man prefers to sleep two in a bed. In fact, you would a good deal rather not sleep with your own brother. I don’t know how it is, but people like to be private when they are sleeping. And when it comes to sleeping with an unknown stranger, in a strange inn, in a strange town, and that stranger a harpooneer, then your objections indefinitely multiply. Nor was there any earthly reason why I as a sailor should sleep two in a bed, more than anybody else; for sailors no more sleep two in a bed at sea, than bachelor Kings do ashore. To be sure they all sleep together in one apartment, but you have your own hammock, and cover yourself with your own blanket, and sleep in your own skin.","The more I pondered over this harpooneer, the more I abominated the thought of sleeping with him. It was fair to presume that being a harpooneer, his linen or woollen, as the case might be, would not be of the tidiest, certainly none of the finest. I began to twitch all over. Besides, it was getting late, and my decent harpooneer ought to be home and going bedwards. Suppose now, he should tumble in upon me at midnight—how could I tell from what vile hole he had been coming?","“Landlord! I’ve changed my mind about that harpooneer.—I shan’t sleep with him. I’ll try the bench here.”","“Just as you please; I’m sorry I can’t spare ye a tablecloth for a mattress, and it’s a plaguy rough board here”—feeling of the knots and notches. “But wait a bit, Skrimshander; I’ve got a carpenter’s plane there in the bar—wait, I say, and I’ll make ye snug enough.” So saying he procured the plane; and with his old silk handkerchief first dusting the bench, vigorously set to planing away at my bed, the while grinning like an ape. The shavings flew right and left; till at last the plane-iron came bump against an indestructible knot. The landlord was near spraining his wrist, and I told him for heaven’s sake to quit—the bed was soft enough to suit me, and I did not know how all the planing in the world could make eider down of a pine plank. So gathering up the shavings with another grin, and throwing them into the great stove in the middle of the room, he went about his business, and left me in a brown study.","I now took the measure of the bench, and found that it was a foot too short; but that could be mended with a chair. But it was a foot too narrow, and the other bench in the room was about four inches higher than the planed one—so there was no yoking them. I then placed the first bench lengthwise along the only clear space against the wall, leaving a little interval between, for my back to settle down in. But I soon found that there came such a draught of cold air over me from under the sill of the window, that this plan would never do at all, especially as another current from the rickety door met the one from the window, and both together formed a series of small whirlwinds in the immediate vicinity of the spot where I had thought to spend the night.","The devil fetch that harpooneer, thought I, but stop, couldn’t I steal a march on him—bolt his door inside, and jump into his bed, not to be wakened by the most violent knockings? It seemed no bad idea; but upon second thoughts I dismissed it. For who could tell but what the next morning, so soon as I popped out of the room, the harpooneer might be standing in the entry, all ready to knock me down!","Still, looking round me again, and seeing no possible chance of spending a sufferable night unless in some other person’s bed, I began to think that after all I might be cherishing unwarrantable prejudices against this unknown harpooneer. Thinks I, I’ll wait awhile; he must be dropping in before long. I’ll have a good look at him then, and perhaps we may become jolly good bedfellows after all—there’s no telling.","But though the other boarders kept coming in by ones, twos, and threes, and going to bed, yet no sign of my harpooneer.","“Landlord!” said I, “what sort of a chap is he—does he always keep such late hours?” It was now hard upon twelve o’clock.","The landlord chuckled again with his lean chuckle, and seemed to be mightily tickled at something beyond my comprehension. “No,” he answered, “generally he’s an early bird—airley to bed and airley to rise—yes, he’s the bird what catches the worm. But to-night he went out a peddling, you see, and I don’t see what on airth keeps him so late, unless, may be, he can’t sell his head.”","“Can’t sell his head?—What sort of a bamboozingly story is this you are telling me?” getting into a towering rage. “Do you pretend to say, landlord, that this harpooneer is actually engaged this blessed Saturday night, or rather Sunday morning, in peddling his head around this town?”","“That’s precisely it,” said the landlord, “and I told him he couldn’t sell it here, the market’s overstocked.”","“With what?” shouted I.","“With heads to be sure; ain’t there too many heads in the world?”","“I tell you what it is, landlord,” said I quite calmly, “you’d better stop spinning that yarn to me—I’m not green.”","“May be not,” taking out a stick and whittling a toothpick, “but I rayther guess you’ll be done brown if that ere harpooneer hears you a slanderin’ his head.”","“I’ll break it for him,” said I, now flying into a passion again at this unaccountable farrago of the landlord’s.","“It’s broke a’ready,” said he.","“Broke,” said I—“broke, do you mean?”","“Sartain, and that’s the very reason he can’t sell it, I guess.”","“Landlord,” said I, going up to him as cool as Mt. Hecla in a snow-storm—“landlord, stop whittling. You and I must understand one another, and that too without delay. I come to your house and want a bed; you tell me you can only give me half a one; that the other half belongs to a certain harpooneer. And about this harpooneer, whom I have not yet seen, you persist in telling me the most mystifying and exasperating stories tending to beget in me an uncomfortable feeling towards the man whom you design for my bedfellow—a sort of connexion, landlord, which is an intimate and confidential one in the highest degree. I now demand of you to speak out and tell me who and what this harpooneer is, and whether I shall be in all respects safe to spend the night with him. And in the first place, you will be so good as to unsay that story about selling his head, which if true I take to be good evidence that this harpooneer is stark mad, and I’ve no idea of sleeping with a madman; and you, sir, you I mean, landlord, you, sir, by trying to induce me to do so knowingly, would thereby render yourself liable to a criminal prosecution.”","“Wall,” said the landlord, fetching a long breath, “that’s a purty long sarmon for a chap that rips a little now and then. But be easy, be easy, this here harpooneer I have been tellin’ you of has just arrived from the south seas, where he bought up a lot of ’balmed New Zealand heads (great curios, you know), and he’s sold all on ’em but one, and that one he’s trying to sell to-night, cause to-morrow’s Sunday, and it would not do to be sellin’ human heads about the streets when folks is goin’ to churches. He wanted to, last Sunday, but I stopped him just as he was goin’ out of the door with four heads strung on a string, for all the airth like a string of inions.”","This account cleared up the otherwise unaccountable mystery, and showed that the landlord, after all, had had no idea of fooling me—but at the same time what could I think of a harpooneer who stayed out of a Saturday night clean into the holy Sabbath, engaged in such a cannibal business as selling the heads of dead idolators?","“Depend upon it, landlord, that harpooneer is a dangerous man.”","“He pays reg’lar,” was the rejoinder. “But come, it’s getting dreadful late, you had better be turning flukes—it’s a nice bed; Sal and me slept in that ere bed the night we were spliced. There’s plenty of room for two to kick about in that bed; it’s an almighty big bed that. Why, afore we give it up, Sal used to put our Sam and little Johnny in the foot of it. But I got a dreaming and sprawling about one night, and somehow, Sam got pitched on the floor, and came near breaking his arm. Arter that, Sal said it wouldn’t do. Come along here, I’ll give ye a glim in a jiffy;” and so saying he lighted a candle and held it towards me, offering to lead the way. But I stood irresolute; when looking at a clock in the corner, he exclaimed “I vum it’s Sunday—you won’t see that harpooneer to-night; he’s come to anchor somewhere—come along then; do come; won’t ye come?”","I considered the matter a moment, and then up stairs we went, and I was ushered into a small room, cold as a clam, and furnished, sure enough, with a prodigious bed, almost big enough indeed for any four harpooneers to sleep abreast.","“There,” said the landlord, placing the candle on a crazy old sea chest that did double duty as a wash-stand and centre table; “there, make yourself comfortable now, and good night to ye.” I turned round from eyeing the bed, but he had disappeared.","Folding back the counterpane, I stooped over the bed. Though none of the most elegant, it yet stood the scrutiny tolerably well. I then glanced round the room; and besides the bedstead and centre table, could see no other furniture belonging to the place, but a rude shelf, the four walls, and a papered fireboard representing a man striking a whale. Of things not properly belonging to the room, there was a hammock lashed up, and thrown upon the floor in one corner; also a large seaman’s bag, containing the harpooneer’s wardrobe, no doubt in lieu of a land trunk. Likewise, there was a parcel of outlandish bone fish hooks on the shelf over the fire-place, and a tall harpoon standing at the head of the bed.","But what is this on the chest? I took it up, and held it close to the light, and felt it, and smelt it, and tried every way possible to arrive at some satisfactory conclusion concerning it. I can compare it to nothing but a large door mat, ornamented at the edges with little tinkling tags something like the stained porcupine quills round an Indian moccasin. There was a hole or slit in the middle of this mat, as you see the same in South American ponchos. But could it be possible that any sober harpooneer would get into a door mat, and parade the streets of any Christian town in that sort of guise? I put it on, to try it, and it weighed me down like a hamper, being uncommonly shaggy and thick, and I thought a little damp, as though this mysterious harpooneer had been wearing it of a rainy day. I went up in it to a bit of glass stuck against the wall, and I never saw such a sight in my life. I tore myself out of it in such a hurry that I gave myself a kink in the neck.","I sat down on the side of the bed, and commenced thinking about this head-peddling harpooneer, and his door mat. After thinking some time on the bed-side, I got up and took off my monkey jacket, and then stood in the middle of the room thinking. I then took off my coat, and thought a little more in my shirt sleeves. But beginning to feel very cold now, half undressed as I was, and remembering what the landlord said about the harpooneer’s not coming home at all that night, it being so very late, I made no more ado, but jumped out of my pantaloons and boots, and then blowing out the light tumbled into bed, and commended myself to the care of heaven.","Whether that mattress was stuffed with corn-cobs or broken crockery, there is no telling, but I rolled about a good deal, and could not sleep for a long time. At last I slid off into a light doze, and had pretty nearly made a good offing towards the land of Nod, when I heard a heavy footfall in the passage, and saw a glimmer of light come into the room from under the door.","Lord save me, thinks I, that must be the harpooneer, the infernal head-peddler. But I lay perfectly still, and resolved not to say a word till spoken to. Holding a light in one hand, and that identical New Zealand head in the other, the stranger entered the room, and without looking towards the bed, placed his candle a good way off from me on the floor in one corner, and then began working away at the knotted cords of the large bag I before spoke of as being in the room. I was all eagerness to see his face, but he kept it averted for some time while employed in unlacing the bag’s mouth. This accomplished, however, he turned round—when, good heavens! what a sight! Such a face! It was of a dark, purplish, yellow colour, here and there stuck over with large blackish looking squares. Yes, it’s just as I thought, he’s a terrible bedfellow; he’s been in a fight, got dreadfully cut, and here he is, just from the surgeon. But at that moment he chanced to turn his face so towards the light, that I plainly saw they could not be sticking-plasters at all, those black squares on his cheeks. They were stains of some sort or other. At first I knew not what to make of this; but soon an inkling of the truth occurred to me. I remembered a story of a white man—a whaleman too—who, falling among the cannibals, had been tattooed by them. I concluded that this harpooneer, in the course of his distant voyages, must have met with a similar adventure. And what is it, thought I, after all! It’s only his outside; a man can be honest in any sort of skin. But then, what to make of his unearthly complexion, that part of it, I mean, lying round about, and completely independent of the squares of tattooing. To be sure, it might be nothing but a good coat of tropical tanning; but I never heard of a hot sun’s tanning a white man into a purplish yellow one. However, I had never been in the South Seas; and perhaps the sun there produced these extraordinary effects upon the skin. Now, while all these ideas were passing through me like lightning, this harpooneer never noticed me at all. But, after some difficulty having opened his bag, he commenced fumbling in it, and presently pulled out a sort of tomahawk, and a seal-skin wallet with the hair on. Placing these on the old chest in the middle of the room, he then took the New Zealand head—a ghastly thing enough—and crammed it down into the bag. He now took off his hat—a new beaver hat—when I came nigh singing out with fresh surprise. There was no hair on his head—none to speak of at least—nothing but a small scalp-knot twisted up on his forehead. His bald purplish head now looked for all the world like a mildewed skull. Had not the stranger stood between me and the door, I would have bolted out of it quicker than ever I bolted a dinner.","Even as it was, I thought something of slipping out of the window, but it was the second floor back. I am no coward, but what to make of this head-peddling purple rascal altogether passed my comprehension. Ignorance is the parent of fear, and being completely nonplussed and confounded about the stranger, I confess I was now as much afraid of him as if it was the devil himself who had thus broken into my room at the dead of night. In fact, I was so afraid of him that I was not game enough just then to address him, and demand a satisfactory answer concerning what seemed inexplicable in him.","Meanwhile, he continued the business of undressing, and at last showed his chest and arms. As I live, these covered parts of him were checkered with the same squares as his face; his back, too, was all over the same dark squares; he seemed to have been in a Thirty Years’ War, and just escaped from it with a sticking-plaster shirt. Still more, his very legs were marked, as if a parcel of dark green frogs were running up the trunks of young palms. It was now quite plain that he must be some abominable savage or other shipped aboard of a whaleman in the South Seas, and so landed in this Christian country. I quaked to think of it. A peddler of heads too—perhaps the heads of his own brothers. He might take a fancy to mine—heavens! look at that tomahawk!","But there was no time for shuddering, for now the savage went about something that completely fascinated my attention, and convinced me that he must indeed be a heathen. Going to his heavy grego, or wrapall, or dreadnaught, which he had previously hung on a chair, he fumbled in the pockets, and produced at length a curious little deformed image with a hunch on its back, and exactly the colour of a three days’ old Congo baby. Remembering the embalmed head, at first I almost thought that this black manikin was a real baby preserved in some similar manner. But seeing that it was not at all limber, and that it glistened a good deal like polished ebony, I concluded that it must be nothing but a wooden idol, which indeed it proved to be. For now the savage goes up to the empty fire-place, and removing the papered fire-board, sets up this little hunch-backed image, like a tenpin, between the andirons. The chimney jambs and all the bricks inside were very sooty, so that I thought this fire-place made a very appropriate little shrine or chapel for his Congo idol.","I now screwed my eyes hard towards the half hidden image, feeling but ill at ease meantime—to see what was next to follow. First he takes about a double handful of shavings out of his grego pocket, and places them carefully before the idol; then laying a bit of ship biscuit on top and applying the flame from the lamp, he kindled the shavings into a sacrificial blaze. Presently, after many hasty snatches into the fire, and still hastier withdrawals of his fingers (whereby he seemed to be scorching them badly), he at last succeeded in drawing out the biscuit; then blowing off the heat and ashes a little, he made a polite offer of it to the little negro. But the little devil did not seem to fancy such dry sort of fare at all; he never moved his lips. All these strange antics were accompanied by still stranger guttural noises from the devotee, who seemed to be praying in a sing-song or else singing some pagan psalmody or other, during which his face twitched about in the most unnatural manner. At last extinguishing the fire, he took the idol up very unceremoniously, and bagged it again in his grego pocket as carelessly as if he were a sportsman bagging a dead woodcock.","All these queer proceedings increased my uncomfortableness, and seeing him now exhibiting strong symptoms of concluding his business operations, and jumping into bed with me, I thought it was high time, now or never, before the light was put out, to break the spell in which I had so long been bound.","But the interval I spent in deliberating what to say, was a fatal one. Taking up his tomahawk from the table, he examined the head of it for an instant, and then holding it to the light, with his mouth at the handle, he puffed out great clouds of tobacco smoke. The next moment the light was extinguished, and this wild cannibal, tomahawk between his teeth, sprang into bed with me. I sang out, I could not help it now; and giving a sudden grunt of astonishment he began feeling me.","Stammering out something, I knew not what, I rolled away from him against the wall, and then conjured him, whoever or whatever he might be, to keep quiet, and let me get up and light the lamp again. But his guttural responses satisfied me at once that he but ill comprehended my meaning.","“Who-e debel you?”—he at last said—“you no speak-e, dam-me, I kill-e.” And so saying the lighted tomahawk began flourishing about me in the dark.","“Landlord, for God’s sake, Peter Coffin!” shouted I. “Landlord! Watch! Coffin! Angels! save me!”","“Speak-e! tell-ee me who-ee be, or dam-me, I kill-e!” again growled the cannibal, while his horrid flourishings of the tomahawk scattered the hot tobacco ashes about me till I thought my linen would get on fire. But thank heaven, at that moment the landlord came into the room light in hand, and leaping from the bed I ran up to him.","“Don’t be afraid now,” said he, grinning again, “Queequeg here wouldn’t harm a hair of your head.”","“Stop your grinning,” shouted I, “and why didn’t you tell me that that infernal harpooneer was a cannibal?”","“I thought ye know’d it;—didn’t I tell ye, he was a peddlin’ heads around town?—but turn flukes again and go to sleep. Queequeg, look here—you sabbee me, I sabbee—you this man sleepe you—you sabbee?”","“Me sabbee plenty”—grunted Queequeg, puffing away at his pipe and sitting up in bed.","“You gettee in,” he added, motioning to me with his tomahawk, and throwing the clothes to one side. He really did this in not only a civil but a really kind and charitable way. I stood looking at him a moment. For all his tattooings he was on the whole a clean, comely looking cannibal. What’s all this fuss I have been making about, thought I to myself—the man’s a human being just as I am: he has just as much reason to fear me, as I have to be afraid of him. Better sleep with a sober cannibal than a drunken Christian.","“Landlord,” said I, “tell him to stash his tomahawk there, or pipe, or whatever you call it; tell him to stop smoking, in short, and I will turn in with him. But I don’t fancy having a man smoking in bed with me. It’s dangerous. Besides, I ain’t insured.”","This being told to Queequeg, he at once complied, and again politely motioned me to get into bed—rolling over to one side as much as to say—“I won’t touch a leg of ye.”","“Good night, landlord,” said I, “you may go.”","I turned in, and never slept better in my life."]}]}};
+</script>
+<script>
+'use strict';
+// ---------- data ----------
+const THEMES={Blood:['#fff8f0','#261518','#991b32'],Ink:['#ffffff','#101010'],Linen:['#f6e7c9','#392416'],Sage:['#d8e6d7','#142f28'],Slate:['#dfe8f5','#152d50'],Ember:['#311a19','#ffd6b6'],Night:['#111519','#e0e5ea']};
+const HL={yellow:'#f2c230',green:'#5cbf73',blue:'#4d9eeb',red:'#e6545c',purple:'#a86bd9'};
+const FONTS={Literata:"'Literata','Iowan Old Style','Palatino Linotype',Georgia,serif",'Noto Serif':"'Noto Serif','Charter','Cambria',Georgia,serif",Sans:"system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"};
+const MARGINS={Narrow:14,Medium:24,Wide:38};
+const SIZES={phone:[390,844],landscape:[844,390],tablet:[1194,834]};
+const LOOK0={theme:'Blood',contrast:'Full',rules:'Bold',corners:'Soft',uiSize:'Default',dark:'Off'};
+const TYPE0={size:19,font:'Literata',spacing:1.5,margins:'Medium',align:'Left',hyph:'On',flow:'Pages',columns:'Auto',publisher:'On'};
+const DEV0={taps:'Back · Next',swipe:'On',pageButtons:false,swap:false,longPress:500,quiet:false,sidebar:'Docked when wide',side:'Left',backStrip:'On the page'};
+const MARK0={color:'yellow',style:'Shaded'};
+const SYNC0={place:true,highlights:true,settings:true};
+const BOOKS=[
+ {id:'warpeace',t:'War and Peace',a:'Leo Tolstoy',st:'reading',coll:['Russians']},
+ {id:'moby',t:'Moby-Dick',a:'Herman Melville',st:'reading',where:'Ch. 3 · The Spouter-Inn',from:'Set on this phone 2 h ago'},
+ {id:'anna',t:'Anna Karenina',a:'Leo Tolstoy',st:'reading',choose:true,coll:['Russians']},
+ {id:'dubliners',t:'Dubliners',a:'James Joyce',st:'reading',where:'“Araby”',cloud:true,coll:['Book club']},
+ {id:'mid',t:'Middlemarch',a:'George Eliot',st:'new',coll:['Book club']},
+ {id:'bleak',t:'Bleak House',a:'Charles Dickens',st:'new'},
+ {id:'karamazov',t:'The Brothers Karamazov',a:'Fyodor Dostoevsky',st:'finished',hls:12,coll:['Russians']},
+ {id:'pride',t:'Pride and Prejudice',a:'Jane Austen',st:'finished',trash:true}
+];
+const ART=[
+ r=>`<circle cx="86" cy="41" r="28"/>${r(8,i=>`<path d="M0 ${55+i*5} L45 ${32+i*6} 90 ${63+i*4} 140 ${39+i*6} V105H0Z" stroke="var(--paper)" stroke-width="1.5"/>`)}`,
+ r=>`<path d="M62 81Q72 40 24 23L6 5Q49 5 70 28Q81 4 134 6L117 23Q75 41 81 81Z"/>${r(6,i=>`<path d="M0 ${68+i*7}q18 -11 35 0t35 0t35 0t35 0v8H0" stroke="var(--paper)"/>`)}`,
+ r=>`<circle cx="70" cy="34" r="27"/>${r(12,i=>`<path d="M0 ${57+i*4}H140" stroke="currentColor"/>`)}<path d="M15 105L68 54H72L125 105Z"/><path d="M35 105L70 58L105 105Z" fill="var(--paper)"/>`,
+ r=>r(6,i=>`<path d="M${i*24} 104v-${48+i%3*10}l12 -14 12 14V104Z"/>`),
+ r=>r(18,i=>`<ellipse cx="70" cy="51" rx="15" ry="47" transform="rotate(${10*i} 70 51)" fill="none" stroke="currentColor" stroke-width="2"/>`),
+ r=>r(7,i=>`<path d="M${i*20} 105v-${55+i%2*28}h14V105Z"/>`),
+ r=>r(3,i=>`<path d="M${i*46+3} 99V53q0 -18 21 -41q21 23 21 41v46Z"/>`),
+ r=>r(12,i=>`<circle cx="${i*7+30}" cy="52" r="28" fill="none" stroke="currentColor" stroke-width="2"/>`)
+];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function jacket(b){
+ const n=BOOKS.indexOf(b),rep=(k,f)=>Array.from({length:k},(_,i)=>f(i)).join('');
+ const inv=[1,3,6].includes(n);
+ const words=b.t.split(' ');const l1=words.length>2?words.slice(0,-1).join(' '):words[0],l2=words.length>2?words.at(-1):words[1]||'';
+ return `<svg class="jacket" viewBox="0 0 140 208" aria-hidden="true" fill="currentColor" style="${inv?'color:var(--paper);background:var(--ink)':'color:var(--red)'}"><g transform="translate(0 6)">${ART[n](rep)}</g><path d="M6 118H134" stroke="currentColor" stroke-width="3"/><text x="12" y="148" font-family="Georgia,serif" font-weight="700" font-size="${l1.length>9?15:19}">${esc(l1)}</text><text x="12" y="170" font-family="Georgia,serif" font-weight="700" font-size="19">${esc(l2)}</text><text x="12" y="194" font-family="monospace" font-size="9" letter-spacing="1">${esc(b.a.toUpperCase())}</text></svg>`;
+}
+const IC={back:'<path d="M15 5l-7 7 7 7"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',search:'<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',toc:'<path d="M4 6h16M4 12h16M4 18h10"/>',mark:'<path d="M5 19h14M7 15l8-8 3 3-8 8H7z"/>',home:'<path d="M4 11l8-7 8 7v9H4z"/>',grid:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',list:'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>',quiet:'<path d="M4 7h16M4 17h16" stroke-dasharray="2 3"/><path d="M8 12h8"/>',cloud:'<path d="M7 18h10a4 4 0 000-8 6 6 0 00-11.5 1.5A3.5 3.5 0 007 18zM12 11v6M9.5 14.5L12 17l2.5-2.5"/>',plus:'<path d="M12 5v14M5 12h14"/>',bk:'<path d="M15 18l-6-6 6-6"/>',home2:'<circle cx="12" cy="12" r="7"/>',sq:'<rect x="6" y="6" width="12" height="12" rx="1"/>',note:'<path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="1"/><path d="M4 16V4h12"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'};
+const ic=(n,l)=>`<svg class="ic" viewBox="0 0 24 24" ${l?`role="img" aria-label="${l}"`:'aria-hidden="true"'}>${IC[n]}</svg>`;
+
+// ---------- state (in memory only: works in a sandboxed iframe) ----------
+let S;
+function fresh(){
+ const hash=new URLSearchParams(location.hash.slice(1));
+ S={plat:hash.get('plat')==='ios'?'ios':'android',size:'phone',screen:'library',lib:'home',filter:'All books',sort:'Recent',query:'',
+  look:{...LOOK0},type0:{...TYPE0},dev:{...DEV0},mark:{...MARK0},sync:{...SYNC0},
+  books:{warpeace:{type:null,place:{g:firstPara('warpeace',1),o:0},hl:[]},moby:{type:null,place:{g:firstPara('moby',2),o:0},hl:[]}},
+  book:null,chrome:false,panel:null,sidebar:null,sideTab:'Contents',ret:null,sel:null,editHl:null,
+  sheet:null,dlg:null,arm:null,audio:false,vol:7,syncLine:'none',info:null,settingsFrom:'library',search:'',here:null,
+  trash:['pride'],queue:['mid','bleak'],removed:[],annaPlace:null,dubState:'cloud',firstButtonTurn:true,offer:null,conflict:true};
+}
+function firstPara(id,ch){let g=0;for(let c=0;c<ch;c++)g+=TEXT[id].chapters[c].p.length;return g}
+const P=()=>S.books[S.book];
+const eff=id=>({...S.type0,...(S.books[id||S.book]?.type||{})});
+const ownType=id=>!!S.books[id||S.book]?.type&&Object.keys(S.books[id||S.book].type).length>0;
+
+// ---------- shell ----------
+const $=q=>document.querySelector(q);
+const phone=$('#phone'),app=$('#app'),layer=$('#layer');
+function dims(){return SIZES[S.size]}
+function isFill(){return innerWidth<560&&S.size==='phone'}
+function W(){return isFill()?innerWidth:dims()[0]}
+function fit(){
+ const fill=isFill();document.body.classList.toggle('fill',fill);
+ const frame=$('#frame'),wrap=$('#wrap');
+ const [w,h]=fill?[innerWidth,innerHeight]:dims();
+ frame.style.width=w+'px';frame.style.height=h+'px';
+ let sc=1;
+ if(!fill){const ctlW=innerWidth>900?324:0;sc=Math.min(1,(innerWidth-48-ctlW)/(w+24),(innerHeight-40)/(h+24))}
+ frame.style.transform=`scale(${sc})`;wrap.style.width=w*sc+'px';wrap.style.height=h*sc+'px';
+ $('#ctl').style.display=fill?'':(innerWidth>900?'block':'none');
+ const left=S.plat==='ios';
+ const up=$('#hwUp'),down=$('#hwDown');
+ for(const [b,t] of [[up,S.size==='phone'?150:120],[down,S.size==='phone'?220:180]]){b.style.top=t+'px';b.style.height='56px';b.style.left=left?'-14px':'';b.style.right=left?'':'-14px'}
+}
+function shell(){
+ const t=THEMES[S.look.theme]||THEMES.Blood;
+ let [paper,ink,accent]=t;
+ if(S.look.dark==='Follow system'&&matchMedia('(prefers-color-scheme: dark)').matches)[paper,ink,accent]=THEMES.Night;
+ const mix=(a,b,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-k)+parseInt(b.slice(i,i+2),16)*k).toString(16).padStart(2,'0')).join('');
+ const inkC=S.look.contrast==='Soft'?mix(ink,paper,.2):ink;
+ phone.style.setProperty('--paper',paper);phone.style.setProperty('--ink',inkC);phone.style.setProperty('--red',accent||inkC);
+ phone.style.setProperty('--radius',S.look.corners==='Soft'?'6px':'0px');phone.style.setProperty('--ui',S.look.uiSize==='Large'?1.15:1);
+ phone.className=S.plat+(S.look.rules==='Fine'?' fine':'')+(S.screen==='reader'&&S.dev.quiet?' quietSys':'');
+ $('#frame').className=S.plat;
+ const quietR=S.screen==='reader'&&S.dev.quiet;
+ const top=quietR?0:(S.plat==='ios'?50:32), bot=S.plat==='ios'?(quietR?0:30):(quietR?0:44);
+ phone.style.setProperty('--top',top+'px');phone.style.setProperty('--bot',bot+'px');
+ $('#navbar').innerHTML=S.plat==='android'?`<button data-a="sysback" aria-label="Android Back">${ic('bk')}</button><button aria-label="Home (not simulated)" tabindex="-1">${ic('home2')}</button><button aria-label="Recents (not simulated)" tabindex="-1">${ic('sq')}</button>`:'';
+ $('.island').innerHTML=S.plat==='ios'?'':'';
+}
+
+// ---------- library ----------
+const B=id=>BOOKS.find(b=>b.id===id);
+function placeWords(id){
+ if(!TEXT[id])return '';
+ const pos=S.books[id].place,{ch}=chOf(id,pos.g);
+ const c=TEXT[id].chapters[ch];
+ return id==='warpeace'?`Book One · ${c.title}`:`${c.part.replace('Chapter','Ch.')} · ${c.title}`;
+}
+function frac(id){const pos=S.books[id].place;return Math.min(1,(pos.g+.5)/totalParas(id))}
+function totalParas(id){return TEXT[id].chapters.reduce((n,c)=>n+c.p.length,0)}
+function status(b){if(b.id==='anna'&&!S.annaPlace)return 'Choose where to continue';if(b.id==='dubliners'&&S.dubState==='cloud')return 'In library only';return {reading:'Reading',new:'New',finished:'Finished'}[b.st]}
+function visibleBooks(){return BOOKS.filter(b=>!S.trash.includes(b.id))}
+function library(){
+ const L=S.lib;
+ const sync=S.syncLine==='none'?'':`<div class="syncline" role="status">${S.syncLine}</div>`;
+ const tabs=[['home','home','Home'],['covers','grid','Covers'],['index','list','Index']];
+ let body;
+ if(L==='home'){
+  const w=B('warpeace'),q=S.queue.map(B).filter(b=>!S.trash.includes(b.id));
+  const prog=['moby','anna','dubliners'].map(B).filter(b=>!S.trash.includes(b.id));
+  body=`<div class="section">Continue</div>
+  <button class="hero" data-a="open" data-id="warpeace"><span style="width:108px;flex:none">${jacket(w)}</span><span style="flex:1;min-width:0"><strong>${w.t}</strong><span class="who">${w.a}</span><span class="where">${placeWords('warpeace')}<br><span class="meta">On this phone · just now</span></span><span class="meter" aria-hidden="true"><i style="width:${Math.round(frac('warpeace')*100)}%"></i></span><span class="solid" style="margin-top:12px">Continue reading</span></span></button>
+  <div class="section">In progress</div>${prog.map(b=>row(b)).join('')}
+  <div class="section" style="margin-top:8px">Up next<small>On this phone</small></div>${q.length?q.map((b,i)=>row(b,i+1)).join(''):'<p class="meta">Add books to Up next from their details.</p>'}
+  <div class="section" style="margin-top:8px">All books</div><button class="row" data-a="lib" data-v="index"><span class="grow"><b>All ${visibleBooks().length} books</b><span class="who">Covers or Index, with search and filters</span></span>›</button>`;
+ } else {
+  const books=filtered();
+  const opts=(k,list)=>`<select aria-label="${k}" data-k="${k}">${list.map(v=>`<option ${S[k]===v?'selected':''}>${v}</option>`).join('')}</select>`;
+  body=`<div class="tools" style="margin:0 -18px"><input type="search" placeholder="Title or author" aria-label="Search title or author" value="${esc(S.query)}" data-k="query">${opts('filter',['All books','Reading','Up next','New','Finished','Russians','Book club'])}${opts('sort',['Recent','Title','Author','Added'])}</div>
+  <div class="section"><span>${books.length} ${books.length===1?'book':'books'}</span>${S.query||S.filter!=='All books'?'<button class="link" data-a="clearf">Show all</button>':''}</div>
+  ${!books.length?'<p class="empty">No books match.</p>':L==='covers'?`<div class="covers" style="--cols:${W()>700?5:3}">${books.map(b=>`<button data-a="book" data-id="${b.id}" aria-label="${esc(b.t)}, ${status(b)}">${jacket(b)}${b.cloud&&S.dubState==='cloud'?`<span class="cloud">${ic('cloud')}</span>`:''}<span class="meta">${status(b)}</span></button>`).join('')}</div>`:books.map(b=>row(b)).join('')}
+  ${S.trash.length&&L==='index'?`<div class="section" style="margin-top:14px">Trash<small>${S.trash.length}</small></div>${S.trash.map(id=>`<div class="row"><span class="grow"><b>${B(id).t}</b><span class="who">Restore keeps the place, highlights and collections.</span></span><button class="outline" data-a="restore" data-id="${id}">Restore</button></div>`).join('')}`:''}`;
+ }
+ return `<section class="shelf"><div class="mast"><h1>Library</h1><button data-a="addbooks" aria-label="Add books from Files">${ic('plus')}</button><button data-a="libsearch" aria-label="Search library">${ic('search')}</button><button data-a="settings" aria-label="Settings">${ic('gear')}</button></div>${sync}
+ <div class="body scroll">${body}</div>
+ <nav class="tabs" aria-label="Library views">${tabs.map(([k,i,l])=>`<button data-a="lib" data-v="${k}" aria-pressed="${L===k}">${ic(i)}${l}</button>`).join('')}</nav></section>`;
+}
+function row(b,n){
+ const st=status(b);
+ const sub=b.id==='warpeace'?placeWords('warpeace'):b.id==='moby'?`${placeWords('moby')} · ${b.from}`:b.id==='anna'?(S.annaPlace||'Mac and this phone moved'):b.id==='dubliners'?(S.dubState==='cloud'?'“Araby” · tap to download':'“Araby”'):b.a;
+ const tag=b.id==='anna'&&!S.annaPlace?'<span class="tag red">Choose place</span>':b.cloud&&S.dubState==='cloud'?`<span class="tag" aria-label="In library only">${ic('cloud')}</span>`:b.hls?`<span class="tag${b.id==='karamazov'&&S.conflict?' red':''}">${b.id==='karamazov'&&S.conflict?'1 changed':b.hls+' highlights'}</span>`:'';
+ return `<button class="row" data-a="book" data-id="${b.id}">${n?`<span class="num">${String(n).padStart(2,'0')}</span>`:''}<span class="grow"><b>${esc(b.t)}</b><span class="who">${n?b.a:sub}</span></span>${tag||(n?'':`<span class="meta">${st}</span>`)}</button>`;
+}
+function filtered(){
+ const q=S.query.trim().toLowerCase();
+ let l=visibleBooks().filter(b=>!q||(b.t+' '+b.a).toLowerCase().includes(q));
+ const f=S.filter;
+ if(f==='Up next')l=l.filter(b=>S.queue.includes(b.id));
+ else if(['Reading','New','Finished'].includes(f))l=l.filter(b=>b.st===f.toLowerCase());
+ else if(f!=='All books')l=l.filter(b=>(b.coll||[]).includes(f));
+ if(S.sort==='Title')l.sort((a,b)=>a.t.localeCompare(b.t));
+ if(S.sort==='Author')l.sort((a,b)=>a.a.split(' ').at(-1).localeCompare(b.a.split(' ').at(-1)));
+ if(S.sort==='Added')l.reverse();
+ return l;
+}
+function bookSheet(id){
+ const b=B(id),inQ=S.queue.includes(id),canRead=!!TEXT[id];
+ return `<div class="scrim" data-a="close"></div><section class="sheet" role="dialog" aria-modal="true" aria-label="${esc(b.t)}">
+ <div class="sh"><h2>${esc(b.t)}</h2><button class="info" data-a="close" aria-label="Close">${ic('close')}</button></div>
+ <div class="sb scroll"><div style="display:flex;gap:14px;align-items:flex-start"><div style="width:96px;flex:none">${jacket(b)}</div><div><div>${b.a}</div><p class="meta">${status(b)}${b.coll?` · ${b.coll.join(', ')}`:''}</p>${canRead?'':'<p class="meta">This sample has pages for War and Peace and Moby-Dick only.</p>'}</div></div>
+ ${id==='karamazov'&&S.conflict?`<div class="card" style="border:2px solid var(--red)"><span class="label" style="color:var(--red)">Changed on another device · 1 of 1</span><q style="color:var(--ink)">Love in action is a harsh and dreadful thing compared with love in dreams.</q><div class="cmp"><div><b>This phone</b>Yellow · note “the heart of the book”</div><div><b>Mac · today 07:40</b>Red · no note</div></div><div class="two" style="display:flex;gap:8px;margin-top:10px"><button class="outline" style="flex:1" data-a="kmine">Keep mine</button><button class="solid" style="flex:1" data-a="kmac">Use Mac's</button></div></div>`:''}
+ <div style="display:grid;gap:8px;margin-top:14px">${canRead?`<button class="solid" data-a="open" data-id="${id}">Open</button>`:`<button class="solid" disabled style="opacity:.5">Open · not in this sample</button>`}
+ <button class="outline" data-a="queue" data-id="${id}">${inQ?'Remove from Up next':'Add to Up next'}</button>
+ <button class="outline" data-a="trash" data-id="${id}">Remove from library</button></div></div></section>`;
+}
+function importSheet(){
+ const rows=[['middlemarch.epub','Added','Middlemarch is in All books. Its cover fills in shortly.'],['moby-dick.epub','Already in library','The same book is already here. Nothing was copied.','<button class="outline" data-a="open" data-id="moby">Open</button>'],['notes.pdf','Not an EPUB','Sanguine reads EPUB files only.'],['broken.epub','Damaged','The file could not be read. Try exporting it again.']];
+ return `<div class="scrim" data-a="close"></div><section class="sheet" role="dialog" aria-modal="true" aria-label="Import summary"><div class="sh"><div style="flex:1"><h2>Added 1 of 4 files</h2><span class="meta">From Files · each file is reported once</span></div><button class="info" data-a="close" aria-label="Close">${ic('close')}</button></div>
+ <div class="sb scroll">${rows.map(([f,st,why,btn])=>`<div class="row"><span class="grow"><b style="font:600 14px var(--mono)">${f}</b><span class="who">${why}</span></span>${btn||`<span class="tag${st==='Added'?' red':''}">${st}</span>`}</div>`).join('')}</div><div class="sf"><button class="solid" data-a="close">Done</button></div></section>`;
+}
+function chooseSheet(){
+ return `<div class="scrim" data-a="close"></div><section class="sheet" role="dialog" aria-modal="true" aria-label="Choose where to continue">
+ <div class="sh"><div style="flex:1"><h2>Choose where to continue</h2><span class="meta">Anna Karenina · both devices moved</span></div><button class="info" data-a="close" aria-label="Decide later">${ic('close')}</button></div>
+ <div class="sb scroll"><p class="help" style="font-size:13px;color:var(--muted);margin:8px 0 0">Nothing is chosen for you. The other place stays available as Back to… after you pick.</p>
+ <div class="card"><span class="label">This phone · today 08:05</span><b>Part Five · Chapter 7</b><q>Vronsky and Anna had been travelling for three months together in Europe…</q><button class="outline" style="width:100%" data-a="pick" data-v="phone">Continue here</button></div>
+ <div class="card"><span class="label">Mac · yesterday 22:10</span><b>Part Five · Chapter 3</b><q>Levin did not believe in that easy way of approaching the sacrament…</q><button class="outline" style="width:100%" data-a="pick" data-v="mac">Continue from Mac's place</button></div></div></section>`;
+}
+function dubSheet(){
+ const st=S.dubState;
+ if(st==='downloading')return `<div class="scrim"></div><section class="sheet" role="dialog" aria-modal="true" aria-label="Downloading Dubliners"><div class="sh"><h2>Downloading Dubliners</h2></div><div class="sb"><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${S.dubPct}"><i style="width:${S.dubPct}%"></i></div><p class="meta">${S.dubPct}% · 412 KB of 1.1 MB. Reading works offline after this.</p></div><div class="sf"><button class="outline" data-a="dubcancel">Cancel</button></div></section>`;
+ return `<div class="scrim" data-a="close"></div><section class="sheet" role="dialog" aria-modal="true" aria-label="Can't find your place"><div class="sh"><h2>Can't find your place in this copy</h2></div><div class="sb"><p style="font-size:14px">Your place was in “Araby”, but this copy of Dubliners is different. Sanguine keeps the saved place and does not guess from a percentage.</p></div><div class="sf"><div class="two"><button class="outline" data-a="dubopen" data-v="start">Start of book</button><button class="solid" data-a="dubopen" data-v="toc">Contents</button></div></div></section>`;
+}
+
+// ---------- reader: text, layout and positions ----------
+let R=null; // live reader DOM for S.book: {vp,flow,stride,n,pages,page}
+function chOf(id,g){let c=0,acc=0;for(const ch of TEXT[id].chapters){if(g<acc+ch.p.length)return {ch:c,start:acc};acc+=ch.p.length;c++}return {ch:c-1,start:acc-TEXT[id].chapters.at(-1).p.length}}
+function paraText(id,g){const {ch,start}=chOf(id,g);return TEXT[id].chapters[ch].p[g-start]}
+function paraHTML(g){
+ const t=paraText(S.book,g),marks=P().hl.filter(h=>h.g===g).map(h=>({...h,cls:''}));
+ if(S.sel&&S.sel.g===g)marks.push({...S.sel,id:'sel',cls:'sel'});
+ marks.sort((a,b)=>a.s-b.s);
+ let out='',i=0;
+ for(const m of marks){if(m.s<i)continue;out+=esc(t.slice(i,m.s))+`<mark data-h="${m.id}" class="${m.cls}" style="--hl:${HL[m.color]||HL.yellow}">${esc(t.slice(m.s,m.e))}</mark>`;i=m.e}
+ return out+esc(t.slice(i));
+}
+function bookHTML(){
+ let g=0,h='';
+ TEXT[S.book].chapters.forEach((c,ci)=>{
+  if(S.book==='warpeace'&&ci===0)h+=`<div class="part first">Book One: 1805</div>`;
+  h+=`<h2 data-ch="${ci}" class="${ci===0&&S.book!=='warpeace'?'first':''}">${S.book==='warpeace'?c.title.toUpperCase():`${c.part.toUpperCase()}<br>${esc(c.title)}`}</h2>`;
+  c.p.forEach(()=>{h+=`<p data-g="${g}">${paraHTML(g)}</p>`;g++});
+ });
+ return h+`<p class="end">End of this sample</p>`;
+}
+function readerShell(){
+ const t=eff(),q=S.dev.quiet;
+ return `<section class="reader${q?' quiet':''}" id="reader" aria-label="${esc(B(S.book).t)} reader">
+ <div class="rhead" aria-hidden="${q}"><span id="rh1"></span><span id="rh2"></span></div>
+ <div class="vp" id="vp" tabindex="0" aria-label="Page. Tap the left third for back, the middle for controls, the right third for next."><div class="flow${S.mark.style==='Underline'?' ul':''}" id="flow">${bookHTML()}</div></div>
+ <div class="rfoot" aria-hidden="${q}"><span id="rf1"></span><span class="ticks" id="ticks"></span><span id="rf2"></span></div></section>`;
+}
+function colsFor(t,w){
+ const mx=MARGINS[t.margins],gap=Math.round(t.size*2),colW=(w-2*mx-gap)/2,need=22.5*t.size; // about 45 characters per column
+ const fits=colW>=need;
+ if(t.flow==='Scroll')return {n:1,why:t.columns==='One'?'':'Scroll always shows one column.',fits,gap};
+ if(t.columns==='One')return {n:1,why:'',fits,gap};
+ if(t.columns==='Two')return {n:fits?2:1,why:fits?'':'Two · needs a wider screen, showing one',fits,gap};
+ return {n:fits?2:1,why:fits?'Auto · showing two':'Auto · showing one on this screen',fits,gap};
+}
+function applyType(){
+ const t=eff(),rd=$('#reader');if(!rd)return;
+ const s=rd.style;
+ s.setProperty('--font',FONTS[t.font]);s.setProperty('--fs',t.size+'px');s.setProperty('--lh',t.spacing);
+ s.setProperty('--al',t.align==='Justified'?'justify':'left');s.setProperty('--hy',t.hyph==='On'?'auto':'manual');
+ s.setProperty('--mx',MARGINS[t.margins]+'px');
+ const side=sideDocked()?Math.min(340,W()*.3):0;
+ rd.style.left=S.dev.side==='Left'?side+'px':'0';rd.style.right=S.dev.side==='Right'?side+'px':'0';
+ const vp=$('#vp'),flow=$('#flow'),c=colsFor(t,W()-side);
+ const fs=flow.style;
+ vp.classList.toggle('scrollmode',t.flow==='Scroll');
+ if(t.flow==='Scroll'){fs.cssText='';fs.paddingBottom='40vh'}
+ else{
+  const w=vp.clientWidth,h=vp.clientHeight;
+  fs.cssText=`width:${w}px;height:${h}px;column-count:${c.n};column-gap:${c.gap}px`;
+ }
+ R={vp,flow,cols:c,stride:vp.clientWidth+c.gap,mode:t.flow};
+ R.pages=t.flow==='Scroll'?Math.max(1,Math.ceil(flow.scrollHeight/vp.clientHeight)):Math.max(1,Math.round((vp.scrollWidth+c.gap)/R.stride));
+ chapterPages();
+}
+function scl(){return R.vp.getBoundingClientRect().width/R.vp.offsetWidth||1} // the frame may be scaled to fit
+function pageOfRect(r){
+ const k=scl();
+ if(R.mode==='Scroll')return Math.floor(((r.top-R.flow.getBoundingClientRect().top)/k+1)/R.vp.clientHeight);
+ return Math.floor(((r.left-R.flow.getBoundingClientRect().left)/k+1)/R.stride);
+}
+function textAt(el,off){ // range for char offset inside a paragraph
+ const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n,acc=0;
+ while((n=w.nextNode())){if(off<acc+n.length){const r=document.createRange();const o=Math.min(off-acc,n.length-1);r.setStart(n,Math.max(0,o));r.setEnd(n,Math.max(0,o)+1);return r}acc+=n.length}
+ const r=document.createRange();r.selectNodeContents(el);r.collapse(false);return r;
+}
+function rectOf(pos){const el=R.flow.querySelector(`[data-g="${pos.g}"]`);if(!el)return null;const rs=textAt(el,pos.o).getClientRects();return rs[0]||el.getBoundingClientRect()}
+function curPage(){return R.mode==='Scroll'?Math.floor(R.vp.scrollTop/R.vp.clientHeight):Math.round(R.vp.scrollLeft/R.stride)}
+function visibleStart(){ // first word on screen
+ const ps=[...R.flow.querySelectorAll('p[data-g]')],vr=R.vp.getBoundingClientRect();
+ const after=r=>R.mode==='Scroll'?r.bottom>vr.top+2:pageOfRect(r)>=curPage();
+ let el=ps.find(p=>{const rs=p.getClientRects();return rs.length&&after(rs[rs.length-1])});
+ if(!el)el=ps.at(-1);
+ const len=el.textContent.length;let lo=0,hi=len-1;
+ while(lo<hi){const m=(lo+hi)>>1;const r=textAt(el,m).getClientRects()[0];if(r&&after(r))hi=m;else lo=m+1}
+ const t=el.textContent;let o=lo;while(o>0&&!/\s/.test(t[o-1]))o--;
+ return {g:+el.dataset.g,o};
+}
+function goPos(pos){
+ const r=rectOf(pos);if(!r)return;
+ if(R.mode==='Scroll'){R.vp._prog=true;R.vp.scrollTop+=(r.top-R.vp.getBoundingClientRect().top)/scl();setTimeout(()=>R&&(R.vp._prog=false),300)}
+ else R.vp.scrollLeft=Math.max(0,Math.min(R.pages-1,pageOfRect(r)))*R.stride;
+ rstatus();
+}
+function goPage(n){
+ stick=null; n=Math.max(0,Math.min(R.pages-1,n));
+ if(R.mode==='Scroll')R.vp.scrollTop=n*R.vp.clientHeight;else R.vp.scrollLeft=n*R.stride;
+ rstatus();
+}
+function chapterPages(){
+ R.chStart=[...R.flow.querySelectorAll('h2[data-ch]')].map(h=>pageOfRect(h.getBoundingClientRect()));
+}
+function chapterAt(page){let c=0;R.chStart.forEach((p,i)=>{if(page>=p)c=i});return c}
+function chLabel(c){const ch=TEXT[S.book].chapters[c];return S.book==='warpeace'?ch.title:`${ch.part} · ${ch.title}`}
+function rstatus(){
+ if(!R)return;
+ const p=curPage(),c=chapterAt(p),next=R.chStart[c+1]??R.pages,left=Math.max(0,next-p-1);
+ const b=B(S.book);
+ $('#rh1').textContent=chLabel(c);$('#rh2').textContent=b.t;
+ $('#rf1').textContent=R.mode==='Scroll'?`Screen ${p+1} of ${R.pages}`:`p. ${p+1} of ${R.pages}`;
+ $('#rf2').textContent=left?`${left} ${left===1?'page':'pages'} left in chapter`:'Last page of chapter';
+ $('#ticks').innerHTML=`<b style="width:${(p+1)/R.pages*100}%"></b>`+R.chStart.slice(1).map(s=>`<i style="left:${s/R.pages*100}%"></i>`).join('');
+ const sc=$('#scrub');if(sc&&!S.preview){sc.max=R.pages;sc.value=p+1;$('#scrubl').textContent=`${p+1} / ${R.pages}`}
+}
+let stick=null; // the word kept on screen across layout changes until the reader turns or jumps
+function anchorNow(){return stick??visibleStart()}
+function relayout(anchor){
+ if(!R||S.screen!=='reader')return;
+ const a=anchor||anchorNow();stick=a;
+ applyType();goPos(a);
+}
+function savePlace(){P().place=visibleStart()}
+function turn(d,how){
+ if(!R)return;
+ const before=curPage();
+ if(R.mode==='Scroll'){
+  const lh=eff().size*eff().spacing;
+  const max=R.vp.scrollHeight-R.vp.clientHeight;
+  if(d>0&&R.vp.scrollTop>=max-2)return toast('End of this sample.');
+  R.vp.scrollTop+=d*(R.vp.clientHeight-lh);
+ } else {
+  if(d>0&&before>=R.pages-1)return toast('End of this sample. In the full book, turning past the last page marks it Finished.');
+  if(d<0&&before===0)return;
+  R.vp.scrollLeft=(before+d)*R.stride;
+ }
+ stick=null;S.sel=null;S.editHl=null;savePlace();rstatus();
+ say(how==='button'?`Page ${curPage()+1}`:'');
+}
+function jump(pos,why){
+ const from=visibleStart(),c=chapterAt(curPage());
+ S.ret={pos:from,label:chLabel(c),words:paraText(S.book,from.g).slice(from.o).split(/\s+/).slice(0,5).join(' '),page:curPage()+1,why};
+ goPos(pos);savePlace();stick=pos;
+}
+
+// ---------- reader overlays ----------
+function retStrip(bottom){
+ if(!S.ret||S.sheet||S.sel||S.editHl)return '';
+ if(S.dev.backStrip==='With controls only'&&!S.chrome)return '';
+ const r=rectOf(S.ret.pos),pg=r?pageOfRect(r)+1:S.ret.page;
+ return `<div class="ret" style="bottom:${bottom}"><button data-a="goback" aria-label="Back to ${esc(S.ret.label)}, ${esc(S.ret.words)}, page ${pg}">${ic('undo')}<span><b>Back to ${esc(S.ret.label)}</b> · p. ${pg} · “${esc(S.ret.words)}…”</span></button><button data-a="dropret" aria-label="Discard Back to point">${ic('close')}</button></div>`;
+}
+function chrome(){
+ const p=curPage(),c=chapterAt(p);
+ let prev='';
+ if(S.preview!=null){
+  const n=S.preview-1,pc=chapterAt(n);
+  prev=`<div class="preview" role="region" aria-label="Page preview"><span class="label">Preview · nothing moves until you choose Go</span><p>${esc(snippetAt(n))}…</p><span class="meta">${esc(chLabel(pc))} · p. ${n+1}</span><div class="btns" style="margin-top:8px"><button class="outline" data-a="prevcancel">Cancel</button><button class="solid" data-a="prevgo">Go to p. ${n+1}</button></div></div>`;
+ }
+ const q=S.dev.quiet;
+ return `<div class="ctop" role="toolbar" aria-label="Reading controls"><button data-a="tolib" aria-label="Back to Library">${ic('back')}</button><div class="ttl"><b>${esc(B(S.book).t)}</b><small>${esc(chLabel(c))}</small></div><button data-a="side" data-v="Contents" aria-label="Contents">${ic('toc')}</button><button data-a="side" data-v="Highlights" aria-label="Highlights">${ic('mark')}</button></div>
+ <div class="cbot">${prev}<div class="scrub"><label for="scrub" class="vh">Go to page</label><input type="range" id="scrub" min="1" max="${R.pages}" value="${S.preview??p+1}"><span id="scrubl">${S.preview??p+1} / ${R.pages}</span></div>
+ <div class="cbtns"><button data-a="aa" aria-label="Aa: text and page for this book, previewed on the page"><span class="aa">Aa</span>This book</button><button data-a="quiet" aria-pressed="${q}">${ic('quiet')}Quiet</button><button data-a="side" data-v="Contents">${ic('toc')}Contents</button><button data-a="settings" aria-label="Settings: all app settings, defaults and controls">${ic('gear')}Settings</button></div></div>`;
+}
+function snippetAt(n){
+ for(const el of R.flow.querySelectorAll('p[data-g]')){const rs=[...el.getClientRects()];const i=rs.findIndex(r=>pageOfRect(r)===n);if(i>=0){
+  const t=el.textContent;let lo=0,hi=t.length-1;while(lo<hi){const m=(lo+hi)>>1;const r=textAt(el,m).getClientRects()[0];if(r&&pageOfRect(r)>=n)hi=m;else lo=m+1}
+  return t.slice(lo).split(/\s+/).slice(0,16).join(' ')}}
+ return '';
+}
+function sideDocked(){return S.sidebar&&S.dev.sidebar==='Docked when wide'&&W()>=900}
+function sidebar(){
+ if(!S.sidebar)return '';
+ const docked=sideDocked(),tab=S.sideTab,c=chapterAt(curPage());
+ let list;
+ if(tab==='Contents'){
+  list=TEXT[S.book].chapters.map((ch,i)=>`${i===0&&S.book==='warpeace'?'<div class="toc part">Book One: 1805</div>':''}<button class="toc${i===c?' cur':''}" data-a="tocjump" data-v="${i}" ${i===c?'aria-current="true"':''}><span style="flex:1">${esc(chLabel(i))}</span><span class="meta">p. ${R.chStart[i]+1}</span></button>`).join('');
+ } else {
+  const hs=[...P().hl].sort((a,b)=>a.g-b.g||a.s-b.s);
+  list=hs.length?hs.map(h=>`<button class="hli" style="--hl:${HL[h.color]}" data-a="hljump" data-v="${h.id}"><span class="meta">${esc(chLabel(chOf(S.book,h.g).ch))}</span><q>${esc(paraText(S.book,h.g).slice(h.s,h.e))}</q>${h.note?`<span class="note">✎ ${esc(h.note)}</span>`:''}</button>`).join(''):`<p class="empty">No highlights yet. Press and hold a word on the page to highlight its sentence.</p>`;
+ }
+ const note=W()<900?`<p class="meta" style="padding:6px 16px;margin:0;border-bottom:var(--hair)">${S.dev.sidebar==='Docked when wide'?'Docks beside the page on wide screens. Here it opens over the page and closes after a pick.':'Opens over the page and closes after a pick.'}</p>`:'';
+ return `${docked?'':'<div class="scrim" data-a="closeside"></div>'}<aside class="side ${S.dev.side[0]}${docked?' docked':''}" ${docked?'':'role="dialog" aria-modal="true"'} aria-label="Sidebar"><div class="tabs">${['Contents','Highlights'].map(t=>`<button data-a="sidetab" data-v="${t}" aria-pressed="${tab===t}">${t}</button>`).join('')}<button data-a="closeside" aria-label="Close sidebar" style="flex:none;width:52px">${ic('close')}</button></div>${note}<div class="list scroll">${list}</div></aside>`;
+}
+function selbar(){
+ const m=R.flow.querySelector(S.sel?'mark.sel':`mark[data-h="${S.editHl}"]`);if(!m)return '';
+ const r=m.getClientRects()[0],lr=layer.getBoundingClientRect(),sc=lr.width/layer.offsetWidth||1;
+ const y=(r.top-lr.top)/sc,yb=(m.getClientRects()[m.getClientRects().length-1].bottom-lr.top)/sc;
+ const above=y>150,pos=above?`top:${y-112}px`:`top:${yb+10}px`;
+ const h=S.editHl?P().hl.find(x=>x.id===S.editHl):null,cur=h?.color;
+ const dots=Object.keys(HL).map(k=>`<button data-a="hlcolor" data-v="${k}" aria-label="${h?'Change to':'Highlight'} ${k}" aria-pressed="${cur===k}"><span class="dot" style="--hl:${HL[k]}"></span></button>`).join('');
+ return `<div class="selbar" role="toolbar" aria-label="${h?'Highlight':'Selection'}" style="${pos}">${dots}<span class="sep"></span>${h?'':'<button data-a="extend">+ Sentence</button>'}<button data-a="hlnote">${ic('note','Note')}</button><button data-a="copy">${ic('copy','Copy')}</button>${h?`<button data-a="hldel">${ic('trash','Delete highlight')}</button>`:''}<button data-a="selx">${ic('close','Cancel')}</button></div>`;
+}
+function noteDlg(){
+ const h=P().hl.find(x=>x.id===S.dlg.id);
+ return `<div class="scrim" data-a="dlgx"></div><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="nh"><h3 id="nh">Note</h3><p style="font-family:var(--serif)">“${esc(paraText(S.book,h.g).slice(h.s,h.e).slice(0,140))}”</p><label class="vh" for="nt">Note text</label><textarea id="nt" placeholder="Write a note. Leave it empty to remove it.">${esc(h.note||'')}</textarea><div class="two"><button class="outline" data-a="dlgx">Cancel</button><button class="solid" data-a="notesave">Save</button></div></div>`;
+}
+
+// ---------- Aa sheet: live on the page behind it ----------
+const HELP={
+ size:t=>`${t.size} px. Larger text puts fewer words on each page.`,
+ font:{Literata:'Literata: the Sanguine book face, made for long reading.','Noto Serif':'Noto Serif: wider letters with strong contrast.',Sans:'Sans: no serifs; some readers find it easier at small sizes.'},
+ flow:{Pages:'Pages turn like a book. Tap the sides, swipe, or use page buttons.',Scroll:'Text moves up in one long column. A tap or button moves one screen and keeps one line.'},
+ columns:{One:'One column on every screen.',Two:'Two columns side by side when each column fits about 45 characters.',Auto:'Two columns when each fits about 45 characters, else one.'},
+ spacing:{'1.3':'Tight: more lines per page.','1.5':'Normal.','1.8':'Loose: more space between lines.'},
+ margins:{Narrow:'Narrow: more words per line.',Medium:'Medium.',Wide:'Wide: shorter lines and more white space.'},
+ align:{Left:'Left: even spaces between words.',Justified:'Justified: straight right edge; spaces between words change.'},
+ hyph:{On:'On: long words break at line ends, so spaces stay even.',Off:'Off: words never break; lines can be uneven.'},
+ quiet:{true:'On: the page shows only text. The clock, battery, chapter line and page line hide. Tap the middle to see the controls.',false:'Off: the chapter line and page line show above and below the text.'}
+};
+const segBtns=(k,vals,cur,scope,lab=v=>v,extra=()=>'')=>`<div class="seg" role="group" aria-label="${k}">${vals.map(v=>`<button data-a="set" data-s="${scope}" data-k="${k}" data-v="${v}" aria-pressed="${String(cur)===String(v)}" ${extra(v)}>${lab(v)}</button>`).join('')}</div>`;
+function typeControls(scope){ // scope: book (Aa) or def (Settings defaults)
+ const t=scope==='book'?eff():S.type0,c=colsFor(t,W());
+ const shown=t.flow==='Scroll'?'One':c.n===2?'Two':'One';
+ const drawn=v=>t.columns===v&&v!=='Auto'&&v!==shown?'data-drawn="no"':'';
+ return `<div class="ctl"><div class="lh"><span>Text size</span><div class="step"><button data-a="size" data-s="${scope}" data-v="-1" aria-label="Smaller text">A−</button><output aria-live="polite">${t.size} px</output><button data-a="size" data-s="${scope}" data-v="1" aria-label="Larger text">A+</button></div></div><p class="help">${HELP.size(t)}</p></div>
+ <div class="ctl"><div class="lh"><span>Font</span></div>${segBtns('font',Object.keys(FONTS),t.font,scope,v=>`<span class="fontbtn" style="--f:${FONTS[v].replace(/"/g,'&quot;')}">${v}</span>`)}<p class="help">${HELP.font[t.font]}</p></div>
+ <div class="ctl"><div class="lh"><span>Flow</span></div>${segBtns('flow',['Pages','Scroll'],t.flow,scope)}<p class="help">${HELP.flow[t.flow]}</p></div>
+ <div class="ctl"><div class="lh"><span>Columns</span><span class="meta">Showing ${shown.toLowerCase()}</span></div>${segBtns('columns',['One','Two','Auto'],t.columns,scope,v=>v,drawn)}<p class="help">${HELP.columns[t.columns]}</p>${c.why&&c.why!=='Auto · showing two'?`<p class="fallback">${c.why}. Your choice is kept for wider screens.</p>`:''}</div>
+ <details class="more"${S.moreOpen?' open':''}><summary data-a="more">More text options</summary>
+ <div class="ctl"><div class="lh"><span>Line spacing</span></div>${segBtns('spacing',[1.3,1.5,1.8],t.spacing,scope,v=>({1.3:'Tight',1.5:'Normal',1.8:'Loose'})[v])}<p class="help">${HELP.spacing[t.spacing]}</p></div>
+ <div class="ctl"><div class="lh"><span>Margins</span></div>${segBtns('margins',['Narrow','Medium','Wide'],t.margins,scope)}<p class="help">${HELP.margins[t.margins]}</p></div>
+ <div class="ctl"><div class="lh"><span>Alignment</span></div>${segBtns('align',['Left','Justified'],t.align,scope)}<p class="help">${HELP.align[t.align]}</p></div>
+ <div class="ctl"><div class="lh"><span>Hyphenation</span></div>${segBtns('hyph',['On','Off'],t.hyph,scope)}<p class="help">${HELP.hyph[t.hyph]}</p></div></details>`;
+}
+function themeSw(){return `<div class="sw" role="group" aria-label="Theme">${Object.entries(THEMES).map(([n,[bg,fg,ac]])=>`<button data-a="set" data-s="look" data-k="theme" data-v="${n}" aria-pressed="${S.look.theme===n}" aria-label="${n} theme" style="background:${bg};color:${ac||fg};border-color:${fg}">Aa<small>${n}</small></button>`).join('')}</div>`}
+function aaSheet(){
+ const own=ownType();
+ return `<section class="sheet aasheet" role="dialog" aria-label="Text and page"><div class="sh"><div style="flex:1"><h2>Aa · Text and page</h2><span class="meta">${own?`${esc(B(S.book).t)} has its own settings`:'This book uses the default'}</span></div></div>
+ <div class="sb scroll">
+ <div class="grp"><span>Text</span><span class="scope">This book</span></div>${typeControls('book')}
+ <div class="grp"><span>Look</span><span class="scope">All books</span></div>
+ <div class="ctl"><div class="lh"><span>Theme</span><span class="meta">${S.look.theme}</span></div>${themeSw()}</div>
+ <div class="ctl"><div class="lh"><span>Contrast</span></div>${segBtns('contrast',['Soft','Full'],S.look.contrast,'look')}<p class="help">${S.look.contrast==='Soft'?'Soft: text is a little lighter, for bright screens at night.':'Full: darkest text on the paper.'}</p></div>
+ <div class="grp"><span>Screen</span><span class="scope">This device</span></div>
+ <div class="ctl"><div class="lh"><span>Quiet</span><button class="switch" role="switch" aria-checked="${S.dev.quiet}" data-a="quiet" aria-label="Quiet"></button></div><p class="help">${HELP.quiet[S.dev.quiet]}</p></div>
+ </div>
+ <div class="sf"><div class="two"><button class="outline" data-a="aacancel">Cancel</button><button class="solid" data-a="aadone">Done</button></div>
+ <div class="links"><button class="link" data-a="makedef">Make default</button><button class="link" data-a="resetbook" ${own?'':'disabled style="opacity:.45"'}>Reset this book</button></div></div></section>`;
+}
+function readerOverlays(){
+ let h='';
+ const cb=S.chrome?'calc(100% - 0px)':'';
+ if(S.chrome&&!S.sheet)h+=chrome();
+ if(!S.sheet)h+=retStrip(S.chrome?(S.preview!=null?'240px':'106px'):'calc(var(--rfoot) + 6px)');
+ h+=sidebar();
+ if((S.sel||S.editHl)&&!S.sheet)h+=selbar();
+ if(S.offer&&S.offer.book===S.book&&!S.sheet&&!S.chrome)h+=`<div class="offer" role="status"><button data-a="offergo"><b>Mac is at ${esc(S.offer.label)}</b> · Go there</button><button data-a="offerx" aria-label="Dismiss: stay here">${ic('close')}</button></div>`;
+ if(S.sheet==='aa')h+=aaSheet();
+ if(S.dlg?.k==='note')h+=noteDlg();
+ return h;
+}
+
+// ---------- settings ----------
+const sw=(k,on,s,dis)=>`<button class="switch" role="switch" aria-checked="${on}" data-a="set" data-s="${s}" data-k="${k}" data-v="${!on}" ${dis?'disabled':''} aria-label="${k}"></button>`;
+function pageButtonsCtl(){
+ if(S.plat==='ios')return '';
+ const a=S.arm;
+ if(a)return `<div class="arm" role="group" aria-label="Test page buttons"><p><b>${a.phase==='up'?'That was Volume Up. It will go back a page.':'Press Volume Down on the side of the phone.'}</b></p><p>${a.phase==='up'?'Press Volume Down to finish.':'Page buttons turn on only after this press arrives, so you know they work on this phone.'}</p>
+ <div class="sim"><span class="label">Prototype: side buttons</span><button class="outline" data-a="vol" data-v="up" aria-label="Simulate one Volume Up press">Vol +</button><button class="outline" data-a="vol" data-v="down" aria-label="Simulate one Volume Down press">Vol −</button></div><button class="link" data-a="armx">Cancel · keep off</button></div>`;
+ return '';
+}
+function SECTIONS(){
+ const ios=S.plat==='ios',pb=S.dev.pageButtons&&!ios;
+ return [
+ {id:'look',name:'Look',scope:'All books',reset:['Restore look defaults','look'],rows:[
+  {k:'theme',label:'Theme',help:'Paper and ink colors for the library and every book.',ctl:themeSw,def:'Blood'},
+  {k:'contrast',label:'Contrast',help:S.look.contrast==='Soft'?'Soft: text is a little lighter than the ink color.':'Full: darkest text on the paper.',ctl:()=>segBtns('contrast',['Soft','Full'],S.look.contrast,'look'),def:'Full'},
+  {k:'dark',label:'Dark mode',help:S.look.dark==='Off'?'Off: the theme stays the same day and night.':'Follow system: Night while the phone is in dark mode; your theme returns in light mode.',ctl:()=>segBtns('dark',['Off','Follow system'],S.look.dark,'look'),def:'Off'},
+  {k:'uiSize',label:'Interface text size',help:'Menus and labels only. Book text has its own size in Aa.',ctl:()=>segBtns('uiSize',['Default','Large'],S.look.uiSize,'look'),def:'Default'},
+  {k:'rules',label:'Rules',help:'Weight of bars and dividers. Fine is lighter; Bold is the Ink look.',ctl:()=>segBtns('rules',['Fine','Bold'],S.look.rules,'look'),def:'Bold'},
+  {k:'corners',label:'Corners',help:'Shape of buttons, cards and sheets.',ctl:()=>segBtns('corners',['Sharp','Soft'],S.look.corners,'look'),def:'Soft'}]},
+ {id:'text',name:'Reading defaults',scope:'All books',reset:['Restore reading defaults','type0'],intro:`Books without their own settings use these. Aa in a book changes only that book; Make default copies it here. ${['warpeace','moby'].filter(id=>ownType(id)).map(id=>B(id).t).join(', ')||'No book'} ${['warpeace','moby'].filter(id=>ownType(id)).length===1?'has':'have'} its own settings.`,
+  block:()=>`<div class="sample" style="--font:${FONTS[S.type0.font].replace(/"/g,'&quot;')};--fs:${S.type0.size}px;--lh:${S.type0.spacing};--al:${S.type0.align==='Justified'?'justify':'left'};--hy:${S.type0.hyph==='On'?'auto':'manual'};padding-inline:${MARGINS[S.type0.margins]}px"><span class="label">Preview at true size</span>It was in July, 1805, and the speaker was the well-known Anna Pávlovna Schérer, maid of honor and favorite of the Empress Márya Fëdorovna.</div>${typeControls('def')}`,
+  rows:[{k:'publisher',label:'Publisher styles',adv:true,help:S.type0.publisher==='On'?'On: the book keeps its own fonts, indents and spacing where your settings allow.':'Off: your font and spacing replace the book\'s design. Some poems and tables can lose their layout.',ctl:()=>segBtns('publisher',['On','Off'],S.type0.publisher,'def'),def:'On'}]},
+ {id:'screen',name:'Screen',scope:'This device',reset:['Reset this device\'s screen','screen'],rows:[
+  {k:'quiet',label:'Quiet',help:HELP.quiet[S.dev.quiet],ctl:()=>'',sw:()=>sw('quiet',S.dev.quiet,'dev'),def:'Off',more:'Also in Aa and the reading controls. On Android the system bars hide and come back with a swipe from the edge; on iPhone the status bar hides.'},
+  {k:'sidebar',label:'Sidebar',help:S.dev.sidebar==='Docked when wide'?`Docked when wide: Contents and Highlights stay beside the page on screens 900 px and wider. ${W()<900?'This screen is narrower, so the sidebar opens over the page and closes after a pick.':'This screen is wide enough.'}`:'Always over the page: the sidebar opens on top and closes after a pick.',ctl:()=>segBtns('sidebar',['Docked when wide','Always over page'],S.dev.sidebar,'dev'),def:'Docked when wide'},
+  {k:'side',label:'Sidebar side',help:'Which edge the sidebar comes from.',ctl:()=>segBtns('side',['Left','Right'],S.dev.side,'dev'),def:'Left'},
+  {k:'backStrip',label:'Back to… strip',help:S.dev.backStrip==='On the page'?'On the page: after a jump, a strip above the page line takes you back.':'With controls only: the strip shows only while the reading controls are open.',ctl:()=>segBtns('backStrip',['On the page','With controls only'],S.dev.backStrip,'dev'),def:'On the page'}]},
+ {id:'turn',name:'Turning pages',scope:'This device',reset:['Reset this device\'s controls','controls'],rows:[
+  {k:'taps',label:'Tap areas',help:{'Back · Next':'Left third: previous page. Right third: next page. Middle: controls.','Next · Next':'Both sides: next page, for one-handed reading. Middle: controls. Swipe right to go back.','Off':'Side taps do nothing. Swipe to turn; tap anywhere for controls.'}[S.dev.taps],ctl:()=>segBtns('taps',['Back · Next','Next · Next','Off'],S.dev.taps,'dev'),def:'Back · Next'},
+  {k:'swipe',label:'Swipe to turn',help:S.dev.swipe==='On'?'On: swipe left for next, right for previous. Scroll flow always scrolls.':'Off: only taps and buttons turn pages.',ctl:()=>segBtns('swipe',['On','Off'],S.dev.swipe,'dev'),def:'On'},
+  {k:'pageButtons',label:'Page buttons',help:ios?'Volume buttons on iPhone always change the volume.':S.arm?'<b>Testing · still off.</b> Volume buttons change the volume until the test press arrives.':pb?`Volume ${S.dev.swap?'Up':'Down'}: next page. Volume ${S.dev.swap?'Down':'Up'}: previous page. Only while a page shows with no menu open and no audio playing; otherwise they change the volume.`:'Off: volume buttons change the volume. Turn on to use them as page buttons while reading.',
+   sw:()=>sw('pageButtons',pb,'dev',ios),ctl:pageButtonsCtl,def:'Off',dis:ios?'Not available on iPhone. iOS gives apps no supported way to use the volume buttons, and App Review rule 2.5.9 rejects apps that change what they do.':'',
+   alt:ios?`<div class="cmp"><div><b>Android</b>Volume buttons can turn pages after you turn this on and test one press.</div><div><b>iPhone</b>Use tap areas, swipe, or a Bluetooth page turner.</div></div><button class="link" data-a="goto" data-v="taps">Set up tap areas</button>`:'',more:'Android only. The app reads the button only while the book page is in front. Pressing and holding does not repeat page turns.'},
+  ...(pb?[{k:'swap',label:'Swap page buttons',help:S.dev.swap?'On: Volume Up turns to the next page.':'Off: Volume Down turns to the next page.',ctl:()=>'',sw:()=>sw('swap',S.dev.swap,'dev'),def:'Off'}]:[]),
+  {k:'turners',label:'Page turners and keyboards',help:'Always on. Bluetooth page turners, arrow keys, Space and Page Down turn pages on iPhone and Android.',ctl:()=>'',def:'On (fixed)'},
+  {k:'longPress',label:'Long-press time',adv:true,help:`Hold ${S.dev.longPress} ms on a word to start a highlight. Shorter starts faster but can catch slow taps.`,ctl:()=>segBtns('longPress',[350,500,750,1000],S.dev.longPress,'dev',v=>v+' ms'),def:'500 ms'}]},
+ {id:'mark',name:'Highlights',scope:'All books',reset:['Restore highlight defaults','mark'],rows:[
+  {k:'color',label:'First colour',help:'The colour shown first in the highlight bar. You can pick any colour each time.',ctl:()=>`<div class="seg" role="group" aria-label="First colour">${Object.keys(HL).map(c=>`<button data-a="set" data-s="mark" data-k="color" data-v="${c}" aria-pressed="${S.mark.color===c}" aria-label="${c}"><span style="display:inline-block;width:20px;height:20px;border-radius:50%;background:${HL[c]}"></span></button>`).join('')}</div>`,def:'Yellow'},
+  {k:'style',label:'Highlight style',help:S.mark.style==='Shaded'?'Shaded: colour behind the words.':'Underline: a coloured line under the words.',ctl:()=>segBtns('style',['Shaded','Underline'],S.mark.style,'mark'),def:'Shaded'}]},
+ {id:'sync',name:'Library',scope:'This device',rows:[
+  {k:'server',label:'Library server',help:'Not connected. Optional: reading never needs it.',ctl:()=>'<button class="outline" disabled style="opacity:.5;margin-top:6px">Connect · not in this prototype</button>',def:'Not connected'},
+  {k:'syncplace',label:'Your place',help:S.sync.place?'On: other devices can continue where you stopped. An open book never moves by itself.':'Off: this phone keeps its place to itself.',ctl:()=>'',sw:()=>sw('place',S.sync.place,'sync'),def:'On'},
+  {k:'synchl',label:'Highlights and notes',help:S.sync.highlights?'On: highlights and notes appear on your other devices.':'Off: highlights stay on this phone.',ctl:()=>'',sw:()=>sw('highlights',S.sync.highlights,'sync'),def:'On'},
+  {k:'syncset',label:'Settings',help:S.sync.settings?'On: Look and reading defaults go to your other devices. This device\'s controls never do.':'Off: each device keeps its own Look and defaults.',ctl:()=>'',sw:()=>sw('settings',S.sync.settings,'sync'),def:'On'}]},
+ {id:'reset',name:'Reset',scope:'This device',rows:[
+  {k:'resetall',label:'Reset everything on this device',help:'Look, reading defaults, every book\'s own settings and this device\'s controls. Books, places, highlights and notes stay.',ctl:()=>'<button class="outline" data-a="resetall" style="margin-top:8px">Reset everything…</button>',def:''}]}
+ ];
+}
+function srow(r,scope){
+ const open=S.info===r.k;
+ return `<div class="srow${r.dis?' dis':''}${S.here===r.k?' flash':''}" id="row-${r.k}" data-row="${r.k}">${S.here===r.k?'<span class="here">HERE IT IS</span>':''}<div class="lh"><span>${r.label}</span><span class="scope">${scope}</span>${r.sw?r.sw():''}<button class="info" data-a="info" data-v="${r.k}" aria-expanded="${open}" aria-label="About ${r.label}"><span>i</span></button></div><p class="help">${r.help}</p>${r.dis?`<p class="why">${r.dis}</p>`:''}${r.alt||''}${r.ctl()}${open?`<dl class="infobox"><dt>Does</dt><dd>${r.help}${r.more?' '+r.more:''}</dd><dt>Now</dt><dd>${curVal(r)}</dd><dt>Default</dt><dd>${r.def}</dd><dt>Scope</dt><dd>${scope}${scope==='This device'?': not synced':''}</dd></dl>`:''}</div>`;
+}
+function curVal(r){const k=r.k,m={...S.look,...S.dev,...S.type0,...S.mark};const v=k==='color'?S.mark.color:k==='style'?S.mark.style:m[k];return v===true?'On':v===false?'Off':v??'—'}
+function lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
+function allRows(){const out=[];for(const s of SECTIONS()){if(s.id==='text')['size','font','flow','columns','spacing','margins','align','hyph'].forEach(k=>out.push({k:'def-'+k,label:{size:'Text size',font:'Font',flow:'Flow (Pages or Scroll)',columns:'Columns',spacing:'Line spacing',margins:'Margins',align:'Alignment',hyph:'Hyphenation'}[k],sec:s,help:'Reading default'}));s.rows.forEach(r=>out.push({...r,sec:s}))}return out}
+const SYN={volume:'pageButtons',buttons:'pageButtons',scroll:'def-flow',paged:'def-flow',flip:'def-flow',font:'def-font',size:'def-size',dark:'dark',night:'dark',sidebar:'sidebar',quiet:'quiet',immersive:'quiet',fullscreen:'quiet',columns:'def-columns',spread:'def-columns',tap:'taps',margin:'def-margins'};
+function searchHits(q){
+ const words=q.toLowerCase().split(/\s+/).filter(Boolean);
+ return allRows().filter(r=>{const hay=(r.label+' '+r.help+' '+r.sec.name).toLowerCase().split(/[^a-z0-9]+/);
+  return words.every(w=>hay.some(h=>h.startsWith(w)||(w.length>=4&&lev(w,h.slice(0,w.length+1))<=1))||Object.entries(SYN).some(([s,k])=>(s.startsWith(w)||(w.length>=4&&lev(w,s)<=1))&&(r.k===k)))});
+}
+function settings(){
+ const secs=SECTIONS(),q=S.search.trim();
+ let body;
+ if(q){const hits=searchHits(q);body=`<div class="section">${hits.length} ${hits.length===1?'result':'results'}</div>${hits.map(r=>`<button class="row" data-a="goto" data-v="${r.k}"><span class="grow"><b>${r.label}</b><span class="who">${r.sec.name} · ${r.sec.scope}</span></span>›</button>`).join('')||'<p class="empty">No setting matches. Try “volume”, “scroll” or “font”.</p>'}`}
+ else body=secs.map(s=>`<section aria-labelledby="sec-${s.id}" id="sec-${s.id}"><div class="grp" style="margin-top:22px"><span id="sec-${s.id}-h">${s.name}</span><span class="scope">${s.scope}</span></div>${s.intro?`<p class="help" style="font-size:13px;color:var(--muted)">${s.intro}</p>`:''}${s.block?`<div id="row-def">${s.block()}</div>`:''}${s.rows.filter(r=>!r.adv).map(r=>srow(r,s.scope)).join('')}${s.rows.some(r=>r.adv)?`<div class="label" style="margin-top:14px;color:var(--muted)">Advanced</div>${s.rows.filter(r=>r.adv).map(r=>srow(r,s.scope)).join('')}`:''}${s.reset?`<div class="resetbar"><button class="link" data-a="sreset" data-v="${s.reset[1]}">${s.reset[0]}</button></div>`:''}</section>`).join('');
+ return `<section class="shelf set"><div class="mast"><button data-a="setback" aria-label="Back" style="border:0;border-right:var(--hair)">${ic('back')}</button><h1 class="sm" style="padding-left:14px">Settings</h1></div>
+ <div class="tools"><input type="search" placeholder="Search settings, e.g. volume" aria-label="Search settings" value="${esc(S.search)}" data-k="search"></div>
+ ${q?'':`<nav class="chips" aria-label="Sections">${secs.map(s=>`<button data-a="sec" data-v="${s.id}">${s.name}</button>`).join('')}</nav>`}
+ <div class="body scroll" id="setbody">${body}</div></section>`;
+}
+
+// ---------- render ----------
+function render(){
+ shell();
+ if(S.screen==='reader'){
+  if(!$('#reader')||R?.book!==S.book){stick=null;app.innerHTML=readerShell();applyType();R.book=S.book;goPos(P().place);bindVP()}
+  else rstatus();
+ } else {R=null;
+  const st=$('#setbody')?.scrollTop,lb=$('.shelf .body')?.scrollTop;
+  app.innerHTML=S.screen==='settings'?settings():library();
+  if(S.screen==='settings'&&st!=null&&$('#setbody'))$('#setbody').scrollTop=st;
+  if(S.screen==='library'&&lb!=null&&$('.shelf .body'))$('.shelf .body').scrollTop=lb;
+ }
+ overlays();fit();ctl();
+}
+function overlays(){
+ layer.style.setProperty('--rfoot',S.dev.quiet?'18px':'30px');
+ let h='';
+ if(S.screen==='reader')h=readerOverlays();
+ else if(S.screen==='library')h=S.sheet==='import'?importSheet():S.sheet==='book'?bookSheet(S.sheetId):S.sheet==='choose'?chooseSheet():S.sheet==='dub'?dubSheet():'';
+ if(S.dlg?.k==='resetall')h+=`<div class="scrim" data-a="dlgx"></div><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="rh"><h3 id="rh">Reset everything on this device?</h3><p>Resets Look, reading defaults, every book's own settings and this device's controls.</p><p><b>Kept:</b> your books, places, highlights and notes.</p><div class="two"><button class="outline" data-a="dlgx">Cancel</button><button class="solid" data-a="resetgo">Reset</button></div></div>`;
+ const scroll=layer.querySelector('.sheet .sb')?.scrollTop;
+ layer.innerHTML=h;
+ if(scroll!=null&&layer.querySelector('.sheet .sb'))layer.querySelector('.sheet .sb').scrollTop=scroll;
+ const sc=$('#scrub');
+ placeToast();
+ if(sc){sc.oninput=()=>{S.preview=+sc.value;$('#scrubl').textContent=`${sc.value} / ${R.pages}`;const pv=layer.querySelector('.preview');if(pv){pv.querySelector('p').textContent=snippetAt(S.preview-1)+'…';pv.querySelector('.meta').textContent=`${chLabel(chapterAt(S.preview-1))} · p. ${S.preview}`;pv.querySelector('[data-a=prevgo]').textContent=`Go to p. ${S.preview}`}else overlays()}}
+}
+function focusIn(sel){requestAnimationFrame(()=>layer.querySelector(sel)?.focus())}
+
+// ---------- toast with accessible undo ----------
+let tt=null,tpaused=false;
+function toast(msg,undo,actLabel='Undo'){
+ const t=$('#toast');clearTimeout(tt);
+ t.innerHTML=`<span>${esc(msg)}</span>${undo?`<button type="button">${actLabel}</button>`:''}<button type="button" aria-label="Dismiss">${ic('close')}</button>`;
+ t.classList.add('on');placeToast();
+ const btns=t.querySelectorAll('button');
+ if(undo)btns[0].onclick=()=>{hide();undo()};
+ btns[btns.length-1].onclick=hide;
+ function hide(){t.classList.remove('on');clearTimeout(tt)}
+ const arm=()=>{clearTimeout(tt);tt=setTimeout(()=>{if(!tpaused)hide()},undo?8000:4000)};
+ t.onpointerenter=t.onfocusin=()=>{tpaused=true;clearTimeout(tt)};
+ t.onpointerleave=t.onfocusout=()=>{tpaused=false;arm()};
+ arm();
+}
+function placeToast(){const t=$('#toast'),els=[...layer.querySelectorAll('.ret,.cbot,.sheet .sf')];if(!els.length){t.style.bottom='';return}const pr=phone.getBoundingClientRect(),k=pr.width/phone.offsetWidth||1,top=Math.min(...els.map(e=>e.getBoundingClientRect().top));t.style.bottom=((pr.bottom-top)/k+8)+'px'}
+function say(m){if(m)$('#live').textContent=m}
+
+// ---------- page gestures ----------
+function bindVP(){
+ const vp=$('#vp');let st=null,lp=null,long=false;
+ vp.addEventListener('pointerdown',e=>{
+  if(e.button)return;st={x:e.clientX,y:e.clientY};long=false;
+  clearTimeout(lp);lp=setTimeout(()=>{long=true;longPress(e.clientX,e.clientY)},S.dev.longPress);
+ });
+ vp.addEventListener('pointermove',e=>{if(st&&Math.hypot(e.clientX-st.x,e.clientY-st.y)>10)clearTimeout(lp)});
+ vp.addEventListener('pointerup',e=>{
+  clearTimeout(lp);if(!st||long){st=null;return}
+  const dx=e.clientX-st.x,dy=e.clientY-st.y;st=null;
+  if(R.mode==='Pages'&&Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)){
+   if(S.dev.swipe==='On'&&!S.chrome&&!S.sel)turn(dx<0?1:-1,'swipe');return}
+  if(Math.hypot(dx,dy)<10)tap(e);
+ });
+ vp.addEventListener('pointercancel',()=>{clearTimeout(lp);st=null});
+ vp.addEventListener('contextmenu',e=>e.preventDefault());
+ vp.addEventListener('scroll',()=>{if(R.mode==='Scroll'){if(!vp._prog)stick=null;rstatus();clearTimeout(vp._t);vp._t=setTimeout(()=>{savePlace();if(S.ret)overlays()},250)}});
+}
+function tap(e){
+ if(S.sel||S.editHl){S.sel=null;S.editHl=null;refreshParas();return overlays()}
+ if(S.chrome){S.chrome=false;S.preview=null;return overlays()}
+ const m=e.target.closest('mark[data-h]');
+ if(m&&m.dataset.h!=='sel'){S.editHl=m.dataset.h;return overlays()}
+ const rr=$('#reader').getBoundingClientRect(),f=(e.clientX-rr.left)/rr.width;
+ const side=f<1/3?-1:f>2/3?1:0;
+ if(side&&S.dev.taps!=='Off'){return turn(S.dev.taps==='Next · Next'?1:side,'tap')}
+ S.chrome=true;overlays();
+}
+function caretAt(x,y){
+ if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(x,y);return r&&{node:r.startContainer,off:r.startOffset}}
+ const p=document.caretPositionFromPoint?.(x,y);return p&&{node:p.offsetNode,off:p.offset};
+}
+function offsetIn(el,node,off){const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n,acc=0;while((n=w.nextNode())){if(n===node)return acc+off;acc+=n.length}return acc}
+function longPress(x,y){
+ const c=caretAt(x,y);if(!c)return;
+ const el=c.node.parentElement?.closest('p[data-g]');if(!el)return;
+ const g=+el.dataset.g,t=el.textContent,o=offsetIn(el,c.node,c.off);
+ const ex=P().hl.find(h=>h.g===g&&o>=h.s&&o<h.e);
+ if(ex){S.editHl=ex.id;S.chrome=false;return overlays()}
+ let s=o;while(s>0&&!/[.!?…]["”’]?\s/.test(t.slice(Math.max(0,s-3),s)))s--;
+ let e=sentEnd(t,o);
+ S.sel={g,s,e,color:S.mark.color};S.chrome=false;navigator.vibrate?.(10);
+ refreshParas([g]);overlays();say('Sentence selected. Choose a colour to highlight.');
+}
+function sentEnd(t,o){const m=/[.!?…]["”’]?(\s|$)/g;m.lastIndex=o;const r=m.exec(t);return r?r.index+r[0].trimEnd().length:t.length}
+function refreshParas(gs){
+ const all=gs||[...R.flow.querySelectorAll('mark')].map(m=>+m.closest('p').dataset.g);
+ new Set(all).forEach(g=>{const el=R.flow.querySelector(`[data-g="${g}"]`);if(el)el.innerHTML=paraHTML(g)});
+}
+
+// ---------- actions ----------
+const num=v=>v==='true'?true:v==='false'?false:(v!==''&&!isNaN(v)?+v:v);
+let dubTimer=null;
+function act(a,d,el,ev){
+ const id=d.id,v=d.v;
+ switch(a){
+ case 'sysback':return back();
+ case 'open':stick=null;Object.assign(S,{screen:'reader',book:id,sheet:null,chrome:false,sidebar:null,ret:null,sel:null,editHl:null,preview:null});R=null;app.innerHTML='';return render();
+ case 'book':
+  if(TEXT[id])return act('open',{id});
+  if(id==='anna'&&!S.annaPlace){S.sheet='choose';break}
+  if(id==='dubliners'&&S.dubState!=='lost'){startDub();break}
+  if(id==='dubliners'){S.sheet='dub';break}
+  S.sheet='book';S.sheetId=id;break;
+ case 'lib':S.lib=v;S.sheet=null;break;
+ case 'libsearch':S.lib=S.lib==='home'?'index':S.lib;render();$('[data-k=query]')?.focus();return;
+ case 'clearf':Object.assign(S,{query:'',filter:'All books',sort:'Recent'});break;
+ case 'restore':S.trash=S.trash.filter(x=>x!==id);toast(`${B(id).t} restored with its place and highlights.`);break;
+ case 'queue':{const was=S.queue.includes(id);S.queue=was?S.queue.filter(x=>x!==id):[...S.queue,id];S.sheet=null;toast(was?'Removed from Up next.':'Added to Up next.');break}
+ case 'trash':S.trash.push(id);S.sheet=null;S.queue=S.queue.filter(x=>x!==id);render();toast(`${B(id).t} moved to Trash.`,()=>{S.trash=S.trash.filter(x=>x!==id);render()});return;
+ case 'pick':{const mine=v==='phone';S.annaPlace=mine?'Part Five · Ch. 7 · this phone':'Part Five · Ch. 3 · from Mac';S.sheet=null;render();toast(mine?'Continuing from this phone. Mac\'s place stays as Back to…':'Continuing from Mac\'s place. This phone\'s place stays as Back to…');return}
+ case 'dubcancel':clearInterval(dubTimer);S.dubState='cloud';S.sheet=null;render();toast('Download cancelled. Your place in “Araby” is kept.');return;
+ case 'dubopen':S.sheet=null;render();toast(v==='start'?'Dubliners has no pages in this sample.':'Contents for Dubliners is not in this sample.');return;
+ case 'settings':if(S.screen==='reader')savePlace();S.settingsFrom=S.screen;S.screen='settings';S.chrome=false;S.sidebar=null;S.sheet=null;break;
+ case 'setback':S.screen=S.settingsFrom;Object.assign(S,{search:'',here:null,info:null,arm:null});break;
+ case 'sec':document.getElementById('sec-'+v)?.scrollIntoView({block:'start'});return;
+ case 'goto':S.search='';S.here=v;render();{const t=findRow(v);if(t){t.scrollIntoView({block:'center'});t.classList.add('flash');t.querySelector('button,input')?.focus({preventScroll:true})}}setTimeout(()=>{S.here=null;$('.here')?.remove()},2600);return;
+ case 'info':S.info=S.info===v?null:v;break;
+ case 'more':ev.preventDefault();S.moreOpen=!S.moreOpen;break;
+ case 'set':return setVal(d.s,d.k,num(v));
+ case 'size':{const t=d.s==='book'?eff():S.type0,n=Math.max(13,Math.min(32,t.size+ +v));return setVal(d.s,'size',n)}
+ case 'quiet':return setQuiet(!S.dev.quiet);
+ case 'aa':S.aaSnap={type:P().type?{...P().type}:null,look:{...S.look},quiet:S.dev.quiet};S.aaAnchor=anchorNow();S.sheet='aa';S.chrome=false;S.preview=null;overlays();focusIn('.sheet .seg button');return;
+ case 'aacancel':P().type=S.aaSnap.type;S.look=S.aaSnap.look;S.sheet=null;if(S.dev.quiet!==S.aaSnap.quiet)return setQuiet(S.aaSnap.quiet,true);shell();relayout(S.aaAnchor);overlays();say('Changes cancelled');return;
+ case 'aadone':S.sheet=null;shell();overlays();if(ownType())say(`Saved for ${B(S.book).t}`);return;
+ case 'makedef':{const p0={...S.type0},pb=P().type;S.type0=eff();P().type=null;const others=['warpeace','moby'].filter(x=>x!==S.book&&ownType(x)).map(x=>B(x).t);overlays();toast(`Default set for all books.${others.length?` ${others.join(', ')} keeps its own settings.`:''}`,()=>{S.type0=p0;P().type=pb;relayout(S.aaAnchor);overlays()});return}
+ case 'resetbook':{const pb=P().type;P().type=null;relayout(S.aaAnchor);overlays();toast(`${B(S.book).t} now uses the default.`,()=>{P().type=pb;relayout(S.aaAnchor);overlays()});return}
+ case 'side':{const a=anchorNow();S.sidebar=true;S.sideTab=v;S.chrome=false;S.preview=null;if(sideDocked())relayout(a);overlays();focusIn('.side .tabs button[aria-pressed=true]');return}
+ case 'sidetab':S.sideTab=v;overlays();return;
+ case 'closeside':{const a=anchorNow(),dk=sideDocked();S.sidebar=null;if(dk)relayout(a);overlays();return}
+ case 'tocjump':jump({g:firstPara(S.book,+v),o:0},'Contents');if(!sideDocked())S.sidebar=null;overlays();say(`Jumped to ${chLabel(+v)}. Back to is on the page.`);return;
+ case 'hljump':{const h=P().hl.find(x=>x.id===v);jump({g:h.g,o:h.s},'Highlight');if(!sideDocked())S.sidebar=null;overlays();return}
+ case 'goback':{const p=S.ret.pos;S.ret=null;goPos(p);stick=p;savePlace();overlays();say('Back where you were');return}
+ case 'dropret':S.ret=null;overlays();return;
+ case 'offergo':{const o=S.offer;S.offer=null;jump(o.pos,'Mac');overlays();say(`Moved to Mac's place. Back to is on the page.`);return}
+ case 'offerx':S.offer=null;overlays();say('Staying here');return;
+ case 'addbooks':S.sheet='import';break;
+ case 'kmine':case 'kmac':S.conflict=null;render();toast(a==='kmine'?'Kept this phone\'s highlight. Mac gets it next time.':'Using Mac\'s highlight.');return;
+ case 'prevcancel':S.preview=null;overlays();return;
+ case 'prevgo':{const n=S.preview-1;S.preview=null;const from=visibleStart(),c=chapterAt(curPage());S.ret={pos:from,label:chLabel(c),words:paraText(S.book,from.g).slice(from.o).split(/\s+/).slice(0,5).join(' ')};goPage(n);savePlace();S.chrome=false;overlays();return}
+ case 'tolib':savePlace();Object.assign(S,{screen:'library',chrome:false,sidebar:null,sheet:null,ret:null,sel:null,editHl:null,preview:null});break;
+ case 'hlcolor':{
+  if(S.sel){const h={id:'h'+Date.now(),g:S.sel.g,s:S.sel.s,e:S.sel.e,color:v,note:''};P().hl.push(h);S.sel=null;refreshParas([h.g]);overlays();toast('Highlighted.',()=>{P().hl=P().hl.filter(x=>x.id!==h.id);refreshParas([h.g]);overlays()});return}
+  const h=P().hl.find(x=>x.id===S.editHl);h.color=v;S.editHl=null;refreshParas([h.g]);overlays();say(`Colour changed to ${v}`);return}
+ case 'extend':{const t=paraText(S.book,S.sel.g);S.sel.e=Math.min(t.length,sentEnd(t,S.sel.e+1));refreshParas([S.sel.g]);overlays();return}
+ case 'hlnote':{let h;if(S.sel){h={id:'h'+Date.now(),g:S.sel.g,s:S.sel.s,e:S.sel.e,color:S.mark.color,note:''};P().hl.push(h);S.sel=null;refreshParas([h.g])}else h=P().hl.find(x=>x.id===S.editHl);S.editHl=null;S.dlg={k:'note',id:h.id};overlays();focusIn('textarea');return}
+ case 'notesave':{const h=P().hl.find(x=>x.id===S.dlg.id),txt=layer.querySelector('textarea').value.trim();h.note=txt;S.dlg=null;overlays();toast(txt?'Note saved.':'Note removed.');return}
+ case 'copy':{const h=S.sel||P().hl.find(x=>x.id===S.editHl);navigator.clipboard?.writeText(paraText(S.book,h.g).slice(h.s,h.e)).catch(()=>{});S.sel=null;S.editHl=null;refreshParas([h.g]);overlays();toast('Copied.');return}
+ case 'hldel':{const h=P().hl.find(x=>x.id===S.editHl),i=P().hl.indexOf(h);P().hl.splice(i,1);S.editHl=null;refreshParas([h.g]);overlays();toast('Highlight deleted.',()=>{P().hl.splice(i,0,h);refreshParas([h.g]);overlays()});return}
+ case 'selx':{const g=(S.sel||P().hl.find(x=>x.id===S.editHl)||{}).g;S.sel=null;S.editHl=null;if(g!=null)refreshParas([g]);overlays();return}
+ case 'dlgx':S.dlg=null;break;
+ case 'close':S.sheet=null;break;
+ case 'resetall':S.dlg={k:'resetall'};break;
+ case 'resetgo':{const snap=JSON.stringify([S.look,S.type0,S.dev,S.mark,S.books.warpeace.type,S.books.moby.type]);Object.assign(S,{look:{...LOOK0},type0:{...TYPE0},dev:{...DEV0},mark:{...MARK0},dlg:null});S.books.warpeace.type=null;S.books.moby.type=null;render();toast('Everything on this device is reset. Books, places and highlights are kept.',()=>{const [l,t,dv,m,w,mb]=JSON.parse(snap);Object.assign(S,{look:l,type0:t,dev:dv,mark:m});S.books.warpeace.type=w;S.books.moby.type=mb;render()});return}
+ case 'sreset':{const snap=JSON.stringify([S.look,S.type0,S.dev,S.mark]);
+  if(v==='look')S.look={...LOOK0};if(v==='type0')S.type0={...TYPE0};if(v==='mark')S.mark={...MARK0};
+  if(v==='screen')['quiet','sidebar','side','backStrip'].forEach(k=>S.dev[k]=DEV0[k]);
+  if(v==='controls')['taps','swipe','pageButtons','swap','longPress'].forEach(k=>S.dev[k]=DEV0[k]);
+  render();toast('Restored defaults for this section.',()=>{const [l,t,dv,m]=JSON.parse(snap);Object.assign(S,{look:l,type0:t,dev:dv,mark:m});render()});return}
+ case 'armx':S.arm=null;break;
+ case 'vol':return volume(v);
+ default:return;
+ }
+ render();
+}
+function findRow(k){if(k.startsWith('def-')){const kk=k.slice(4);return $(`#row-def [data-k="${kk}"], #row-def [data-a="${kk}"]`)?.closest('.ctl')}return document.getElementById('row-'+k)}
+function setVal(scope,k,v){
+ if(scope==='dev'&&k==='pageButtons'){
+  if(S.plat==='ios')return;
+  if(v===true&&!S.dev.pageButtons){S.arm={phase:'wait'};render();say('Press Volume Down to finish turning on page buttons.');return}
+  if(S.arm){S.arm=null;return render()}
+  S.dev.pageButtons=false;render();toast('Page buttons off. Volume buttons change the volume.',()=>{S.dev.pageButtons=true;render()});return;
+ }
+ if(scope==='dev'&&k==='quiet')return setQuiet(v);
+ const anchor=S.screen==='reader'?(S.sheet==='aa'?S.aaAnchor:anchorNow()):null;
+ if(scope==='book'){P().type={...(P().type||{}),[k]:v}}
+ else if(scope==='def')S.type0[k]=v;
+ else if(scope==='look')S.look[k]=v;
+ else if(scope==='dev')S.dev[k]=v;
+ else if(scope==='mark'){S.mark[k]=v}
+ else if(scope==='sync')S.sync[k]=v;
+ if(S.screen==='reader'){shell();if(scope==='mark')R.flow.classList.toggle('ul',S.mark.style==='Underline');relayout(anchor);overlays();
+  const b=layer.querySelector(`[data-k="${k}"][aria-pressed=true],[data-a="size"][data-v="${v>0?1:-1}"]`);b?.focus({preventScroll:true});return}
+ render();
+}
+function setQuiet(v,silent){
+ const a=S.screen==='reader'?(S.sheet==='aa'?S.aaAnchor:anchorNow()):null;
+ S.dev.quiet=v;shell();
+ if(S.screen==='reader'){$('#reader').classList.toggle('quiet',v);relayout(a);overlays()}else render();
+ if(!silent)say(v?'Quiet on':'Quiet off');
+}
+function startDub(){
+ S.sheet='dub';S.dubState='downloading';S.dubPct=0;render();
+ clearInterval(dubTimer);dubTimer=setInterval(()=>{S.dubPct+=10;if(S.dubPct>=100){clearInterval(dubTimer);S.dubState='lost'}if(S.screen==='library')overlays()},180);
+}
+function back(){
+ if(S.dlg)S.dlg=null;
+ else if(S.arm)S.arm=null;
+ else if(S.sel||S.editHl)return act('selx',{});
+ else if(S.sheet==='aa')return act('aadone',{});
+ else if(S.sheet==='dub'&&S.dubState==='downloading')return act('dubcancel',{});
+ else if(S.sheet)S.sheet=null;
+ else if(S.sidebar)return act('closeside',{});
+ else if(S.preview!=null)S.preview=null;
+ else if(S.chrome)S.chrome=false;
+ else if(S.screen==='reader')return act('tolib',{});
+ else if(S.screen==='settings'){if(S.search)S.search='';else return act('setback',{})}
+ else if(S.lib!=='home')S.lib='home';
+ render();
+}
+
+// ---------- simulated hardware: one press per call, never a held repeat ----------
+let hudT=null;
+function volume(dir){
+ const ios=S.plat==='ios';
+ if(!ios&&S.arm){
+  if(dir==='down'){S.arm=null;S.dev.pageButtons=true;render();toast('Page buttons on. Volume Down: next page. Volume Up: previous page.',()=>{S.dev.pageButtons=false;render();say('Page buttons off')})}
+  else{S.arm.phase='up';render()}
+  return;
+ }
+ const reading=S.screen==='reader'&&!S.sheet&&!S.sidebar&&!S.chrome&&!S.dlg&&!S.sel&&!S.editHl;
+ if(!ios&&S.dev.pageButtons&&reading&&!S.audio){
+  let d=dir==='down'?1:-1;if(S.dev.swap)d=-d;turn(d,'button');
+  if(S.firstButtonTurn){S.firstButtonTurn=false;toast('Volume buttons turn pages while you read.',()=>{S.dev.pageButtons=false;say('Page buttons off');ctl()},'Turn off')}
+  return;
+ }
+ S.vol=Math.max(0,Math.min(15,S.vol+(dir==='up'?1:-1)));
+ const why=ios?(S.screen==='reader'?'iPhone: volume buttons always change the volume':''):S.dev.pageButtons?(S.audio?'Audio playing: buttons change the volume':S.screen!=='reader'?'Not reading: buttons change the volume':'Controls open: buttons change the volume'):'';
+ const h=$('#hud');h.querySelector('i').style.height=S.vol/15*100+'%';h.querySelector('.why').textContent=why;h.querySelector('.why').style.display=why?'':'none';
+ h.classList.add('on');clearTimeout(hudT);hudT=setTimeout(()=>h.classList.remove('on'),1600);say(`Volume ${S.vol} of 15${why?'. '+why:''}`);ctl();
+}
+function turner(d){if(S.screen==='reader'&&!S.sheet&&!S.dlg&&!S.sidebar)turn(d,'button')}
+
+// ---------- test controls ----------
+function ctl(){
+ const b=(c,l,p)=>`<button data-c="${c}" ${p!=null?`aria-pressed="${p}"`:''}>${l}</button>`;
+ $('#ctl').innerHTML=`<button id="ctlClose" data-c="close">Close</button><h2>Ink phone · test controls</h2><p>Simulated device. The prototype reads no real buttons and keeps nothing after reload.</p>
+ <h3>Platform</h3><div class="b">${b('plat:android','Android',S.plat==='android')}${b('plat:ios','iPhone',S.plat==='ios')}</div>
+ <h3>Screen</h3><div class="b">${b('size:phone','Phone 390',S.size==='phone')}${b('size:landscape','Landscape 844',S.size==='landscape')}${b('size:tablet','Tablet 1194',S.size==='tablet')}</div>
+ <h3>Side buttons · one press per click</h3><div class="b">${b('vol:up','Vol +')}${b('vol:down','Vol −')}<span style="align-self:center">Volume ${S.vol}/15 · page buttons ${S.plat==='ios'?'n/a on iPhone':S.dev.pageButtons?'on':'off'}</span></div>
+ <h3>Bluetooth page turner (both platforms)</h3><div class="b">${b('turn:-1','‹ Previous')}${b('turn:1','Next ›')}</div>
+ <h3>System</h3><div class="b">${b('audio','Audio playing',S.audio)}${b('offer','Mac moves ahead')}${b('back',S.plat==='android'?'◁ Android Back':'Edge swipe back')}</div>
+ <h3>Library status line</h3><div class="b">${b('sync:none','None',S.syncLine==='none')}${b('sync:Offline · 3 changes waiting','Offline',S.syncLine.startsWith('Offline'))}${b('sync:Library unreachable · reading offline','Unreachable',S.syncLine.startsWith('Library'))}</div>
+ <h3>Go to a state</h3><div class="b">${['library','reader','aa','hl','return','side','offer','import','conflict','choose','dub','pb','search'].map(g=>b('go:'+g,{library:'Library',reader:'Reading',aa:'Aa while reading',hl:'Highlight bar',return:'After a jump',side:'Sidebar',offer:'Mac moved ahead',import:'Import summary',conflict:'Changed on Mac',choose:'Choose where',dub:'Download',pb:'Page buttons setting',search:'Search “volum”'}[g])).join('')}</div>
+ <h3>Start over</h3><div class="b">${b('reset','Reset prototype')}</div>`;
+}
+function go(g){
+ const open=()=>{if(S.screen!=='reader'||S.book!=='warpeace'){act('open',{id:'warpeace'})}};
+ S.sheet=null;S.dlg=null;S.arm=null;S.chrome=false;S.sidebar=null;
+ if(g==='library'){if(S.screen==='reader')savePlace();S.screen='library';S.lib='home';return render()}
+ if(g==='import'){S.screen='library';S.sheet='import';return render()}
+ if(g==='conflict'){S.screen='library';S.conflict=true;S.sheet='book';S.sheetId='karamazov';return render()}
+ if(g==='choose'){S.screen='library';S.annaPlace=null;S.sheet='choose';return render()}
+ if(g==='dub'){S.screen='library';S.dubState='cloud';return startDub()}
+ if(g==='pb'||g==='search'){if(S.screen==='reader')savePlace();S.settingsFrom=S.screen==='settings'?S.settingsFrom:S.screen;S.screen='settings';S.search=g==='search'?'volum':'';render();if(g==='pb')act('goto',{v:'pageButtons'});return}
+ open();render();
+ if(g==='aa')act('aa',{});
+ if(g==='hl'){const p=visibleStart(),t=paraText('warpeace',p.g);S.sel={g:p.g,s:0,e:sentEnd(t,1)};refreshParas([p.g]);overlays()}
+ if(g==='return'){act('tocjump',{v:'2'})}
+ if(g==='side')act('side',{v:'Contents'});
+ if(g==='offer'){S.offer={book:'warpeace',pos:{g:firstPara('warpeace',2),o:0},label:chLabel(2)};overlays()}
+}
+$('#ctl').addEventListener('click',e=>{
+ const c=e.target.closest('[data-c]')?.dataset.c;if(!c)return;const [k,v]=c.split(/:(.*)/);
+ if(k==='close'){$('#ctl').classList.remove('open');$('#testpill').setAttribute('aria-expanded','false');return}
+ if(k==='plat'){S.plat=v;S.arm=null;render()}
+ if(k==='size'){const a=S.screen==='reader'?anchorNow():null;S.size=v;fit();if(a){shell();relayout(a);overlays()}else render();ctl()}
+ if(k==='vol')volume(v);
+ if(k==='turn')turner(+v);
+ if(k==='audio'){S.audio=!S.audio;ctl()}
+ if(k==='offer')go('offer');
+ if(k==='back')back();
+ if(k==='sync'){S.syncLine=v;render()}
+ if(k==='go'){if(document.body.classList.contains('fill'))$('#ctl').classList.remove('open');go(v)}
+ if(k==='reset'){fresh();R=null;app.innerHTML='';render();toast('Prototype reset.')}
+});
+$('#testpill').onclick=()=>{const o=$('#ctl').classList.toggle('open');$('#testpill').setAttribute('aria-expanded',o)};
+$('#hwUp').onclick=()=>volume('up');$('#hwDown').onclick=()=>volume('down');
+
+// ---------- wiring ----------
+phone.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t||t.disabled||!phone.contains(t))return;act(t.dataset.a,t.dataset,t,e)});
+phone.addEventListener('input',e=>{const k=e.target.dataset.k;if(k!=='query'&&k!=='search')return;S[k]=e.target.value;const pos=e.target.selectionStart;render();const n=app.querySelector(`[data-k="${k}"]`);if(n){n.focus();n.setSelectionRange(pos,pos)}});
+phone.addEventListener('change',e=>{const k=e.target.dataset.k;if(k==='filter'||k==='sort'){S[k]=e.target.value;render()}});
+phone.addEventListener('pointerdown',e=>{const r=e.target.closest('.srow');if(!r||e.target.closest('button,input'))return;const k=r.dataset.row;const t=setTimeout(()=>{S.info=k;render()},550);const c=()=>{clearTimeout(t);removeEventListener('pointerup',c);removeEventListener('pointermove',c)};addEventListener('pointerup',c);addEventListener('pointermove',c)});
+addEventListener('keydown',e=>{
+ if(e.repeat&&['ArrowRight','ArrowLeft','PageDown','PageUp',' '].includes(e.key))return e.preventDefault(); // held keys do not repeat page turns
+ if(e.target.closest('input,textarea,select'))return e.key==='Escape'&&e.target.blur();
+ if(e.key==='Escape')return back();
+ if(S.screen!=='reader'||e.target.closest('#ctl'))return;
+ if(e.target.closest('button')&&(e.key===' '))return;
+ if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();turner(1)}
+ if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();turner(-1)}
+});
+let rt=null;addEventListener('resize',()=>{const a=S.screen==='reader'&&R?anchorNow():null;fit();clearTimeout(rt);rt=setTimeout(()=>{if(a){relayout(a);overlays()}},60)});
+fresh();render();
+{const g=new URLSearchParams(location.hash.slice(1)).get('go');if(g)go(g)}
+
+</script>
+</body></html>

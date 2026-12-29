@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sanguine · Ink study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#252427;color:#faf7f1;font:14px/1.4 system-ui,sans-serif;height:100dvh;display:grid;grid-template-rows:auto 1fr;overflow:hidden}header{background:#19191b;border-bottom:1px solid #434045;padding:0 16px}nav,.group{display:flex;align-items:center;gap:6px}nav{max-width:1600px;margin:auto;justify-content:space-between}b{font:20px Georgia,serif;letter-spacing:-.04em}a,button{background:none;border:0;color:#dedadd;font:550 13px system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;padding:0 13px;border-bottom:3px solid transparent}a[aria-current]{border-color:#ff9ba5;color:#fff}a:hover,button:hover{background:#39363b;color:#fff}button{font-size:12px}small{color:#c3bbc1;font:11px ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}#note{font-size:12px;color:#dedadd;max-width:1550px;margin:auto;padding:6px 0 10px;text-align:center}#note span{color:#bdb8bf}#stage{overflow:auto;min-width:0;min-height:0;overscroll-behavior:contain}section{margin:auto;position:relative;overflow:hidden;background:#fff8f0}section[hidden],button[hidden]{display:none}iframe{display:block;transform-origin:0 0;border:0;background:#fff8f0}button:focus-visible,a:focus-visible{outline:2px solid #ffa8ae;outline-offset:-3px}svg{width:18px;height:18px}#reset{gap:6px}
+@media(max-width:840px){header{padding:0 6px}#brand,#reset span{display:none}nav,.group{gap:0}a,button{padding:0 9px}#note{font-size:11px;padding:4px 3px 7px}#note span{display:none}#views{flex:1;justify-content:space-evenly}}
+@media(max-width:440px){a,button{font-size:12px;padding:0 6px}#note{padding-inline:0}}@media(max-width:350px){a,button{padding:0 3px;font-size:11px}}
+</style></head><body>
+<header><nav aria-label="Compare Sanguine designs"><div class="group" id="brand"><b>Ink</b> <small>/ Prototype</small></div><div class="group" id="views"><a href="#desktop">Desktop</a><a href="#phone">Phone</a><a href="#eink">E-reader</a><a href="#guide">Field guide</a></div><div class="group"><button id="zoom" hidden>Actual size</button><button id="reset" title="Restart this demo" aria-label="Restart this demo"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/></svg><span>Restart</span></button></div></nav><div id="note"><strong></strong> <span></span></div></header>
+<div id="stage"><section id="desktop" hidden></section><section id="phone" hidden></section><section id="eink" hidden></section><section id="guide" hidden></section></div>
+<script type="application/json" id="sources">INLINE_SOURCES</script>
+<script>
+const sources=JSON.parse(document.getElementById('sources').textContent),stage=document.querySelector('#stage'),zoom=document.querySelector('#zoom');
+const tips={desktop:'Open War and Peace. Try two columns in Aa.',phone:'Demo · Settings → Turning pages. TEST switches phones.',eink:'Tap mid-page for Aa. Press [ or ] to turn.',guide:'Search for a setting or an unfamiliar term.'};
+let current,actual=false,wide=false;
+const change=document.createElement('button');change.style.cssText='text-decoration:underline;min-height:26px;padding:0 6px';document.querySelector('#note strong').after(change);
+function size(){const w=stage.clientWidth,h=stage.clientHeight,kind=current.id;let x=w,y=h;
+if(kind==='desktop'){x=Math.max(w,1120);y=Math.max(h,740)}
+if(kind==='phone'){x=Math.min(w,410);y=Math.max(675,Math.min(880,h))}
+if(kind==='eink'){x=wide?1240:600;y=800}
+let fit=Math.min(1,w/x,h/y);if(kind==='phone'&&w<=440&&h>=550){y=h;fit=1}
+zoom.hidden=fit>=.995;zoom.textContent=actual?'Fit':'1:1';zoom.title=actual?'Fit the full device':'Show at full size and pan';const scale=actual?1:fit;
+Object.assign(current.style,{width:Math.floor(x*scale)+'px',height:Math.floor(y*scale)+'px',marginTop:Math.max(0,(h-y*scale)/2)+'px'});
+Object.assign(current.firstChild.style,{width:x+'px',height:y+'px',transform:`scale(${scale})`})}
+function render(reset=false){let id=location.hash.slice(1);if(!Object.hasOwn(tips,id))id=innerWidth<850?'phone':'desktop';current=document.getElementById(id);actual=false;
+document.querySelectorAll('section').forEach(s=>s.hidden=s!==current);document.querySelectorAll('nav a').forEach(a=>{if(a.hash==='#'+id)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+change.hidden=id!=='eink';change.textContent=wide?'Use portrait':'Try wide';document.querySelector('#note strong').textContent=tips[id];document.querySelector('#note span').textContent=id==='guide'?'The app only shows a subset.':'Sample data. Each device runs separately. Hardware and sync are simulated.';
+if(reset||!current.firstChild){const f=document.createElement('iframe');f.title=id+' experience';f.sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox';f.srcdoc=sources[id];current.replaceChildren(f)}size();stage.scrollTo(0,0)}
+change.onclick=()=>{wide=!wide;render()};zoom.onclick=()=>{actual=!actual;size();stage.scrollTo(0,0)};document.querySelector('#reset').onclick=()=>{wide=false;render(true)};window.onhashchange=()=>render();window.onresize=size;render();
+</script></body></html>

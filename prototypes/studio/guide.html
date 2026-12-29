@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sanguine settings field guide</title>
+<style>
+:root{
+  --paper:#f7f3ea; --card:#fffdf8; --ink:#1f1b16; --muted:#6b6257; --rule:#ddd3c2;
+  --accent:#8a1c1c; --accent-soft:#f3e3df;
+  --every:#2f6b3a; --ctx:#245a8a; --adv:#7a4f12; --defer:#6b6257;
+  --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --paper:#16130f; --card:#201c17; --ink:#ede6da; --muted:#a59a8b; --rule:#3a332b;
+    --accent:#e07a6a; --accent-soft:#3a2420; --every:#7cc48a; --ctx:#80b4e6; --adv:#e0b066; --defer:#a59a8b; }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+a{color:var(--accent)}
+main{max-width:980px;margin:0 auto;padding:16px 14px 80px}
+h1{font:700 1.7rem/1.2 Georgia,"Iowan Old Style",serif;margin:.4em 0 .2em}
+h2{font:700 1.25rem/1.25 Georgia,"Iowan Old Style",serif;margin:1.8em 0 .5em;padding-top:.4em;border-top:2px solid var(--ink)}
+h3{font-size:1rem;margin:1.2em 0 .3em}
+p{margin:.4em 0 .8em}
+.lede{font-size:1.06rem}
+.small{font-size:.86rem;color:var(--muted)}
+.topsearch{display:flex;gap:6px;margin:12px 0 4px}
+.topsearch input{flex:1;font-size:16px;padding:12px 14px;border:2px solid var(--ink);border-radius:var(--radius);background:var(--card);color:var(--ink)}
+.topsearch button{font-size:.95rem;padding:0 16px;border-radius:var(--radius);border:2px solid var(--ink);background:var(--ink);color:var(--paper);cursor:pointer}
+nav.toc{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+nav.toc a{font-size:.85rem;padding:4px 10px;border:1px solid var(--rule);border-radius:99px;text-decoration:none;color:var(--ink);background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--card)}
+th,td{border:1px solid var(--rule);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--accent-soft)}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:.4em 0 1em}
+ol.recs li{margin:.35em 0 .7em}
+ol.recs b{display:inline}
+/* scope diagram */
+.scopes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:.6em 0 1em}
+@media (max-width:640px){.scopes{grid-template-columns:1fr 1fr}}
+.scope{background:var(--card);border:1px solid var(--rule);border-radius:var(--radius);padding:10px}
+.scope h4{margin:0 0 4px;font-size:.95rem}
+.scope .who{font-size:.78rem;color:var(--muted);margin-bottom:6px}
+.scope span{display:inline-block;font-size:.78rem;border:1px solid var(--rule);border-radius:6px;padding:1px 6px;margin:2px 2px 0 0;background:var(--paper)}
+/* tier chart */
+.bars{display:grid;gap:6px;margin:.4em 0 1em}
+.bar{display:grid;grid-template-columns:110px 1fr 40px;align-items:center;gap:8px;font-size:.88rem}
+.bar .track{background:var(--card);border:1px solid var(--rule);border-radius:6px;height:18px;overflow:hidden}
+.bar .fill{height:100%}
+/* controls */
+.controls{position:sticky;top:0;z-index:5;background:var(--paper);padding:10px 0 8px;border-bottom:1px solid var(--rule)}
+.search{display:flex;gap:6px}
+.search input{flex:1;font-size:16px;padding:10px 12px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--card);color:var(--ink)}
+.search button,.chip,select{font-size:.85rem;padding:7px 10px;border:1px solid var(--rule);border-radius:99px;background:var(--card);color:var(--ink);cursor:pointer}
+select{border-radius:8px;max-width:100%}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.filters .lbl{font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-left:4px}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.count{font-size:.85rem;color:var(--muted);margin-top:6px}
+.filt>summary{cursor:pointer;font-size:.85rem;color:var(--muted);margin-top:8px;width:max-content}
+#factive{color:var(--accent);font-weight:600}
+/* cards */
+.fam-h{font:700 1.05rem Georgia,serif;margin:1.4em 0 .4em}
+.cap{background:var(--card);border:1px solid var(--rule);border-radius:var(--radius);margin:8px 0;overflow:hidden}
+.cap summary{list-style:none;cursor:pointer;padding:10px 12px}
+.cap summary::-webkit-details-marker{display:none}
+.cap .top{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+.cap .name{font-weight:700;font-size:1rem;margin-right:4px}
+.cap .what{font-size:.92rem;margin-top:3px}
+.badge{font-size:.72rem;font-weight:600;padding:1px 7px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.t-Everyday{color:var(--every)} .t-Contextual{color:var(--ctx)} .t-Advanced{color:var(--adv)} .t-Defer{color:var(--defer)}
+.b-scope{color:var(--ink);border-color:var(--rule);background:var(--paper)}
+.b-plat{color:var(--muted);border-color:var(--rule)}
+.b-now{color:var(--accent);border-color:var(--accent)}
+.cap .body{padding:0 12px 12px;font-size:.9rem;border-top:1px dashed var(--rule)}
+.cap .aka{color:var(--muted);font-size:.84rem;margin:8px 0 4px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+@media (max-width:700px){.cols{grid-template-columns:1fr}}
+.panel h5{margin:0 0 4px;font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.panel.obs{border-left:3px solid var(--ctx);padding-left:9px}
+.panel.prop{border-left:3px solid var(--accent);padding-left:9px}
+.panel ul{margin:0;padding-left:18px}
+.panel li{margin:2px 0}
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:2px 10px;margin:0}
+dl.kv dt{font-weight:600;color:var(--muted);font-size:.82rem}
+dl.kv dd{margin:0}
+.ex{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.ex div{background:var(--paper);border:1px solid var(--rule);border-radius:8px;padding:6px 8px;font-size:.86rem}
+.ex b{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap}
+.term{background:var(--card);border:1px solid var(--rule);border-radius:var(--radius);padding:10px 12px;margin:8px 0}
+.term .src{font-size:.8rem;color:var(--muted)}
+.term .plain{font-weight:700}
+.empty{padding:20px;text-align:center;color:var(--muted)}
+mark{background:#f5d76e;color:inherit;padding:0 1px;border-radius:2px}
+.hidden{display:none!important}
+footer{margin-top:40px;font-size:.8rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="small">Design reference · 29 Dec 2026 · this is not the settings screen that readers see</p>
+<h1>Sanguine settings field guide</h1>
+<p class="lede"><b>The 21 readers offer about <span id="n-caps">…</span> distinct reading capabilities. Sanguine needs a small everyday panel, a few rows that appear only where they apply, and a searchable Advanced area with clear explanations.</b> Defer the rest. Kobalt is the main precedent: it has settings search, true-size previews, scope restores, and visible-but-disabled rows.</p>
+<p>Readers want depth, but each setting must explain itself. This guide lists each capability. Then it explains confusing names with before and after examples. Each card has two parts: <b>Observed</b> (what other readers document, with links) and <b>Proposed</b> (our recommendation for tier, platform, default, scope, who it affects, how to recover, and what turning it off costs).</p>
+<form class="topsearch" id="topsearch" role="search"><input id="tq" type="search" placeholder="Try volume or margins" aria-label="Find a setting" autocomplete="off"><button type="button">Find</button></form>
+<nav class="toc" aria-label="Sections">
+  <a href="#recs">Shared recommendations</a><a href="#scope">Scope model</a><a href="#defaults">Defaults by platform</a>
+  <a href="#inventory">Capability inventory</a><a href="#jargon">Plain-language glossary</a><a href="#sources">Sources</a><a href="#gaps">Gaps</a>
+</nav>
+</header>
+
+<section id="recs">
+<h2>Shared recommendations</h2>
+<ol class="recs">
+<li><b>Use three scope words on every row: All books, This book, This device.</b> The look (theme, contrast, rules, corners, dark mode) is All books. The text style (size, font, spacing, margins, columns, alignment, publisher styles) is This book. A new book gets its text style from <i>Make default</i>. Touch, buttons, screen refresh and light are This device, and they never move to another device. KOReader users often misread this split ("Will my other books look like this too? No, not automatically."). So show the scope on the row, not only in the documentation.</li>
+<li><b>Keep the everyday panel to about seven controls:</b> Text size, Font, Line spacing, Margins, Columns, Theme, Dark mode. Put everything else under a <i>More</i> heading in the same panel or in Settings. Kindle, Kobo, Apple and Libby all keep their in-book panel this small.</li>
+<li><b>Name the effect, not the engine.</b> Use "Publisher styles", not "Embedded style". Use "Fill short lines", not "Word expansion". Use "Screen refresh", not "Full refresh". The glossary below maps each term to a plain label.</li>
+<li><b>Explain every non-obvious row in place.</b> Add a one-line description that says what changes on the page. A long-press (touch) or an info button (desktop) shows what it does, the current value, the default and the scope. This is KOReader's long-press help, with words in place of its small default ★ marker.</li>
+<li><b>Preview at true size with the reader's own words.</b> Kobalt shows a PREVIEW from the first word of the current page, and its Layout preview scales the whole page with the margins marked. Do not show sample text that the reader did not choose.</li>
+<li><b>Changes preview live. Done keeps them. Cancel restores the values from when the panel opened.</b> calibre and tolino (old UI) have an explicit apply step. Kobalt saves on close and offers <i>Discard changes</i> if the save fails. Sanguine needs both Done and Cancel because a live preview is easy to change by accident.</li>
+<li><b>Recovery matches scope:</b> <i>Reset this book</i>, <i>Restore look defaults</i>, <i>Reset this device's controls</i>. Each confirmation says what it keeps (KOReader: "Reading position, highlights and bookmarks will be kept."). None of the 21 readers has an in-book "factory reset"; keep that behind Settings › Library or not at all.</li>
+<li><b>Remove rows that cannot apply on this platform. Disable, with a reason, rows that cannot apply right now.</b> For example, iPhone has no volume-button row, and "Two columns" shows "needs a wider window, showing one". Kobalt keeps unsupported options visible with a reason.</li>
+<li><b>Add settings search that tolerates typos and marks the row.</b> Kobalt accepts one mistyped letter in words of four letters or more, and then points to the row ("HERE IT IS"). KOReader needs menu search because its menu can be six levels deep.</li>
+<li><b>Do not add a setting for behavior we can get right.</b> Examples: the Back to… point, screen-reader support, following the system dark mode and reduced motion, and when another device's place is adopted. Each of these has one correct behavior.</li>
+<li><b>Defer settings that hide their own cost when changed.</b> Examples: KOReader partial rendering (page counts become wrong for a while), "Apply style to all highlights" (no undo), rendering engines and refresh waveforms.</li>
+<li><b>Keep library, server and automation rows out of the reading panel.</b> They live in Settings › Library. Reader-facing labels do not use "sync", "edition", "conflict" or "CFI".</li>
+</ol>
+</section>
+
+<section id="scope">
+<h2>Scope model</h2>
+<p>Each capability belongs to one scope. The scope decides where the setting is stored, whether it goes to other devices, and which reset clears it.</p>
+<div class="scopes" role="img" aria-label="Four scopes with example settings">
+  <div class="scope"><h4>All books</h4><div class="who">Look · goes to other devices (proposed) · Restore look defaults</div><span>Theme</span><span>Dark mode</span><span>Contrast</span><span>Rules</span><span>Corners</span><span>Highlight default</span><span>Interface text size*</span></div>
+  <div class="scope"><h4>This book</h4><div class="who">Text style · Make default writes new-book default · Reset this book</div><span>Text size</span><span>Font</span><span>Line spacing</span><span>Margins</span><span>Columns</span><span>Pages / Scroll</span><span>Alignment</span><span>Hyphenation</span><span>Publisher styles</span></div>
+  <div class="scope"><h4>This device</h4><div class="who">Hands and hardware · never moves to another device · Reset this device's controls</div><span>Tap areas</span><span>Page buttons</span><span>Volume buttons (Android)</span><span>Screen refresh</span><span>Light</span><span>Sleep screen</span><span>Sidebar</span><span>Quiet</span></div>
+  <div class="scope"><h4>Library</h4><div class="who">Settings › Library, never in the reading panel</div><span>Server address</span><span>Device name</span><span>Up next</span><span>Trash</span><span>Automation (off)</span></div>
+</div>
+<p class="small">* Interface text size follows the system on phone and desktop. On e-ink it is a This device setting.</p>
+<h3>Recommended tiers across the inventory</h3>
+<div class="bars" id="tierbars" role="img" aria-label="Number of capabilities per tier"></div>
+<p class="small"><b>Everyday</b>: met every day, in the reading panel, the library header, or as an always-on behaviour (the reading panel itself stays near seven controls). <b>Contextual</b>: appears where the task happens, or only on the platform or format that needs it. <b>Advanced</b>: in Settings, under an Advanced heading, with help and preview. <b>Defer</b>: not in the first release; the card says why.</p>
+</section>
+
+<section id="defaults">
+<h2>Defaults by platform</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Setting</th><th>Desktop (Mac)</th><th>Phone</th><th>E-ink</th><th>Why</th></tr></thead>
+<tbody id="deftable"></tbody>
+</table></div>
+</section>
+
+<section id="inventory">
+<h2>Capability inventory</h2>
+<div class="controls">
+  <div class="search">
+    <input id="q" type="search" placeholder="Search: volume, refresh, embedded style, hyphen…" aria-label="Search capabilities and glossary" autocomplete="off">
+    <button id="toggleall" type="button">Expand all</button>
+  </div>
+  <details class="filt" id="filt" open><summary>Filters <span id="factive"></span></summary>
+  <div class="filters" role="group" aria-label="Filters">
+    <select id="fam" aria-label="Family"><option value="">All families</option></select>
+    <span class="lbl">Tier</span>
+    <span id="tiers"></span>
+    <span class="lbl">Platform</span>
+    <span id="plats"></span>
+    <span class="lbl">Scope</span>
+    <select id="scopesel" aria-label="Scope"><option value="">Any scope</option></select>
+    <select id="ev" aria-label="Evidence">
+      <option value="">Any evidence</option>
+      <option value="wide">Seen in 5+ readers</option>
+      <option value="some">Seen in 2–4 readers</option>
+      <option value="one">Seen in 1 reader</option>
+      <option value="none">Sanguine proposal only</option>
+      <option value="now">In Sanguine now</option>
+    </select>
+    <button class="chip" id="reset" type="button">Clear</button>
+  </div></details>
+  <div class="count" id="count" aria-live="polite"></div>
+</div>
+<div id="caps"></div>
+</section>
+
+<section id="jargon">
+<h2>Plain-language glossary</h2>
+<p>These terms come mainly from KOReader, and some from Kobalt, BOOX, calibre and Thorium. Each entry gives a proposed plain label and a before and after example. The search box above also filters this list.</p>
+<div id="terms"></div>
+</section>
+
+<section id="sources">
+<h2>Sources</h2>
+<p>The evidence comes from the readers' own documentation, manuals and source code. Nobody tested a device. Each card links to the primary pages. Links open in a new tab.</p>
+<ul id="srclist"></ul>
+</section>
+
+<section id="gaps">
+<h2>Gaps</h2>
+<ul id="gaplist"></ul>
+</section>
+<footer>Single offline file. Sources: documentation of 21 readers, Kobalt v1.0-RC.1 docs and KOReader source at commit efe768e. Proposed rows are recommendations, not decisions.</footer>
+</main>
+<script>
+const KAB="https://github.com/nicoverbruggen/kobalt/blob/v1.0-RC.1/doc/";
+const KOG="https://koreader.rocks/user_guide/#L2-";
+const KOS="https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/";
+const PBE="https://support.pocketbook-int.com/fw/700/u/6.10.3209/manual/User_Manual_Era_EN.pdf#page=";
+const U={
+ kaSet:KAB+"reader/settings.md", kaNav:KAB+"reader/navigation.md", kaInt:KAB+"reader/interface.md", kaAnn:KAB+"reader/annotations.md",
+ kaTyp:KAB+"reader/typography.md", kaProg:KAB+"reader/progress.md", kaGuide:KAB+"guide.md", kaStore:KAB+"storage/settings.md", kaBook:KAB+"storage/book-state.md",
+ kaShot:"https://kobalt.nicoverbruggen.be/screenshots/kobalt-text-settings.webp",
+ koTap:KOG+"tapzones", koInd:KOG+"indicators", koKeep:KOG+"howtokeepsettings", koBar:KOG+"statusbar", koSkim:KOG+"skimwidget", koMap:KOG+"bookmap",
+ koHl:KOG+"howtohighlight", koEditHl:KOG+"editinghighlight", koExp:KOG+"exportinghighlights", koGest:KOG+"gesturecategories", koPre:KOG+"predefinedgestures",
+ koTips:KOG+"uitips", koProf:KOG+"profiles", koSync:KOG+"synchronizingprogress", koBottom:KOG+"bottomexplained", koQuick:KOG+"quickmenu",
+ koCre:KOS+"frontend/ui/data/creoptions.lua", koOrder:KOS+"frontend/ui/elements/reader_menu_order.lua", koCommon:KOS+"frontend/ui/elements/common_settings_menu_table.lua#L456-L495",
+ koMeta:KOS+"frontend/ui/elements/common_settings_menu_table.lua#L585-L624", koLink:KOS+"frontend/apps/reader/modules/readerlink.lua#L471-L490", koHlSrc:KOS+"frontend/apps/reader/modules/readerhighlight.lua#L603",
+ kobFont:"https://help.kobo.com/hc/en-us/articles/360017639913-Adjust-font-size-and-change-the-font-style-on-your-Kobo-eReader",
+ kobDark:"https://help.kobo.com/hc/en-us/articles/360062231213-About-Dark-mode",
+ kobGhost:"https://help.kobo.com/hc/en-us/articles/44388182029079-How-to-reduce-ghosting-on-your-Kobo-eReader-screen",
+ kobSet:"https://help.kobo.com/hc/article_attachments/25996534124567",
+ kobLight:"https://help.kobo.com/hc/en-us/articles/360017481234-Adjust-your-Kobo-eReader-s-screen-brightness",
+ kobRot:"https://help.kobo.com/hc/en-us/articles/360019141453-Lock-your-eReader-s-screen-orientation",
+ kobMenu:"https://help.kobo.com/hc/en-us/articles/360020494854-About-the-Kobo-eReader-Reading-Menu",
+ kobAcc:"https://help.kobo.com/hc/en-us/articles/21346752946839-Prevent-accidental-page-turns-while-reading",
+ kin:"https://d1ergij2b6wmg5.cloudfront.net/kug/kindle_paperwhite_12th/v1/en-GB/html/kug.html",
+ kinText:"https://www.amazon.com/gp/help/customer/display.html?nodeId=T5Y94BzSCGwm0vd75W",
+ kinSync:"https://www.amazon.com/gp/help/customer/display.html?nodeId=GGFEXXS8Z7DPJSTN",
+ kinDesk:"https://www.amazon.com/gp/help/customer/display.html?nodeId=TvUCseCLL2qvYBpx3u",
+ pbRead:PBE+"53", pbAdj:PBE+"67", pbBt:PBE+"80", pbAcc:PBE+"86", pbPers:PBE+"90", pbDark:PBE+"91", pbLogo:PBE+"92", pbRefresh:PBE+"96", pbPower:PBE+"97", pbMaint:PBE+"98",
+ pbQ:"https://support.pocketbook-int.com/fw/5084/u/7.0.284/manual/User_Manual_Q_EN.pdf#page=109",
+ bxPdf:"https://onyx-static.oss-cn-shenzhen.aliyuncs.com/manual/BOOX%E9%98%85%E8%AF%BB%E7%B3%BB%E5%88%97%2820241209%29%20.pdf",
+ bxGo7:"https://ebookreader.dk/images/upload/Onyx%20BOOX%20Go%207%20User%20Manual.pdf",
+ bxTurn:"https://help.boox.com/hc/en-us/articles/8569366359700-Set-Up-Page-Turn-Area",
+ bxBar:"https://help.boox.com/hc/en-us/articles/10701489683092-Customize-Status-Bar",
+ bxSync:"https://help.boox.com/hc/en-us/articles/25401838386196-Reading-Data-Syncing-and-Backup",
+ bxDict:"https://help.boox.com/653d4/609a8/6d2fe",
+ tol:"https://mytolino.com/tolino-faq/how-can-i-navigate-while-reading-my-ebook-and-how-do-i-adjust-my-reading-settings",
+ tol2:"https://mytolino.com/tolino-faq/how-do-i-navigate-in-the-ebook-and-personalize-my-reading-settings",
+ nook:"https://cdn.shopify.com/s/files/1/0737/7593/9824/files/ws_NOOK_Glowlight_4_User_Guide-v2.pdf",
+ nookPage:"https://help.barnesandnoble.com/hc/en-us/articles/5605247144859-NOOK-GlowLight-Devices-Adjusting-Page-Appearance",
+ rm:"https://support.remarkable.com/s/article/Ebooks",
+ sn:"https://support.supernote.com/en_US/epub-and-pdf-documents", snMan:"https://ib.supernote.com/x/X_V2.25.39_EN.pdf",
+ snLog:"https://support.supernote.com/en_US/change-log/changelog-for-manta-and-nomad",
+ apI:"https://support.apple.com/guide/iphone/read-books-iphc1af7c57/27/ios/27",
+ apMac:"https://support.apple.com/guide/books/change-a-books-appearance-ibks8923126d/mac",
+ apMacSet:"https://support.apple.com/guide/books/change-books-settings-ibksa12a5a23/mac",
+ apGoals:"https://support.apple.com/guide/iphone/set-reading-goals-iph6013e96f4/27/ios/27",
+ apRev:"https://developer.apple.com/app-store/review/guidelines/#software-requirements",
+ gp:"https://support.google.com/googleplay/answer/9755756?hl=en&co=GENIE.Platform%3DAndroid",
+ gpWeb:"https://support.google.com/googleplay/answer/9755756?hl=en&co=GENIE.Platform%3DDesktop",
+ gpTts:"https://support.google.com/googleplay/answer/11938821?hl=en",
+ gpSr:"https://support.google.com/googleplay/answer/1062965?co=GENIE.Platform%3DAndroid&hl=en",
+ moon:"https://www.moondownload.com/faq.html", moonPlay:"https://play.google.com/store/apps/details?id=com.flyersoft.moonreader", moonCn:"https://www.moondownload.com/chinese.html",
+ lib:"https://help.libbyapp.com/en-us/6044.htm", libAcc:"https://help.libbyapp.com/en-us/6243.htm", libQs:"https://help.libbyapp.com/en-us/6289.htm",
+ cal:"https://manual.calibre-ebook.com/en/viewer.html",
+ fol:"https://github.com/johnfactotum/foliate/blob/67b6676d3f936c5edea91d4d903385ef39dd25c0/src/ui/view-preferences-window.ui",
+ folRel:"https://github.com/johnfactotum/foliate/releases/tag/3.3.0",
+ tho:"https://support.thoriumreader.com/hc/en-us/articles/26749951794460-Reading-Desktop",
+ thoSrc:"https://github.com/edrlab/thorium-reader/blob/v3.5.1/src/renderer/reader/components/ReaderSettings/ReaderSettings.tsx",
+ rw:"https://docs.readwise.io/reader/docs/faqs/appearance", rwInk:"https://docs.readwise.io/reader/docs/faqs/eink", rwLog:"https://docs.readwise.io/changelog", rwExp:"https://docs.readwise.io/reader/docs/faqs/exporting",
+ bf:"https://docs.bookfusion.com/docs/reading/reader-settings",
+ koPerc:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/plugins/perceptionexpander.koplugin/main.lua", koOverlap:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/apps/reader/modules/readerview.lua#L1328", koTweaks:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/ui/data/css_tweaks.lua",
+ koHand:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/apps/reader/modules/readerhandmade.lua", koToc:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/apps/reader/modules/readertoc.lua#L1456-L1494", koNonlin:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/apps/reader/modules/readerrolling.lua#L420",
+ koRender:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/ui/data/creoptions.lua#L319-L349", koWordexp:"https://github.com/koreader/koreader/blob/efe768eaee61c6028456fdb847ee21bf310528a9/frontend/ui/data/creoptions.lua#L502-L533",
+ kaStyles:"https://github.com/nicoverbruggen/kobalt/blob/v1.0-RC.1/doc/reader/book-styles.md",
+};
+const READERS={kobalt:"Kobalt",koreader:"KOReader",kobo:"Kobo",kindle:"Kindle Paperwhite","kindle-desktop":"Kindle desktop",pocketbook:"PocketBook",boox:"BOOX",tolino:"tolino",nook:"NOOK",remarkable:"reMarkable",supernote:"Supernote","apple-touch":"Apple Books (touch)","apple-mac":"Apple Books (Mac)",google:"Google Play Books",moon:"Moon+",libby:"Libby",calibre:"calibre",foliate:"Foliate",thorium:"Thorium",readwise:"Readwise Reader",bookfusion:"BookFusion"};
+const CAPS=[
+/* ---------- Library ---------- */
+{f:"Library",n:"Sort",w:"Orders All books by Recent, Title, Author or Added.",aka:"Sort by (KOReader file browser), Author Stacks (NOOK)",
+ o:[["nook","Settings › Library: series stacks, author sorting","nook"],["koreader","File browser sort options","koTips"],["thorium","Annotation list sorts by progression, created, modified","tho"]],
+ t:"Everyday",p:"DPE",s:"This device",d:"Recent",who:"Readers with large libraries",rec:"Pick another sort. Nothing is lost.",cost:"None. It is a view choice.",note:"Put it in the library header, not in Settings."},
+{f:"Library",n:"Covers / Index view",w:"Shows All books as a cover grid or as a dense list.",aka:"Grid size small/medium/large (reMarkable), List/Grid",
+ o:[["remarkable","Library grid size choice","rm"],["nook","Library display options","nook"],["kindle","Home and Library settings","kin"]],
+ t:"Everyday",p:"DPE",s:"This device",d:"Covers on phone and desktop. Index on e-ink (fewer images to refresh).",who:"Everyone",rec:"Switch the view.",cost:"None."},
+{f:"Library",n:"Filters",w:"Limits All books to Reading, Up next, New, Finished or one collection.",aka:"Downloaded Items Only, Unread Items Only, Annotated Items Only (NOOK)",
+ o:[["nook","Library filters: Downloaded only, Annotated only, Unread only, Show samples","nook"],["kindle","Collections visibility choice","kin"]],
+ t:"Everyday",p:"DPE",s:"This device",d:"No filter",who:"Everyone",rec:"Clear the filter. Show the active filter in the header so it is not forgotten.",cost:"None."},
+{f:"Library",n:"Group series",w:"Shows a series as one stack in the library.",aka:"Group series (Kindle), Series Stacks (NOOK)",
+ o:[["kindle","Home and Library › Group series toggle","kin"],["nook","Series Stacks: In All Titles / In Shelves","nook"]],
+ t:"Defer",p:"DPE",s:"This device",d:"Off",who:"Series readers",rec:"Turn off.",cost:"None.",note:"Needs reliable series metadata. Revisit after collections."},
+{f:"Library",n:"Collections",w:"Groups books by the reader's own names, such as Book club.",aka:"Collections (Kindle, Apple, KOReader), Shelves (NOOK), Favorites",
+ o:[["kindle","Collections, synced with the account","kin"],["apple-mac","My Collections in the sidebar","apMacSet"],["koreader","Main › Collections","koTips"],["pocketbook","Collections in PocketBook Cloud","pbBt"],["google","Annotation collections on web","gpWeb"]],
+ t:"Contextual",p:"DPE",s:"Library",d:"None",who:"Readers with many books",rec:"Delete a collection. The books stay in the library.",cost:"None.",note:"An action, not a setting."},
+{f:"Library",n:"Up next",w:"Keeps a short ordered list of books to read next.",aka:"Want to Read (Apple), Tags (Libby)",
+ o:[],t:"Everyday",p:"DPE",s:"Library",d:"Empty",who:"Everyone",rec:"Remove a book from the list.",cost:"None.",note:"Per device for now. Do not promise that it reaches other devices."},
+{f:"Library",n:"Library server",w:"Connects this device to a shared library so books and places continue on other devices.",aka:"Sync (Kindle), KOSync (KOReader), Sync Switch (BOOX), Cards (Libby)",
+ o:[["kindle","All Settings › Sync on/off","kinSync"],["koreader","Progress sync: register, log in, push/pull","koSync"],["boox","Library Settings › Sync Switch, and per document","bxSync"],["kobalt","Sync tab: account, book matching, sync mode","kaSet"],["libby","Cards and Back Up Your Data","libQs"]],
+ t:"Contextual",p:"DPE",s:"Library",d:"Not connected. Reading never waits for it.",who:"Readers with more than one device",rec:"Disconnect. Books on this device stay readable.",cost:"Place and highlights do not continue on other devices.",note:"Rows: server address, Connect / Disconnect, last update, device name. Lives in Settings › Library only."},
+{f:"Library",n:"Download new books automatically",w:"Downloads books added on other devices to this device.",aka:"Purchases from Other Devices (Apple), Automatic Downloads (NOOK), Downloads (Libby)",
+ o:[["apple-touch","Settings › Apps › Books › Purchases from Other Devices","apI"],["nook","Download & Storage › Automatic Downloads","nook"],["libby","Downloads over Wi-Fi by default","libQs"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Off on e-ink (storage and battery). On over Wi-Fi on phone.",who:"Phone and e-ink readers with limited storage",rec:"Turn off. Remove downloads by hand.",cost:"Books show 'In library only' until opened.",note:"Desktop keeps all books local; no row."},
+{f:"Library",n:"Remove download",w:"Frees space and keeps the book, place and highlights in the library.",aka:"Manage Storage, Clear Cache (NOOK), Remove from device (Kindle)",
+ o:[["nook","Manage Storage, Clear Cache, Automatically Move to Cloud","nook"],["kindle","Storage management","kin"]],
+ t:"Contextual",p:"PE",s:"This device",d:"—",who:"Phone and e-ink readers",rec:"Download again. The place and highlights stay.",cost:"Book needs a connection to open.",note:"An action on the book, not a setting."},
+{f:"Library",n:"Trash",w:"Holds removed books until the reader restores or empties it.",aka:"Remove from library, Archive",
+ o:[["libby","Reset Everything removes data on one device","libQs"]],
+ t:"Contextual",p:"DPE",s:"Library",d:"Shown only when it has content",who:"Everyone",rec:"Restore keeps place, highlights and collections. Undo right after removal.",cost:"—"},
+{f:"Library",n:"Open at start",w:"Chooses whether the app opens the last book or the library.",aka:"Open at Startup (PocketBook), Resume last read position (calibre)",
+ o:[["pocketbook","Personalize › Open at Startup: last book or main menu","pbRefresh"],["calibre","Miscellaneous › resume last read position","cal"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Library with Continue on top. E-ink: last book (wake goes straight to reading).",who:"E-ink readers who wake the device to read",rec:"Switch back.",cost:"One extra tap to resume."},
+{f:"Library",n:"Ask when a book is finished",w:"Asks to mark a book finished after the last page.",aka:"Never ask whether the book is finished (Kobalt Nitpicks)",
+ o:[["kobalt","System › Nitpicks › Never ask whether the book is finished (off)","kaSet"]],
+ t:"Defer",p:"DPE",s:"All books",d:"No question. Turning past the last page marks it finished; Mark unread reverses.",who:"—",rec:"Mark unread.",cost:"—",note:"Status comes from reading. A question adds friction without need."},
+{f:"Library",n:"Automation",w:"Allows a command-line token and optional AI suggestions for collections and jackets.",aka:"—",
+ o:[],t:"Advanced",p:"D",s:"Library",d:"Off and hidden",who:"Power users",rec:"Turn off. Revoke the token.",cost:"None for reading.",note:"Suggestions arrive as a preview list to accept. Never on the reading page."},
+{f:"Library",n:"Book settings storage place",w:"Where per-book settings and highlights are kept.",aka:"Metadata location: doc / dir / hash, sidecar .sdr (KOReader)",
+ o:[["koreader","Document › metadata location, with warnings about moved or changed files","koMeta"]],
+ t:"Defer",p:"DPE",s:"Library",d:"Stored with the book's fingerprint. No choice.",who:"—",rec:"—",cost:"—",note:"Sanguine names a book by its SHA-256, so the KOReader choice has no reason to exist. See glossary: Sidecar."},
+
+/* ---------- Settings experience ---------- */
+{f:"Settings experience",n:"Settings search",w:"Finds a setting by any words in any order and points to the row.",aka:"Search settings (Kobalt), Menu search (KOReader)",
+ o:[["kobalt","Magnifier in Settings header; typo tolerance for 4+ letters; 'HERE IT IS' arrow","kaSet"],["koreader","Main › Help › Menu search; animated walk to the item","koTips"]],
+ t:"Everyday",p:"DPE",s:"Not a setting",d:"Always available in Settings",who:"Everyone, most of all new readers",rec:"—",cost:"—",note:"Search titles, descriptions and the 'Also called' names from this guide, so a KOReader user who types 'embedded' finds Publisher styles."},
+{f:"Settings experience",n:"Explain this row",w:"Shows what a setting does, its current value, default and scope.",aka:"Long-press help, showValues (KOReader), info tooltip (Thorium)",
+ o:[["koreader","Long-press an option name: help, current value, default value","koBottom"],["thorium","Info tooltip on font family","thoSrc"]],
+ t:"Everyday",p:"DPE",s:"Not a setting",d:"Long-press on touch, info button on desktop, one-line description always visible",who:"Everyone",rec:"—",cost:"—"},
+{f:"Settings experience",n:"Live preview",w:"Shows the change on the reader's own page before they keep it.",aka:"PREVIEW (Kobalt), View preview (PocketBook 7.0), Preview (Thorium)",
+ o:[["kobalt","True-size PREVIEW from the first word of the current page; scaled Layout copy with dashed margin line","kaSet"],["nook","New settings show on the page behind the panel","nookPage"],["pocketbook","7.0 View tab preview","pbQ"],["thorium","Font family preview","thoSrc"],["remarkable","Pre-3.28 had no live preview for text","rm"]],
+ t:"Everyday",p:"DPE",s:"Not a setting",d:"On",who:"Everyone",rec:"Cancel.",cost:"—",note:"E-ink: update the preview after release, not while dragging (Kobalt does this)."},
+{f:"Settings experience",n:"Done / Cancel",w:"Keeps or discards the changes made since the panel opened.",aka:"OK / Cancel (calibre), Übernehmen (tolino), Discard changes (Kobalt)",
+ o:[["calibre","Each panel has Restore defaults, OK, Cancel; changes apply on close","cal"],["tolino","Old UI: Übernehmen applies; new UI: tap anywhere","tol"],["kobalt","Close saves; failed save offers Discard changes","kaSet"]],
+ t:"Everyday",p:"DPE",s:"Not a setting",d:"Done is the primary action",who:"Everyone",rec:"Cancel restores entry values.",cost:"—"},
+{f:"Settings experience",n:"Make default",w:"Copies this book's text style to books opened later. Other books keep their own style.",aka:"Save document settings as default, Set as default ★ (KOReader), Save (Thorium Preferences), Same as last book (Kobalt)",
+ o:[["koreader","Save document settings as default; long-press a value to set it as default","koKeep"],["thorium","Preferences: Save / Apply / Reset","thoSrc"],["kobalt","Defaults › Text for new books: Book default / Same as last book / preset","kaSet"],["kobo","Text style is remembered and applied to other books","kobFont"]],
+ t:"Everyday",p:"DPE",s:"All books",d:"—",who:"Everyone who changes text",rec:"Make default again from another book, or Reset this book.",cost:"—",note:"Say on the button what it does: 'Use for new books'. KOReader defaults never change books already opened; say that in the help text."},
+{f:"Settings experience",n:"Reset this book",w:"Drops this book's text style and uses the default.",aka:"Reset document settings to default (KOReader), Restore book defaults (Kobalt), Reset Theme (Apple)",
+ o:[["koreader","Confirm text: 'Reading position, highlights and bookmarks will be kept.'","koKeep"],["kobalt","Restore book defaults: font, size, spacing, alignment, weight, hyphenation","kaSet"],["apple-touch","Customize › Reset Theme","apI"]],
+ t:"Contextual",p:"DPE",s:"This book",d:"—",who:"Readers who changed a book",rec:"—",cost:"—"},
+{f:"Settings experience",n:"Restore look defaults",w:"Returns theme, contrast, rules, corners and dark mode to Ink defaults.",aka:"Restore appearance defaults (Kobalt), Restore defaults (Sanguine now)",
+ o:[["kobalt","Restore appearance defaults; other books keep their text","kaSet"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"—",who:"—",rec:"—",cost:"—",now:1,note:"Sanguine's current Restore defaults resets six settings globally; split it by scope."},
+{f:"Settings experience",n:"Reset this device's controls",w:"Returns tap areas, buttons, refresh and light to defaults on this device.",aka:"Restore defaults per panel (calibre)",
+ o:[["calibre","Touch behavior and Keyboard shortcuts each have Restore defaults","cal"]],
+ t:"Advanced",p:"PE",s:"This device",d:"—",who:"Readers who changed gestures and got lost",rec:"—",cost:"—"},
+{f:"Settings experience",n:"Saved styles (presets)",w:"Saves a named bundle of text settings to switch quickly.",aka:"Themes (Kindle), Presets (BookFusion, Kobalt), Profiles (calibre, KOReader), Save as theme (Moon+)",
+ o:[["kindle","Theme tab: Standard, Compact, Large, Low Vision; Save Current Settings","kin"],["bookfusion","Presets; only presets reach other devices","bf"],["kobalt","Text presets with sample paragraphs; Restore default presets","kaSet"],["calibre","Profiles overlay","cal"],["moon","Save as theme; 'Change theme colors only'","moon"],["thorium","3.6 spacing presets incl. Accessible","thoSrc"]],
+ t:"Defer",p:"DPE",s:"All books",d:"—",who:"Readers who switch between day and night or between book types",rec:"Delete a preset.",cost:"—",note:"Make default plus per-book style covers most needs. Revisit with 2–3 shipped presets (Standard, Large, Accessible spacing)."},
+{f:"Settings experience",n:"Hide features",w:"Hides whole features, such as Stats or Bookmarks, from menus.",aka:"Feature Visibility › Hidden features (Kobalt)",
+ o:[["kobalt","System › Feature Visibility checklist","kaSet"]],
+ t:"Defer",p:"DPE",s:"All books",d:"—",who:"—",rec:"—",cost:"Hidden features are hard to find again.",note:"Keep the product small instead."},
+/* ---------- Typography ---------- */
+{f:"Typography",n:"Text size",w:"Makes the book's text larger or smaller.",aka:"Font size (most), Text scale (Libby), Zoom (calibre font size), Type size (Sanguine now)",
+ o:[["kindle","Font size slider with +/−, pinch","kin"],["kobo","Font Size slider","kobFont"],["apple-touch","Small A / large A","apI"],["libby","Text scale slider, 'Include accessibility sizes'","lib"],["kobalt","Text panel with true-size PREVIEW","kaTyp"],["koreader","Bottom menu › Font Size","koCre"],["readwise","14–80 px, default 20","rw"],["calibre","Font size overlay with sample","cal"],["thorium","75–400 % slider with reset","thoSrc"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"Platform default; new books use Make default",who:"Everyone",rec:"− and + steps back; Reset this book.",cost:"—",now:1,note:"Desktop also responds to ⌘+ / ⌘−. Pinch on phone is optional (Kobo removed pinch-to-size in 6.0 beta)."},
+{f:"Typography",n:"Font",w:"Picks the typeface for the book's main text.",aka:"Font face, Typeface, Font style, Book Design (Libby)",
+ o:[["kindle","Font list; Publisher font only if embedded","kin"],["kobo","Font Face dropdown","kobFont"],["bookfusion","Each font name shown in its own face","bf"],["kobalt","Font picker previews typefaces in-book","kaTyp"],["libby","Book Design: Publisher's Default, Legible, Scholar, Paperback, OpenDyslexic, Custom","lib"],["readwise","Includes Atkinson Hyperlegible and OpenDyslexic","rw"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"Publisher font if the book has one, else a Sanguine serif",who:"Everyone",rec:"Pick 'Book's font' again.",cost:"—",note:"Render each name in its own face. Keep 'Book's font' first in the list."},
+{f:"Typography",n:"Text weight",w:"Makes letters thicker so gray text reads darker.",aka:"Bold (Kindle, 5 levels), Thickness (Kobalt), Font Weight (KOReader), Bold Text (Apple), Bold Mode (Kobalt)",
+ o:[["kindle","Bold slider, five levels","kin"],["kobalt","Thickness +0 in Text panel; Bold Mode in Display","kaShot"],["koreader","Contrast panel › Font Weight","koCre"],["apple-touch","Customize › Bold Text","apI"],["pocketbook","Bold text switch in Accessibility","pbAcc"],["tolino","Advanced: font thickness","tol2"]],
+ t:"Contextual",p:"DPE",s:"This book",d:"0. E-ink: +1 on screens below 300 ppi (proposal; test on device).",who:"E-ink readers, low-vision readers",rec:"Step back to 0.",cost:"Thin fonts look gray on e-ink.",note:"Everyday on e-ink, More on phone and desktop."},
+{f:"Typography",n:"Line spacing",w:"Changes the space between lines.",aka:"Line height (Foliate, Readwise), Row spacing (Supernote), Zeilenabstand (tolino)",
+ o:[["kobo","Line Spacing slider","kobFont"],["kindle","Spacing for lines","kin"],["foliate","Line Height 1–3, step 0.05, default 1.5","fol"],["kobalt","Line spacing 150% in Text panel","kaShot"],["readwise","Default 1.4","rw"],["tolino","Three icons (old) or +/− (new)","tol"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"About 1.4–1.5",who:"Everyone",rec:"Reset this book.",cost:"—"},
+{f:"Typography",n:"Paragraph spacing",w:"Adds space between paragraphs.",aka:"Paragraph spacing (Kindle, Readwise, Moon+, Thorium), Paragraphs (Kobalt Styling)",
+ o:[["kindle","Spacing for paragraphs","kin"],["readwise","Quarter line to full line","rwLog"],["thorium","Spacing tab slider","thoSrc"],["kobalt","Styling › Paragraphs","kaSet"],["moon","Paragraph Spacing slider","moon"]],
+ t:"Advanced",p:"DPE",s:"This book",d:"Book's own",who:"Readers of books with no paragraph indent",rec:"Reset this book.",cost:"—",ex:["Para one ends.\nPara two starts with an indent.","Para one ends.\n\nPara two starts after a gap."]},
+{f:"Typography",n:"Word spacing",w:"Widens or narrows the gaps between words.",aka:"Word spacing (KOReader, Kindle, Apple, Thorium), Words and Letters (Kobalt)",
+ o:[["koreader","Text size panel › Word Spacing","koCre"],["apple-touch","Customize › word spacing slider","apI"],["kindle","Spacing for words","kin"],["thorium","Word spacing slider","thoSrc"],["kobalt","Styling › Words and Letters","kaSet"]],
+ t:"Advanced",p:"DPE",s:"This book",d:"Book's own",who:"Readers with dyslexia or low vision",rec:"Reset this book.",cost:"—"},
+{f:"Typography",n:"Letter spacing",w:"Widens or narrows the gaps between letters.",aka:"Character spacing (Apple, Kindle), Font Spacing (Moon+), Letter spacing (Thorium)",
+ o:[["apple-touch","Customize › character spacing","apI"],["kindle","Spacing for characters","kin"],["thorium","Letter spacing slider","thoSrc"],["moon","Font Spacing","moon"]],
+ t:"Advanced",p:"DPE",s:"This book",d:"Book's own",who:"Readers with dyslexia",rec:"Reset this book.",cost:"—"},
+{f:"Typography",n:"Alignment",w:"Lines up text on the left, or on both sides.",aka:"Justification (Kobo, NOOK), Justify Text (Apple), Ausrichtung (tolino), Full Justification (Foliate)",
+ o:[["kobo","Book default / both sides / left","kobFont"],["google","Default / Left / Justify","gp"],["tolino","Default for book, justified, left","tol"],["apple-mac","Justify Text in Customize","apMac"],["foliate","Full Justification, default on","fol"],["kindle","Justified or left-justified","kin"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"Book's own",who:"Everyone",rec:"Choose 'Book's own'.",cost:"—",note:"Three choices: Book's own / Left / Justified. Turn hyphenation on with Justified."},
+{f:"Typography",n:"Hyphenation",w:"Breaks long words at line ends to avoid wide gaps.",aka:"Auto-hyphenation (Apple Mac), Hyphenations (PocketBook)",
+ o:[["apple-mac","Settings › Reading › Auto-hyphenation; off may leave large spaces","apMacSet"],["foliate","Hyphenation, default on","fol"],["pocketbook","Page tab › Hyphenations switch","pbRead"],["kobalt","Part of Restore book defaults","kaSet"],["moon","Hyphenation toggle","moon"]],
+ t:"Advanced",p:"DPE",s:"This book",d:"On when Justified, else book's own",who:"Readers of justified text on narrow screens",rec:"Turn off.",cost:"Justified lines on a phone get wide gaps.",ex:["The  committee  considered\nextraordinary   circumstances.","The committee considered extra-\nordinary circumstances."]},
+{f:"Typography",n:"Publisher styles",w:"Uses the book's own formatting, such as indents, headings and drop caps, or replaces it with yours.",aka:"Embedded style (KOReader), Publisher Defaults (NOOK, BookFusion), Customize text formatting (Thorium), Original EPUB styles (Readwise), Verlagsstandard (tolino), Disable CSS styles (Moon+), .EPUB CSS (PocketBook)",
+ o:[["koreader","Settings panel › Embedded Style","koCre"],["thorium","'Customize text formatting' checkbox gates Text and Spacing tabs","thoSrc"],["bookfusion","Publisher's Defaults toggle","bf"],["nook","Publisher Defaults checkbox","nookPage"],["readwise","More style options › Original EPUB styles","rwLog"],["tolino","Verlagsstandard toggle (old UI)","tol"],["pocketbook","Overwrite original styles / Ignore document styles","pbQ"],["moon","Disable CSS styles","moon"]],
+ t:"Contextual",p:"DPE",s:"This book",d:"On",who:"Readers of badly formatted or heavily designed books",rec:"Turn back on.",cost:"Off: headings, poems, tables and drop caps can lose their shape.",note:"Say what wins when both apply: 'Your size, font and spacing always apply. This switch controls the rest.' Thorium disables the tabs, which confuses."},
+{f:"Typography",n:"Publisher fonts",w:"Uses fonts that come inside the book.",aka:"Embedded fonts (KOReader), Publisher font (Kindle), Override Publisher Font (Foliate), Verlagsschrift (tolino)",
+ o:[["koreader","Settings panel › Embedded Fonts","koCre"],["kindle","'Publisher font' appears only when embedded","kin"],["foliate","Override Publisher Font, default off","fol"],["tolino","Verlagsschrift in font list","tol"]],
+ t:"Contextual",p:"DPE",s:"This book",d:"Shown as 'Book's font' in the Font list",who:"—",rec:"Pick 'Book's font'.",cost:"—",note:"Fold into the Font list. No separate switch."},
+{f:"Typography",n:"Fallback fonts",w:"Chooses the serif, sans-serif and monospace fonts a book gets when it asks only for a generic family.",aka:"Fallback fonts (Kobalt), Fonts (calibre), Serif / Sans-Serif / Monospace Font (Foliate)",
+ o:[["kobalt","Defaults › Fallback fonts","kaSet"],["calibre","Fonts: serif, sans, mono family selects","cal"],["foliate","Three font buttons","fol"]],
+ t:"Defer",p:"DPE",s:"All books",d:"Sanguine's bundled families",who:"Typography enthusiasts",rec:"—",cost:"—"},
+{f:"Typography",n:"Add your own fonts",w:"Adds font files so they appear in the Font list.",aka:"Sideloaded fonts (Kobalt), Fonts folder (tolino), Download fonts (Moon+)",
+ o:[["tolino","Copy TTF/OTF into Fonts folder over USB","tol"],["kobalt","Show sideloaded fonts first; 5 MiB family limit","kaSet"],["moon","Font picker Download button","moon"]],
+ t:"Defer",p:"DE",s:"This device",d:"—",who:"Readers who need a specific font",rec:"Remove the file.",cost:"—",note:"Desktop: use installed system fonts first. E-ink: a USB folder later."},
+{f:"Typography",n:"Minimum text size",w:"Stops any text from shrinking below a floor, such as footnotes.",aka:"Minimum Font Size (Foliate), minimum font size px (calibre)",
+ o:[["foliate","Minimum Font Size spin row","fol"],["calibre","Fonts › minimum font size 8–80 px","cal"]],
+ t:"Defer",p:"D",s:"All books",d:"—",who:"Low-vision readers",rec:"—",cost:"—"},
+{f:"Typography",n:"Fill short lines",w:"Widens letters a little on justified lines so word gaps stay small.",aka:"Word Expansion (KOReader)",
+ o:[["koreader","Text size panel › Word Expansion","koCre"]],
+ t:"Defer",p:"DPE",s:"This book",d:"—",who:"—",rec:"—",cost:"—",note:"See glossary. Hyphenation solves most of the same problem."},
+{f:"Typography",n:"Sharper text edges",w:"Snaps letter outlines to screen pixels.",aka:"Font Hinting (KOReader, PocketBook), Anti-aliasing / Smooth (PocketBook, Moon+)",
+ o:[["koreader","Contrast panel › Font Hinting","koCre"],["pocketbook","Settings › Font rendering: Anti-aliasing, Hinting","pbQ"],["moon","Smooth (Anti-alias) toggle","moon"]],
+ t:"Defer",p:"E",s:"This device",d:"Engine default",who:"Readers on low-resolution e-ink",rec:"—",cost:"—",note:"Pick the best value per device instead of offering a choice."},
+{f:"Typography",n:"Letter-pair fit",w:"Tucks letter pairs such as 'AV' or 'To' together.",aka:"Font Kerning (KOReader)",
+ o:[["koreader","Contrast panel › Font Kerning","koCre"]],t:"Defer",p:"DPE",s:"This book",d:"On",who:"—",rec:"—",cost:"Off: uneven letter gaps.",note:"Always on. No row."},
+{f:"Typography",n:"Text darkness",w:"Darkens anti-aliased text on e-ink.",aka:"Contrast (KOReader), Gamma (PocketBook), Adjustment tab (PocketBook)",
+ o:[["koreader","Contrast panel › Contrast","koCre"],["pocketbook","Gamma (7.0); contrast and gamma auto-set on first open","pbQ"]],
+ t:"Advanced",p:"E",s:"This device",d:"Device-tuned",who:"E-ink readers who find text gray",rec:"Reset this device's controls.",cost:"—",note:"Different from Sanguine's Look › Contrast, which is about the interface. Name it 'Text darkness' to avoid a clash."},
+{f:"Typography",n:"Text direction",w:"Reads right-to-left for languages such as Arabic or Hebrew.",aka:"Text direction (Readwise), RTL page-turn direction (BOOX)",
+ o:[["readwise","More style options › Text direction, per document","rw"],["boox","Other Settings › RTL","bxPdf"]],
+ t:"Contextual",p:"DPE",s:"This book",d:"From the book",who:"Readers of right-to-left books",rec:"Choose 'From the book'.",cost:"—",note:"Show only when the book declares a direction or a mixed language."},
+{f:"Typography",n:"Interface text size",w:"Changes the size of menus and labels, not the book.",aka:"Text size (Kobalt Display, 100–125 %), Display & text size (Kindle), font size (reMarkable Accessibility)",
+ o:[["kobalt","Display › Text size 100–125 % in 5 % steps","kaSet"],["kindle","Display & text size: Standard / Large","kin"],["remarkable","Accessibility › font size; interaction with book text not stated","rm"]],
+ t:"Contextual",p:"DPE",s:"This device",d:"Follow system on phone and desktop. 100 % on e-ink.",who:"Low-vision readers",rec:"Step back.",cost:"—",note:"reMarkable shows the risk: two 'font size' rows. Label this 'Menu text size'."},
+
+/* ---------- Page and layout ---------- */
+{f:"Page and layout",n:"Margins",w:"Changes the empty space around the text.",aka:"Page margins, Borders (tolino), Seitenrand, Horizontal / Vertical margins (Kobalt)",
+ o:[["kobo","Margins slider","kobFont"],["kindle","Layout › Margin size","kin"],["kobalt","Layout tab: scaled page preview with dashed margin line","kaSet"],["calibre","Top/bottom/left/right inputs","cal"],["nook","Margins: four icons","nookPage"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"Medium",who:"Everyone",rec:"Reset this book.",cost:"—",note:"Kobalt keeps margins global; we keep them with the text style so a book looks the same each time."},
+{f:"Page and layout",n:"Columns",w:"Shows one or two columns of text side by side.",aka:"Page layout Auto / Single / Spread (Sanguine now), Columns (Thorium), Allow Multiple Columns (Apple), Layout 1 page / 2 pages (Google), Multiple columns in landscape (Kobalt)",
+ o:[["thorium","Display › Columns: Default / 1 / 2","thoSrc"],["apple-mac","Customize › Allow Multiple Columns","apMac"],["google","Page layout Auto / 1 page / 2 pages","gp"],["bookfusion","One or two columns","bf"],["kobalt","Page layout › Multiple columns in landscape","kaSet"],["foliate","Maximum Number of Columns 1–10","fol"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"Auto",who:"Desktop and tablet readers",rec:"Choose Auto.",cost:"—",now:1,note:"Choices: Auto / One / Two. 'Two' shows 'needs a wider window, showing one' when it cannot fit. A window size never rewrites the stored choice."},
+{f:"Page and layout",n:"Pages / Scroll",w:"Turns pages, or scrolls the text continuously.",aka:"Paged / Flow mode (calibre), Scrollable / Paginated (Thorium), Vertical Scrolling (BookFusion), Continuous scrolling (Kindle desktop), View Mode (KOReader)",
+ o:[["calibre","Page layout › Paged mode / Flow mode","cal"],["thorium","Display › Layout: Scrollable / Paginated","thoSrc"],["bookfusion","Vertical Scrolling toggle","bf"],["readwise","EPUB defaults to Paged scroll; per document","rw"],["koreader","Page view › View Mode","koCre"]],
+ t:"Everyday",p:"DP",s:"This book",d:"Pages",who:"Desktop and phone readers",rec:"Switch back.",cost:"—",note:"E-ink: Pages only. Scrolling on e-ink ghosts and flashes."},
+{f:"Page and layout",n:"Line width",w:"Limits how wide a text line can grow in a big window.",aka:"Max text width (calibre), Maximum Inline Size (Foliate), Line width (Readwise)",
+ o:[["calibre","Maximum text width/height","cal"],["foliate","Maximum Inline Size 100–5000","fol"],["readwise","Line width, web only, default medium","rw"]],
+ t:"Advanced",p:"D",s:"This book",d:"About 70 characters",who:"Desktop readers in full-screen windows",rec:"Reset this book.",cost:"Long lines are hard to track.",note:"Could merge into Margins on desktop."},
+{f:"Page and layout",n:"Page turn animation",w:"Chooses how a page change looks: none, slide or curl.",aka:"Page Turn (Apple), Page Animation (BookFusion), Page-turn animation (calibre), Page animations (Kobalt), Page Flip Animation (Moon+)",
+ o:[["apple-touch","Themes & Settings › Page Turn","apI"],["calibre","Scrolling behavior › None / Slide / Cover / Page curl","cal"],["kobalt","Display › page animations","kaSet"],["bookfusion","More settings › Page Animation","bf"],["moon","Page flip animation type and speed","moon"]],
+ t:"Advanced",p:"DP",s:"This device",d:"Slide on phone, none on desktop, none on e-ink",who:"—",rec:"Choose None.",cost:"—",note:"Follow the system Reduce motion setting first."},
+{f:"Page and layout",n:"Header and footer",w:"Chooses what the top and bottom strips show: chapter, time left, pages left, clock.",aka:"Reading progress Header/Footer (Kobo), Status bar (KOReader, BOOX), Headers and footers (calibre), Header and Footer (Kobalt)",
+ o:[["kobo","Header and Footer dropdowns: page numbers, percent, time remaining, off","kobSet"],["kindle","Reading progress: Location, Page, Time left in chapter/book, None","kin"],["koreader","Status bar items, presets, dynamic filler","koBar"],["calibre","Five regions with left/middle/right selects","cal"],["boox","Enable Reading Status Bar; drag to order","bxBar"],["kobalt","Header/Footer Customize with shaded preview","kaSet"]],
+ t:"Contextual",p:"DPE",s:"All books",d:"Header: chapter. Footer: time left in chapter.",who:"Everyone",rec:"Pick 'Default'.",cost:"—",note:"Offer 4–5 named choices per strip. Never show a bare percent as the place. Kindle lets a tap on the footer cycle the choices; that is quick but hidden."},
+{f:"Page and layout",n:"Quiet",w:"Hides the header and footer while reading.",aka:"Zen Mode (Kobalt), Full Screen (Supernote), Alt status bar off",
+ o:[["kobalt","Display › Zen Mode","kaSet"],["supernote","Toolbar More › Full Screen","snMan"]],
+ t:"Everyday",p:"D",s:"This device",d:"Off",who:"Desktop readers",rec:"Turn off.",cost:"No place information on screen.",note:"Independent of Sidebar. Phone and e-ink hide controls by default."},
+{f:"Page and layout",n:"Sidebar",w:"Keeps Contents and Highlights open beside the page.",aka:"Side panels (Readwise), Notebook (Kindle desktop), Dock left/right (Thorium)",
+ o:[["readwise","Side panel visibility by default","rw"],["kindle-desktop","Cmd+B toggles Notebook","kinDesk"],["thorium","Settings panel docks left or right","thoSrc"]],
+ t:"Everyday",p:"D",s:"This device",d:"Closed",who:"Desktop readers",rec:"Close it.",cost:"—"},
+{f:"Page and layout",n:"Images in dark mode",w:"Keeps pictures in their real colours, or inverts them with the page.",aka:"Invert Images (KOReader), invert illustrations in DARKmode (PocketBook)",
+ o:[["koreader","Settings panel › Invert Images","koCre"],["pocketbook","DARKmode › invert illustrations","pbDark"],["kobo","Dark mode: 'Images are not colour inverted'","kobDark"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"Keep real colours",who:"Dark-mode readers of illustrated books",rec:"Switch back.",cost:"—"},
+{f:"Page and layout",n:"Orientation lock",w:"Keeps the page in portrait or landscape.",aka:"Reading orientation (Kobo), Orientation Locking (Libby), Screen rotation lock (reMarkable)",
+ o:[["kobo","Rotate icon: Landscape / Portrait / Auto rotate","kobRot"],["libby","Smart Orientation default","libAcc"],["remarkable","Quick settings › Screen rotation lock","rm"]],
+ t:"Contextual",p:"PE",s:"This device",d:"Follow the system",who:"Readers in bed",rec:"Unlock.",cost:"—",note:"Phone: system lock covers most needs. E-ink: quick toggle."},
+{f:"Page and layout",n:"Print page numbers",w:"Uses the printed edition's page labels when the book includes them.",aka:"Show Adobe EPUB page numbers (Kobo), Always display publisher provided page numbers (Kobalt), Page map (KOReader), Go to page (Thorium)",
+ o:[["kobo","Show Adobe EPUB page numbers","kobSet"],["kobalt","Nitpicks › publisher page numbers; own pages become 'screens'","kaSet"],["koreader","Navigation settings › Page map","koOrder"],["thorium","Go to page uses print pagination and may be empty","tho"]],
+ t:"Advanced",p:"DPE",s:"This book",d:"On when the book has them",who:"Students citing print pages",rec:"Turn off.",cost:"—",note:"A label only. Sanguine's place is a point in the text, not a page number."},
+{f:"Page and layout",n:"Keep lines on scroll",w:"Repeats the last lines of the previous screen after a scroll step.",aka:"Page Overlap (KOReader)",
+ o:[["koreader","Typesetting › Page overlap","koOrder"]],t:"Defer",p:"D",s:"This device",d:"—",who:"—",rec:"—",cost:"—",note:"See glossary."},
+
+/* ---------- Look ---------- */
+{f:"Look",n:"Theme",w:"Sets the page and interface colours.",aka:"Page themes (Apple), Theme (Foliate, Thorium), Lighting (Libby), Color scheme (Google, calibre), Page color (Kindle desktop)",
+ o:[["apple-touch","Six themes: Original, Quiet, Paper, Bold, Calm, Focus","apI"],["libby","Bright / Sepia / Dark tiles","lib"],["foliate","Theme cards","fol"],["thorium","8 theme swatches","thoSrc"],["readwise","Crisp, Sepia, Soft, Slate, Ink, Night","rw"],["bookfusion","Five Aa swatches without names","bf"]],
+ t:"Everyday",p:"DPE",s:"All books",d:"Ink default",who:"Everyone",rec:"Restore look defaults.",cost:"—",now:1,note:"Show theme tiles with 'Aa' in the theme. Give tiles names (BookFusion's unnamed swatches are hard to describe)."},
+{f:"Look",n:"Dark mode",w:"Uses light text on a dark page.",aka:"Appearance Light / Dark / Automatic (Apple), Light / Auto / Dark (Readwise), Night mode (KOReader), DARKmode (PocketBook)",
+ o:[["apple-mac","Page background: Light, Dark, Automatic","apMac"],["readwise","Light / Auto / Dark","rw"],["google","Follows the phone theme","gp"],["kobo","Dark mode checkbox; images not inverted","kobDark"],["kindle","Quick Actions › Dark mode, all screens","kin"],["kobalt","Display › Dark Mode","kaSet"]],
+ t:"Everyday",p:"DPE",s:"All books",d:"Automatic on desktop and phone. Off on e-ink.",who:"Night readers",rec:"Choose Automatic.",cost:"—"},
+{f:"Look",n:"Contrast",w:"Increases the difference between text, rules and background.",aka:"High contrast (Readwise e-ink mode), Sufficient Contrast",
+ o:[["readwise","E-ink Mode › High contrast","rwInk"]],
+ t:"Everyday",p:"DPE",s:"All books",d:"Standard",who:"Low-vision and e-ink readers",rec:"Restore look defaults.",cost:"—",now:1},
+{f:"Look",n:"Rules and corners",w:"Shows or hides the thin lines and rounded corners in the Ink interface.",aka:"Icon Style, Nitpicks (Kobalt)",
+ o:[["kobalt","Theming: icon style, accent colour","kaSet"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"Ink default",who:"Design-minded readers",rec:"Restore look defaults.",cost:"—",now:1,note:"Already in Sanguine. Move out of the everyday panel; it changes the interface, not the reading."},
+{f:"Look",n:"Custom colours",w:"Sets exact text, link and page colours.",aka:"Font Color / Background Color hex (Moon+), New scheme (calibre), Colors (BookFusion)",
+ o:[["moon","Hex colour boxes for font and background","moon"],["calibre","New / Edit scheme with colour pickers; Override all book colors","cal"],["bookfusion","Windows: custom Text / Link / Bg colours","bf"]],
+ t:"Defer",p:"D",s:"All books",d:"—",who:"—",rec:"—",cost:"Easy to make text unreadable.",note:"Themes cover the need."},
+{f:"Look",n:"Book colours",w:"Lets the book's own text colours show, or replaces them with the theme.",aka:"Override all book colors: Never / In dark mode / Always (calibre)",
+ o:[["calibre","Colors › Override all book colors","cal"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"Replace in dark mode only",who:"Dark-mode readers of books with coloured text",rec:"Restore look defaults.",cost:"Dark text on a dark page.",note:"Fixes a real dark-mode failure. Can be automatic."},
+{f:"Look",n:"Page texture",w:"Puts an image or paper texture behind the text.",aka:"Background image (calibre, Moon+), woody shelf (Moon+)",
+ o:[["calibre","Styles › Background image, fade","cal"],["moon","Background image picker","moon"]],
+ t:"Defer",p:"DP",s:"All books",d:"—",who:"—",rec:"—",cost:"Lower contrast."},
+{f:"Look",n:"Accent colour",w:"Changes the highlight colour of buttons and charts.",aka:"Accent Color, Icon Style (Kobalt)",
+ o:[["kobalt","Theming › Accent Color; disabled on black-and-white screens","kaSet"]],
+ t:"Defer",p:"DP",s:"All books",d:"Ink accent",who:"—",rec:"—",cost:"—"},
+{f:"Look",n:"Warm screen filter",w:"Tints the screen amber at night.",aka:"Reading Night Light (Google), Warmth (Kindle, Kobo)",
+ o:[["google","Lighting › Reading Night Light","gp"]],
+ t:"Defer",p:"P",s:"This device",d:"—",who:"—",rec:"—",cost:"—",note:"Phones already have a system night filter. E-ink warmth is under Device › Light."},
+/* ---------- Moving around ---------- */
+{f:"Moving around",n:"Back to…",w:"Returns to where the reader was before a jump, even after page turns.",aka:"Return point, Go back to previous location (KOReader), Return to page N (Kobalt), Back to page (Kindle), Prev View (BOOX), Recent places (Libby)",
+ o:[["koreader","Jumps push a location stack; page turns do not","koTips"],["kobalt","Return to page N row with chapter caption and X; menu-only","kaNav"],["kindle","Page Flip; Back to page","kin"],["calibre","Jumps push history, page turns replace it","cal"],["foliate","Alt+Left goes back","folRel"],["thorium","Jumps push history; page turns do not","tho"],["kobo","Back to page N above the scrubber","kobMenu"],["libby","Recent places, session only","lib"],["apple-touch","One return arrow at the page corner","apI"]],
+ t:"Everyday",p:"DPE",s:"Not a setting",d:"Always on. A slim strip on the page: 'Back to' + chapter + first words (+ page N where it exists).",who:"Everyone",rec:"X discards it.",cost:"—",ex:["Reader taps a footnote, reads, turns two pages. No way back except Contents.","Strip: 'Back to Ch. II · \"Well, Prince, so Genoa…\"'. One tap returns."],note:"Visible on the page, not only in a menu (Kobalt hides it in the menu)."},
+{f:"Moving around",n:"Back button behaviour",w:"Decides what the system Back key or gesture does inside a book.",aka:"Back in reader: previous location / previous read page / file browser / exit (KOReader)",
+ o:[["koreader","back_in_reader: default, filebrowser, previous_location (default), previous_read_page","koCommon"],["libby","Back exits the book","lib"]],
+ t:"Defer",p:"PE",s:"Not a setting",d:"Back to… if one exists, else close the book to the library",who:"Android and e-ink readers",rec:"—",cost:"—",note:"One fixed rule. 'Previous read page' (step back every page turn) is a different model; see glossary."},
+{f:"Moving around",n:"Preview before jump",w:"Shows the target pages before the reader commits to moving.",aka:"Navigate (Kobalt), Page Flip (Kindle), Skim (Kobo), Quick browse (reMarkable), Skim widget (KOReader)",
+ o:[["kobalt","Three-page preview with map; commit on middle tap; tab switch cancels","kaInt"],["kindle","Page Flip previews pages without moving you","kin"],["kobo","Skim with Back to page","kobMenu"],["remarkable","Quick browse and a black dot to return","rm"],["koreader","Skim widget; long-press page number returns","koSkim"],["apple-touch","Page scrubbing","apI"]],
+ t:"Everyday",p:"DPE",s:"Not a setting",d:"On",who:"Everyone",rec:"Cancel by closing.",cost:"—",note:"Commit sets Back to…."},
+{f:"Moving around",n:"Footnotes in a popup",w:"Opens a note in a card over the page instead of jumping to the end of the book.",aka:"Footnote detection (Kobalt), popup footnotes (Thorium, Foliate)",
+ o:[["kobalt","Controls › Links › Footnote detection; Follow link jumps","kaSet"],["thorium","Advanced › popup footnotes","thoSrc"],["foliate","Popup footnotes","folRel"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"On",who:"Readers of annotated classics",rec:"Turn back on.",cost:"Off: every note is a jump, then a Back to….",note:"Keep the switch because detection can misfire on odd books."},
+{f:"Moving around",n:"Tappable links",w:"Lets a tap on a link follow it.",aka:"Tappable links (Kobalt)",
+ o:[["kobalt","Controls › Links › Tappable links","kaSet"]],
+ t:"Advanced",p:"PE",s:"All books",d:"On",who:"Readers who mis-tap links while turning pages",rec:"Turn back on.",cost:"Off: links need a long-press.",note:"E-ink and phone only. Desktop always follows clicks."},
+{f:"Moving around",n:"Contents depth",w:"Collapses or expands sub-chapters in Contents.",aka:"Collapsible chapters (Kobalt), TOC levels, Alternative TOC, Handmade TOC (KOReader)",
+ o:[["kobalt","Chapter List › Collapsible chapters","kaSet"],["koreader","Navigation settings › TOC levels, Alternative TOC, Handmade TOC","koOrder"]],
+ t:"Defer",p:"DPE",s:"All books",d:"Collapsed past two levels, expand on tap",who:"Readers of reference books",rec:"—",cost:"—",note:"Make it a behaviour of Contents, not a setting."},
+{f:"Moving around",n:"Skip extras",w:"Skips parts the book marks as outside the main reading order, such as answer keys.",aka:"Hide non-linear fragments (KOReader)",
+ o:[["koreader","Navigation › Hide non-linear fragments","koOrder"]],
+ t:"Defer",p:"DPE",s:"This book",d:"—",who:"—",rec:"—",cost:"—",note:"See glossary."},
+{f:"Moving around",n:"Automatic page turning",w:"Turns or scrolls pages on a timer.",aka:"Auto-turn (KOReader), Auto-scroll (Moon+)",
+ o:[["koreader","Navigation › Auto-turn","koOrder"],["moon","Five auto-scroll schemes; volume keys change speed","moonCn"]],
+ t:"Defer",p:"DP",s:"This device",d:"—",who:"Hands-free readers",rec:"—",cost:"—"},
+{f:"Moving around",n:"Book map",w:"Shows the whole book as chapters and pages with marks.",aka:"Book map, Page browser (KOReader), map 1×–36× (Kobalt Navigate)",
+ o:[["koreader","Book map with read bars, marks, numbered return points","koMap"],["kobalt","Navigate map once paginated","kaInt"]],
+ t:"Defer",p:"DE",s:"Not a setting",d:"—",who:"—",rec:"—",cost:"—",note:"Built on page numbers of one layout; Sanguine's place is not a page."},
+
+/* ---------- Turning pages ---------- */
+{f:"Turning pages",n:"Tap areas",w:"Chooses which parts of the screen go forward, go back, or open the menu.",aka:"Tap zones (Kobalt, KOReader), Page-turn area (BOOX), Onscreen controls (Kobo), Control Options (Moon+), Touch behavior (calibre)",
+ o:[["kobo","Four illustrated tiles","kobSet"],["kobalt","Left/right, Reversed, Top/bottom, One-handed; diagrams","kaNav"],["koreader","Back zone left 1/4, forward right 3/4, menu strips 1/8","koTap"],["boox","Touch Settings presets or custom","bxTurn"],["moon","Tap-zone layout presets","moon"],["calibre","Touch behavior selects","cal"],["pocketbook","Gestures in Reading Mode: tap a zone, pick a function","pbRefresh"]],
+ t:"Contextual",p:"PE",s:"This device",d:"Left third back, right two thirds forward, middle opens menu",who:"Touch readers",rec:"Reset this device's controls.",cost:"—",note:"Show the choices as page diagrams (Kobo, Kobalt). 4 presets; no free editor."},
+{f:"Turning pages",n:"Turn with",w:"Allows taps, swipes, or both to turn pages.",aka:"Page forward and back by: Tapping or swiping / Swiping only (Kobo), Page navigation (Kobalt), Disable Finger Page Turning (Supernote)",
+ o:[["kobo","Page forward and back by","kobAcc"],["kobalt","Swipes and taps / Taps only / Swipes only / Hardware buttons only","kaNav"],["supernote","One-finger swipe, two-finger swipe, tap, or none","sn"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Taps and swipes",who:"Readers who turn pages by accident",rec:"Reset this device's controls.",cost:"—"},
+{f:"Turning pages",n:"Reverse swipe",w:"Swaps which swipe direction goes forward.",aka:"Reverse swipe direction (Kobalt)",
+ o:[["kobalt","Controls › Reverse swipe direction","kaNav"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Off",who:"—",rec:"Turn off.",cost:"—"},
+{f:"Turning pages",n:"Both sides go forward",w:"Makes a tap on either side turn forward, for one-handed reading.",aka:"Both Margins Advance (Apple), left-handed mode (tolino), One-handed (Kobalt)",
+ o:[["apple-touch","Settings › Apps › Books › Both Margins Advance","apI"],["tolino","Left-handed mode swaps tap zones","tol2"],["kobalt","Tap zones › One-handed","kaNav"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Off",who:"One-handed and commuting readers",rec:"Turn off.",cost:"—",note:"A useful iPhone alternative to volume buttons."},
+{f:"Turning pages",n:"Long-press time",w:"Sets how long a press must last to select text.",aka:"Long press 500/750/1000/1500 ms (Kobalt), Long tap duration (calibre)",
+ o:[["kobalt","Controls › long press duration","kaNav"],["calibre","Touch behavior › long tap duration","cal"]],
+ t:"Advanced",p:"PE",s:"This device",d:"500 ms (follow system on phone)",who:"Readers with tremor or slow touch",rec:"Reset.",cost:"—"},
+{f:"Turning pages",n:"Open the menu with",w:"Chooses a tap or a swipe to show the reading controls.",aka:"Menu gesture Tap / Swipe up / Swipe down / Both (Kobalt), Activate menu (KOReader), Open reader menu (Kobalt Nitpicks)",
+ o:[["kobalt","Controls › menu gesture","kaNav"],["koreader","Taps and gestures › Activate Menu; auto-show bottom menu","koTap"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Tap the middle",who:"—",rec:"Reset.",cost:"—"},
+{f:"Turning pages",n:"Custom gestures",w:"Maps corners, double taps, multi-finger taps and swipe shapes to actions.",aka:"Gesture manager, corner tap zones, multiswipe (KOReader), Gestures in Reading Mode (PocketBook)",
+ o:[["koreader","Corners toggle page flip, bookmark, light; multiswipes for back and contents","koPre"],["pocketbook","Swipe and drag actions per edge","pbRefresh"],["supernote","Gesture Settings toggles","snMan"]],
+ t:"Defer",p:"PE",s:"This device",d:"—",who:"Power users",rec:"—",cost:"Gestures conflict with text selection near corners (KOReader ignores corner long-press for this).",note:"See glossary: Multiswipe."},
+{f:"Turning pages",n:"Pinch to change text size",w:"Changes text size with a two-finger pinch on the page.",aka:"Pinch to adjust font size (Kobo), pinch (Kindle, Google, tolino)",
+ o:[["kobo","Onscreen controls › Pinch to adjust font size; removed in 6.0 beta","kobSet"],["kindle","Pinch to change font size","kin"],["google","Pinch open to zoom","gp"]],
+ t:"Advanced",p:"P",s:"This device",d:"On",who:"Phone readers",rec:"Turn off.",cost:"—",note:"Every pinch step reflows; keep Back to… untouched."},
+{f:"Turning pages",n:"Keyboard shortcuts",w:"Turns pages, jumps and opens panels from the keyboard.",aka:"Keyboard shortcuts (calibre, Readwise, Thorium, Kindle desktop)",
+ o:[["kindle-desktop","Cmd+F, Cmd+G, Backspace returns, Cmd+B Notebook","kinDesk"],["calibre","Editable shortcuts with key recorder and Restore defaults","cal"],["readwise","Customize shortcuts per binding","rw"],["thorium","Ctrl+S opens reading settings","tho"],["foliate","Alt+Left back, Alt+comma settings","folRel"]],
+ t:"Contextual",p:"D",s:"This device",d:"Arrows and Space turn; ⌘[ Back to…; ⌘F search; ⌘, settings",who:"Desktop readers",rec:"—",cost:"—",note:"Show a shortcut list. Editing shortcuts: Defer."},
+{f:"Turning pages",n:"Scroll wheel and trackpad",w:"Decides whether a wheel or swipe turns a whole page or scrolls.",aka:"Scrolling behavior (calibre)",
+ o:[["calibre","Mouse wheel scrolls by screen; margin clicks; threshold","cal"]],
+ t:"Advanced",p:"D",s:"This device",d:"One page per wheel gesture in Pages",who:"Desktop readers with sensitive trackpads",rec:"Reset.",cost:"—"},
+
+/* ---------- Hardware buttons ---------- */
+{f:"Hardware buttons",n:"Page buttons",w:"Chooses what the e-reader's physical buttons do: next, previous, or nothing.",aka:"Button Controls › Inverted (Kobo), Page Key (NOOK), Page-Turn Buttons (tolino), hardware buttons Previous/Next/Do nothing (Kobalt), Key mapping (PocketBook)",
+ o:[["kobo","Reading Settings › Button Controls › Inverted (Libra Colour)","kobSet"],["nook","Settings › Reader › Page Key (invert)","nook"],["tolino","Vision color: Page-Turn Buttons › Inverted","tol2"],["kobalt","Previous / Next / Do nothing; follows Nickel mapping","kaNav"],["pocketbook","Personalize › Key mapping","pbPers"]],
+ t:"Contextual",p:"E",s:"This device",d:"Upper = back, lower = forward (match the device's own reader)",who:"E-ink readers with buttons",rec:"Reset this device's controls.",cost:"—",note:"Show only on devices with buttons."},
+{f:"Hardware buttons",n:"Buttons follow rotation",w:"Swaps the buttons when the device turns, so 'forward' stays the same physical direction.",aka:"Invert landscape (Kobalt), buttons auto-adjust to orientation (Kobo)",
+ o:[["kobalt","Invert landscape","kaNav"],["kobo","Buttons auto-adjust to orientation","kobSet"],["pocketbook","Button mapping depends on orientation","pbPers"]],
+ t:"Advanced",p:"E",s:"This device",d:"On",who:"Landscape readers",rec:"Reset.",cost:"—"},
+{f:"Hardware buttons",n:"Volume buttons turn pages (Android)",w:"Uses the phone's volume keys as previous and next page.",aka:"Use volume buttons to turn pages (Readwise), volume keys paging (Moon+)",a:1,
+ o:[["readwise","Android only: E-ink Mode › Use volume buttons to turn pages; in scroll mode moves one screen","rwInk"],["moon","'touch screen, volume keys or even camera, search or back keys'","moonPlay"],["moon","Volume keys change auto-scroll speed","moonCn"]],
+ t:"Contextual",p:"P",s:"This device",d:"Off. Down = next page, up = previous.",who:"Android readers who read one-handed or with gloves; Android e-ink (BOOX)",rec:"Turn off. While off, the keys change volume as usual.",cost:"While on, the keys do not change media volume inside a book.",
+ note:"Android only. iPhone: no row at all. Apple App Review Guideline 2.5.9 rejects apps that change standard switches such as volume up/down. Cite: developer.apple.com/app-store/review/guidelines/#software-requirements. iPhone alternatives: Both sides go forward, larger forward tap area, Bluetooth page turner (see next card).",
+ src2:[["Apple App Review Guidelines 2.5.9","apRev"]]},
+{f:"Hardware buttons",n:"Bluetooth page turner",w:"Lets a paired clicker or keyboard turn pages.",aka:"Key mapping for Bluetooth buttons (PocketBook), HID buttons",
+ o:[["pocketbook","Bluetooth HID buttons assignable via Key mapping","pbBt"]],
+ t:"Advanced",p:"PE",s:"This device",d:"Arrow and Page keys turn pages without setup",who:"Readers who read hands-free, such as on a treadmill",rec:"—",cost:"—",note:"Proposal: accept arrow, Space and Page Up/Down key events by default, with no mapping screen. Verify on iPhone that common clickers send these keys; not tested."},
+{f:"Hardware buttons",n:"Stylus button",w:"Assigns an action to a pen's side button.",aka:"LAMY Side Button (Supernote), Kobo Stylus",
+ o:[["supernote","Stylus Settings › side button","snMan"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"—",rec:"—",cost:"—"},
+
+/* ---------- Highlights and notes ---------- */
+{f:"Highlights and notes",n:"Start highlighting",w:"Starts a highlight on press-and-hold, or only after tapping Annotate.",aka:"Highlighting: Quick / Toggleable (Kobalt), Select and highlight (KOReader)",
+ o:[["kobalt","Quick starts on hold; Toggleable needs Annotate or two-finger tap","kaAnn"],["koreader","Normal drag; Select-and-highlight for long passages","koHl"]],
+ t:"Advanced",p:"PE",s:"All books",d:"On hold (Quick)",who:"Readers who select text by accident",rec:"Switch back.",cost:"Toggleable blocks normal selection until Annotate.",note:"Desktop: drag to select, no setting."},
+{f:"Highlights and notes",n:"Highlight colour",w:"Picks the colour of a highlight.",aka:"Colors (KOReader 9 colours), Yellow/Green/Blue/Pink/Gray (Kobalt)",
+ o:[["kobalt","Five colours; initial Yellow","kaAnn"],["koreader","Red, Orange, Yellow, Green, Olive, Cyan, Blue, Purple, Gray","koHl"],["google","Export by highlight colour","gpWeb"]],
+ t:"Contextual",p:"DPE",s:"Not a setting",d:"Yellow; last used colour next time",who:"Everyone who highlights",rec:"Change the colour on the highlight.",cost:"—",note:"Shown in the selection menu. On black-and-white e-ink, show styles instead."},
+{f:"Highlights and notes",n:"Highlight style",w:"Draws a highlight as a shade, an underline or a dotted line.",aka:"Shaded/Solid/Dotted (Kobalt), Lighten/Underline/Strikethrough/Invert (KOReader)",
+ o:[["kobalt","Shaded, Solid, Dotted","kaAnn"],["koreader","Lighten, Underline, Strikethrough, Invert","koHl"]],
+ t:"Contextual",p:"E",s:"Not a setting",d:"Shaded",who:"E-ink readers",rec:"Change it on the highlight.",cost:"—"},
+{f:"Highlights and notes",n:"Save highlight at once",w:"Saves the highlight as soon as the finger lifts, without a menu.",aka:"Immediately save highlight (Kobalt)",
+ o:[["kobalt","Nitpicks › Immediately save highlight (off)","kaSet"]],
+ t:"Advanced",p:"PE",s:"All books",d:"Off",who:"Heavy highlighters",rec:"Turn off. Delete has Undo.",cost:"—"},
+{f:"Highlights and notes",n:"Note marks",w:"Chooses how a highlight with a note is marked in the text.",aka:"Note markers: None / Underline / Side line / Side mark (KOReader)",
+ o:[["koreader","Highlight options › note markers","koHl"]],
+ t:"Defer",p:"DPE",s:"All books",d:"Small mark at the end of the passage",who:"—",rec:"—",cost:"—"},
+{f:"Highlights and notes",n:"Show highlights on page",w:"Hides highlight shading while reading. The list keeps them.",aka:"Show Annotations on Page (NOOK)",
+ o:[["nook","Contents › Annotations › Show Annotations on Page","nook"]],
+ t:"Advanced",p:"DPE",s:"This book",d:"On",who:"Rereaders who want a clean page",rec:"Turn on.",cost:"—"},
+{f:"Highlights and notes",n:"Highlights across devices",w:"Keeps highlights and notes the same on every connected device.",aka:"Collections, bookmarks, and highlights (Apple), Sync (Kindle), CrossPoint (Kobalt)",
+ o:[["apple-mac","General › Collections, bookmarks, and highlights","apMacSet"],["kindle","Sync off: annotations made while off may be lost","kinSync"],["kobalt","Highlights local; optional CrossPoint annotation sync","kaGuide"],["koreader","Sync covers position only; annotations by file export","koSync"]],
+ t:"Contextual",p:"DPE",s:"Library",d:"On when a library server is connected",who:"Multi-device readers",rec:"—",cost:"—",note:"Not a separate switch. 'Changed on another device' is resolved one highlight at a time."},
+{f:"Highlights and notes",n:"Export highlights",w:"Saves a book's highlights and notes to a file.",aka:"Export Highlights (KOReader), annotations.md / .html ZIP (Kobalt), Save to Google Drive (Google)",
+ o:[["koreader","Text, HTML, Markdown, Kindle Clippings, JSON; online to Readwise, Joplin","koExp"],["kobalt","ZIP with annotations.md and annotations.html","kaAnn"],["google","Export annotations to a Drive document","gpWeb"],["bookfusion","CSV, MD, HTML, PDF export","bf"],["readwise","Exporting","rwExp"]],
+ t:"Contextual",p:"DP",s:"Not a setting",d:"Markdown",who:"Researchers and note-takers",rec:"—",cost:"—",note:"An action in Highlights, not a setting."},
+{f:"Highlights and notes",n:"Back up notes automatically",w:"Copies highlights to an outside service whenever they change.",aka:"Save notes, highlights, and bookmarks to Google Drive (Google)",
+ o:[["google","Play Books Settings › Save notes, highlights, and bookmarks","gp"]],
+ t:"Defer",p:"DPE",s:"Library",d:"—",who:"—",rec:"—",cost:"—"},
+{f:"Highlights and notes",n:"Restyle all highlights",w:"Applies one style and colour to every highlight in a book.",aka:"Apply current style and color to all highlights (KOReader)",
+ o:[["koreader","'Be careful, there is no undo!'","koHlSrc"]],
+ t:"Defer",p:"DPE",s:"This book",d:"—",who:"—",rec:"None in KOReader.",cost:"Destroys colour meaning.",note:"Do not ship without Undo."},
+{f:"Highlights and notes",n:"Bookmark tap area",w:"Bookmarks the page with a tap in the top-right corner.",aka:"Bookmark area right 33 % (Kobalt), Toggle bookmark corner (KOReader)",
+ o:[["kobalt","Top-right area, ribbon","kaAnn"],["koreader","Top-right corner toggles bookmark","koPre"]],
+ t:"Advanced",p:"PE",s:"This device",d:"On",who:"—",rec:"Turn off.",cost:"Off: bookmark only from the menu.",note:"Conflicts with menu taps near the top edge."},
+/* ---------- Lookup ---------- */
+{f:"Lookup",n:"Dictionary",w:"Chooses and installs dictionaries for word lookup.",aka:"Dictionaries tab (Kobalt), Dict Settings (BOOX), Wörterbücher (tolino)",
+ o:[["kobalt","Dictionaries tab: install and remove","kaSet"],["boox","Default Dictionary; up to 20 at once","bxDict"],["tolino","Language › Wörterbücher (old UI)","tol"],["kindle","Language and dictionaries","kin"]],
+ t:"Contextual",p:"DPE",s:"This device",d:"System dictionary on desktop and phone; one bundled language on e-ink",who:"Language learners",rec:"Remove a dictionary.",cost:"—",note:"Appears where lookup happens, with a 'Manage dictionaries' link."},
+{f:"Lookup",n:"Save looked-up words",w:"Keeps a list of words the reader looked up.",aka:"Vocabulary Builder (Kindle), Automatically save looked-up words (Kobalt), My Words",
+ o:[["kindle","Vocabulary builder toggle","kin"],["kobalt","System › Dictionary › Automatically save looked-up words","kaSet"]],
+ t:"Defer",p:"DPE",s:"All books",d:"—",who:"Language learners",rec:"—",cost:"—"},
+{f:"Lookup",n:"Web search provider",w:"Chooses the search engine for 'Search the web'.",aka:"Web search provider (Kobalt), internet-search URL (calibre)",
+ o:[["kobalt","DuckDuckGo Lite or Google","kaSet"],["calibre","Selection behavior › search URL with {q}","cal"]],
+ t:"Defer",p:"DPE",s:"All books",d:"System default",who:"—",rec:"—",cost:"—"},
+{f:"Lookup",n:"Popup text size",w:"Sets text size and font for dictionary and footnote cards.",aka:"Dictionary and Footnotes font, size, alignment (Kobalt)",
+ o:[["kobalt","Theming › Dictionary and Footnotes: Small/Standard/Large/Extra large","kaSet"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"Follow the book's text size",who:"Low-vision readers",rec:"Reset.",cost:"—"},
+{f:"Lookup",n:"Selection actions",w:"Chooses which actions appear when text is selected.",aka:"Selection behavior: current/available actions (calibre), reader-bar customisation (Moon+)",
+ o:[["calibre","Add / Remove / Up / Down action lists","cal"],["koreader","Select, Highlight, Copy, Add note, Wikipedia, Dictionary, Translate, Search","koHl"]],
+ t:"Defer",p:"DPE",s:"All books",d:"Highlight, Note, Copy, Look up, Search",who:"—",rec:"—",cost:"—"},
+
+/* ---------- Progress and time ---------- */
+{f:"Progress and time",n:"Progress bar",w:"Shows a thin bar of progress through the chapter or book.",aka:"Show book progress bar (Kobo), progress bar chapter/book (KOReader)",
+ o:[["kobo","Show book progress bar","kobSet"],["koreader","Progress bar: whole book or chapter","koBar"]],
+ t:"Advanced",p:"DPE",s:"All books",d:"Off; chapter when on",who:"—",rec:"Turn off.",cost:"—"},
+{f:"Progress and time",n:"Clock and battery",w:"Shows the time or battery while reading.",aka:"Show the clock while reading (Kindle), status bar items (BOOX, KOReader)",
+ o:[["kindle","Reading Settings › show the clock","kin"],["boox","Status bar: time, battery, time left, progress, chapter","bxBar"],["koreader","Status bar items","koBar"]],
+ t:"Advanced",p:"E",s:"This device",d:"Off",who:"E-ink readers (no system status bar while reading)",rec:"Turn off.",cost:"—"},
+{f:"Progress and time",n:"Count only active reading",w:"Ignores long pauses when estimating time left.",aka:"Ignore inactive reading time (Kobalt)",
+ o:[["kobalt","Nitpicks › Ignore inactive reading time (on)","kaSet"]],
+ t:"Defer",p:"DPE",s:"Not a setting",d:"On",who:"—",rec:"—",cost:"Off: time-left estimates jump after a break.",note:"Make it the fixed behaviour."},
+{f:"Progress and time",n:"Reading goals and stats",w:"Tracks time read and streaks.",aka:"Reading Goals (Apple), Stats (Kobalt), Reading statistics (KOReader)",
+ o:[["apple-touch","Reading Goals, Clear Reading Goals Data","apGoals"],["kobalt","Stats tab: chapter chart, session minutes","kaProg"],["koreader","Reading statistics plugin","koMap"]],
+ t:"Defer",p:"DPE",s:"Library",d:"—",who:"—",rec:"Apple: Clear Reading Goals Data.",cost:"—"},
+
+/* ---------- Accessibility ---------- */
+{f:"Accessibility",n:"Screen reader support",w:"Makes every control and the page text work with VoiceOver and TalkBack.",aka:"Improved support for screen readers (Thorium), VoiceView (Kindle), Screen Reader (PocketBook), TalkBack (Google)",
+ o:[["thorium","General › screen-reader toggle; arrow-key page turns suppressed","tho"],["kindle","VoiceView replaces All Settings when on","kin"],["pocketbook","Accessibility › Screen Reader, triple-click shortcut","pbAcc"],["google","TalkBack: two-finger swipe turns pages","gpSr"]],
+ t:"Everyday",p:"DP",s:"Not a setting",d:"Always on",who:"Blind and low-vision readers",rec:"—",cost:"—",note:"No toggle. Thorium's switch exists because its default path fails; build the default path right."},
+{f:"Accessibility",n:"Reduce motion",w:"Removes slide, curl and fade effects.",aka:"Reduce Motion (Libby), Reduce Animation (Foliate), reduce motion (Thorium), E-ink Mode (Readwise)",
+ o:[["libby","Accessibility › Reduce Motion, Reduce Vibrations","libAcc"],["foliate","Behavior › Reduce Animation","fol"],["thorium","Advanced › reduce motion","thoSrc"],["readwise","E-ink Mode bundles Reduce motion, Reduce page animations","rwInk"]],
+ t:"Contextual",p:"DPE",s:"Not a setting",d:"Follow the system",who:"Readers with motion sensitivity; all e-ink",rec:"—",cost:"—"},
+{f:"Accessibility",n:"Reading-friendly fonts",w:"Offers fonts designed for dyslexia and low vision.",aka:"OpenDyslexic (Libby, Readwise, BookFusion, PocketBook), Atkinson Hyperlegible (Readwise)",
+ o:[["libby","Book Design › OpenDyslexic","lib"],["readwise","Atkinson Hyperlegible, OpenDyslexic","rw"],["pocketbook","Use OpenDyslexic Font switch","pbAcc"],["bookfusion","OpenDyslexic in font list","bf"]],
+ t:"Everyday",p:"DPE",s:"This book",d:"In the Font list",who:"Readers with dyslexia or low vision",rec:"Pick another font.",cost:"—",note:"Part of Font, not a separate switch."},
+{f:"Accessibility",n:"Accessible spacing",w:"Applies wider word, letter, line and paragraph spacing in one step.",aka:"Accessible spacing preset (Thorium 3.6), Low Vision theme (Kindle), Reduce Text Variation (Libby)",
+ o:[["thorium","Accessible: margins 1.25, word 0.25, letter 0.125, line 1.65","thoSrc"],["kindle","Theme tile Low Vision","kin"],["libby","Reduce Text Variation: one weight, no italics","libAcc"]],
+ t:"Contextual",p:"DPE",s:"This book",d:"Off",who:"Readers with dyslexia or low vision",rec:"Reset this book.",cost:"—",note:"One button under Line spacing: 'Wider spacing'. It sets four Advanced values together."},
+{f:"Accessibility",n:"Read aloud",w:"Reads the book aloud with a synthetic voice.",aka:"Read aloud (Google), Text-to-Speech (Kindle desktop, BOOX), Voice (PocketBook), Assistive Reader (Kindle)",
+ o:[["google","Automatically read aloud; More natural reading voice","gpTts"],["kindle-desktop","Tools › Start Text-to-Speech","kinDesk"],["boox","TTS Settings","bxPdf"],["pocketbook","Voice in reading toolbar","pbRead"]],
+ t:"Defer",p:"DP",s:"This device",d:"—",who:"Listeners, readers with dyslexia",rec:"—",cost:"—",note:"Large feature. The system screen reader covers basic needs."},
+{f:"Accessibility",n:"Line guide",w:"Dims all but the current line or shows a ruler under it.",aka:"Line Guide (Apple), Reading ruler (Moon+, Kindle)",
+ o:[["apple-touch","Menu › Line Guide; rest of page dims","apI"],["moon","Reading ruler size, transparency, colour","moon"],["kindle-desktop","Reading Ruler (mobile; scroll mode only)","kinDesk"]],
+ t:"Defer",p:"DP",s:"This device",d:"—",who:"Readers with attention or tracking difficulty",rec:"—",cost:"—"},
+{f:"Accessibility",n:"Reading guide lines",w:"Draws two gray vertical lines near the page edges as a speed-reading guide.",aka:"Perception expander (KOReader speed-reading plugin)",
+ o:[["koreader","Plugin: lines 10 % in from each edge; move inward every 100 pages","koPerc"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"Speed-reading enthusiasts",rec:"—",cost:"—",note:"A niche training aid. See glossary."},
+{f:"Accessibility",n:"Message timing",w:"Keeps short messages on screen longer.",aka:"Timing slider (Libby)",
+ o:[["libby","Accessibility › Timing, default 3 s","libAcc"]],
+ t:"Defer",p:"DPE",s:"This device",d:"—",who:"Slow readers of interface text",rec:"—",cost:"—",note:"Avoid timed messages instead."},
+
+/* ---------- Continuity ---------- */
+{f:"Continuity",n:"Continue on other devices",w:"Keeps the reading place the same on every connected device.",aka:"Sync (Kindle), Progress sync / KOSync (KOReader), iCloud Books (Apple), Sync Switch (BOOX)",
+ o:[["kindle","Sync: annotations, most recent page read, furthest page read","kinSync"],["koreader","Auto sync on close/suspend or manual push/pull","koSync"],["apple-touch","iCloud › Books: position, bookmarks, notes, highlights","apI"],["boox","Sync Switch: all data or per document","bxSync"],["pocketbook","PocketBook Cloud: position for PDF, EPUB, FB2","pbBt"]],
+ t:"Contextual",p:"DPE",s:"Library",d:"On when a library server is connected",who:"Multi-device readers",rec:"—",cost:"—",note:"No per-book switch (BOOX has one). An open book never moves by itself; 'Choose where to continue' when both moved."},
+{f:"Continuity",n:"Ask before moving",w:"Asks before jumping to another device's place.",aka:"sync_forward / sync_backward: silent or prompt (KOReader)",
+ o:[["koreader","Pull compares timestamps and syncs silently or prompts","koSync"]],
+ t:"Defer",p:"DPE",s:"Not a setting",d:"Fixed rule",who:"—",rec:"—",cost:"—",note:"Silent only when the book is closed and nothing is unsent. Otherwise a strip 'Phone is at Ch. 7 · Go there'."},
+{f:"Continuity",n:"Book matching",w:"Decides when two files count as the same book.",aka:"Document matching: binary / filename (KOReader), book matching (Kobalt Sync)",
+ o:[["koreader","Partial MD5 by default; filename as a looser option","koSync"],["kobalt","Sync › book matching","kaSet"]],
+ t:"Defer",p:"DPE",s:"Not a setting",d:"Same original EPUB (SHA-256)",who:"—",rec:"—",cost:"—",note:"An edition rule, not a choice."},
+{f:"Continuity",n:"Look follows you",w:"Uses the same theme and new-book text style on every device.",aka:"Saved Themes synced (BookFusion), Display Settings are device specific (Kindle)",
+ o:[["bookfusion","Only presets reach other devices; other settings stay per PC and format","bf"],["kindle","'Display Settings are device specific'","kin"],["apple-touch","iCloud: 'library and settings stay up to date'","apI"]],
+ t:"Defer",p:"DPE",s:"All books",d:"Per device for now",who:"—",rec:"—",cost:"—",note:"If added: All books settings and Make default only. Never This device settings."},
+{f:"Continuity",n:"Update while asleep",w:"Sends the place when the e-reader sleeps or wakes.",aka:"Automatic sync on sleep and wake; Wi-Fi while reading (Kobalt)",
+ o:[["kobalt","Sync: Automatic includes sleep and wake and a Wi-Fi choice","kaSet"],["koreader","Auto sync on close/suspend","koSync"]],
+ t:"Advanced",p:"E",s:"This device",d:"On at sleep; Wi-Fi off while reading",who:"E-ink readers",rec:"Turn off.",cost:"Off: other devices see the place later.",note:"Battery trade-off. Label: 'Send place when the reader sleeps'."},
+{f:"Continuity",n:"Device name",w:"Names this device in 'from Phone · 2 h ago'.",aka:"Device name (Kindle Device Info), device name (KOReader sync)",
+ o:[["kindle","Device Options › rename","kin"],["koreader","Sync sends device name and id","koSync"]],
+ t:"Contextual",p:"DPE",s:"Library",d:"Mac / Phone / E-reader",who:"Readers with two devices of one type",rec:"Rename.",cost:"—"},
+{f:"Continuity",n:"Reset this device",w:"Removes all Sanguine data from this device only.",aka:"Reset Everything (Libby), Factory Reset (Kindle, PocketBook, Supernote), Backup/Restore (Moon+)",
+ o:[["libby","Reset Everything: like a fresh install on this device","libQs"],["kindle","Reset to factory default","kin"],["pocketbook","Maintenance › Factory Reset","pbMaint"],["moon","Backup and restore of all settings","moon"]],
+ t:"Advanced",p:"DPE",s:"Library",d:"—",who:"Readers handing a device on",rec:"Data on the server stays.",cost:"Unsent changes on this device are lost; warn with a count.",note:"Settings › Library, two-step confirm."},
+
+/* ---------- Speed and rendering ---------- */
+{f:"Speed and rendering",n:"Show the chapter first",w:"Opens the current chapter at once and lays out the rest of the book in the background.",aka:"Partial rendering (KOReader), Hybrid (Kobalt), More accurate (Kobalt), Faster (Kobalt debug)",
+ o:[["koreader","Partial rendering on by default; page count and footer inaccurate until done","koInd"],["kobalt","Rendering engine: Hybrid / More accurate; Power Savings › Hybrid engine pagination","kaSet"]],
+ t:"Defer",p:"DPE",s:"Not a setting",d:"Always fast first page",who:"—",rec:"—",cost:"—",ex:["Open a 1,200-page book: wait 8 s, then page 1 with exact page counts.","Open: page 1 in under 1 s; footer says 'counting pages…' until done."],note:"Sanguine never lays out the whole book before showing page one. Show honest status, not a setting."},
+{f:"Speed and rendering",n:"Clear caches",w:"Deletes laid-out copies so books open fresh.",aka:"Evict book cache / Clear all caches (Kobalt), Clear cache (Google, NOOK)",
+ o:[["kobalt","Both ask first, close the book, keep place and annotations","kaSet"],["google","Clear cache, then Clear storage (signs out)","gp"],["nook","Clear Cache","nook"]],
+ t:"Advanced",p:"DPE",s:"This device",d:"—",who:"Readers with a broken book",rec:"Nothing to recover; next open is slower.",cost:"—",note:"Troubleshooting section. Say 'Place, highlights and settings stay'."},
+{f:"Speed and rendering",n:"Rendering engine",w:"Picks which layout engine draws the book.",aka:"Rendering engine (Kobalt Developer), V2/V3 engine vs NeoReader (BOOX), Render Mode (KOReader)",
+ o:[["kobalt","Developer › Rendering engine","kaSet"],["boox","Other Settings › engine toggle","bxPdf"],["koreader","Page view › Render Mode","koCre"]],
+ t:"Defer",p:"DPE",s:"Not a setting",d:"—",who:"—",rec:"—",cost:"—",note:"Never a reader choice."},
+{f:"Speed and rendering",n:"Recount wait",w:"Waits before recounting pages after a text change to save battery.",aka:"Hybrid engine pagination: Default / Battery Efficient / Quick (Kobalt)",
+ o:[["kobalt","Default waits 15 s or one turn; Battery Efficient 60 s and three turns","kaSet"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"—",rec:"—",cost:"—"},
+
+/* ---------- Device ---------- */
+{f:"Device",n:"Screen refresh",w:"Fully redraws the e-ink screen every few pages to clear ghost images.",aka:"Refresh the screen every (Kobo), Complete Page Refresh (PocketBook), Page refresh (Kindle), Screen Refresh (Kobalt), Auto Refresh (Supernote), full refresh",
+ o:[["kobo","Default 'Chapter'; set a page count to reduce ghosting","kobGhost"],["pocketbook","Pages before full refresh; 'Always' is best quality, most power","pbRefresh"],["kindle","Page refresh: every page turn","kin"],["kobalt","Display › Screen Refresh cleanup interval","kaSet"],["boox","Deep Full Refresh to reduce ghosting","bxGo7"],["supernote","Display & Input › Auto Refresh","snLog"]],
+ t:"Contextual",p:"E",s:"This device",d:"Every 6 pages and at each chapter (proposal; tune per device)",who:"E-ink readers",rec:"Reset this device's controls.",cost:"Rarer: faint ghost text. Every page: a black flash each turn and more battery.",ex:["Every page: clean page, black flash each turn.","Every 10 pages: smooth turns, faint shadow of old text after a few turns."]},
+{f:"Device",n:"Refresh mode",w:"Picks how fast and clean e-ink updates are.",aka:"Normal / Regal / Fast (BOOX), GC / GU / REGAL waveforms (Kobalt)",
+ o:[["boox","Refresh settings: Normal, Regal, Fast","bxGo7"],["kobalt","Regional refresh uses REGAL, GU, GC","kaSet"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"—",rec:"—",cost:"—",note:"See glossary: Waveform."},
+{f:"Device",n:"Light",w:"Sets front-light brightness and warmth.",aka:"ComfortLight (Kobo), Brightness and Warmth (Kindle), Frontlight / SMARTlight (PocketBook), Light tab (Kobalt), Beleuchtung (tolino)",
+ o:[["kobo","Swipe left edge; brightness, colour, Bedtime","kobLight"],["kindle","Quick Actions › Brightness and Warmth sliders","kin"],["pocketbook","Hour-by-hour brightness and colour graph","pbPers"],["kobalt","Light tab; edge swipes","kaSet"],["tolino","Left-edge swipe (new UI)","tol"],["apple-touch","In-book brightness slider","apI"]],
+ t:"Contextual",p:"E",s:"This device",d:"Follow the device",who:"E-ink readers",rec:"—",cost:"—",note:"Phone: system brightness. E-ink: a Light panel in the reading menu."},
+{f:"Device",n:"Edge swipe for light",w:"Changes light by swiping along the screen edge.",aka:"Swipe left edge to adjust brightness (Kobo), Swipe along edges to adjust frontlight (Kobalt)",
+ o:[["kobo","Onscreen controls › Swipe left edge","kobSet"],["kobalt","Controls › edge swipes; Nitpicks › Edge swipe limits, Disable warmth swipes","kaSet"],["tolino","Left-edge swipe","tol"]],
+ t:"Advanced",p:"E",s:"This device",d:"On",who:"Night readers",rec:"Turn off.",cost:"Off: light only from the menu.",note:"Conflicts with highlights that start near the edge."},
+{f:"Device",n:"Light schedule",w:"Warms and dims the light by time of day.",aka:"Bedtime (Kobo), Warmth schedule (Kindle), SMARTlight (PocketBook), Night Mode Auto (NOOK)",
+ o:[["kobo","Brightness menu › Bedtime","kobLight"],["kindle","Warmth schedule: Automatic or Manual","kin"],["nook","Night Mode Auto","nook"]],
+ t:"Defer",p:"E",s:"This device",d:"Follow the device",who:"—",rec:"—",cost:"—"},
+{f:"Device",n:"Sleep screen",w:"Chooses what the e-ink screen shows while asleep.",aka:"Logos: cover / current page / custom (PocketBook), sleep and power-off design, Hide this book while asleep (Kobalt)",
+ o:[["pocketbook","Boot and Power-off Logo: Default, Book Cover, Current Page, Custom, Random","pbLogo"],["kobalt","Sleep and Power › design, Hide this book while asleep","kaSet"],["tolino","Cover shown in colour on sleep","tol"]],
+ t:"Contextual",p:"E",s:"This device",d:"Book jacket",who:"E-ink readers",rec:"Pick Default.",cost:"—",note:"'Hide this book' matters for privacy."},
+{f:"Device",n:"Sleep after",w:"Sets the idle time before the device sleeps or turns off.",aka:"Screen Timeout (NOOK), Auto screen lock, Power off after (PocketBook), auto-standby/suspend (KOReader)",
+ o:[["nook","Screen Timeout: 2, 5, 15 min, 1 h; default 5","nook"],["pocketbook","Saving Power › Auto screen lock, Power off after","pbPower"],["koreader","Device › auto-standby/suspend/shutdown","koOrder"]],
+ t:"Contextual",p:"E",s:"This device",d:"10 minutes",who:"E-ink readers",rec:"—",cost:"—"},
+{f:"Device",n:"Keep screen on while reading",w:"Stops the display from sleeping during a reading session.",aka:"Extend by 10 minutes while reading (Apple Mac)",
+ o:[["apple-mac","Settings › Reading › Extend by 10 minutes while reading","apMacSet"]],
+ t:"Advanced",p:"DP",s:"This device",d:"On, extend 10 min after the last turn",who:"Slow readers",rec:"Turn off.",cost:"—"},
+{f:"Device",n:"Wi-Fi while reading",w:"Turns Wi-Fi off during reading to save battery.",aka:"Smart Wi-Fi power saving (Kobalt), Aeroplane Mode (Kindle)",
+ o:[["kobalt","Power Savings › Smart Wi-Fi power saving","kaSet"],["kindle","Quick Actions › Aeroplane Mode","kin"]],
+ t:"Advanced",p:"E",s:"This device",d:"Off while reading, on at sleep",who:"E-ink readers",rec:"Turn off.",cost:"—"},
+{f:"Device",n:"Standby between turns",w:"Lets the e-reader idle between page turns.",aka:"Disable standby (Kobalt)",
+ o:[["kobalt","Power Savings › Disable standby: warns about battery; may fix freezes","kaSet"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"—",rec:"—",cost:"—",note:"Troubleshooting only."},
+{f:"Device",n:"Battery details",w:"Shows battery use by activity.",aka:"Battery information (Kobalt), Show Battery Percentage (PocketBook)",
+ o:[["kobalt","Power Savings › Battery information","kaSet"],["pocketbook","Saving Power › Battery percentage","pbPower"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"—",rec:"—",cost:"—"},
+{f:"Device",n:"Several readers on one device",w:"Keeps separate places and highlights for each person.",aka:"Profiles (NOOK, up to six), User Profiles (PocketBook), Amazon Family (Kindle)",
+ o:[["nook","Up to six profiles","nook"],["pocketbook","User Profiles store statuses, bookmarks, notes","pbPers"],["kindle","Amazon Family, Parental control","kin"]],
+ t:"Defer",p:"E",s:"Library",d:"—",who:"Families",rec:"—",cost:"—"},
+{f:"Device",n:"Screenshot gesture",w:"Takes a screenshot with a corner gesture.",aka:"Opposing corners (KOReader, BOOX)",
+ o:[["koreader","Opposing diagonal corners","koPre"],["boox","Two diagonal corners","bxPdf"]],
+ t:"Defer",p:"E",s:"This device",d:"—",who:"—",rec:"—",cost:"—"},
+{f:"Device",n:"USB connection",w:"Chooses what happens when the e-reader is plugged into a computer.",aka:"USB Mode: PC link / Charge / Ask (PocketBook), mass storage (KOReader)",
+ o:[["pocketbook","Maintenance › USB Mode","pbMaint"],["koreader","Device › mass storage","koOrder"]],
+ t:"Contextual",p:"E",s:"This device",d:"Ask",who:"E-ink readers who add books by USB",rec:"—",cost:"—",note:"Needed for 'Add books' on e-ink."},
+];
+const TERMS=[
+{k:"Embedded style",src:"KOReader",plain:"Publisher styles",u:"koCre",mean:"The book's own formatting rules (CSS): indents, centred headings, small caps, drop caps, poem layout. Off throws them away; your font and spacing then apply to everything.",ex:["On: chapter title centred in small caps; first paragraph has a drop cap; a poem keeps its stepped indents.","Off: title is plain bold text at the left; no drop cap; the poem's lines run flush left like prose."]},
+{k:"Embedded fonts",src:"KOReader",plain:"Book's font (an entry in Font)",u:"koCre",mean:"Font files packed inside the book by the publisher.",ex:["On: a facsimile edition shows its period typeface.","Off: the same pages use your chosen font."]},
+{k:"Word expansion",src:"KOReader",plain:"Fill short lines",u:"koWordexp",mean:"On justified lines with too-wide spaces, moves some of the extra space into the words as letter spacing. The setting is the maximum letter spacing, as a % of the font size.",ex:["0 %: 'The    cat    sat    on' (wide gaps on a short justified line).","Some: 'T h e  c a t  s a t  o n' (letters a little wider, gaps smaller)."]},
+{k:"Word spacing",src:"KOReader",plain:"Word spacing",u:"koCre",mean:"Scales the normal space between words, as a percentage.",ex:["100 %: 'reading is a quiet act'","150 %: 'reading  is  a  quiet  act'"]},
+{k:"Font hinting",src:"KOReader, PocketBook",plain:"Sharper text edges",u:"koCre",mean:"Nudges letter outlines to line up with screen pixels. Matters on low-resolution e-ink; invisible on Retina screens.",ex:["Off: soft gray edges on thin strokes.","On: crisper strokes, letter shapes change very slightly."]},
+{k:"Font kerning",src:"KOReader",plain:"Letter-pair fit (always on)",u:"koCre",mean:"Adjusts the gap for specific letter pairs.",ex:["Off: 'A V', 'T o' with visible holes.","On: 'AV', 'To' tucked together."]},
+{k:"Font weight / Contrast / Gamma",src:"KOReader, PocketBook",plain:"Text weight; Text darkness",u:"koCre",mean:"Weight makes strokes thicker. Contrast or gamma makes the gray edges of letters darker without changing their shape.",ex:["0: thin serif looks gray on e-ink.","+1 weight or more darkness: text reads near-black."]},
+{k:"Render mode (Legacy / Flat / Book / Web)",src:"KOReader",plain:"Not a reader setting",u:"koRender",mean:"How the engine lays out blocks. Legacy: the original engine code. Flat: simple layout with exact page breaks. Book: also allows floating images, but limits styles to avoid blank space. Web: like a web browser, with possible overflow.",ex:["Flat: a side image sits on its own line; page breaks are exact.","Book or Web: text wraps around the side image as the publisher designed."]},
+{k:"View mode: page / continuous",src:"KOReader",plain:"Pages / Scroll",u:"koCre",mean:"Shows discrete pages, or one long scrolling column.",ex:["Page: tap to turn.","Continuous: swipe up to scroll."]},
+{k:"Zoom (dpi)",src:"KOReader",plain:"Not a reader setting",u:"koRender",mean:"Scales fixed sizes in the book (CSS pixels, points, images). Off ignores them. At 96, one book pixel is one screen pixel, so images are tiny on a 300 ppi screen. 300 makes them three times larger.",ex:["96: a 600 px illustration fills a fifth of an e-ink page.","300: the same illustration fills most of the page."]},
+{k:"Page overlap",src:"KOReader",plain:"Keep lines on scroll",u:"koOverlap",mean:"Only in continuous (scroll) mode. Each step keeps part of the previous screen visible and marks it: gray out (default), arrow, solid line, dashed line, or no indicator.",ex:["Off: next screen starts with a fresh line; you search for where you were.","On: top 3 lines are the bottom 3 lines you just read, shaded."]},
+{k:"Partial rendering / partial re-rendering",src:"KOReader",plain:"Show the chapter first (not a setting)",u:"koInd",mean:"After you open a book or change the text, only the current chapter is laid out at once; the rest follows in the background. Until it ends, page counts, the footer, Contents page numbers and statistics are wrong.",ex:["Off: change text size, wait several seconds, then see exact 'page 212 of 640'.","On: see the change at once; footer shows a placeholder until the count finishes."]},
+{k:"Hybrid / More accurate / Faster",src:"Kobalt",plain:"Not a reader setting",u:"kaSet",mean:"Kobalt's three layout modes. Hybrid opens the current part first and lays out the book while you read. More accurate lays out the whole book before opening. Faster never lays out the whole book (debug only).",ex:["More accurate: slower open, exact page numbers immediately.","Hybrid: fast open, estimates for a short time."]},
+{k:"Alt status bar",src:"KOReader",plain:"(legacy) top status bar",u:"koBar",mean:"An older status strip at the top of reflowable books. KOReader calls it legacy and adds no features.",ex:["—","—"]},
+{k:"Status bar / minibar",src:"KOReader",plain:"Footer",u:"koBar",mean:"The strip at the bottom with page, time, battery and progress items.",ex:["One item: tap cycles 'page 12 / 300' → '15 min left in chapter'.","All items: one line shows everything at once."]},
+{k:"Skim widget",src:"KOReader",plain:"Preview before jump",u:"koSkim",mean:"A scrubber with chapter arrows. Long-press the page number to go back to where you opened it.",ex:["—","—"]},
+{k:"Location stack / Go back to previous location",src:"KOReader",plain:"Back to…",u:"koTips",mean:"Every jump (link, contents, search, go-to) saves where you were. Back returns there, even after page turns.",ex:["Without: footnote, then 3 pages, then hunt in Contents.","With: one Back returns to the sentence you left."]},
+{k:"Previous read page (back_in_reader)",src:"KOReader",plain:"Not offered",u:"koCommon",mean:"An optional mode where Back steps through every page you turned, one at a time (up to 5,000).",ex:["Previous location: Back jumps over 40 page turns to before the jump.","Previous read page: Back undoes one page turn at a time."]},
+{k:"Hide non-linear fragments",src:"KOReader",plain:"Skip extras",u:"koNonlin",mean:"EPUBs can mark parts as outside the reading order, such as answer keys. When hidden, page turns skip them. Links, Contents and Go to still reach them. Single-page mode only. KOReader also lets readers make their own 'hidden flows', for example to skip a long bibliography.",ex:["Off: turning past Ch. 3 shows 'Answers to Ch. 3'.","On: Ch. 3 flows straight to Ch. 4."]},
+{k:"Handmade TOC / Alternative TOC",src:"KOReader",plain:"Not offered",u:"koHand",mean:"Handmade: the reader builds a one-level contents by selecting text as chapter titles; the book's own contents stays unchanged. Alternative: KOReader builds a contents from the book's headings (the book reloads).",ex:["Book with no contents: Contents is empty.","Alternative: Contents lists every heading found in the text."]},
+{k:"Page map",src:"KOReader",plain:"Print page numbers",u:"koOrder",mean:"Page labels from the printed edition, stored inside some EPUBs.",ex:["Off: 'page 87' is this screen's own count.","On: 'p. 112' matches the paperback, for citations."]},
+{k:"Style tweaks",src:"KOReader",plain:"(Advanced) book fixes",u:"koTweaks",mean:"Ready-made style fixes, each one a switch, for this book or all books. Examples: Ignore publisher page margins, Avoid blank page on chapter start, New page on headings, Avoid widows and orphans. In-page footnotes are on by default.",ex:["Publisher margins on: a 2 cm white band inside your margins.","'Ignore publisher page margins': text uses only your margins."]},
+{k:"Book Beautifier / Book normalization",src:"Kobalt",plain:"Tidy book formatting",u:"kaStyles",mean:"Rules for all books, with Recommended, Full and Custom presets. Recommended: set body text to your chosen size, use Kobalt margins, and reduce chapter-start space. Full adds others: normal text colours, no light weights, normal opening letters, and paragraph indents instead of gaps. The EPUB file never changes.",ex:["Off: one book's body text is tiny and starts each chapter halfway down the page.","Recommended: body text matches your size; the chapter starts near the top."]},
+{k:"Book content",src:"Kobalt",plain:"Not studied",u:"kaSet",mean:"A Styling group in Kobalt. The docs name it but do not describe its switches.",ex:["—","—"]},
+{k:"Zen Mode",src:"Kobalt",plain:"Quiet",u:"kaSet",mean:"Hides most interface; Settings shows a short page instead of tabs.",ex:["—","—"]},
+{k:"Nitpicks",src:"Kobalt",plain:"Avoid this group name",u:"kaSet",mean:"Kobalt's group of small preferences (open menu, save highlight at once, time formats). The name tells the reader nothing about the contents.",ex:["—","—"]},
+{k:"Thickness",src:"Kobalt",plain:"Text weight",u:"kaShot",mean:"Kobalt's name for font weight; shown as '+0'.",ex:["+0: normal.","+2: noticeably bolder strokes."]},
+{k:"Profiles / Quick menu",src:"KOReader",plain:"Not offered",u:"koProf",mean:"Saved bundles of actions that can run on a gesture or an event (wake, open a book). Switching profiles does not undo the last one.",ex:["—","—"]},
+{k:"Gesture manager / multiswipe",src:"KOReader",plain:"Not offered",u:"koGest",mean:"Assigns actions to gestures, including multiswipes: drawing a shape without lifting, such as left-then-right for Back.",ex:["—","—"]},
+{k:"Corner tap zones",src:"KOReader",plain:"Not offered",u:"koTap",mean:"Four small 1/8 × 1/8 corner areas with their own actions. Top-left toggles page flipping, top-right toggles a bookmark. They override the menu zones.",ex:["Tap a few pixels inside the top edge: menu opens.","Tap the very corner: bookmark toggles instead."]},
+{k:"Sidecar (.sdr) / metadata location",src:"KOReader",plain:"Not offered",u:"koMeta",mean:"A folder next to each book that holds its settings and highlights. 'dir' and 'hash' storage lose data when books are moved or changed.",ex:["—","—"]},
+{k:"Binary / filename document matching",src:"KOReader sync",plain:"Book matching (not offered)",u:"koSync",mean:"How sync decides two files are the same book: by bytes (breaks if calibre rewrites the file) or by file name (looser).",ex:["Binary: calibre adds metadata → place no longer continues.","Sanguine: same original EPUB, by SHA-256."]},
+{k:"Full refresh / ghosting / flashing",src:"Kobo, PocketBook, Kindle, BOOX",plain:"Screen refresh",u:"kobGhost",mean:"E-ink leaves faint traces of old text (ghosting). A full refresh flashes black to clear them.",ex:["Every page: clean, but a black flash on each turn.","Every 10 pages: smooth turns, faint ghost text builds up."]},
+{k:"Waveform: Regal / GC / GU / A2",src:"BOOX, Kobalt",plain:"Not offered",u:"bxGo7",mean:"Low-level e-ink drawing modes that trade speed against cleanliness.",ex:["Fast: quick, more ghosts.","Regal: slower, cleaner text."]},
+{k:"Night mode (invert)",src:"KOReader",plain:"Dark mode",u:"koOrder",mean:"KOReader inverts the whole screen; images invert too unless 'Invert images' is off.",ex:["Invert: photos look like negatives.","Sanguine dark theme: photos keep real colours."]},
+{k:"Override all book colors",src:"calibre",plain:"Book colours",u:"cal",mean:"Replaces colours set by the book with your theme's colours: never, only in dark mode, or always.",ex:["Never, in dark mode: a book's dark-blue text vanishes on a black page.","In dark mode: the text turns light like the rest."]},
+{k:"Customize text formatting",src:"Thorium",plain:"Publisher styles (inverted)",u:"thoSrc",mean:"A checkbox that must be ticked before the Text and Spacing tabs work. Unticked means publisher formatting wins.",ex:["Unticked: font size slider is greyed out with 'disabled'.","Ticked: your values apply."]},
+{k:"Locations (Kindle)",src:"Kindle",plain:"Not used",u:"kin",mean:"Kindle offers 'Location in book' as a progress display: a number for a place in the text. Sanguine shows the chapter and opening words instead.",ex:["'Location 1432 of 9810'","Sanguine: 'Ch. 7 · \"It was the best…\"'"]},
+{k:"Auto-turn",src:"KOReader",plain:"Automatic page turning",u:"koOrder",mean:"Turns pages on a timer.",ex:["—","—"]},
+{k:"Perception expander",src:"KOReader plugin",plain:"Not offered (speed-reading guide lines)",u:"koPerc",mean:"The plugin calls itself a 'speed reading module'. It draws two thin gray vertical lines near the left and right edges of the page (default 10% in). Every 100 pages (default) the lines move inward. It does not change the text. Inferred purpose, not stated in the source: the lines mark where the eyes stop, so the reader takes in line ends with side vision.",ex:["Off: the eye travels to each line end.","On: two gray guides 10% in from each edge; after 100 pages they sit closer together."]},
+];
+TERMS.filter(t=>t.k==="Book content").forEach(t=>t.flag="Not described in Kobalt docs");
+const DEFAULTS=[
+["Text size","System default (⌘+/⌘−)","Follows Dynamic Type at first open","Device-tuned large","Make default sets later books"],
+["Font","Book's font, else serif","Book's font, else serif","Book's font, else serif","Respect the publisher first"],
+["Text weight","0","0","+1 below 300 ppi (test)","Thin strokes look gray on e-ink"],
+["Line spacing","1.5","1.4","1.5","Studies cluster at 1.4–1.5"],
+["Margins","Medium","Small","Medium","Phone width is scarce"],
+["Columns","Auto","Auto (Two only on wide tablets)","One","Spread needs width"],
+["Pages / Scroll","Pages","Pages","Pages only","E-ink scroll ghosts"],
+["Alignment","Book's own","Book's own","Book's own","Do not override design by default"],
+["Hyphenation","On with Justified","On with Justified","On with Justified","Avoid wide gaps"],
+["Dark mode","Automatic","Automatic","Off","Follow system where one exists"],
+["Page turn animation","None","Slide (Reduce motion → none)","None","Animation costs refreshes on e-ink"],
+["Tap areas","—","Left third back","Left third back","Most readers studied use this split"],
+["Page buttons","—","—","Lower = forward","Match the device's own reader"],
+["Volume buttons","—","Android: Off · iPhone: no row (App Review 2.5.9)","Android e-ink: Off","Opt-in; changes a system key"],
+["Screen refresh","—","—","Every 6 pages + chapter","Balance ghosting and flashing"],
+["Start highlighting","Drag","On hold","On hold","Toggleable mode blocks selection"],
+["Header / footer","Chapter / time left","Chapter / time left","Chapter / time left","No bare percent as the place"],
+];
+const SOURCES=["kobalt","koreader","kobo","kindle","kindle-desktop","pocketbook","boox","tolino","nook","remarkable","supernote","apple-touch","apple-mac","google","moon","libby","calibre","foliate","thorium","readwise","bookfusion"];
+const PRIMARY={kobalt:"kaSet",koreader:"koKeep",kobo:"kobMenu",kindle:"kin","kindle-desktop":"kinDesk",pocketbook:"pbRead",boox:"bxPdf",tolino:"tol2",nook:"nookPage",remarkable:"rm",supernote:"sn","apple-touch":"apI","apple-mac":"apMac",google:"gp",moon:"moon",libby:"lib",calibre:"cal",foliate:"fol",thorium:"tho",readwise:"rw",bookfusion:"bf"};
+const GAPS=[
+"All 21 studies are documentation research. Nobody tested a device. Defaults marked 'test' need a device check.",
+"Volume buttons: only Moon+ and Readwise (Android) document the option among the 21 readers. KOReader and Google Play behaviour on Android volume keys was not studied.",
+"iPhone Bluetooth page turners: the proposal assumes clickers send arrow or page keys. Not verified.",
+"Kobalt has no first-party Settings screenshot. The inventory comes from its v1.0-RC.1 docs, which is a pre-release.",
+"Kobalt's Book content group is named but not described in its docs. Book Beautifier is explained from Kobalt's Book styles page.",
+"KOReader glossary meanings were checked against KOReader source at commit efe768e. Entries marked 'Not confirmed in source' were not checked.",
+"Kobo does not document the scope of most Reading Settings (header, footer, dark mode, tap zones).",
+"Desktop vs phone split for Apple Books 'Reading Menu Position' and Line Guide was not checked on macOS.",
+"No accessibility audit of any reader's settings UI was done. Screen-reader claims come from vendor docs.",
+"Platform letters mean: D = Sanguine desktop (Mac), P = phone, E = e-ink. Android-only rows are marked.",
+];
+const TIERS=["Everyday","Contextual","Advanced","Defer"];
+const PLATS=[["D","Desktop"],["P","Phone"],["E","E-ink"]];
+const SCOPES=["All books","This book","This device","Library","Not a setting"];
+
+/* ---------- app ---------- */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const url=k=>U[k]||k;
+const evidence=c=>{const n=new Set(c.o.map(x=>x[0])).size; return n>=5?"wide":n>=2?"some":n===1?"one":"none";};
+const FAMS=[...new Set(CAPS.map(c=>c.f))];
+CAPS.forEach((c,i)=>{c.id="cap-"+i; c.ev=evidence(c); c.nr=new Set(c.o.map(x=>x[0])).size;
+  c.hay=[c.f,c.n,c.w,c.aka,c.t,c.s,c.d,c.who,c.rec,c.cost,c.note,c.p.split("").map(x=>({D:"desktop mac",P:"phone iphone android",E:"e-ink eink ereader"}[x])).join(" "),c.a?"android only volume":"",...c.o.map(x=>READERS[x[0]]+" "+x[1])].join(" ").toLowerCase();});
+TERMS.forEach(t=>{t.hay=[t.k,t.src,t.plain,t.mean,...t.ex].join(" ").toLowerCase();});
+
+$("#n-caps").textContent=CAPS.length;
+const state={q:"",fam:"",tiers:new Set(),plats:new Set(),scope:"",ev:""};
+
+// tier chart
+(function(){const max=Math.max(...TIERS.map(t=>CAPS.filter(c=>c.t===t).length));
+ $("#tierbars").innerHTML=TIERS.map(t=>{const n=CAPS.filter(c=>c.t===t).length;
+  return `<div class="bar"><span class="t-${t}"><b>${t}</b></span><div class="track"><div class="fill" style="width:${(n/max*100).toFixed(1)}%;background:var(--${{Everyday:"every",Contextual:"ctx",Advanced:"adv",Defer:"defer"}[t]})"></div></div><span>${n}</span></div>`}).join("");})();
+
+// defaults
+$("#deftable").innerHTML=DEFAULTS.map(r=>`<tr><th scope="row">${esc(r[0])}</th>${r.slice(1).map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("");
+
+// sources and gaps
+$("#srclist").innerHTML=SOURCES.map(s=>{const n=CAPS.filter(c=>c.o.some(o=>o[0]===s)).length;
+ return `<li><b>${esc(READERS[s])}</b>: <a href="${esc(url(PRIMARY[s]))}" target="_blank" rel="noopener">primary source</a> · cited in ${n} cards</li>`}).join("")
+ +`<li><b>Apple App Review Guidelines 2.5.9</b>: <a href="${U.apRev}" target="_blank" rel="noopener">software requirements</a> (volume buttons)</li><li><b>KOReader source</b>: <a href="https://github.com/koreader/koreader/tree/efe768eaee61c6028456fdb847ee21bf310528a9" target="_blank" rel="noopener">commit efe768e</a> (glossary checks)</li>`;
+$("#gaplist").innerHTML=GAPS.map(g=>`<li>${esc(g)}</li>`).join("");
+
+// controls
+FAMS.forEach(f=>{const o=document.createElement("option");o.value=f;o.textContent=f+" ("+CAPS.filter(c=>c.f===f).length+")";$("#fam").appendChild(o);});
+SCOPES.forEach(s=>{const o=document.createElement("option");o.value=s;o.textContent=s;$("#scopesel").appendChild(o);});
+function chips(el,items,set){el.innerHTML="";items.forEach(([v,l])=>{const b=document.createElement("button");b.type="button";b.className="chip";b.textContent=l;b.dataset.v=v;b.setAttribute("aria-pressed","false");
+ b.onclick=()=>{set.has(v)?set.delete(v):set.add(v);b.setAttribute("aria-pressed",set.has(v));render();};el.appendChild(b);});}
+chips($("#tiers"),TIERS.map(t=>[t,t]),state.tiers);
+chips($("#plats"),PLATS,state.plats);
+
+function marker(text,words){const ws=words.filter(w=>w.length>1);if(!ws.length)return esc(text);
+ const re=new RegExp("("+ws.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|")+")","ig");
+ return String(text??"").split(re).map((p,i)=>i%2?`<mark>${esc(p)}</mark>`:esc(p)).join("");}
+
+function card(c,words){
+ const plats=c.p.split("").map(x=>`<span class="badge b-plat">${{D:"Desktop",P:c.a?"Android":"Phone",E:"E-ink"}[x]}</span>`).join("");
+ const obs=c.o.length?`<ul>${c.o.map(o=>`<li><b>${esc(READERS[o[0]])}</b>: ${esc(o[1])} <a href="${esc(url(o[2]))}" target="_blank" rel="noopener">source</a></li>`).join("")}${(c.src2||[]).map(s=>`<li><a href="${esc(url(s[1]))}" target="_blank" rel="noopener">${esc(s[0])}</a></li>`).join("")}</ul>`:`<p class="small">No precedent in the 21 readers. Sanguine proposal.</p>`;
+ const ex=c.ex?`<div class="ex"><div><b>Before</b><span class="mono">${esc(c.ex[0])}</span></div><div><b>After</b><span class="mono">${esc(c.ex[1])}</span></div></div>`:"";
+ return `<details class="cap" id="${c.id}"><summary><div class="top"><span class="name">${marker(c.n,words)}</span>
+ <span class="badge t-${c.t}">${c.t}</span><span class="badge b-scope">${esc(c.s)}</span>${plats}${c.now?'<span class="badge b-now">In Sanguine now</span>':""}</div>
+ <div class="what">${marker(c.w,words)}</div></summary>
+ <div class="body"><div class="aka"><b>Also called:</b> ${marker(c.aka,words)}</div>${ex}
+ <div class="cols"><div class="panel obs"><h5>Observed · ${c.nr} reader${c.nr===1?"":"s"}</h5>${obs}</div>
+ <div class="panel prop"><h5>Proposed for Sanguine</h5><dl class="kv">
+ <dt>Tier</dt><dd>${esc(c.t)}</dd><dt>Platform</dt><dd>${c.p.split("").map(x=>({D:"Desktop",P:c.a?"Android phone only":"Phone",E:"E-ink"}[x])).join(", ")}</dd>
+ <dt>Default</dt><dd>${esc(c.d)}</dd><dt>Scope</dt><dd>${esc(c.s)}</dd><dt>Affects</dt><dd>${esc(c.who)}</dd>
+ <dt>Recovery</dt><dd>${esc(c.rec)}</dd><dt>Cost when off</dt><dd>${esc(c.cost)}</dd>${c.note?`<dt>Note</dt><dd>${esc(c.note)}</dd>`:""}</dl></div></div></div></details>`;}
+
+function render(){
+ const words=state.q.toLowerCase().split(/\s+/).filter(Boolean);
+ const hit=h=>words.every(w=>h.includes(w));
+ const list=CAPS.filter(c=>hit(c.hay)&&(!state.fam||c.f===state.fam)&&(!state.tiers.size||state.tiers.has(c.t))
+  &&(!state.plats.size||[...state.plats].some(p=>c.p.includes(p)))&&(!state.scope||c.s===state.scope)
+  &&(!state.ev||(state.ev==="now"?c.now:c.ev===state.ev)));
+ const out=[];FAMS.forEach(f=>{const g=list.filter(c=>c.f===f);if(g.length){out.push(`<h3 class="fam-h">${esc(f)} <span class="small">${g.length}</span></h3>`);g.forEach(c=>out.push(card(c,words)));}});
+ $("#caps").innerHTML=out.join("")||`<div class="empty">No capability matches. Clear a filter or try another word.</div>`;
+ if(words.length&&list.length<=3)document.querySelectorAll("#caps details").forEach(d=>d.open=true);
+ const tl=TERMS.filter(t=>hit(t.hay));
+ $("#terms").innerHTML=tl.map(t=>`<div class="term" id="term-${esc(t.k.replace(/\W+/g,'-').toLowerCase())}"><div><span class="plain">${marker(t.k,words)}</span> → <b>${marker(t.plain,words)}</b></div>
+  <div class="src">${esc(t.src)} · <a href="${esc(url(t.u))}" target="_blank" rel="noopener">source</a>${t.flag?` · <i>${esc(t.flag)}</i>`:""}</div>
+  <p>${marker(t.mean,words)}</p>${t.ex[0]!=="—"?`<div class="ex"><div><b>Before</b><span class="mono">${esc(t.ex[0])}</span></div><div><b>After</b><span class="mono">${esc(t.ex[1])}</span></div></div>`:""}</div>`).join("")
+  ||`<div class="empty">No glossary term matches.</div>`;
+ const nf=(state.fam?1:0)+state.tiers.size+state.plats.size+(state.scope?1:0)+(state.ev?1:0);
+ $("#factive").textContent=nf?`· ${nf} active`:"";
+ $("#count").textContent=`Showing ${list.length} of ${CAPS.length} capabilities · ${tl.length} of ${TERMS.length} glossary terms`;
+}
+let timer;$("#q").addEventListener("input",e=>{clearTimeout(timer);timer=setTimeout(()=>{state.q=e.target.value.trim();render();},120);});
+$("#fam").onchange=e=>{state.fam=e.target.value;render();};
+$("#scopesel").onchange=e=>{state.scope=e.target.value;render();};
+$("#ev").onchange=e=>{state.ev=e.target.value;render();};
+$("#reset").onclick=()=>{state.q="";state.fam="";state.scope="";state.ev="";state.tiers.clear();state.plats.clear();
+ $("#q").value="";$("#fam").value="";$("#scopesel").value="";$("#ev").value="";document.querySelectorAll(".chip[data-v]").forEach(b=>b.setAttribute("aria-pressed","false"));render();};
+$("#toggleall").onclick=e=>{const ds=[...document.querySelectorAll("#caps details")];const open=!ds.every(d=>d.open);ds.forEach(d=>d.open=open);e.target.textContent=open?"Collapse all":"Expand all";};
+if(window.innerWidth<700)$("#filt").open=false;
+// in-page links scroll inside this document, even in an iframe srcdoc
+const go=id=>{const el=document.getElementById(id);if(el)el.scrollIntoView({block:"start"});};
+document.addEventListener("click",e=>{const a=e.target.closest('a[href^="#"]');if(!a)return;e.preventDefault();go(a.getAttribute("href").slice(1));});
+// top search: fill the inventory search and jump to the results
+const toResults=()=>{const el=$("#count");if(el){const y=document.querySelector("#inventory .controls").getBoundingClientRect().top+window.scrollY-4;window.scrollTo(0,y);}};
+$("#tq").addEventListener("input",e=>{$("#q").value=e.target.value;state.q=e.target.value.trim();render();});
+const topGo=e=>{if(e)e.preventDefault();$("#q").value=$("#tq").value;state.q=$("#tq").value.trim();render();toResults();};
+$("#topsearch").addEventListener("submit",topGo);
+$("#topsearch button").addEventListener("click",topGo);
+$("#tq").addEventListener("keydown",e=>{if(e.key==="Enter")topGo(e);});
+const qs=new URLSearchParams(location.search);if(qs.get("q")){state.q=qs.get("q");$("#q").value=state.q;}
+render();
+</script>
+</body>
+</html>
