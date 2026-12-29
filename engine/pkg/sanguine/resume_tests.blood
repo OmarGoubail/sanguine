@@ -52,3 +52,26 @@ test "a saved point resumes only on a character of the same chapter text that a 
         assert r.turn(book, false)? && r.bookmark().spine == 1 && r.fingerprint() == SECOND_HASH && r.text_bytes() == 20
     }
 }
+
+test "page cells cover each line's bytes in whole characters, and quotes check their range" {
+    provide { std.sys.Host } {
+        let src = "<body><p>A\u{e9}\u{4e2d} and more words: find the office, then wrap onto another line of this narrow page.</p></body>"
+        let r = Reader.new(Chapter.parse(src)?, literata()?, Settings { width: 200, height: 400, margin: 10.0, size: 18.0 })
+        let cells = r.page_cells()
+        // A, then the two-byte e with an acute accent, then the three-byte CJK character.
+        assert cells.len() > 10 && cells[0].start == 0 && cells[0].end == 1 && cells[1].end == 3 && cells[2].end == 6
+        let rows: u32 = 0
+        for i in 1..cells.len() {
+            let a = cells[i - 1]
+            let b = cells[i]
+            assert a.start < a.end && a.end <= b.start && a.h > 0
+            if b.row != a.row { rows += 1 } else { assert b.x >= a.x && a.end == b.start }
+        }
+        assert rows > 0
+        assert r.quote(1, 6)? == "\u{e9}\u{4e2d}"
+        for bad in [(2u64, 6u64), (1u64, 5u64), (3u64, 3u64), (6u64, 3u64), (0u64, 9999u64)] {
+            let (a, b) = bad
+            assert try { let _ = r.quote(a, b)?; false } catch { BadRange { .. } => true }
+        }
+    }
+}

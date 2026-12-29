@@ -739,3 +739,107 @@ pub fn Reader.face_count(r: Reader) -> u64 { r.fonts.faces.len() }
 
 /// The archive entry that publisher face `face` came from, or `.None` for a reader face.
 pub fn Reader.face_entry(r: Reader, face: u8) -> Option<u64> { r.fonts.face_entry(face) }
+
+// Selection geometry and quotes. Every place is a byte of normalized chapter text, as for bookmarks, so a highlight
+// saved from one page lays out again after a resize, a new font or a reopen.
+
+/// One selectable cluster of the page in view: bytes `start..end` of Chapter.text, drawn in the box at `x`, `y`
+/// (top left) of `w` × `h` pixels. A box spans the line's leading, so the boxes of one paragraph stack without
+/// gaps. `row` is the placed line of the page, from 0, as in PageGlyph.row.
+@derive(Copy)
+pub struct PageCell { pub start: u64, pub end: u64, pub x: i64, pub y: i64, pub w: i64, pub h: i64, pub row: u32 }
+
+/// The longest quote `Reader.quote` gives, in bytes.
+pub const QUOTE_BYTES: u64 = 4096
+
+/// A quote range that does not name whole characters of the chapter in view.
+pub struct BadRange { pub reason: str }
+
+/// The selectable clusters of the page in view, line by line in placed order, and by byte within a line. The cells
+/// of one line run without gaps from its first byte to the byte where it ends, so a space between words is a cell.
+/// The space where a line breaks belongs to no cell, as it draws nothing. Generated line-end hyphens, pictures and
+/// blank lines have none. Glyphs that share a source byte, as marks on a letter do, share one cell.
+pub fn Reader.page_cells(r: Reader) -> Vec<PageCell> {
+    let out: Vec<PageCell> = []
+    if r.layout.pages.is_empty() { return out }
+    let pg = r.layout.pages[0]
+    let text: str = r.chapter.text
+    let levels: Vec<u8> = []
+    let order: Vec<u32> = []
+    let pens: Vec<Pen> = []
+    let starts: Vec<u64> = []
+    let lefts: Vec<f32> = []
+    let rights: Vec<f32> = []
+    for i in pg.from.to_u64()..pg.to.to_u64() {
+        let at = r.layout.placed[i]
+        let line = r.layout.lines[at.line.to_u64()]
+        if line.glyph == line.glyph_end { continue }
+        let para = r.ready.paras[line.para.to_u64()]
+        if para.kind == .Picture || para.pw > 0 { continue }
+        r.ready.pens(line, at, r.fonts, mut levels, mut order, mut pens)
+        starts.clear()
+        lefts.clear()
+        rights.clear()
+        for pen in pens {
+            if pen.glyph == HYPHEN_SLOT { continue }
+            let g = pen.glyph.to_u64()
+            if g >= r.source.len() { continue }
+            let src = r.source[g]
+            let k = starts.len()
+            for j in 0..starts.len() { if starts[j] == src { k = j } }
+            if k == starts.len() {
+                // Keep the cells of a line in byte order, also when right-to-left runs draw them in another order.
+                starts.push(src)
+                lefts.push(pen.left)
+                rights.push(pen.right)
+                let j = k
+                while j > 0 && starts[j - 1] > starts[j] {
+                    let (s, l, rt) = (starts[j - 1], lefts[j - 1], rights[j - 1])
+                    starts[j - 1] = starts[j]
+                    lefts[j - 1] = lefts[j]
+                    rights[j - 1] = rights[j]
+                    starts[j] = s
+                    lefts[j] = l
+                    rights[j] = rt
+                    j -= 1
+                }
+                continue
+            }
+            lefts[k] = std.f32.min(lefts[k], pen.left)
+            rights[k] = std.f32.max(rights[k], pen.right)
+        }
+        if starts.is_empty() { continue }
+        let line_end = if line.glyph_end < para.glyph_end { r.source[line.glyph_end.to_u64()] } else {
+            let block = r.chapter.blocks[r.block_at(starts[0])]
+            r.chapter.runs[block.to - 1].end
+        }
+        let top = std.f32.floor(at.y - at.size * 1.1 + 0.5).to_i64()
+        let bottom = std.f32.floor(at.y + at.size * 0.4 + 0.5).to_i64()
+        let row = (i - pg.from.to_u64()).to_u32()
+        for k in 0..starts.len() {
+            let start = starts[k]
+            if start >= text.len() { continue }
+            let end = if k + 1 < starts.len() { starts[k + 1] } else { line_end }
+            // A cluster always holds its first character, even where the line's end is not past it.
+            let least = start + std.text.decode_char(text, start).len
+            if end < least { end = least }
+            if end > text.len() { end = text.len() }
+            let x = std.f32.floor(lefts[k]).to_i64()
+            let w = std.f32.ceil(rights[k]).to_i64() - x
+            out.push(PageCell { start, end, x, y: top, w: std.num.max(w, 0i64), h: bottom - top, row })
+        }
+    }
+    out
+}
+
+/// Bytes `start..end` of the normalized text of the chapter in view, exactly. Both ends must start characters,
+/// `start < end`, the range must lie in the text and hold at most QUOTE_BYTES bytes.
+pub fn Reader.quote(r: Reader, start: u64, end: u64) -> str fails { BadRange } {
+    let text: str = r.chapter.text
+    if start >= end { fail BadRange { reason: "start $start must come before end $end" } }
+    if end > text.len() { fail BadRange { reason: "end $end is past the chapter's ${text.len()} bytes" } }
+    if end - start > QUOTE_BYTES { fail BadRange { reason: "a quote holds at most $QUOTE_BYTES bytes" } }
+    if !text.is_char_boundary(start) { fail BadRange { reason: "start $start is inside a UTF-8 character" } }
+    if !text.is_char_boundary(end) { fail BadRange { reason: "end $end is inside a UTF-8 character" } }
+    text[start..end].clone()
+}
