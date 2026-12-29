@@ -132,6 +132,11 @@ priv fn directory(path: str, opts: zip.Options) -> Directory needs { std.sys.Fs 
     Directory { path: path.clone(), stamp, central: move central, items: move items, paths: move paths, names: move names }
 }
 
+priv const SIG_LOCAL: u32 = 0x0403_4b50
+priv const STORED: u64 = 0
+priv const DEFLATED: u64 = 8
+priv const EPUB_FLAGS: u64 = 0x0816
+
 /// Reads entry `i`'s local record and lets Blood's zip check and decode it as a one-entry archive.
 priv fn entry(dir: Directory, i: u64, opts: zip.Options) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
     if i >= dir.items.len() { fail zip.Error.Missing }
@@ -154,12 +159,17 @@ priv fn entry(dir: Directory, i: u64, opts: zip.Options) -> Vec<u8> needs { std.
     one.push_u32_le(local.to_u32())
     one.push_u16_le(0u16)
     let bytes = one.into_vec()
+    // Some EPUB writers stamp bit 4 (enhanced deflate) even on the stored
+    // mimetype. Clear it only in this scratch archive for the exact matching
+    // header pair. Blood still checks the headers, sizes, stream and CRC.
+    let method = u16_at(bytes, local + 10)
+    if (method == STORED || method == DEFLATED) && u16_at(bytes, 8) == method &&
+        u16_at(bytes, 6) == EPUB_FLAGS && u16_at(bytes, local + 8) == EPUB_FLAGS {
+        bytes[6] &= 0xefu8
+        bytes[local + 8] &= 0xefu8
+    }
     zip.Archive.from_bytes_with(bytes, opts)?.bytes_at(0, opts)?
 }
-
-priv const SIG_LOCAL: u32 = 0x0403_4b50
-priv const STORED: u64 = 0
-priv const DEFLATED: u64 = 8
 
 /// Reads the first `len` bytes of entry `i` without its checksum. A stored entry reads only those bytes, and a
 /// deflated one inflates only as much of its data as they need. Encrypted or other entries take a whole `entry`.
@@ -168,11 +178,6 @@ priv fn head(dir: Directory, i: u64, len: u64, opts: zip.Options) -> Vec<u8> nee
     let it = dir.items[i]
     let flags = u16_at(dir.central, it.at + 8)
     let method = u16_at(dir.central, it.at + 10)
-    if (flags & 1) != 0 || (method != STORED && method != DEFLATED) {
-        let all = entry(dir, i, opts)?
-        if all.len() > len { all.truncate(len) }
-        return all
-    }
     let packed = u32_at(dir.central, it.at + 20)
     let plain = u32_at(dir.central, it.at + 24)
     let want = std.num.min(len, plain)
@@ -181,6 +186,14 @@ priv fn head(dir: Directory, i: u64, len: u64, opts: zip.Options) -> Vec<u8> nee
     if std.sys.Fs.stat_fd(fd)? != dir.stamp { fail std.sys.io(std.sys.IoKind.Invalid, dir.path) }
     let local = read_exact(fd, it.from, 30)?
     if std.bytes.load_u32_le(local, 0) != SIG_LOCAL { fail zip.Error.Malformed }
+    // Only compression options, data descriptor and UTF-8 are ordinary ZIP flags.
+    // Leave any other combination or header disagreement to the full validator.
+    if (flags != EPUB_FLAGS && (flags & 0x080e) != flags) || u16_at(local, 6) != flags ||
+        (method != STORED && method != DEFLATED) || u16_at(local, 8) != method {
+        let all = entry(dir, i, opts)?
+        if all.len() > len { all.truncate(len) }
+        return all
+    }
     let data = it.from + 30 + u16_at(local, 26) + u16_at(local, 28)
     if data + packed > it.to { fail zip.Error.Malformed }
     if method == STORED {

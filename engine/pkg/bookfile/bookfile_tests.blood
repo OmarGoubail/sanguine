@@ -66,6 +66,68 @@ test "the file reader serves the memory reader's entries without reading an unre
     }
 }
 
+test "0x0816 on matching stored and deflated headers still requires valid data and checksum" {
+    provide { std.sys.MemFs } {
+        for method in [zip.Method.Stored, zip.Method.Deflated] {
+            let archive = zip.Archive.new()
+            archive.put("entry", "Ordinary data", method)?
+            let bytes = archive.to_bytes()
+            let cd = u32_at(bytes, bytes.len() - 6)
+            bytes[6] = 0x16
+            bytes[cd + 8] = 0x16
+            std.sys.Fs.write("/book.epub", bytes)?
+            provide { Open("/book.epub") } {
+                assert std.bytes.eq(sanguine.Entries.head(0, 3)?, "Ord")
+                assert std.bytes.eq(sanguine.Entries.read(0)?, "Ordinary data")
+            }
+            if method is .Deflated {
+                let corrupt = bytes.clone()
+                // Reserved block type in the first deflate byte, after the five-byte name.
+                corrupt[35] |= 6u8
+                std.sys.Fs.write("/corrupt.epub", corrupt)?
+                provide { Open("/corrupt.epub") } {
+                    let data: Option<Vec<u8>> = try sanguine.Entries.read(0)
+                    assert data.is_none()
+                }
+            }
+            // Both records agree on an incorrect CRC, so only decoding can detect it.
+            bytes[14] ^= 1u8
+            bytes[cd + 16] ^= 1u8
+            std.sys.Fs.write("/bad.epub", bytes)?
+            provide { Open("/bad.epub") } {
+                let rejected = try { let _ = sanguine.Entries.read(0)?; false } catch {
+                    zip.Error.CrcMismatch => true,
+                    e => fail e,
+                }
+                assert rejected
+            }
+        }
+    }
+}
+
+test "0x0816 does not excuse inconsistent headers, encryption, unsupported methods or other flag combinations" {
+    let archive = zip.Archive.new()
+    archive.put("entry", "Ordinary data", .Deflated)?
+    let bytes = archive.to_bytes()
+    let cd = u32_at(bytes, bytes.len() - 6)
+    provide { std.sys.MemFs } {
+        // Low flag byte in each record, then local and central methods. High flag byte is UTF-8.
+        for (local, central, a, b) in [(0x16u8, 6u8, 8u8, 8u8), (6, 0x16, 8, 8), (0x16, 0x16, 0, 8),
+            (0x16, 0x16, 9, 9), (0x17, 0x17, 8, 8), (0x56, 0x56, 8, 8), (0x36, 0x36, 8, 8), (0x10, 0x10, 8, 8)] {
+            bytes[6] = local
+            bytes[cd + 8] = central
+            bytes[8] = a
+            bytes[cd + 10] = b
+            std.sys.Fs.write("/book.epub", bytes)?
+            provide { Open("/book.epub") } {
+                let full: Option<Vec<u8>> = try sanguine.Entries.read(0)
+                let prefix: Option<Vec<u8>> = try sanguine.Entries.head(0, 3)
+                assert full.is_none() && prefix.is_none()
+            }
+        }
+    }
+}
+
 test "a damaged chapter fails when it is read, in both readers, and the rest of the book still reads" {
     let bytes = zip.Archive.to_bytes(sample()?)
     let at = find(bytes, "Ishmael")

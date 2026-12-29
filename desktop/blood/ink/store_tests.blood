@@ -192,6 +192,48 @@ test "store admits a dropped EPUB once, verifies the edition, decodes the cover 
     }
 }
 
+test "desktop imports 0x0816 without changing the edition and reopens its cover and chapter" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let book = zip.Archive.new()
+        book.put("mimetype", "application/epub+zip", .Stored)?
+        book.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path='content.opf'/></rootfiles></container>", .Deflated)?
+        book.put("content.opf", "<package><metadata><title>Signal</title></metadata><manifest><item id='ch' href='ch.xhtml'/><item id='c' href='c.png' properties='cover-image'/></manifest><spine><itemref idref='ch'/></spine></package>", .Deflated)?
+        book.put("ch.xhtml", "<body><p>Signal received.</p></body>", .Deflated)?
+        let png = image.png_encode(image.Image { w: 1, h: 1, pixels: [12, 34, 56, 255] })?
+        book.put("c.png", png, .Deflated)?
+        let bytes = book.to_bytes()
+        // The writer uses 0x0800 and no extra fields or comments. Set the same
+        // low byte on the stored mimetype and all four deflated records.
+        let cd = std.bytes.load_u32_le(bytes, bytes.len() - 6).to_u64()
+        for _ in book.entries() {
+            let local = std.bytes.load_u32_le(bytes, cd + 42).to_u64()
+            bytes[local + 6] = 0x16
+            bytes[cd + 8] = 0x16
+            cd += 46 + std.bytes.load_u16_le(bytes, cd + 28).to_u64()
+        }
+        let digest = std.enc.hex_32(std.crypto.sha256(bytes))
+        let db = store_load(root)?
+        store_write_private("$root/source.epub", bytes)?
+        assert store_admit(root, mut db, "$root/source.epub", digest)? == digest
+        let path = store_path(root, digest)
+        let layout = Layout { w: 480, h: 640 }
+        let first = Reader { handle: desk.Desktop.open(path, "assets/fonts/Literata"), layout: layout.clone() }
+        db.books[0].progress = first.at("")?.progress
+        store_save(root, mut db)?
+        let saved = store_load(root)?.books[0]
+        assert saved.digest == digest && saved.title == "Signal"
+        assert std.bytes.eq(std.sys.Fs.read(path)?, bytes)
+        let cover = store_cover(root, saved.digest)
+        assert cover.len() == 290 * 408 * 4 && cover[0] == 12 && cover[1] == 34 && cover[2] == 56
+        let reopened = Reader { handle: desk.Desktop.open(path, "assets/fonts/Literata"), layout }
+        let page = reopened.at(saved.progress)?
+        assert page.progress == saved.progress && page.text.contains("Signal received.")
+    }
+}
+
 test "store keeps both good books in a mixed drop across restart and reports failed saves" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.new()?
