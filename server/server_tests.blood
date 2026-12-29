@@ -83,15 +83,22 @@ test "a merge keeps unpatched members and replaces patched ones" {
     assert merge_object(r#"{"quote":"q","note":"old"}"#, patch) == r#"{"quote":"q","note":"new","color":"red"}"#
 }
 
-test "a KOSync push behind the chosen position stays an alternative" {
-    let ahead = progress_data("{}", "kosync:a", r#"{"percentage":0.5,"progress":"/body/a"}"#, false)
-    let behind = progress_data(ahead, "kosync:b", r#"{"percentage":0.2,"progress":"/body/b"}"#, false)
+test "progress tracks alternatives without losing an explicit rewind" {
+    let a = r#"{"percentage":0.5,"progress":"/body/a"}"#
+    let b = r#"{"percentage":0.2,"progress":"/body/b"}"#
+    let .Confirm(ahead) = progress_step(.None, .Report, "kosync:a", a) else { assert false; return }
+    let first = Change { kind: "progress", entity_id: "book", revision: 7, data: ahead }
+    let .Confirm(behind) = progress_step(.Some(first), .Report, "kosync:b", b) else { assert false; return }
     let v = std.json.Value.parse(behind)?
     let chosen = v.get_view("chosen") ?? std.json.Value.Null
     assert chosen.encode() == r#"{"percentage":0.5,"progress":"/body/a"}"#
     assert (v.get_view("devices") ?? std.json.Value.Null).len() == 2
-    // An explicit choice from the app may move backwards.
-    let back = std.json.Value.parse(progress_data(behind, "app:x", r#"{"percentage":0.1,"progress":"/body/c"}"#, true))?
+    let current = Option.Some(Change { kind: "progress", entity_id: "book", revision: 9, data: behind })
+    assert progress_step(current, .Report, "kosync:b", b) is .Unchanged
+    let rewind = r#"{"percentage":0.1,"progress":"/body/c"}"#
+    assert progress_step(current, .Choose(7), "app:x", rewind) is .Review
+    let .Confirm(data) = progress_step(current, .Choose(9), "app:x", rewind) else { assert false; return }
+    let back = std.json.Value.parse(data)?
     assert (back.get_view("chosen") ?? std.json.Value.Null).encode() == r#"{"percentage":0.1,"progress":"/body/c"}"#
     assert (back.get_view("furthest") ?? std.json.Value.Null).encode() == "0.5"
 }

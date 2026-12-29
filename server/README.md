@@ -82,6 +82,20 @@ Devices follow the Reader Hub contract (`openapi.yaml` in the hub pilot). Pull `
 - Progress belongs to the edition's `progressID`. An app choice may move backwards. A KOSync push behind the chosen position stays as that device's alternative.
 - Annotations and progress need a live edition. Trashing a book refuses new writes to it; restoring it accepts them again.
 
+### How the server chooses a position
+
+The server keeps one confirmed progress revision per edition. A conflict adds a log entry but leaves that revision available for the next choice.
+
+| Input | Decision | Effect on the confirmed position |
+| --- | --- | --- |
+| App choice at the current revision (zero for the first choice) | Confirm | Choose this point, even on a rewind. Keep the highest confirmed percentage separately. |
+| App choice at a different revision | Review | Save the candidate for review. Keep the chosen point and highest percentage. |
+| KOSync or Calibre report | Confirm | Save the device position. Choose it if it matches or exceeds the chosen percentage. |
+| Report with identical resulting data | Unchanged | Write nothing. |
+| Exact app retry | Replay the receipt before deciding | Write nothing, even if the current position has changed. |
+
+`progress_step` needs no services. The request handler reads the clock and database. It saves the change and app receipt in one transaction. To choose after a conflict, send a new operation ID against the latest confirmed progress revision.
+
 KOReader uses `/users/auth`, `PUT /syncs/progress` and `GET /syncs/progress/{document}` with `x-auth-user: $READER_USER` and `x-auth-key: $READER_KEY` (the MD5 hex KOReader sends). The server stores original files, so a document downloaded from it is recognised by its partial MD5. Other files wait in `/v1/unmatched` until linked. KOSync gets back only positions that are KOReader XPointers; a CFI chosen in the app is not translated.
 
 ## Limits

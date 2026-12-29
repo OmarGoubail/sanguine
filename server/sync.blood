@@ -199,19 +199,31 @@ pub fn validate_entity(kind: str, data: str) fails { Reject } {
     }
 }
 
-/// The progress head after one device reports `candidate`. An app choice always wins and may move backwards; a
-/// KOSync push that is behind the chosen position stays as that device's alternative until someone chooses it.
-pub fn progress_data(prev: str, device_key: str, candidate: str, explicit: bool) -> str {
+@derive(Copy)
+priv enum ProgressEvent { Choose { base: i64 }, Report }
+
+priv enum ProgressEffect { Confirm { data: str }, Review, Unchanged }
+
+/// Decide from the confirmed head alone. Only the transaction may write the change and receipt.
+priv fn progress_step(current: Option<Change>, event: ProgressEvent, device_key: str, candidate: str) -> ProgressEffect {
+    if event is .Choose(base) {
+        if current is .Some(h) {
+            if h.deleted || base != h.revision { return .Review }
+        } else if base != 0 { return .Review }
+    }
+    let prev = if current is .Some(h) { h.data.clone() } else { "{}" }
     let p = std.json.Value.parse(prev) ?? std.json.Value.Null
     let c = std.json.Value.parse(candidate) ?? std.json.Value.Null
     let pct = num_field(c, "percentage") ?? 0.0
     let chosen = if p.get_view("chosen") is .Some(x) { x.encode() } else { "" }
     let chosen_pct = if p.get_view("chosen") is .Some(x) { num_field(x, "percentage") ?? 0.0 } else { -1.0 }
     let furthest = std.num.max(num_field(p, "furthest") ?? 0.0, pct)
-    let keep = !chosen.is_empty() && !explicit && pct < chosen_pct
+    let keep = event is .Report && !chosen.is_empty() && pct < chosen_pct
     let devices = merge_object(if p.get_view("devices") is .Some(d) { d.encode() } else { "{}" },
         std.json.Value.parse("{${json_str(device_key)}:$candidate}") ?? std.json.Value.Null)
-    "{\"chosen\":${if keep { chosen } else { candidate.clone() }},\"devices\":$devices,\"furthest\":${std.json.encode(furthest)}}"
+    let data = "{\"chosen\":${if keep { chosen } else { candidate.clone() }},\"devices\":$devices,\"furthest\":${std.json.encode(furthest)}}"
+    if event is .Report && data == prev { return .Unchanged }
+    .Confirm(data)
 }
 
 /// The live book an edition key names, or a refusal.
@@ -291,23 +303,31 @@ pub fn receive_operation(mut db: bsqlite.Database, body: [u8]) -> str needs { st
     }
     if deleted && current.is_none() { fail reject(409, "Nothing to delete") }
 
-    let result = if !compatible(mut db, kind, action, base_revision, patch, current)? {
+    let progress: Option<ProgressEffect> = if kind == "progress" {
+        let candidate = merge_object(patch.encode(), std.json.Value.parse("{\"device\":${json_str(device)},\"timestamp\":${now_seconds()}}") ?? std.json.Value.Null)
+        .Some(progress_step(current, .Choose(base_revision), "app:$device", candidate))
+    } else { .None }
+    let conflict = match progress {
+        .Some(.Review) => true,
+        .Some(.Confirm(_)) => false,
+        .Some(.Unchanged) => fail reject(500, "An app choice requires a receipt"),
+        .None => !compatible(mut db, kind, action, base_revision, patch, current)?,
+    }
+    let result = if conflict {
         let cur_rev = if current is .Some(c) { c.revision } else { 0 }
         append_change(mut db, Change {
             kind: kind.clone(), entity_id: entity_id.clone(), edition: edition.clone(), operation_id: operation_id.clone(),
             device: device.clone(), status: "needsReview", conflict_only: true, deleted,
             data: "{\"candidate\":$request,\"currentRevision\":$cur_rev}",
         })?
-    } else if kind == "progress" {
+    } else if progress is .Some(.Confirm(data)) {
         if deleted { fail reject(422, "Progress cannot be deleted") }
         let .Some(b) = book else { fail reject(409, "Unknown edition") }
         if entity_id != b.progress_id { fail reject(422, "Expected the edition's progressID") }
         validate_entity("progress", patch.encode())?
-        let prev = if current is .Some(c) { c.data.clone() } else { "{}" }
-        let candidate = merge_object(patch.encode(), std.json.Value.parse("{\"device\":${json_str(device)},\"timestamp\":${now_seconds()}}") ?? std.json.Value.Null)
         append_change(mut db, Change {
             kind: "progress", entity_id: entity_id.clone(), edition: edition.clone(), operation_id: operation_id.clone(),
-            device: device.clone(), status: "confirmed", data: progress_data(prev, "app:$device", candidate, true),
+            device: device.clone(), status: "confirmed", data,
         })?
     } else {
         let data = if deleted {
@@ -381,9 +401,7 @@ pub fn put_kosync(mut db: bsqlite.Database, body: [u8], now: i64) -> str needs {
 
 priv fn record_kosync(mut db: bsqlite.Database, b: BookOut, device_id: str, candidate: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let current = head(mut db, "progress", b.progress_id)?
-    let prev = if current is .Some(c) { c.data.clone() } else { "{}" }
-    let data = progress_data(prev, "kosync:$device_id", candidate, false)
-    if data == prev { return }
+    let .Confirm(data) = progress_step(current, .Report, "kosync:$device_id", candidate) else { return }
     let _ = append_change(mut db, Change { kind: "progress", entity_id: b.progress_id.clone(), edition: b.edition.clone(),
         device: device_id.clone(), status: "confirmed", data })?
 }

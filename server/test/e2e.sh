@@ -191,6 +191,15 @@ check "delete of nothing" 409 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\
 PREV=$(curl -s "${AUTH[@]}" "$B/v1/changes?limit=100" | jq "[.items[] | select(.entityID == \"$PROG\")] | last | .revision")
 check "app progress may rewind" '["confirmed",0.05,0.6]' "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"phone\",\"entityID\":\"$PROG\",\"baseRevision\":$PREV,\"kind\":\"progress\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"percentage\":0.05,\"progress\":\"epubcfi(/6/4!/4/2:0)\"}}" "$B/v1/operations" | jq -c '[.status,.data.chosen.percentage,.data.furthest]')"
 check "CFI choice hides from KOSync" '{}' "$(curl -s "${KO[@]}" "$B/syncs/progress/$DOC")"
+# The offline device read further, but did not see the phone's deliberate rewind.
+STALE=$(jq -cn --arg id "$(uuid)" --arg book "$ED" --arg entity "$PROG" --argjson base "$PREV" \
+  '{operationID:$id,deviceID:"tablet",entityID:$entity,baseRevision:$base,kind:"progress",action:"upsert",edition:$book,patch:{percentage:0.9,progress:"epubcfi(/6/8!/4/2:0)"}}')
+RECEIPT=$(curl -fsS "${AUTH[@]}" -d "$STALE" "$B/v1/operations")
+check "late position is saved for review" '["needsReview",true,0.9]' "$(jq -c '[.status,.conflictOnly,.data.candidate.patch.percentage]' <<<"$RECEIPT")"
+HEAD_REV=$(jq .data.currentRevision <<<"$RECEIPT")
+RESOLVE=$(jq -c --arg id "$(uuid)" --argjson base "$HEAD_REV" '.operationID=$id | .baseRevision=$base | .patch={percentage:0.2,progress:"epubcfi(/6/6!/4/2:0)"}' <<<"$STALE")
+check "review leaves confirmed revision and furthest intact" '["confirmed",0.2,0.6]' "$(curl -fsS "${AUTH[@]}" -d "$RESOLVE" "$B/v1/operations" | jq -c '[.status,.data.chosen.percentage,.data.furthest]')"
+check "retry after resolution returns original conflict" "$RECEIPT" "$(curl -fsS "${AUTH[@]}" -d "$STALE" "$B/v1/operations")"
 check "progress needs the edition's ID" 422 "$(op "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$(uuid)\",\"baseRevision\":0,\"kind\":\"progress\",\"action\":\"upsert\",\"edition\":\"$ED\",\"patch\":{\"percentage\":0.1,\"progress\":\"x\"}}")"
 W=$(uuid)
 check "vocabulary" confirmed "$(curl -s "${AUTH[@]}" -d "{\"operationID\":\"$(uuid)\",\"deviceID\":\"p\",\"entityID\":\"$W\",\"baseRevision\":0,\"kind\":\"vocabulary\",\"action\":\"upsert\",\"patch\":{\"word\":\"tranche\",\"sourceLanguage\":\"en\",\"sentence\":\"A tranche of bonds.\",\"locator\":{\"spine\":2},\"definition\":\"a portion\"}}" "$B/v1/operations" | jq -r .status)"

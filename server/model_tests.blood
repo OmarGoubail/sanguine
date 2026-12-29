@@ -188,13 +188,14 @@ fn duplicate(mut s: Sim, d: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Random
     s.duplicates += 1
 }
 
-fn model_book(p: Paths, opf: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.sys.IoError } {
+fn model_book(p: Paths) -> BookOut needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.sys.IoError } {
+    let opf = r#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Model</dc:title></metadata><manifest><item id="c" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#
     let db = open_db(p)?
     defer bsqlite.Database.close(move db)
     let _ = db.exec("BEGIN IMMEDIATE")?
     let receipt = import_epub(mut db, p, tiny_epub(opf, false).view_of(), Origin {}, "2026-01-01T00:00:00Z")?
     let _ = db.exec("COMMIT")?
-    receipt.book.edition
+    receipt.book
 }
 
 fn run_sim(seed: u64, steps: u64) -> Sim needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock } fails { bsqlite.Error, Reject, std.sys.IoError, std.json.Bad } {
@@ -202,8 +203,7 @@ fn run_sim(seed: u64, steps: u64) -> Sim needs { std.sys.Fs, std.sys.Env, std.sy
     defer { std.r#test.TempDir.close(move t) ?? () }
     let p = Paths { data: "${t.path()}/lib" }
     init_library(p)?
-    let opf = r#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Model</dc:title></metadata><manifest><item id="c" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#
-    let edition = model_book(p, opf)?
+    let edition = model_book(p)?.edition
     let s = Sim { p: p.clone(), edition, rng: Rng { s: seed * 2654435761 + 88172645463325252 }, devs: [Dev { name: "phone" }, Dev { name: "kobo" }], committed: Map.new() }
     for _ in 0..steps {
         let d = s.rng.below(2)
@@ -285,5 +285,100 @@ test "two devices converge without lost or doubled edits" (seed: u64) {
     // Each seed exercises the unreliable paths, not only the happy one.
     assert s.crashes > 0 && s.lost > 0 && s.duplicates > 0
     let _ = dbg("seed $seed: ${s.committed.len()} operations, ${s.conflicts} conflicts, ${s.crashes} crashes, ${s.lost} lost responses, ${s.duplicates} duplicates, ${s.resets} resets")
+    }
+}
+
+// Enumerate deliveries, not wall time. An offline choice can arrive at any step with its old base.
+// Only equality matters: 0 means no head, 9 represents a live head, 7 an earlier revision.
+@derive(Eq, Hash)
+struct ProgressState { data: str = "{}", error: str = "" }
+
+struct Delivery { source: str, point: str, base: i64 }
+
+struct ProgressModel {}
+
+impl verify.Model<ProgressState, Delivery> for ProgressModel {
+    fn init(_m: Self, mut out: Vec<ProgressState>) { out.push(ProgressState {}) }
+
+    fn actions(_m: Self, _s: ProgressState, mut out: Vec<Delivery>) {
+        for pct in ["0", "0.5", "1"] {
+            for source in ["app:phone", "app:tablet", "kosync:tablet"] {
+                // Equal percentages can name different passages.
+                let point = "{\"percentage\":$pct,\"progress\":\"$source:$pct\"}"
+                out.push(Delivery { source: source.clone(), point: point.clone(), base: 0 })
+                if source != "kosync:tablet" {
+                    for base in [7i64, 9i64] { out.push(Delivery { source: source.clone(), point: point.clone(), base }) }
+                }
+            }
+        }
+    }
+
+    fn step(_m: Self, s: ProgressState, a: Delivery) -> Option<ProgressState> {
+        let empty = s.data == "{}"
+        let current: Option<Change> = if empty { .None } else { .Some(Change { kind: "progress", entity_id: "book", revision: 9, data: s.data.clone() }) }
+        let report = a.source == "kosync:tablet"
+        let event = if report { ProgressEvent.Report } else { ProgressEvent.Choose(a.base) }
+        let effect = progress_step(current, event, a.source, a.point)
+        if !report && a.base != (if empty { 0 } else { 9 }) {
+            if effect is .Review { return .Some(s.clone()) }
+            return .Some(ProgressState { error: "stale choice accepted" })
+        }
+        let old = member_of(s.data, "chosen")
+        let devices = member_of(s.data, "devices")
+        let pct = std.num.parse_f64(member_of(a.point, "percentage")) ?? -1.0
+        let previous = std.num.parse_f64(member_of(old, "percentage")) ?? -1.0
+        let chosen = if report && previous > pct { old.clone() } else { a.point.clone() }
+        if report && chosen == old && member_of(devices, a.source) == a.point {
+            if effect is .Unchanged { return .Some(s.clone()) }
+            return .Some(ProgressState { error: "identical report wrote a revision" })
+        }
+        let .Confirm(data) = effect else { return .Some(ProgressState { error: "valid update refused" }) }
+        if member_of(data, "chosen") != chosen { return .Some(ProgressState { error: "wrong passage" }) }
+        let high = std.num.parse_f64(member_of(s.data, "furthest")) ?? -1.0
+        let actual = std.num.parse_f64(member_of(data, "furthest")) ?? -1.0
+        if actual != (if pct > high { pct } else { high }) {
+            return .Some(ProgressState { error: "wrong high water mark: $high then $pct gave $actual" })
+        }
+        let updated = member_of(data, "devices")
+        for key in ["app:phone", "app:tablet", "kosync:tablet"] {
+            let expected = if key == a.source { a.point.clone() } else { member_of(devices, key) }
+            if member_of(updated, key) != expected { return .Some(ProgressState { error: "wrong device position" }) }
+        }
+        .Some(ProgressState { data })
+    }
+
+    fn check(_m: Self, s: ProgressState, mut broken: Vec<verify.FailureId>) {
+        if !s.error.is_empty() { broken.push(verify.FailureId.invariant("progress", verify.FailureKind.Custom(s.error.clone()))) }
+    }
+}
+
+test "progress model checks every reachable delivery" {
+    let spec = verify.spec<ProgressModel, ProgressState, Delivery>(ProgressModel {})
+    let result = spec.try_explore(.{ name: "progress", deadlock: true })
+    if result.verdict is .Proved { stats: .Graph { states, edges, depth, .. } } {
+        let _ = dbg("$states states, $edges edges, depth $depth")
+    }
+    result.verdict.assert_proved()
+}
+
+test "progress crash rolls back both receipt and position; retries survive a later choice" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("sanguine-progress")?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let p = Paths { data: "${t.path()}/lib" }
+        init_library(p)?
+        let b = model_book(p)?
+        let phone = "{\"operationID\":\"${ENTITIES[0]}\",\"deviceID\":\"phone\",\"entityID\":\"${b.progress_id}\",\"edition\":\"${b.edition}\",\"kind\":\"progress\",\"action\":\"upsert\",\"baseRevision\":0,\"patch\":{\"percentage\":0.8,\"progress\":\"late\"}}"
+        let tablet = phone.replace(ENTITIES[0], ENTITIES[1]).replace("phone", "tablet").replace("0.8", "0.2").replace("late", "early")
+        let before = page_of(p, "")?
+        assert send(p, phone, true)?.is_none() && page_of(p, "")? == before
+        let saved = send(p, tablet, false)? ?? ""
+        assert member_of(saved, "status") == "\"confirmed\""
+        let conflict = send(p, phone, false)? ?? ""
+        assert member_of(conflict, "conflictOnly") == "true"
+        let after = page_of(p, "")?
+        assert send(p, tablet, false)? == .Some(saved)
+        assert send(p, phone, false)? == .Some(conflict)
+        assert page_of(p, "")? == after
     }
 }

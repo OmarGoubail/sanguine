@@ -176,9 +176,7 @@ pub fn import_calibre(p: Paths, library: str, at: str) -> CalibreReport
         let pct = std.num.clamp(cell_real(positions, r, 5), 0.0, 1.0)
         let candidate = "{\"percentage\":${std.json.encode(pct)},\"progress\":${json_str(cell_str(positions, r, 3))},\"device\":${json_str(device)},\"timestamp\":${cell_real(positions, r, 4).to_i64()}}"
         let current = head(mut db, "progress", b.progress_id)?
-        let prev = if current is .Some(c) { c.data.clone() } else { "{}" }
-        let data = progress_data(prev, device, candidate, false)
-        if data == prev { continue }
+        let .Confirm(data) = progress_step(current, .Report, device, candidate) else { continue }
         let _ = append_change(mut db, Change { kind: "progress", entity_id: b.progress_id.clone(), edition: b.edition.clone(),
             device, status: "confirmed", data })?
         report.positions += 1
