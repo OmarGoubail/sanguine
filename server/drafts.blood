@@ -1,0 +1,122 @@
+namespace sanguine_server
+
+@derive(std.Json)
+priv struct CachedChapter { label: str, spine: u64, fragment: str }
+
+/// Only load referenced editions (at most 20), not every book in an all-library grant.
+priv fn path_scope(mut db: bsqlite.Database, p: Paths, agent: str, path: std.json.DocNode, status_only: bool) -> Vec<DraftEdition>
+    needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    let scope: Vec<DraftEdition> = []
+    let .Some(steps) = path.get("steps") else { return scope }
+    if !steps.is_array() || steps.len() > 20 { return scope }
+    let seen: Set<str> = Set.new()
+    for i in 0..steps.len() {
+        let .Some(step) = steps.at(i) else { continue }
+        let .Some(value) = step.get("edition") else { continue }
+        let digest = value.as_str() ?? ""
+        if seen.contains(digest) { continue }
+        seen.insert(digest.clone())
+        if scalar_int(mut db, "SELECT count(*) $SCOPED_BOOKS AND b.epub=?", [txt(agent), txt(digest)])? == 0 {
+            if status_only { fail reject(404, "not_in_scope") }
+            continue
+        }
+        if !status_only {
+            let entries = std.json.decode<Vec<CachedChapter>>(contents_json(mut db,p,digest)?) ?? fail reject(500,"invalid_contents")
+            let contents: Vec<DraftChapter> = []
+            for e in entries { contents.push(DraftChapter { label: e.label.clone(), spine: e.spine, fragment: e.fragment.clone() }) }
+            scope.push(DraftEdition { edition: digest.clone(), contents })
+        }
+    }
+    scope
+}
+
+priv fn draft_request(mut db: bsqlite.Database, p: Paths, req: http.Request, agent: str, mut book_id: i64) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject, DraftError } {
+    let jacket = req.route_id() == 48 || req.route_id() == 49
+    let kind = if jacket { "jacket" } else { "path" }
+    if req.method() is .Get {
+        let id = req.param(0) ?? ""
+        let row = db.query_params("SELECT status,book,body FROM drafts WHERE agent=? AND client_id=? AND kind=?", [txt(agent),txt(id),txt(kind)])?
+        if row.len() == 0 { fail reject(404, "not_in_scope") }
+        if jacket {
+            book_id = cell_int(row,0,1)
+            let _ = agent_book(mut db,agent,book_id)?
+        } else {
+            let doc = std.json.Doc.parse(cell_str(row,0,2)) ?? fail reject(500, "invalid_draft")
+            let _ = path_scope(mut db,p,agent,doc.root(),true)?
+        }
+        return json_text(200,"{\"draftID\":${json_str(id)},\"status\":${json_str(cell_str(row,0,0))}}")
+    }
+    if req.body_bytes().len > 16384 { fail reject(413, "request_too_large") }
+    let doc = std.json.Doc.parse_bytes(req.body_bytes()) ?? fail reject(422, "invalid_json")
+    let root = doc.root()
+    let .Some(key) = root.get("draftID") else { fail reject(422, "draft_id_required") }
+    let id = key.as_str() ?? ""
+    if !is_uuid(id) { fail reject(422, "invalid_draft_id") }
+    let .Some(inner) = root.get(if jacket { "spec" } else { "path" }) else { fail reject(422, "invalid_draft") }
+    let body = std.text.from_utf8_lossy(inner.raw_bytes())
+    let book: Option<BookOut> = .None
+    if jacket {
+        let .Some(n) = root.get("book") else { fail reject(422, "book_required") }
+        book_id = n.as_i64() ?? fail reject(422, "invalid_book")
+        book = .Some(agent_book(mut db,agent,book_id)?)
+        if root.len() != 3 { fail reject(422, "not_allowed") }
+    } else if root.len() != 2 { fail reject(422, "not_allowed") }
+    let prior = db.query_params("SELECT kind,book,body,receipt FROM drafts WHERE agent=? AND client_id=?", [txt(agent),txt(id)])?
+    if prior.len() > 0 {
+        if cell_str(prior,0,0) != kind || cell_int(prior,0,1) != book_id || cell_str(prior,0,2) != body { fail reject(409, "draft_id_reused") }
+        if !jacket { let _ = path_scope(mut db,p,agent,inner,true)? }
+        return json_text(200,cell_str(prior,0,3))
+    }
+    let now = now_seconds()
+    if scalar_int(mut db, "SELECT count(*) FROM drafts WHERE agent=? AND created_at>?", [txt(agent),int(now-86400)])? >= 200 { fail reject(429,"rate_limited") }
+    if scalar_int(mut db, "SELECT count(*) FROM drafts WHERE agent=? AND status='pending'", [txt(agent)])? >= 200 { fail reject(429,"rate_limited") }
+    let receipt = "{\"draftID\":${json_str(id)},\"status\":\"pending\""
+    if book is .Some(b) {
+        let art = compile_jacket(body,b.digest,b.title,b.authors,"Blood")?
+        receipt.push(",\"specHash\":${json_str(art.spec_hash)},\"shapes\":${art.shapes}")
+    } else {
+        let scope = path_scope(mut db,p,agent,inner,false)?
+        validate_path_draft(body,scope.view_of())?
+    }
+    receipt.push("}")
+    // BEGIN IMMEDIATE serializes revocation and grant edits. Expiry can still pass during validation.
+    if scalar_int(mut db, "SELECT count(*) FROM agents a JOIN principals p ON a.principal_id=p.id WHERE p.id=? AND p.revoked_at IS NULL AND a.expires_at>?", [txt(agent),int(now_seconds())])? == 0 {
+        fail reject(401,"grant_expired")
+    }
+    let _ = db.exec_params("INSERT INTO drafts VALUES (?,?,?,?,?,?,?,'pending',?)", [txt(principal_id()?),txt(agent),txt(id),txt(kind),if jacket { int(book_id) } else { null() },txt(body),txt(receipt),int(now)])?
+    json_text(201,receipt)
+}
+
+priv fn draft_failure(e: DraftError) -> http.Response {
+    json_text(e.status,"{\"code\":${json_str(e.code)},\"pointer\":${json_str(e.pointer)}}")
+}
+
+priv fn agent_route(mut db: bsqlite.Database, p: Paths, req: http.Request, who: Principal) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    let op = match req.route_id() {
+        46 => "books.details", 47 => "books.contents", 48 | 49 => "jackets.draft", 50 | 51 => "paths.draft",
+        _ => fail reject(403,"operation_not_granted"),
+    }
+    let now = now_seconds()
+    if scalar_int(mut db, "SELECT count(*) FROM activity WHERE agent=? AND at>? AND operation!='connect'", [txt(who.id),int(now-60)])? >= 60 {
+        fail reject(429,"rate_limited")
+    }
+    let book: i64 = 0
+    let resp = try {
+        if !who.scopes.contains(op) { fail reject(403,"operation_not_granted") }
+        if req.route_id() == 46 { agent_books(mut db,who.id)? }
+        else if req.route_id() == 47 {
+            book = param_id(req,0) ?? fail reject(404,"not_in_scope")
+            let b = agent_book(mut db,who.id,book)?
+            let contents = contents_json(mut db,p,b.digest)?
+            json_text(200, "{\"edition\":${json_str(b.digest)},\"contents\":$contents}")
+        } else { draft_request(mut db,p,req,who.id,mut book)? }
+    } catch {
+        Reject { status, message } => access_error(status,message),
+        DraftError { status, code, pointer } => draft_failure(DraftError { status, code, pointer }),
+        _ => ?,
+    }
+    log_activity(mut db,who.id,op,book,resp.status,now)?
+    resp
+}

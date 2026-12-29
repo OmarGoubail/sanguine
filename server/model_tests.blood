@@ -66,7 +66,7 @@ fn send(p: Paths, body: str, crash: bool) -> Option<str> needs { std.sys.Fs, std
     let db = open_db(p)?
     defer bsqlite.Database.close(move db)
     let _ = db.exec("BEGIN IMMEDIATE")?
-    let receipt = receive_operation(mut db, std.bytes.of_str(body).view_of())?
+    let receipt = receive_operation(mut db, std.bytes.of_str(body).view_of(), "")?
     if crash { return .None }
     let _ = db.exec("COMMIT")?
     .Some(receipt)

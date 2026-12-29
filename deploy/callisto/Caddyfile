@@ -1,0 +1,73 @@
+# Private TLS front end for the Sanguine server on Callisto.
+#
+# Route: tailnet :9443 -> `tailscale serve --tcp=9443 --proxy-protocol=2`
+#        -> this listener on 127.0.0.1:18443 (published by the sanguine container)
+#        -> sanguine-server on 127.0.0.1:8080 inside the same network namespace.
+#
+# Caddy owns the TLS key, so the SPKI pin stays the same when the certificate is reissued.
+# No admin API, no ACME, no access log. Request URLs and headers are never logged.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers :18443 {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				# Every connection must start with a PROXY header from tailscale serve.
+				# Only 127.0.0.1 is published, so only local processes can send one.
+				fallback_policy require
+			}
+			tls
+		}
+		timeouts {
+			read_header 10s
+			read_body 120s
+			write 300s
+			idle 120s
+		}
+		max_header_size 16KB
+		protocols h1 h2
+	}
+	# Only startup and configuration messages. Handler and proxy errors carry request details
+	# (path, headers including the proxy secret), so those loggers are excluded.
+	log default {
+		output stderr
+		format console
+		level WARN
+		exclude http.log.error http.handlers.reverse_proxy http.log.access
+	}
+}
+
+:18443 {
+	tls /run/sanguine/tls/cert.pem /run/sanguine/tls/key.pem {
+		protocols tls1.3
+	}
+
+	# Exactly the server's own body limit: 64 MiB EPUB + 64 KiB (67108864 + 65536 bytes).
+	# Caddy reads "MB" as 10^6, so the size is written in bytes.
+	request_body {
+		max_size 67174400
+	}
+
+	reverse_proxy 127.0.0.1:8080 {
+		# The external Host passes through unchanged (Caddy's default). A backend without
+		# proxy mode then refuses new routes with tls_required instead of trusting them as local.
+		header_up -Forwarded
+		header_up -X-Forwarded-For
+		header_up -X-Forwarded-Host
+		header_up -X-Forwarded-Proto
+		header_up -X-Real-IP
+		header_up -Tailscale-User-Login
+		header_up -Tailscale-User-Name
+		header_up -Tailscale-User-Profile-Pic
+		header_up -Tailscale-App-Capabilities
+		header_up X-Sanguine-Proxy {file./run/sanguine/proxy-secret}
+		header_up X-Sanguine-Client-IP {remote_host}
+		header_down -Server
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 300s
+		}
+	}
+}

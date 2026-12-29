@@ -1,0 +1,179 @@
+namespace sanguine_server
+
+pub struct DraftChapter { label: str, spine: u64, fragment: str }
+pub struct DraftEdition { edition: str, contents: Vec<DraftChapter> }
+
+priv fn plain_text(s: str, at: str, limit: u64) fails { DraftError } {
+    if std.text.char_count(s) > limit { fail draft_error(at, "invalid_text") }
+    let visible = false
+    for c in s.chars() {
+        // ZWNJ and ZWJ shape words and emoji without changing reading order.
+        if c == 0x200c || c == 0x200d { continue }
+        if !std.text.is_whitespace(c) { visible = true }
+        // Reject other Unicode 15.1 Cc, Cf and line/paragraph separators.
+        if c < 0x20 || c == 0x3c || c == 0x3e || (c >= 0x7f && c <= 0x9f) || c == 0xad
+            || (c >= 0x600 && c <= 0x605) || c == 0x61c || c == 0x6dd || c == 0x70f
+            || c == 0x890 || c == 0x891 || c == 0x8e2 || c == 0x180e
+            || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e)
+            || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206f)
+            || c == 0xfeff || (c >= 0xfff9 && c <= 0xfffb) || c == 0x110bd || c == 0x110cd
+            || (c >= 0x13430 && c <= 0x1343f) || (c >= 0x1bca0 && c <= 0x1bca3)
+            || (c >= 0x1d173 && c <= 0x1d17a) || c == 0xe0001 || (c >= 0xe0020 && c <= 0xe007f) {
+            fail draft_error(at, "invalid_text")
+        }
+    }
+    if !visible { fail draft_error(at, "invalid_text") }
+}
+
+priv fn path_text(v: std.json.Value, key: str, at: str, limit: u64) -> str fails { DraftError } {
+    let s = draft_string(v, key, at)?
+    plain_text(s, "$at/$key", limit)?
+    s
+}
+
+priv fn check_candidate(v: std.json.Value, at: str) fails { DraftError } {
+    draft_keys(v, at, ["title", "authors", "identifiers"])?
+    let _ = path_text(v, "title", at, 80)?
+    for key in ["authors", "identifiers"] {
+        let .Some(list) = v.get_view(key) else {
+            if key == "authors" { fail draft_error("$at/authors", "expected_array") }
+            continue
+        }
+        if !list.is_array() { fail draft_error("$at/$key", "expected_array") }
+        if list.len() > 10 { fail draft_error("$at/$key", "too_many_items") }
+        for i in 0..list.len() {
+            let item = list.at_view(i) ?? fail draft_error("$at/$key/$i", "expected_string")
+            let s = item.as_str() ?? fail draft_error("$at/$key/$i", "expected_string")
+            plain_text(s, "$at/$key/$i", 120)?
+        }
+    }
+}
+
+priv fn chapter_index(place: std.json.Value, at: str, edition: DraftEdition) -> u64 fails { DraftError } {
+    let label = path_text(place, "label", at, 120)?
+    let spine = draft_uint(place, "spine", at)?
+    let fragment = draft_string(place, "fragment", at)?
+    for i in 0..edition.contents.len() {
+        let entry = edition.contents[i]
+        if entry.spine == spine && entry.fragment == fragment && entry.label == label { return i }
+    }
+    fail draft_error(at, "unknown_chapter")
+}
+
+priv fn check_reading(v: std.json.Value, at: str, scope: [DraftEdition]) fails { DraftError } {
+    if v.get_view("note").is_some() { let _ = path_text(v, "note", at, 280)? }
+    if v.get_view("candidate") is .Some(candidate) {
+        draft_keys(v, at, ["id", "kind", "parent", "requires", "candidate", "label", "note"])?
+        if v.get_view("label").is_some() { let _ = path_text(v, "label", at, 120)? }
+        check_candidate(candidate, "$at/candidate")?
+        return
+    }
+    draft_keys(v, at, ["id", "kind", "parent", "requires", "edition", "label", "spine", "fragment", "end", "quote", "note"])?
+    if v.get_view("quote").is_some() { let _ = path_text(v, "quote", at, 200)? }
+    let id = draft_string(v, "edition", at)?
+    if is_hex(id, 64) {
+        for edition in scope {
+            if edition.edition != id { continue }
+            let first = chapter_index(v, at, edition)?
+            if v.get_view("end") is .Some(last) {
+                draft_keys(last, "$at/end", ["label", "spine", "fragment"])?
+                if chapter_index(last, "$at/end", edition)? < first { fail draft_error("$at/end", "reversed_range") }
+            }
+            return
+        }
+    }
+    fail draft_error("$at/edition", "unknown_edition")
+}
+
+priv struct DraftEdge { target: u64, pointer: str }
+
+/// At most 20 vertices. A child inherits the prerequisites of its parent.
+priv fn visit_step(i: u64, edges: Vec<Vec<DraftEdge>>, mut visiting: Vec<bool>, mut done: Vec<bool>) fails { DraftError } {
+    if done[i] { return }
+    visiting[i] = true
+    for edge in edges[i] {
+        if visiting[edge.target] { fail draft_error(edge.pointer, "dependency_cycle") }
+        visit_step(edge.target, edges, mut visiting, mut done)?
+    }
+    visiting[i] = false
+    done[i] = true
+}
+
+/// `scope` contains only live editions in the grant, with contents in reading order.
+/// The owner still resolves quotes and ranges locally. Candidates never trigger a lookup.
+pub fn validate_path_draft(path: str, scope: [DraftEdition]) fails { DraftError } {
+    let v = parse_draft(path)?
+    draft_keys(v, "", ["format", "tree", "baseRevision", "title", "steps"])?
+    if draft_string(v, "format", "")? != "sanguine-path/1" { fail draft_error("/format", "invalid_format") }
+    let tree = v.get_view("tree") ?? fail draft_error("/tree", "missing_tree")
+    let base = draft_uint(v, "baseRevision", "")?
+    if tree.is_null() {
+        if base != 0 { fail draft_error("/baseRevision", "invalid_revision") }
+    } else { let _ = path_text(v, "tree", "", 120)? }
+    let _ = path_text(v, "title", "", 80)?
+    let steps = v.get_view("steps") ?? fail draft_error("/steps", "missing_steps")
+    if !steps.is_array() || steps.len() == 0 || steps.len() > 20 { fail draft_error("/steps", "invalid_steps") }
+
+    // Collect IDs before checking references so ordering is not part of the contract.
+    let ids = Map.new<str, u64>()
+    let groups: Vec<bool> = []
+    for i in 0..steps.len() {
+        let at = "/steps/$i"
+        let step = steps.at_view(i) ?? fail draft_error(at, "expected_object")
+        let id = path_text(step, "id", at, 120)?
+        if ids.contains(id) { fail draft_error("$at/id", "duplicate_id") }
+        ids.insert(move id, i)
+        let kind = draft_string(step, "kind", at)?
+        let group = kind == "branch" || kind == "choice"
+        groups.push(group)
+        if kind == "reading" { check_reading(step, at, scope)? }
+        else if group || kind == "step" {
+            draft_keys(step, at, ["id", "kind", "parent", "requires", "label"])?
+            let _ = path_text(step, "label", at, 120)?
+        } else { fail draft_error("$at/kind", "invalid_kind") }
+    }
+
+    let edges: Vec<Vec<DraftEdge>> = []
+    let parents: Vec<Option<u64>> = []
+    for i in 0..steps.len() {
+        let at = "/steps/$i"
+        let step = steps.at_view(i) ?? fail draft_error(at, "expected_object")
+        let links: Vec<DraftEdge> = []
+        let parent: Option<u64> = .None
+        if step.get_view("parent") is .Some(p) && !p.is_null() {
+            let id = draft_string(step, "parent", at)?
+            let j = ids.get(id) ?? fail draft_error("$at/parent", "invalid_parent")
+            if !groups[j] { fail draft_error("$at/parent", "invalid_parent") }
+            parent = .Some(j)
+            links.push(DraftEdge { target: j, pointer: "$at/parent" })
+        }
+        parents.push(parent)
+        if step.get_view("requires") is .Some(deps) {
+            if !deps.is_array() { fail draft_error("$at/requires", "invalid_dependencies") }
+            let seen = Set.new<u64>()
+            for k in 0..deps.len() {
+                let ptr = "$at/requires/$k"
+                let dep = deps.at_view(k) ?? fail draft_error(ptr, "expected_object")
+                draft_keys(dep, ptr, ["id", "reason"])?
+                let _ = path_text(dep, "reason", ptr, 120)?
+                let id = draft_string(dep, "id", ptr)?
+                let j = ids.get(id) ?? fail draft_error("$ptr/id", "unknown_dependency")
+                if !seen.insert(j) { fail draft_error("$ptr/id", "duplicate_dependency") }
+                links.push(DraftEdge { target: j, pointer: "$ptr/id" })
+            }
+        }
+        edges.push(move links)
+    }
+    let visiting = Vec.filled<bool>(steps.len(), false)
+    let done = Vec.filled<bool>(steps.len(), false)
+    for i in 0..steps.len() {
+        visit_step(i, edges, mut visiting, mut done)?
+        let depth: u64 = 1
+        let next = parents[i]
+        while next is .Some(j) {
+            depth += 1
+            if depth > 6 { fail draft_error("/steps/$i/parent", "too_deep") }
+            next = parents[j]
+        }
+    }
+}

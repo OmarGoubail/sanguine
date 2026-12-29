@@ -1,0 +1,96 @@
+namespace desk
+
+/// Base64 gray pixels use at most 10 2/3 MiB. Text and cells still need a separate check.
+priv const MOBILE_SIDE: u64 = 4096
+priv const MOBILE_PIXELS: u64 = 8 * 1024 * 1024
+priv const MOBILE_REPLY: u64 = 16 * 1024 * 1024
+
+/// The native caller serializes calls, but its queue can switch threads between them.
+priv struct Mobile {
+    path: str,
+    prefix: str,
+    stamp: Option<std.sys.Stat>,
+    open: Vec<Session>,
+    counter: Option<Counter> = .None,
+    reply: std.bytes.Bytes,
+    failed: bool = false,
+}
+
+@export("sanguine_create")
+pub fn create(path: [u8], prefix: [u8]) -> u64 {
+    let file = std.bytes.to_str(path) ?? ""
+    let font = std.bytes.to_str(prefix) ?? ""
+    if file.is_empty() || font.is_empty() || file.contains("\0") || font.contains("\0") { return 0 }
+    std.hot.box_new_shared(Mobile { path: move file, prefix: move font, stamp: .None, open: [], reply: std.bytes.Bytes.new() })
+}
+
+/// The Entries layer lasts for one request. Do not reuse indices with a changed file.
+priv fn respond(mut m: Mobile, line: [u8]) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Env } {
+    if line.len > MAX_LINE { return error("request is longer than $MAX_LINE bytes") }
+    try {
+        let q = std.json.decode_bytes<Request>(line)?
+        if q.op == "open" || q.op == "resize" || q.op == "paginate" {
+            let w = q.width ?? 0
+            let h = q.height ?? 0
+            if w > MOBILE_SIDE || h > MOBILE_SIDE || w * h > MOBILE_PIXELS {
+                return error("mobile pages allow at most $MOBILE_SIDE pixels per side and $MOBILE_PIXELS pixels total")
+            }
+        }
+        let stamp = std.sys.Fs.stat(m.path)?
+        if m.stamp is .Some(previous) {
+            if previous != stamp { return error("the book file changed") }
+        } else { m.stamp = .Some(stamp) }
+        provide { bookfile.Open(m.path) } { answer(line, mut m.open, mut m.counter, m.prefix) }
+    } catch {
+        std.json.Bad { at, .. } => error("invalid request at byte $at"),
+        std.sys.IoError { .. } => error("cannot read the book file"),
+        bookfile.Refused { reason } => error(reason),
+        reason => error("the book is not a readable EPUB archive: $reason"),
+    }
+}
+
+@export("sanguine_request")
+pub fn request(handle: u64, line: [u8]) -> u64 {
+    std.hot.try_with_box_mut<Mobile, u64>(handle, |mut m: Mobile| -> u64 {
+        if m.failed || m.reply.len() != 0 { return 0 }
+        provide { std.sys.SystemFs, std.sys.SystemEnv } {
+            let reply = respond(mut m, line)
+            if reply.len() > MOBILE_REPLY {
+                // A turn may already have moved. Never expose that unconfirmed position.
+                m.open.clear()
+                m.failed = true
+                return 0
+            }
+            m.reply = move reply
+            m.reply.len()
+        }
+    }) ?? 0
+}
+
+/// A short buffer copies nothing. Retry the copy, never the turn.
+@export("sanguine_copy")
+pub fn copy(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(m) = std.hot.try_box_take<Mobile>(handle) else { return 0 }
+    defer std.hot.box_put(handle, move m)
+    if out.len < m.reply.len() { return 0 }
+    let n = std.slice.copy_bytes(mut out, m.reply.view_of())
+    m.reply = std.bytes.Bytes.new()
+    n
+}
+
+/// A busy slot still has an owner. Wait for the native call to finish before retiring it.
+@export("sanguine_close")
+pub fn close(handle: u64) -> u64 {
+    let key = std.hot.box_key<Mobile>()
+    loop {
+        match std.hot.try_box_lease<Mobile>(handle, key) {
+            .Invalid => return 0,
+            .Busy => provide { std.sys.Clock.Live } { std.sys.Clock.sleep(std.time.millis(1)) },
+            .Claimed(pair) => {
+                let (lease, _) = move pair
+                std.hot.box_retire(move lease)
+                return 1
+            },
+        }
+    }
+}

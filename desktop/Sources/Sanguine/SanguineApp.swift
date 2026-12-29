@@ -17,12 +17,17 @@ struct SanguineApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open EPUB…") { delegate.model.chooseFiles() }.keyboardShortcut("o")
             }
+            CommandGroup(after: .appSettings) {
+                Button("Devices…") { delegate.model.openAccess(.devices) }.keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Agents…") { delegate.model.openAccess(.agents) }
+            }
             CommandMenu("Read") {
                 Button("Next Page  →") { delegate.model.reader?.next() }
                 Button("Previous Page  ←") { delegate.model.reader?.back() }
                 Divider()
                 Button("Larger Type") { delegate.model.reader?.changeSize(1) }.keyboardShortcut("+")
                 Button("Smaller Type") { delegate.model.reader?.changeSize(-1) }.keyboardShortcut("-")
+                Button("Search Book") { delegate.model.reader?.setSidebar("search") }.keyboardShortcut("f")
                 Divider()
                 Button("Library") { delegate.model.closeReader() }.keyboardShortcut("l")
                 Button("Sync Now") { Task { await delegate.model.syncNow(catalog: true) } }.keyboardShortcut("r")
@@ -36,12 +41,14 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if let r = app.reader { ReaderView(model: r) } else { LibraryView() }
+            if let a = app.access { AccessView(model: a) { app.access = nil } }
+            else if let r = app.reader { ReaderView(model: r) } else { LibraryView() }
             if let t = app.toast {
                 Text(t).font(Fonts.ui(13, bold: true)).padding(.horizontal, 16).padding(.vertical, 10)
                     .foregroundStyle(app.palette.paper)
                     .background(app.palette.ink, in: RoundedRectangle(cornerRadius: app.palette.radius))
-                    .padding(.bottom, 56)
+                    // In a book, above the footer and the Return strip, so it never covers either.
+                    .padding(.bottom, app.reader == nil ? 56 : ReaderView.footerHeight + ReaderView.returnHeight + 14)
                     .transition(.opacity)
             }
         }
@@ -50,6 +57,7 @@ struct RootView: View {
         .preferredColorScheme(app.palette.isDark ? .dark : .light)
         .animation(.easeOut(duration: 0.15), value: app.toast)
         .sheet(item: $app.choosing) { rec in ChooseView(record: rec).environmentObject(app).environment(\.palette, app.palette) }
+        .sheet(item: $app.journalSheet) { s in JournalSheetView(sheet: s).environmentObject(app).environment(\.palette, app.palette) }
         .alert(item: $app.notice) { n in Alert(title: Text(n.title), message: Text(n.message)) }
         .navigationTitle(app.reader.map { "\($0.record.title) — Sanguine" } ?? "Sanguine — Library")
     }
@@ -89,25 +97,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func applicationWillTerminate(_ notification: Notification) { model.closeReader() }
 
-    /// Ink's desktop keys: ← → Space PageUp PageDown Esc + − T M C H.
+    /// Ink's desktop keys: ← → Space PageUp PageDown Esc ⌫ + − T M C H S Q F / 1 2 0.
     @MainActor
     private func handle(_ e: NSEvent) -> Bool {
         if e.modifierFlags.intersection([.command, .control, .option]).isEmpty == false { return false }
         if NSApp.keyWindow?.firstResponder is NSTextView { return false }
-        guard let r = model.reader else { return false }
+        // A journal sheet over the reader keeps its keys; no page turns behind it.
+        if model.journalSheet != nil { return false }
+        guard model.access == nil, let r = model.reader else { return false }
         switch e.keyCode {
         case 124, 121, 49: r.next(); return true      // → PageDown Space
         case 123, 116: r.back(); return true          // ← PageUp
         case 53: r.escape(); return true              // Esc
+        case 51: r.returnToPassage(); return true     // ⌫ Back to the last jump
         default: break
         }
         switch e.charactersIgnoringModifiers {
         case "+", "=": r.changeSize(1); return true
         case "-": r.changeSize(-1); return true
-        case "t": r.panel = r.panel == nil ? "appearance" : nil; return true
+        case "t": r.openAa(); return true
         case "m": r.chrome.toggle(); return true
-        case "c": r.panel = r.panel == "contents" ? nil : "contents"; r.loadContents(); return true
-        case "h": r.panel = r.panel == "highlights" ? nil : "highlights"; return true
+        case "c": r.setSidebar("contents"); return true
+        case "h": r.setSidebar("highlights"); return true
+        case "s": r.setSidebar(); return true
+        case "q": r.toggleQuiet(); return true
+        case "1": r.setColumns("One"); return true
+        case "2": r.setColumns("Two"); return true
+        case "0": r.setColumns("Auto"); return true
+        case "f": r.toggleFlow(); return true
+        case "/": r.setSidebar("search"); return true
+        case "j": r.composeThought(); return true
         default: return false
         }
     }

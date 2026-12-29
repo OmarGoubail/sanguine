@@ -1,0 +1,39 @@
+namespace sanguine_server
+
+/// Pointers are relative to the spec or path, not the HTTP envelope.
+@derive(Show)
+pub struct DraftError { status: u16 = 422, code: str, pointer: str }
+
+priv fn draft_error(pointer: str, code: str) -> DraftError {
+    DraftError { code: code.clone(), pointer: if pointer.is_empty() { "/" } else { pointer.clone() } }
+}
+
+priv fn parse_draft(text: str) -> std.json.Value fails { DraftError } {
+    if text.len() > 16384 { fail DraftError { status: 413, code: "too_large", pointer: "/" } }
+    std.json.Value.parse(text) ?? fail draft_error("/", "invalid_json")
+}
+
+/// Do not let two consumers pick different values from a repeated key.
+priv fn draft_keys(v: std.json.Value, at: str, allowed: [str]) fails { DraftError } {
+    let .Object { keys, .. } = v else { fail draft_error(at, "expected_object") }
+    let seen: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let ok = for name in allowed { if key == name { break true } } else { false }
+        if !ok || seen.contains(key) {
+            let part = key.replace("~", "~0").replace("/", "~1")
+            fail draft_error("$at/$part", "not_allowed")
+        }
+        seen.push(key.clone())
+    }
+}
+
+priv fn draft_string(v: std.json.Value, key: str, at: str) -> str fails { DraftError } {
+    let field = v.get_view(key) ?? fail draft_error("$at/$key", "missing_field")
+    field.as_str() ?? fail draft_error("$at/$key", "expected_string")
+}
+
+priv fn draft_uint(v: std.json.Value, key: str, at: str) -> u64 fails { DraftError } {
+    let field = v.get_view(key) ?? fail draft_error("$at/$key", "missing_field")
+    field.as_u64() ?? fail draft_error("$at/$key", "expected_integer")
+}

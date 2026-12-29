@@ -1,0 +1,42 @@
+namespace sanguine
+
+test "an empty search batch can lead to distinct matches in repeated spine entries" {
+    let archive = zip.Archive.new()
+    archive.put("a.xhtml", "<body><p>Other text</p></body>", .Stored)?
+    archive.put("b.xhtml", "<body><p>Read this</p></body>", .Stored)?
+    provide { InMemory(archive) } {
+        let book = Book { spine: [] }
+        for _ in 0..32 { book.spine.push(0) }
+        book.spine.push(1)
+        book.spine.push(1)
+        let first = book.search("this", true, .None, 60, .None)?
+        assert first.hits.is_empty() && first.next is .Some(_)
+        let last = book.search("this", true, .None, 60, first.next)?
+        assert last.next is .None && last.hits.len() == 2
+        assert last.hits[0].at == Location { spine: 32, offset: 5 }
+        assert last.hits[1].at == Location { spine: 33, offset: 5 }
+        assert last.hits[0].digest == last.hits[1].digest
+    }
+}
+
+test "a folded first letter across a 32-byte boundary preserves the overlapping cursor" {
+    let archive = zip.Archive.new()
+    let body = "<body><p>"
+    for _ in 0..31 { body.push("x") }
+    body.push("Ábaba")
+    for _ in 0..32 { body.push("x") }
+    body.push("</p></body>")
+    archive.put("a.xhtml", body, .Stored)?
+    provide { InMemory(archive) } {
+        let book = Book { spine: [0] }
+        let first = book.search("aba", false, .None, 1, .None)?
+        assert first.hits.len() == 1 && first.hits[0].quote == "Ába"
+        assert first.hits[0].at.offset == 31 && first.hits[0].end == 35
+        let last = book.search("aba", false, .None, 1, first.next)?
+        assert last.next is .None && last.hits.len() == 1
+        assert last.hits[0].at.offset == 34 && last.hits[0].end == 37
+        let exact = book.search("aba", true, .None, 1, .None)?
+        assert exact.next is .None && exact.hits.len() == 1
+        assert exact.hits[0].at.offset == 34 && exact.hits[0].quote == "aba"
+    }
+}

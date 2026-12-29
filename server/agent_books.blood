@@ -1,0 +1,102 @@
+namespace sanguine_server
+
+/// A separate allowlist, never a serialized BookOut with private fields removed.
+@derive(std.Json)
+priv struct AgentBook { id: i64, edition: str, revision: i64, title: str, authors: Vec<str>, series: str, language: str, collections: Vec<str> }
+@derive(std.Json)
+priv struct AgentBooks { books: Vec<AgentBook> }
+
+priv const SCOPED_BOOKS: str = "FROM books b JOIN agent_editions e ON b.epub=e.edition WHERE e.agent=? AND b.trashed_at IS NULL"
+
+priv fn agent_books(mut db: bsqlite.Database, agent: str) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT b.id,b.epub,b.revision,b.title,b.authors,b.series,b.language $SCOPED_BOOKS ORDER BY b.id", [txt(agent)])?
+    let books: Vec<AgentBook> = []
+    for r in 0..rows.len() {
+        let id = cell_int(rows,r,0)
+        let names = db.query_params("SELECT c.name FROM memberships m JOIN collections c ON m.collection_id=c.id WHERE m.book_id=? AND c.trashed_at IS NULL ORDER BY c.id", [int(id)])?
+        let collections: Vec<str> = []
+        for i in 0..names.len() { collections.push(cell_str(names,i,0)) }
+        books.push(AgentBook { id, edition: cell_str(rows,r,1), revision: cell_int(rows,r,2), title: cell_str(rows,r,3), authors: decode_strs(cell_str(rows,r,4)),
+            series: cell_str(rows,r,5), language: cell_str(rows,r,6), collections })
+    }
+    ok_json(AgentBooks { books })
+}
+
+priv fn agent_book(mut db: bsqlite.Database, agent: str, id: i64) -> BookOut needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    if scalar_int(mut db, "SELECT count(*) $SCOPED_BOOKS AND b.id=?", [txt(agent), int(id)])? != 1 { fail reject(404, "not_in_scope") }
+    get_book(mut db, id)?
+}
+
+/// Read links only inside the EPUB 3 toc nav or the EPUB 2 NCX navMap.
+/// Resolve relative paths against the navigation document, never a filesystem path.
+priv fn navigation_links(raw: [u8], doc: str, ncx: bool, index: Map<str,u64>) -> Vec<DraftChapter> fails { xml.Error } {
+    let scan = scan_all(raw)
+    let inside = false
+    let reading = false
+    let label = ""
+    let href = ""
+    let chapters: Vec<DraftChapter> = []
+    loop {
+        let .Token { token } = scan.next()? else { break }
+        let buf = scan.buffer()
+        let start = token.kind is .StartTag || token.kind is .EmptyTag
+        let end = token.kind is .EndTag
+        if !inside {
+            if ncx && start && token.named(buf, "navMap") { inside = true }
+            if !ncx && start && token.named(buf, "nav") {
+                if token.attr(buf, "type") is .Some(t) { inside = t.value(buf).split(" ").contains("toc") }
+            }
+            continue
+        }
+        if end && token.named(buf, if ncx { "navMap" } else { "nav" }) { break }
+        if start && token.named(buf, if ncx { "navLabel" } else { "a" }) {
+            reading = true
+            label = ""
+            href = if token.attr(buf, "href") is .Some(h) { h.value(buf) } else { "" }
+        } else if reading && token.kind is .Text { label.push(xml.decode(token.content(buf))) }
+        else if reading && token.kind is .Cdata { label.push(std.text.from_utf8_lossy(token.content(buf))) }
+        if end && token.named(buf, if ncx { "navLabel" } else { "a" }) { reading = false }
+        if ncx && start && token.named(buf, "content") {
+            href = if token.attr(buf, "src") is .Some(h) { h.value(buf) } else { "" }
+        } else if ncx || !end || !token.named(buf, "a") { continue }
+        if href.is_empty() || label.is_empty() { continue }
+        let path = percent_decoded(href)
+        let full = if path.is_empty() { doc.clone() } else { std.path.normalize(std.path.join(std.path.parent(doc) ?? "", path)) }
+        let .Some(spine) = index.lookup(full) else { continue }
+        let pos = href.find("#") ?? href.len()
+        let fragment = if pos < href.len() { percent_decoded(href[pos+1..href.len()]) } else { "" }
+        chapters.push(DraftChapter { label: tidy(label), spine, fragment })
+    }
+    chapters
+}
+
+priv fn book_contents(p: Paths, digest: str) -> Vec<DraftChapter> needs { std.sys.Fs } fails { std.sys.IoError, Reject } {
+    let bytes = read_blob(p, digest)?
+    let info = read_epub(bytes.view_of()) ?? fail reject(422, "unreadable_package")
+    let index: Map<str,u64> = Map.new()
+    for i in 0..info.spine.len() {
+        let path = info.spine[i]
+        if !path.is_empty() && !index.contains(path) { index.insert(path.clone(), i) }
+    }
+    let archive = zip.Archive.from_bytes(bytes.view_of()) ?? fail reject(422, "unreadable_package")
+    for ncx in [false,true] {
+        let doc = if ncx { info.ncx.clone() } else { info.nav.clone() }
+        if doc.is_empty() { continue }
+        let raw = zip.Archive.bytes(archive, doc, zip.Options { max_entry_bytes: 2_097_152 }) ?? []
+        let found = navigation_links(raw.view_of(), doc, ncx, index) ?? []
+        if !found.is_empty() { return found }
+    }
+    []
+}
+
+/// Cache only the immutable navigation data. Both callers check current scope and trash first.
+priv fn contents_json(mut db: bsqlite.Database, p: Paths, digest: str) -> str needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    let row = db.query_params("SELECT entries FROM contents_cache WHERE edition=?", [txt(digest)])?
+    if row.len() > 0 { return cell_str(row,0,0) }
+    let entries = book_contents(p, digest)?
+    let items: Vec<str> = []
+    for e in entries { items.push("{\"label\":${json_str(e.label)},\"spine\":${e.spine},\"fragment\":${json_str(e.fragment)}}") }
+    let body = "[${std.text.join(items, ",")}]"
+    let _ = db.exec_params("INSERT INTO contents_cache VALUES (?,?)", [txt(digest),txt(body)])?
+    body
+}

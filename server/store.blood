@@ -1,6 +1,6 @@
 namespace sanguine_server
 
-pub const SCHEMA_VERSION: i64 = 1
+pub const SCHEMA_VERSION: i64 = 2
 
 /// Every table the server keeps. Book files live outside the database, named by their SHA-256.
 pub const SCHEMA: str = r#"
@@ -30,6 +30,35 @@ CREATE TABLE IF NOT EXISTS aliases(document TEXT PRIMARY KEY, book_id INTEGER NO
 CREATE TABLE IF NOT EXISTS unmatched(document TEXT NOT NULL, device TEXT NOT NULL, body TEXT NOT NULL, received INTEGER NOT NULL,
   PRIMARY KEY(document, device));
 CREATE TABLE IF NOT EXISTS receipts(operation_id TEXT PRIMARY KEY, request TEXT NOT NULL, revision INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS principals(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+  token_hash TEXT, created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT);
+CREATE TABLE IF NOT EXISTS devices(principal_id TEXT PRIMARY KEY REFERENCES principals(id), client_id TEXT NOT NULL,
+  model TEXT NOT NULL, role TEXT NOT NULL, scopes TEXT NOT NULL, approved_by TEXT NOT NULL,
+  last_seen_at INTEGER NOT NULL, last_seen_via TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agents(principal_id TEXT PRIMARY KEY REFERENCES principals(id),
+  operations TEXT NOT NULL, expires_at INTEGER NOT NULL, last4 TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_editions(agent TEXT NOT NULL REFERENCES agents(principal_id),
+  edition TEXT NOT NULL, PRIMARY KEY(agent, edition));
+CREATE TABLE IF NOT EXISTS activity(seq INTEGER PRIMARY KEY, agent TEXT NOT NULL, name TEXT NOT NULL,
+  operation TEXT NOT NULL, book INTEGER, status INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS activity_agent ON activity(agent,at);
+CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, agent TEXT NOT NULL REFERENCES agents(principal_id), client_id TEXT NOT NULL,
+  kind TEXT NOT NULL, book INTEGER REFERENCES books(id), body TEXT NOT NULL, receipt TEXT NOT NULL,
+  status TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(agent,client_id));
+CREATE TABLE IF NOT EXISTS jackets(book INTEGER PRIMARY KEY REFERENCES books(id), draft TEXT REFERENCES drafts(id));
+CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, request TEXT NOT NULL, receipt TEXT NOT NULL, undo TEXT);
+CREATE TABLE IF NOT EXISTS decision_items(decision TEXT NOT NULL REFERENCES decisions(id), draft TEXT NOT NULL REFERENCES drafts(id),
+  previous TEXT, action TEXT NOT NULL, PRIMARY KEY(decision,draft));
+
+-- These tables deliberately do not travel in backups. Restoring cannot reopen an exchange.
+CREATE TABLE IF NOT EXISTS contents_cache(edition TEXT PRIMARY KEY, entries TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pairings(id TEXT PRIMARY KEY, device_code_hash TEXT NOT NULL UNIQUE, user_code TEXT NOT NULL,
+  client_id TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL, state TEXT NOT NULL, decided_by TEXT, scopes TEXT, issued_at INTEGER,
+  device TEXT, polled_at INTEGER, interval_sec INTEGER NOT NULL DEFAULT 5, ip TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS connect_codes(code_hash TEXT PRIMARY KEY, agent TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS attempts(bucket TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS attempts_bucket ON attempts(bucket,at);
 "#
 
 /// Where one library lives on disk.
@@ -42,18 +71,36 @@ pub fn Paths.lock(p: Paths) -> str { "${p.data}/lock" }
 pub fn Paths.blob_dir(p: Paths, sha: str) -> str { "${p.data}/blobs/${sha[0..2]}" }
 pub fn Paths.blob(p: Paths, sha: str) -> str { "${p.data}/blobs/${sha[0..2]}/$sha" }
 
+// Generations separate unrelated libraries and divergent histories. Never use a fixed fallback.
+priv fn new_generation() -> str needs { std.sys.Random } fails { Reject } {
+    let id = std.Uuid.v4() ?? fail reject(500, "entropy_unavailable")
+    id.text()
+}
+
 /// Creates the data directory, owner-only, and the schema. Safe to run on an existing library.
-pub fn init_library(p: Paths) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, bsqlite.Error } {
+pub fn init_library(p: Paths) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, bsqlite.Error, Reject } {
     if !std.sys.Fs.exists(p.data)? { std.sys.Fs.create_dir_mode(p.data, 0o700u32)? }
     if !std.sys.Fs.exists(p.blobs())? { std.sys.Fs.create_dir_mode(p.blobs(), 0o700u32)? }
     let db = bsqlite.Database.open_rw(p.db())?
     defer bsqlite.Database.close(move db)
     let _ = db.exec("PRAGMA journal_mode=WAL")?
     let _ = db.exec(SCHEMA)?
-    let gen: Vec<bsqlite.OwnedVal> = [txt(new_uuid())]
-    let _ = db.exec_params("INSERT OR IGNORE INTO meta VALUES ('generation', ?)", gen.view_of())?
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    if !columns(mut db, "pairings")?.contains("ip") {
+        let _ = db.exec("ALTER TABLE pairings ADD COLUMN ip TEXT NOT NULL DEFAULT ''")?
+    }
+    // A pre-upgrade restore may already have reused revision numbers. Invalidate
+    // every legacy cursor once, even when the old log looks current.
+    if meta_value(mut db, "library_id")?.is_empty() {
+        let old = meta_value(mut db, "generation")?
+        let fresh = new_generation()?
+        let _ = db.exec_params("INSERT INTO meta VALUES ('library_id', ?)", [txt(if old.is_empty() { fresh.clone() } else { old.clone() })])?
+        let _ = db.exec_params("INSERT OR REPLACE INTO meta VALUES ('generation', ?)", [txt(fresh)])?
+    }
     let ver: Vec<bsqlite.OwnedVal> = [txt("$SCHEMA_VERSION")]
     let _ = db.exec_params("INSERT OR IGNORE INTO meta VALUES ('schema', ?)", ver.view_of())?
+    let _ = db.exec_params("UPDATE meta SET value=? WHERE key='schema' AND value='1'", ver.view_of())?
+    let _ = db.exec("COMMIT")?
 }
 
 pub fn open_db(p: Paths) -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error } {

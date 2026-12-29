@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+# Operate the private Sanguine server on Callisto. See README.md in this directory.
+# Every verb works on one root (default /opt/sanguine). Nothing here touches /opt/reader.
+set -euo pipefail
+umask 077
+
+DEPLOY_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=${SANGUINE_ROOT:-/opt/sanguine}
+ENV_FILE="$ROOT/sanguine.env"
+UID_GID=10001:10001
+TLS_PORT_DEFAULT=18443
+TAILNET_PORT_DEFAULT=9443
+
+die() { echo "sanguinectl: $*" >&2; exit 1; }
+say() { echo "sanguinectl: $*" >&2; }
+stamp() { date -u +%Y%m%dT%H%M%SZ; }
+
+load_env() {
+	[[ -f $ENV_FILE ]] || die "$ENV_FILE is missing; run: sanguinectl init ORIGIN"
+	# shellcheck disable=SC1090
+	set -a; . "$ENV_FILE"; set +a
+	export SANGUINE_ROOT=$ROOT
+}
+
+set_env() { # set_env KEY VALUE: rewrite one line of the env file atomically
+	local tmp="$ENV_FILE.tmp"
+	grep -v "^$1=" "$ENV_FILE" >"$tmp" || true
+	printf '%s=%s\n' "$1" "$2" >>"$tmp"
+	chmod 600 "$tmp" && mv "$tmp" "$ENV_FILE"
+	export "$1=$2"
+}
+
+dc() { docker compose --project-directory "$DEPLOY_DIR" -f "$DEPLOY_DIR/compose.yaml" --env-file "$ENV_FILE" "$@"; }
+tool() { dc --profile tool run --rm --no-deps -T tool "$@"; }
+
+host_of() { local o=${1#https://}; echo "${o%%:*}"; }
+port_of() { local o=${1#https://}; [[ $o == *:* ]] && echo "${o##*:}" || echo 443; }
+
+spki_pin() { # base64url SHA-256 of the key's SubjectPublicKeyInfo, 43 characters
+	openssl pkey -in "$1" -pubout -outform DER | openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+
+make_ca() { # make_ca HOST: private CA for this one host. Its key stays on the host, root-only, never mounted.
+	local host=$1 dir="$ROOT/ca"
+	install -d -m 0700 "$dir"
+	openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key"
+	chmod 400 "$dir/ca.key"
+	openssl req -x509 -new -key "$dir/ca.key" -out "$dir/ca.pem" -days 3650 -sha256 \
+		-subj "/CN=Sanguine private CA for $host" \
+		-addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+		-addext "nameConstraints=critical,permitted;DNS:$host,excluded;DNS:.$host,excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0" 2>/dev/null
+	chmod 444 "$dir/ca.pem"
+}
+
+issue_cert() { # issue_cert HOST: (re)issue the server certificate for the existing key, signed by the private CA
+	local host=$1 dir="$ROOT/tls" ext; ext=$(mktemp)
+	printf '%s\n' "subjectAltName=DNS:$host" "basicConstraints=critical,CA:FALSE" \
+		"keyUsage=critical,digitalSignature" "extendedKeyUsage=serverAuth" \
+		"authorityKeyIdentifier=keyid" "subjectKeyIdentifier=hash" >"$ext"
+	openssl req -new -key "$dir/key.pem" -subj "/CN=$host" 2>/dev/null \
+		| openssl x509 -req -CA "$ROOT/ca/ca.pem" -CAkey "$ROOT/ca/ca.key" -set_serial "0x$(openssl rand -hex 16)" \
+			-days 397 -sha256 -extfile "$ext" -out "$dir/cert.pem.new" 2>/dev/null
+	rm -f "$ext"
+	chown "$UID_GID" "$dir/cert.pem.new" && chmod 444 "$dir/cert.pem.new" && mv "$dir/cert.pem.new" "$dir/cert.pem"
+}
+
+# Calls /healthz through the real TLS front end, as Tailscale would: PROXY header, SNI, pinned key.
+probe() {
+	local path=${1:-/healthz} host; host=$(host_of "$SANGUINE_HTTPS_ORIGIN")
+	local b64; b64=$(printf '%s' "${SANGUINE_HTTPS_PIN#sha256:}" | tr -- '-_' '+/'); while (( ${#b64} % 4 )); do b64+="="; done
+	curl -sS --max-time 10 --haproxy-protocol --pinnedpubkey "sha256//$b64" --cacert "$ROOT/ca/ca.pem" \
+		--resolve "$host:${SANGUINE_TLS_PORT:-$TLS_PORT_DEFAULT}:127.0.0.1" -o /dev/null -w '%{http_code}' \
+		"https://$host:${SANGUINE_TLS_PORT:-$TLS_PORT_DEFAULT}$path"
+}
+
+wait_healthy() {
+	local code=""
+	for _ in $(seq 1 30); do
+		code=$(probe /healthz 2>/dev/null || true)
+		[[ $code == 200 ]] && { say "healthy through TLS front end"; return 0; }
+		sleep 1
+	done
+	dc ps >&2 || true
+	dc logs --tail 30 sanguine >&2 || true
+	die "no healthy reply through the TLS front end (last status ${code:-none})"
+}
+
+cmd_init() { # init ORIGIN: create the root, secrets and key. Refuses an existing root.
+	local origin=${1:-} host
+	[[ $origin =~ ^https://[a-z0-9.-]+\.ts\.net(:[0-9]+)?$ ]] || die "init needs an origin such as https://callisto.tail6e45bd.ts.net:$TAILNET_PORT_DEFAULT"
+	[[ -e $ENV_FILE ]] && die "$ROOT is already initialised"
+	command -v openssl >/dev/null || die "openssl is required on the host"
+	host=$(host_of "$origin")
+	install -d -m 0711 "$ROOT"
+	install -d -m 0700 -o 10001 -g 10001 "$ROOT/data" "$ROOT/backups" "$ROOT/import"
+	install -d -m 0700 "$ROOT/secrets" "$ROOT/tls"
+	chown 10001:10001 "$ROOT/secrets" "$ROOT/tls"
+	( umask 177; openssl rand -hex 32 >"$ROOT/secrets/proxy-secret" )
+	openssl ecparam -name prime256v1 -genkey -noout -out "$ROOT/tls/key.pem"
+	chmod 600 "$ROOT/secrets/proxy-secret"; chmod 400 "$ROOT/tls/key.pem"
+	chown "$UID_GID" "$ROOT/secrets/proxy-secret" "$ROOT/tls/key.pem"
+	make_ca "$host"
+	issue_cert "$host"
+	cat >"$ENV_FILE" <<-EOF
+	SANGUINE_IMAGE=
+	SANGUINE_PREVIOUS_IMAGE=
+	SANGUINE_LIBRARY=library-$(stamp)
+	SANGUINE_PREVIOUS_LIBRARY=
+	SANGUINE_HTTPS_ORIGIN=$origin
+	SANGUINE_HTTPS_PIN=sha256:$(spki_pin "$ROOT/tls/key.pem")
+	SANGUINE_TLS_PORT=$TLS_PORT_DEFAULT
+	EOF
+	chmod 600 "$ENV_FILE"
+	say "initialised $ROOT for $origin"
+	say "trust $ROOT/ca/ca.pem once on each Mac and iPhone (see README); check its fingerprint first:"
+	say "$(openssl x509 -in "$ROOT/ca/ca.pem" -noout -fingerprint -sha256)"
+	say "library link: sanguine://library?v=1&o=$origin&pin=$(grep ^SANGUINE_HTTPS_PIN "$ENV_FILE" | cut -d= -f2)"
+}
+
+cmd_build() { # build [REPO]: build the server image from REPO's server/ and print its tag
+	local repo=${1:-$(cd "$DEPLOY_DIR/../.." && pwd)} id
+	[[ -f $repo/server/package.blood ]] || die "$repo has no server/package.blood"
+	# The tag names the exact server sources: the Git tree of server/, or a hash of its files.
+	if id=$(git -C "$repo" rev-parse --verify -q HEAD:server 2>/dev/null) && git -C "$repo" diff --quiet HEAD -- server; then
+		id=${id:0:12}
+	else
+		id=$( cd "$repo" && find server -type f ! -path 'server/.blood/*' ! -path 'server/build/*' -print0 | LC_ALL=C sort -z \
+			| xargs -0 sha256sum | sha256sum | cut -c1-12 )
+	fi
+	docker build ${NO_CACHE:+--no-cache} -f "$DEPLOY_DIR/Dockerfile" -t "sanguine-server:$id" \
+		--label "org.sanguine.server-tree=$id" "$repo" >&2
+	docker build -f "$DEPLOY_DIR/Dockerfile" --target front -t sanguine-front:4c6e91c6ed0e "$repo" >&2
+	echo "sanguine-server:$id"
+}
+
+cmd_use() { # use IMAGE: select the image for the next start; keeps the previous one for rollback
+	load_env
+	docker image inspect "$1" >/dev/null 2>&1 || die "image $1 is not present"
+	[[ -n $SANGUINE_IMAGE && $SANGUINE_IMAGE != "$1" ]] && set_env SANGUINE_PREVIOUS_IMAGE "$SANGUINE_IMAGE"
+	set_env SANGUINE_IMAGE "$1"
+	say "image $1"
+}
+
+cmd_up() {
+	load_env
+	[[ -n $SANGUINE_IMAGE ]] || die "no image selected; run: sanguinectl use IMAGE"
+	local s; s=$(stat -c '%a %u' "$ROOT/secrets/proxy-secret")
+	[[ $s == "600 10001" ]] || die "proxy secret must be mode 600 and owned by 10001 (is $s)"
+	s=$(stat -c '%a %u' "$ROOT/tls/key.pem")
+	[[ $s == "400 10001" ]] || die "TLS key must be mode 400 and owned by 10001 (is $s)"
+	# Certificate identity: the pin names this key, the certificate carries this key and names the origin host.
+	[[ "sha256:$(spki_pin "$ROOT/tls/key.pem")" == "$SANGUINE_HTTPS_PIN" ]] || die "SANGUINE_HTTPS_PIN does not match tls/key.pem"
+	[[ $(openssl x509 -in "$ROOT/tls/cert.pem" -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum) == \
+	   $(openssl pkey -in "$ROOT/tls/key.pem" -pubout -outform DER | sha256sum) ]] || die "tls/cert.pem does not carry tls/key.pem"
+	openssl verify -CAfile "$ROOT/ca/ca.pem" -purpose sslserver "$ROOT/tls/cert.pem" >/dev/null || die "tls/cert.pem is not a server certificate from ca/ca.pem"
+	openssl x509 -in "$ROOT/tls/cert.pem" -noout -checkhost "$(host_of "$SANGUINE_HTTPS_ORIGIN")" | grep -q 'does match' \
+		|| die "tls/cert.pem does not name $(host_of "$SANGUINE_HTTPS_ORIGIN")"
+	openssl x509 -in "$ROOT/tls/cert.pem" -noout -checkend 2592000 >/dev/null || say "WARNING: certificate expires within 30 days; run renew-cert"
+	dc up -d --wait --wait-timeout 60 net sanguine caddy
+	wait_healthy
+}
+
+cmd_down() { load_env; dc stop -t 20 sanguine caddy; }
+cmd_restart() { cmd_down; cmd_up; }
+cmd_status() {
+	load_env
+	dc ps
+	echo "library $SANGUINE_LIBRARY image $SANGUINE_IMAGE"
+	echo "healthz through TLS: $(probe /healthz || echo unreachable)"
+}
+cmd_logs() { load_env; dc logs --tail "${1:-100}" sanguine caddy; }
+
+# approve-owner [--clear-pending]: terminal-only owner approval inside the running server container.
+cmd_approve_owner() {
+	load_env
+	[[ $# -eq 0 || ( $# -eq 1 && $1 == --clear-pending ) ]] || die "approve-owner takes only --clear-pending"
+	dc exec sanguine sanguine-server approve-owner "$@"
+}
+cmd_link() { load_env; dc exec -T sanguine sanguine-server library-link; }
+
+cmd_check() { load_env; tool check; }
+
+cmd_backup() { # backup: consistent copy with the server running, verified before it is reported
+	load_env
+	local name; name="backup-$(stamp)"
+	tool backup "/backups/$name" >&2
+	tool verify-backup "/backups/$name" >&2
+	echo "$ROOT/backups/$name"
+}
+
+backup_arg() { # accepts NAME or ROOT/backups/NAME
+	local b=${1:?backup name}; b=${b%/}; b=${b##*/}
+	[[ $b =~ ^backup-[0-9TZ]+$ && -f $ROOT/backups/$b/manifest.json ]] || die "no backup named $b in $ROOT/backups"
+	echo "$b"
+}
+
+# Restores BACKUP into a new library with IMAGE, which must be K2-aware: its restore rotates the
+# sync generation and revokes credentials. Then serves the new library. The old one stays on disk.
+restore_into_new() {
+	local b=$1 image=$2 lib; lib="library-$(stamp)"
+	local before after
+	before=$(jq -r .generation "$ROOT/backups/$b/manifest.json")
+	SANGUINE_IMAGE=$image tool restore "/backups/$b" "/data/$lib" >&2
+	# K2 check: the restored library has a new generation. An older binary keeps the old one,
+	# and then clients would trust stale cursors. Back up the result to read its manifest.
+	local probe_b="backup-$(stamp)-restorecheck"
+	SANGUINE_IMAGE=$image SANGUINE_LIBRARY=$lib tool backup "/backups/$probe_b" >/dev/null
+	after=$(jq -r .generation "$ROOT/backups/$probe_b/manifest.json")
+	rm -rf "${ROOT:?}/backups/$probe_b"
+	if [[ -z $after || $after == "$before" ]]; then
+		rm -rf "${ROOT:?}/data/$lib"
+		die "$image did not rotate the sync generation on restore; use a K2-aware image"
+	fi
+	dc stop -t 20 sanguine caddy
+	set_env SANGUINE_PREVIOUS_LIBRARY "$SANGUINE_LIBRARY"
+	set_env SANGUINE_LIBRARY "$lib"
+	say "restored $b into $lib; previous library $SANGUINE_PREVIOUS_LIBRARY kept"
+}
+
+repair_notice() {
+	cat >&2 <<-'EOF'
+	sanguinectl: EVERY DEVICE AND AGENT MUST PAIR AGAIN. Restore revoked all credentials and rotated the
+	sync generation. Approve a new owner with `sanguinectl approve-owner`, then pair each device and
+	reissue agent grants. Clients rebuild from the start of /v1/changes and keep their outbox.
+	EOF
+}
+
+cmd_restore() { # restore BACKUP: verified restore with the current (K2-aware) image
+	load_env
+	local b; b=$(backup_arg "${1:-}")
+	tool verify-backup "/backups/$b" >&2
+	restore_into_new "$b" "$SANGUINE_IMAGE"
+	cmd_up
+	repair_notice
+}
+
+cmd_upgrade() { # upgrade IMAGE: verified backup with the running image, then start IMAGE
+	load_env
+	local new=${1:?image} b
+	docker image inspect "$new" >/dev/null 2>&1 || die "image $new is not present"
+	b=$(cmd_backup); b=${b##*/}
+	set_env SANGUINE_UPGRADE_BACKUP "$b"
+	cmd_use "$new"
+	load_env
+	cmd_restart
+	say "upgraded to $new; pre-upgrade backup $b"
+}
+
+# rollback: go back to the previous image. The pre-upgrade backup is restored through the
+# K2-aware image (the current one unless RESTORE_IMAGE is set), never by copying directories.
+cmd_rollback() {
+	load_env
+	local prev=${SANGUINE_PREVIOUS_IMAGE:-} b k2=${RESTORE_IMAGE:-$SANGUINE_IMAGE}
+	[[ -n $prev ]] || die "no previous image recorded"
+	b=$(backup_arg "${1:-${SANGUINE_UPGRADE_BACKUP:-}}")
+	tool verify-backup "/backups/$b" >&2
+	restore_into_new "$b" "$k2"
+	set_env SANGUINE_PREVIOUS_IMAGE "$SANGUINE_IMAGE"
+	set_env SANGUINE_IMAGE "$prev"
+	cmd_up
+	say "rolled back to $prev on a restore of $b made by $k2"
+	repair_notice
+}
+
+# import FILE.epub...: incremental EPUB-only import while the server is stopped (it holds the lock).
+# Each book commits on its own; a damaged file fails alone and the exit status is 1.
+# For the first seed, restore the offline import's verified backup instead (README: Seed).
+stage_and_import() { # stage_and_import BATCH FILE...: distinct staged names; mapping printed to stderr
+	local batch=$1 i=0 f names=(); shift
+	install -d -m 0700 -o 10001 -g 10001 "$batch" || return 1
+	for f in "$@"; do
+		i=$((i + 1))
+		install -m 0400 -o 10001 -g 10001 "$f" "$batch/$i.epub" || return 1
+		say "staged $i.epub <- $f"
+		names+=("/import/${batch##*/}/$i.epub")
+	done
+	tool import "${names[@]}"
+}
+
+cmd_import() {
+	load_env
+	(( $# )) || die "import needs EPUB files"
+	local f
+	for f in "$@"; do
+		[[ -f $f && ${f,,} == *.epub ]] || die "$f is not an .epub file"
+	done
+	local batch; batch="$ROOT/import/$(stamp)-$$"
+	dc stop -t 20 sanguine caddy
+	# Always remove the staged copies and start the server again, even on failure or interrupt.
+	trap 'rm -rf "$batch"; cmd_up' INT TERM
+	local rc=0; stage_and_import "$batch" "$@" || rc=$?
+	trap - INT TERM
+	rm -rf "$batch"
+	cmd_up
+	return "$rc"
+}
+
+cmd_renew_cert() { # renew-cert: reissue the certificate for the same key; the pin does not change
+	load_env
+	issue_cert "$(host_of "$SANGUINE_HTTPS_ORIGIN")"
+	dc restart caddy
+	wait_healthy
+}
+
+cmd_expose() { # expose: tailnet-only TCP forward with PROXY protocol v2 (live change; needs approval)
+	load_env
+	local p; p=$(port_of "$SANGUINE_HTTPS_ORIGIN")
+	tailscale serve --bg --tcp="$p" --proxy-protocol=2 "tcp://127.0.0.1:${SANGUINE_TLS_PORT:-$TLS_PORT_DEFAULT}"
+	tailscale serve status
+}
+cmd_unexpose() { load_env; tailscale serve --tcp="$(port_of "$SANGUINE_HTTPS_ORIGIN")" off; }
+
+verb=${1:-}; shift || true
+case $verb in
+	init|build|use|up|down|restart|status|logs|check|backup|restore|upgrade|rollback|import|expose|unexpose) "cmd_$verb" "$@" ;;
+	approve-owner) cmd_approve_owner "$@" ;;
+	link) cmd_link ;;
+	renew-cert) cmd_renew_cert ;;
+	*) die "usage: sanguinectl init ORIGIN | build [REPO] | use IMAGE | up | down | restart | status | logs [N]
+       | approve-owner [--clear-pending] | link | check | backup | restore BACKUP | upgrade IMAGE | rollback [BACKUP]
+       | import FILE.epub... | renew-cert | expose | unexpose" ;;
+esac

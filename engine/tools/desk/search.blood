@@ -1,0 +1,43 @@
+namespace desk
+
+/// A transient cursor within this book. Reject noncanonical numbers as well as overflow.
+priv fn search_cursor(s: str) -> Option<sanguine.Location> fails { Refused } {
+    if s.is_empty() { return .None }
+    let bad = Refused { reason: "invalid search cursor" }
+    if s.len() > 41 { fail bad }
+    let parts = s.split(":")
+    if parts.len() != 2 { fail bad }
+    let spine = std.num.parse_u64(parts[0]) catch { _ => fail bad }
+    let offset = std.num.parse_u64(parts[1]) catch { _ => fail bad }
+    if s != "$spine:$offset" { fail bad }
+    .Some(sanguine.Location { spine, offset })
+}
+
+/// Both operations borrow only the book. Neither needs the active reader, page buffer or settings.
+priv fn lookup(book: sanguine.Book, q: Request) -> std.bytes.Bytes needs { sanguine.Entries } fails { Refused, sanguine.Unresolved, zip.Error, std.sys.IoError, xml.Error } {
+    let out = std.bytes.Bytes.new()
+    if q.op == "locate" {
+        let .Some(spine) = q.spine else { fail Refused { reason: "locate needs spine" } }
+        let p = book.locate(spine, q.fragment ?? "")?
+        let end = sanguine.Location { spine: p.at.spine, offset: p.chapter_bytes }
+        out.push_str("{\"ok\":true,\"spine\":${p.at.spine},\"offset\":${p.at.offset},\"chapterBytes\":${p.chapter_bytes},")
+        out.push_str("\"progress\":\"${p.at.progress(p.digest)}\",\"endProgress\":\"${end.progress(p.digest)}\"}\n")
+        return out
+    }
+    let .Some(query) = q.query else { fail Refused { reason: "search needs query" } }
+    let cursor = search_cursor(q.cursor ?? "")?
+    let result = book.search(query, q.exact ?? false, q.spine, q.limit ?? sanguine.SEARCH_HITS, cursor)?
+    out.push_str("{\"ok\":true,\"skipped\":${std.json.encode(result.skipped)},\"hits\":[")
+    for i in 0..result.hits.len() {
+        let h = result.hits[i]
+        let end = sanguine.Location { spine: h.at.spine, offset: h.end }
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"spine\":${h.at.spine},\"start\":${h.at.offset},\"end\":${h.end},")
+        out.push_str("\"progress\":\"${h.at.progress(h.digest)}\",\"endProgress\":\"${end.progress(h.digest)}\",")
+        out.push_str("\"openProgress\":\"${h.open_at.progress(h.digest)}\",")
+        out.push_str("\"before\":${std.json.encode(h.before)},\"quote\":${std.json.encode(h.quote)},\"after\":${std.json.encode(h.after)}}")
+    }
+    if result.next is .Some(at) { out.push_str("],\"more\":true,\"cursor\":\"${at.spine}:${at.offset}\"}\n") }
+    else { out.push_str("],\"more\":false,\"cursor\":\"\"}\n") }
+    out
+}

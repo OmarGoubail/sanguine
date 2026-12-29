@@ -1,0 +1,72 @@
+namespace desk
+
+test "a type preview holds the saved passage, matches a reopen and cancels pixel for pixel" {
+    provide { std.sys.Host } {
+        provide { bookfile.Open("bench/controlled/hiawatha.epub") } {
+            let prefix = "assets/fonts/Literata"
+            let sessions: Vec<Session> = []
+            let cache: Option<Counter> = .None
+            let at = "sanguine:1:1:206:704f0fb0dd187d67c6b8b2ef75a175bc9cce2fc9417d5f46d0b69998fcfbf98c"
+            let original = "\"width\":320,\"height\":400,\"size\":20,\"margin\":16"
+            let cancel = "$original,\"family\":\"serif\",\"leading\":1.5,\"justify\":true"
+            let preview = "\"width\":360,\"height\":420,\"size\":22,\"margin\":28,\"family\":\"sans\",\"leading\":1.75,\"justify\":false"
+            let first = answer("{\"op\":\"open\",\"progress\":\"$at\",$original}", mut sessions, mut cache, prefix)
+            assert std.text.from_utf8_lossy(first.view_of()).contains("With their frequent repetitions")
+            let old = sessions[0].reader.count_job()
+            let changed = answer("{\"op\":\"resize\",$preview}", mut sessions, mut cache, prefix)
+            assert std.text.from_utf8_lossy(changed.view_of()).contains(at)
+            assert !sessions[0].reader.count_step(mut old) && sessions[0].reader.page_count() is .None
+            assert sessions[0].reader.contains(206)
+            assert sessions[0].reader.quote(206, 210)? == "With"
+            let fresh: Vec<Session> = []
+            let reopened = answer("{\"op\":\"open\",\"progress\":\"$at\",$preview}", mut fresh, mut cache, prefix)
+            assert std.bytes.eq(changed.view_of(), reopened.view_of())
+            for bad in ["\"family\":\"../file\"", "\"leading\":1.19", "\"leading\":2.01", "\"justify\":1"] {
+                let refused = answer("{\"op\":\"resize\",$original,$bad}", mut sessions, mut cache, prefix)
+                assert std.text.from_utf8_lossy(refused.view_of()).contains("\"ok\":false")
+                assert std.bytes.eq(changed.view_of(), page(mut sessions[0]).view_of())
+            }
+            let restored = answer("{\"op\":\"resize\",$cancel}", mut sessions, mut cache, prefix)
+            assert std.bytes.eq(first.view_of(), restored.view_of())
+            // Going back from a cold resume leaves a short page before the saved passage.
+            let before = answer("{\"op\":\"back\"}", mut sessions, mut cache, prefix)
+            assert !std.text.from_utf8_lossy(before.view_of()).contains("With their frequent repetitions")
+            let _ = answer("{\"op\":\"resize\",$preview}", mut sessions, mut cache, prefix)
+            let canceled = answer("{\"op\":\"resize\",$cancel}", mut sessions, mut cache, prefix)
+            assert std.bytes.eq(before.view_of(), canceled.view_of())
+            assert std.bytes.eq(first.view_of(), answer("{\"op\":\"next\"}", mut sessions, mut cache, prefix).view_of())
+        }
+    }
+}
+
+test "a preview after back back next restores both blank leading lines and the turn boundary" {
+    provide { std.sys.Host, sanguine.InMemory(zip.Archive.new()) } {
+        let prefix = "assets/fonts/Literata"
+        let c = sanguine.Chapter.parse("<body><p>A<br/>B<br/>C<br/>D<br/><br/>F<br/>G<br/>H<br/><br/>J<br/>K<br/>L</p></body>")?
+        let q = Request { op: "resize", width: .Some(320), height: .Some(192), margin: .Some(16.0), size: .Some(20.0),
+            family: .Some("sans"), leading: .Some(2.0), justify: .Some(false) }
+        let s = settings(q)?
+        // Four lines fit. Byte 15 is the blank before J, which the visible text bookmark skips.
+        let r = sanguine.Reader.open_at(move c, family(prefix, "sans")?, s, 15)
+        let at = r.bookmark()
+        let d = Session { reader: move r, book: sanguine.Book { spine: [0] }, settings: s, family: "sans", at, pixels: [] }
+        let last = page(mut d)
+        turn(mut d, true)?
+        let middle = page(mut d)
+        turn(mut d, true)?
+        turn(mut d, false)?
+        assert std.bytes.eq(middle.view_of(), page(mut d).view_of())
+        resize(mut d, q, prefix)?
+        assert std.bytes.eq(middle.view_of(), page(mut d).view_of())
+        let preview = Request { op: "resize", width: .Some(360), height: .Some(200), margin: .Some(16.0), size: .Some(20.0) }
+        resize(mut d, preview, prefix)?
+        assert d.family == "sans" && d.settings.leading == 2.0 && !d.settings.justify
+        preview.leading = .Some(1.3)
+        resize(mut d, preview, prefix)?
+        assert d.family == "sans" && d.settings.leading == 1.3 && !d.settings.justify
+        resize(mut d, q, prefix)?
+        assert std.bytes.eq(middle.view_of(), page(mut d).view_of())
+        turn(mut d, false)?
+        assert std.bytes.eq(last.view_of(), page(mut d).view_of())
+    }
+}

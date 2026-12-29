@@ -1,0 +1,147 @@
+namespace sanguine_server
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct GrantInput {
+    name: Option<str> = .None, operations: Option<Vec<str>> = .None,
+    editions: Option<Vec<str>> = .None, collection: Option<i64> = .None, all: bool = false,
+    expires_in: Option<i64> = .None,
+}
+
+@derive(std.Json)
+priv struct GrantInfo { id: str, name: str, operations: Vec<str>, editions: i64, expires: str, connected: bool, revoked: bool, last4: str }
+@derive(std.Json)
+priv struct GrantList { agents: Vec<GrantInfo> }
+@derive(std.Json)
+priv struct NewGrant { code: str, grant: GrantInfo }
+@derive(std.Json)
+priv struct ConnectCode { code: str }
+@derive(std.Json)
+priv struct Connected { token: str, grant: GrantInfo }
+@derive(std.Json)
+priv struct Activity { name: str, operation: str, book: Option<i64>, status: i64, at: str }
+@derive(std.Json)
+priv struct ActivityList { activity: Vec<Activity> }
+
+priv const GRANTS: str = "SELECT p.id,p.name,a.operations,a.expires_at,a.last4,p.revoked_at,(SELECT count(*) FROM agent_editions e WHERE e.agent=p.id) FROM principals p JOIN agents a ON a.principal_id=p.id"
+
+priv fn grant_at(rows: bsqlite.RowSet, r: u64) -> GrantInfo {
+    let last4 = cell_str(rows,r,4)
+    let revoked = !cell_null(rows,r,5)
+    GrantInfo { id: cell_str(rows,r,0), name: cell_str(rows,r,1), operations: decode_strs(cell_str(rows,r,2)),
+        editions: cell_int(rows,r,6), expires: timestamp(cell_int(rows,r,3)), connected: !last4.is_empty() && !revoked, revoked, last4 }
+}
+
+priv fn grant_info(mut db: bsqlite.Database, id: str) -> GrantInfo needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let rows = db.query_params("$GRANTS WHERE p.id=?", [txt(id)])?
+    if rows.len() == 0 { fail reject(404, "not_found") }
+    grant_at(rows, 0)
+}
+
+priv fn log_activity(mut db: bsqlite.Database, agent: str, operation: str, book: i64, status: u16, now: i64)
+    needs { std.sys.Fs } fails { bsqlite.Error } {
+    let row = db.query_params("SELECT name FROM principals WHERE id=?", [txt(agent)])?
+    let _ = db.exec_params("INSERT INTO activity(agent,name,operation,book,status,at) VALUES (?,?,?,?,?,?)",
+        [txt(agent), txt(cell_str(row,0,0)), txt(operation), if book > 0 { int(book) } else { null() }, int(status.to_i64()), int(now)])?
+}
+
+/// Resolve a selection exactly once. Future imports and collection changes cannot expand it.
+priv fn set_scope(mut db: bsqlite.Database, agent: str, input: GrantInput) needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let _ = db.exec_params("DELETE FROM agent_editions WHERE agent=?", [txt(agent)])?
+    if input.editions is .Some(editions) {
+        if input.all || input.collection.is_some() { fail reject(422, "ambiguous_scope") }
+        for edition in editions {
+            if !is_hex(edition, 64) || scalar_int(mut db, "SELECT count(*) FROM books WHERE epub=? AND trashed_at IS NULL", [txt(edition)])? != 1 {
+                fail reject(422, "unknown_edition")
+            }
+            let _ = db.exec_params("INSERT OR IGNORE INTO agent_editions VALUES (?,?)", [txt(agent), txt(edition)])?
+        }
+    } else if input.collection is .Some(collection) {
+        if input.all { fail reject(422, "ambiguous_scope") }
+        let books = db.query_params("SELECT b.epub FROM books b JOIN memberships m ON b.id=m.book_id JOIN collections c ON m.collection_id=c.id WHERE c.id=? AND c.trashed_at IS NULL AND b.trashed_at IS NULL", [int(collection)])?
+        if books.len() == 0 { fail reject(422, "empty_collection") }
+        for r in 0..books.len() { let _ = db.exec_params("INSERT INTO agent_editions VALUES (?,?)", [txt(agent), txt(cell_str(books,r,0))])? }
+    } else if input.all {
+        let books = db.query("SELECT epub FROM books WHERE trashed_at IS NULL")?
+        for r in 0..books.len() { let _ = db.exec_params("INSERT INTO agent_editions VALUES (?,?)", [txt(agent), txt(cell_str(books,r,0))])? }
+    } else { fail reject(422, "scope_required") }
+}
+
+priv fn connect_agent(mut db: bsqlite.Database, req: http.Request, now: i64) -> http.Response
+    needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, Reject } {
+    // Loopback has one client address. Its 10/minute ceiling also bounds the server total.
+    if attempts(mut db, "connect", now - 60)? >= 10 || attempts(mut db, "locked", now - 600)? > 0 { fail reject(429, "rate_limited") }
+    record_attempt(mut db, "connect", now)?
+    let input = std.json.decode_bytes<ConnectCode>(req.body_bytes()) ?? ConnectCode { code: "" }
+    let hash = sha256_hex(normalize_code(input.code))
+    let row = db.query_params("SELECT c.agent,c.code_hash,c.used,c.expires_at,a.expires_at,p.revoked_at FROM connect_codes c JOIN agents a ON a.principal_id=c.agent JOIN principals p ON p.id=c.agent WHERE c.code_hash=?", [txt(hash)])?
+    let id = cell_str(row,0,0)
+    if !same_secret(hash, cell_str(row,0,1)) || cell_int(row,0,2) != 0 || cell_int(row,0,3) <= now || cell_int(row,0,4) <= now || !cell_null(row,0,5) {
+        if !id.is_empty() { log_activity(mut db, id, "connect", 0, 409, now)? }
+        record_attempt(mut db, "wrong", now)?
+        if attempts(mut db, "wrong", now - 600)? >= 5 { record_attempt(mut db, "locked", now)? }
+        return access_error(409, "code_used")
+    }
+    let token = "sga_${id}_${secret()?}"
+    let _ = db.exec_params("UPDATE connect_codes SET used=1 WHERE code_hash=?", [txt(hash)])?
+    let _ = db.exec_params("UPDATE principals SET token_hash=? WHERE id=?", [txt(sha256_hex(token)), txt(id)])?
+    let _ = db.exec_params("UPDATE agents SET last4=? WHERE principal_id=?", [txt(token[token.len()-4..token.len()]), txt(id)])?
+    log_activity(mut db, id, "connect", 0, 201, now)?
+    json_text(201, std.json.encode(Connected { token, grant: grant_info(mut db, id)? }))
+}
+
+priv fn grant_route(mut db: bsqlite.Database, req: http.Request, owner: str) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, Reject } {
+    let route = req.route_id()
+    let now = now_seconds()
+    let id = req.param(0) ?? ""
+    if route == 45 { return connect_agent(mut db, req, now)? }
+    if route == 41 {
+        let agents: Vec<GrantInfo> = []
+        let rows = db.query("$GRANTS ORDER BY p.created_at,p.id")?
+        for r in 0..rows.len() { agents.push(grant_at(rows, r)) }
+        return ok_json(GrantList { agents })
+    }
+    if route == 44 {
+        let _ = grant_info(mut db, id)?
+        let rows = db.query_params("SELECT name,operation,book,status,at FROM activity WHERE agent=? ORDER BY seq DESC LIMIT 200", [txt(id)])?
+        let activity: Vec<Activity> = []
+        for r in 0..rows.len() {
+            activity.push(Activity { name: cell_str(rows,r,0), operation: cell_str(rows,r,1), book: if cell_null(rows,r,2) { .None } else { .Some(cell_int(rows,r,2)) },
+                status: cell_int(rows,r,3), at: timestamp(cell_int(rows,r,4)) })
+        }
+        return ok_json(ActivityList { activity })
+    }
+    if route == 43 {
+        let resp = revoke(mut db, "agent", id, owner)?
+        if (query_param(query_text(req), "discardDrafts") ?? "") == "1" {
+            let _ = db.exec_params("UPDATE drafts SET status='discarded' WHERE agent=? AND status='pending'", [txt(id)])?
+        }
+        return resp
+    }
+    let input = body_json<GrantInput>(req)?
+    let duration = input.expires_in ?? 86400
+    if duration != 3600 && duration != 86400 && duration != 604800 && duration != 2592000 { fail reject(422, "invalid_expiry") }
+    let ops = input.operations ?? ["books.details", "jackets.draft"]
+    for op in ops {
+        if op != "books.details" && op != "books.contents" && op != "jackets.draft" && op != "paths.draft" { fail reject(422, "invalid_operation") }
+    }
+    if route == 40 {
+        let key = principal_id()?
+        let name = checked_name(input.name ?? "")?
+        let _ = db.exec_params("INSERT INTO principals VALUES (?,'agent',?,NULL,?,NULL,NULL)", [txt(key), txt(name), int(now)])?
+        let _ = db.exec_params("INSERT INTO agents VALUES (?,?,?,'')", [txt(key), txt(json_strs(ops)), int(now + duration)])?
+        set_scope(mut db, key, input)?
+        let _ = db.exec_params("DELETE FROM connect_codes WHERE expires_at<=?", [int(now)])?
+        let code = short_code()?
+        while scalar_int(mut db, "SELECT count(*) FROM connect_codes WHERE code_hash=?", [txt(sha256_hex(code))])? > 0 { code = short_code()? }
+        let _ = db.exec_params("INSERT INTO connect_codes VALUES (?,?,?,0)", [txt(sha256_hex(code)), txt(key), int(now+600)])?
+        return json_text(201, std.json.encode(NewGrant { code: display_code(code), grant: grant_info(mut db,key)? }))
+    }
+    if grant_info(mut db, id)?.revoked { fail reject(409, "grant_revoked") }
+    if input.name is .Some(name) { let _ = db.exec_params("UPDATE principals SET name=? WHERE id=?", [txt(checked_name(name)?), txt(id)])? }
+    if input.operations.is_some() { let _ = db.exec_params("UPDATE agents SET operations=? WHERE principal_id=?", [txt(json_strs(ops)), txt(id)])? }
+    if input.expires_in.is_some() { let _ = db.exec_params("UPDATE agents SET expires_at=? WHERE principal_id=?", [int(now+duration), txt(id)])? }
+    if input.editions.is_some() || input.collection.is_some() || input.all { set_scope(mut db, id, input)? }
+    ok_json(grant_info(mut db, id)?)
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Linked into unsigned Simulator builds only, so Keychain calls do not fail with -34018. Device builds sign normally. -->
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>local.dev.sanguine.reader</string>
+</dict>
+</plist>

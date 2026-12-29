@@ -1,0 +1,233 @@
+namespace sanguine_server
+
+@derive(std.Json)
+priv struct OAuthInput {
+    client_id: str = "", device_name: str = "", device_model: str = "",
+    grant_type: str = "", device_code: str = "", token: str = "",
+}
+
+priv fn oauth_input(req: http.Request) -> OAuthInput fails { Reject } {
+    if req.body_bytes().len > 4096 { fail reject(413, "invalid_request") }
+    let body = std.text.from_utf8_lossy(req.body_bytes())
+    if body.trim().starts_with("{") { return std.json.decode<OAuthInput>(body) ?? fail reject(400, "invalid_request") }
+    OAuthInput { client_id: query_param(body, "client_id") ?? "", device_name: query_param(body, "device_name") ?? "",
+        device_model: query_param(body, "device_model") ?? "", grant_type: query_param(body, "grant_type") ?? "",
+        device_code: query_param(body, "device_code") ?? "", token: query_param(body, "token") ?? "" }
+}
+
+@derive(std.Json)
+priv struct DeviceCode { device_code: str, user_code: str, verification_uri: str, expires_in: i64 = 600, interval: i64 = 5 }
+
+priv fn ask_device(mut db: bsqlite.Database, cfg: ServerCfg, input: OAuthInput, now: i64, ip: str) -> http.Response
+    needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, Reject } {
+    let client = input.client_id
+    if client != "sanguine-desktop" && client != "sanguine-reader" && client != "sanguine-phone" { fail reject(400, "invalid_client") }
+    if cfg.token.is_empty() && owner_count(mut db)? == 0 && (client == "sanguine-reader" || (ip.is_empty() && (cfg.setup_end <= now || cfg.setup_hash.is_empty()))) {
+        fail reject(403, "setup_required")
+    }
+    let name = if input.device_name.is_empty() { client.clone() } else { checked_name(input.device_name)? }
+    if input.device_model.len() > 64 { fail reject(400, "invalid_request") }
+    let _ = db.exec_params("DELETE FROM pairings WHERE expires_at<=?", [int(now - 86400)])?
+    let bucket = if ip.is_empty() { "pair" } else { "pair:$ip" }
+    if attempts(mut db, bucket, now - 3600)? >= 10 ||
+        scalar_int(mut db, "SELECT count(*) FROM pairings WHERE expires_at>? AND state IN ('pending','approved')", [int(now)])? >= 5 ||
+        (!ip.is_empty() && scalar_int(mut db, "SELECT count(*) FROM pairings WHERE ip=? AND expires_at>? AND state IN ('pending','approved')", [txt(ip), int(now)])? >= 2) {
+        fail reject(429, "rate_limited")
+    }
+    record_attempt(mut db, bucket, now)?
+    let code = short_code()?
+    while scalar_int(mut db, "SELECT count(*) FROM pairings WHERE user_code=?", [txt(code)])? > 0 { code = short_code()? }
+    let device_code = secret()?
+    let _ = db.exec_params("INSERT INTO pairings(id,device_code_hash,user_code,client_id,name,model,created_at,expires_at,state,ip) VALUES (?,?,?,?,?,?,?,?,'pending',?)",
+        [txt(principal_id()?), txt(sha256_hex(device_code)), txt(code), txt(client), txt(name), txt(input.device_model), int(now), int(now + 600), txt(ip)])?
+    ok_json(DeviceCode { device_code, user_code: display_code(code), verification_uri: "${cfg.origin}/pair" })
+}
+
+@derive(std.Json)
+priv struct LibraryAddress { name: str = "Sanguine", origins: Vec<str>, pin: str = "" }
+@derive(std.Json)
+priv struct DeviceInfo { device_id: str, name: str, role: str, scopes: Vec<str>, library: LibraryAddress }
+@derive(std.Json)
+priv struct TokenResponse { access_token: str, token_type: str = "Bearer", sanguine: DeviceInfo }
+
+priv fn collect_device(mut db: bsqlite.Database, cfg: ServerCfg, input: OAuthInput, now: i64) -> http.Response
+    needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { bsqlite.Error, Reject } {
+    if input.grant_type != "urn:ietf:params:oauth:grant-type:device_code" { fail reject(400, "unsupported_grant_type") }
+    let hash = sha256_hex(input.device_code)
+    let rows = db.query_params("SELECT id,state,expires_at,decided_by,name,model,scopes,device,issued_at,polled_at,interval_sec,device_code_hash FROM pairings WHERE device_code_hash=? AND client_id=?", [txt(hash), txt(input.client_id)])?
+    if !same_secret(hash, cell_str(rows, 0, 11)) { fail reject(400, "invalid_grant") }
+    let id = cell_str(rows, 0, 0)
+    let state = cell_str(rows, 0, 1)
+    let issued = state == "issued"
+    if issued && now >= cell_int(rows, 0, 8) + 120 { fail reject(400, "invalid_grant") }
+    if !issued && cell_int(rows, 0, 2) <= now { fail reject(400, "expired_token") }
+    if state == "denied" { fail reject(400, "access_denied") }
+    let interval = cell_int(rows, 0, 10)
+    if !cell_null(rows, 0, 9) && now < cell_int(rows, 0, 9) + interval {
+        let _ = db.exec_params("UPDATE pairings SET polled_at=?,interval_sec=? WHERE id=?", [int(now), int(interval + 5), txt(id)])?
+        return access_error(400, "slow_down")
+    }
+    let _ = db.exec_params("UPDATE pairings SET polled_at=? WHERE id=?", [int(now), txt(id)])?
+    if state == "pending" { return access_error(400, "authorization_pending") }
+    if !issued && state != "approved" { fail reject(400, "invalid_grant") }
+    let by = cell_str(rows, 0, 3)
+    let role = if by == "setup" { "owner" } else { "reader" }
+    let scopes = cell_str(rows, 0, 6)
+    let device = if issued { cell_str(rows, 0, 7) } else { principal_id()? }
+    let name = cell_str(rows, 0, 4)
+    let token = "sgd_${device}_${secret()?}"
+    if issued {
+        let active = db.query_params("SELECT name FROM principals WHERE id=? AND revoked_at IS NULL", [txt(device)])?
+        if active.len() == 0 { fail reject(400, "invalid_grant") }
+        name = cell_str(active, 0, 0)
+        let _ = db.exec_params("UPDATE principals SET token_hash=? WHERE id=?", [txt(sha256_hex(token)), txt(device)])?
+    } else {
+        let _ = db.exec_params("INSERT INTO principals VALUES (?,'device',?,?,?,NULL,NULL)", [txt(device), txt(name), txt(sha256_hex(token)), int(now)])?
+        let _ = db.exec_params("INSERT INTO devices VALUES (?,?,?,?,?,?,?,?)", [txt(device), txt(input.client_id), txt(cell_str(rows, 0, 5)), txt(role), txt(scopes), txt(by), int(now), txt(cfg.via())])?
+        let _ = db.exec_params("UPDATE pairings SET state='issued',issued_at=?,device=? WHERE id=?", [int(now), txt(device), txt(id)])?
+        if role == "owner" && std.sys.Stdio.is_tty(1) { out("Owner ${json_str(name)} added\n") }
+    }
+    ok_json(TokenResponse { access_token: token, sanguine: DeviceInfo { device_id: device, name, role,
+        scopes: decode_strs(scopes), library: LibraryAddress { origins: [cfg.origin.clone()], pin: cfg.pin.clone() } } })
+}
+
+@derive(std.Json)
+priv struct SetupInput { setup_code: str, user_code: str }
+@derive(std.Json)
+priv struct PairInfo { id: str, user_code: str, name: str, model: str, client_id: str, ip: str, via: str, age: i64, expires_at: str }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Approval { name: str, scopes: Vec<str> = ["books", "sync"], held: bool = false }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Rename { name: str }
+@derive(std.Json)
+priv struct DeviceRow { id: str, name: str, role: str, scopes: Vec<str>, model: str, client_id: str, approved_by: str, last_seen_at: str, last_seen_via: str }
+@derive(std.Json)
+priv struct Devices { devices: Vec<DeviceRow> }
+
+// The operator must match the code on the device. Do not hold a write lock
+// while waiting for confirmation: the chosen request may expire or be denied.
+priv fn approve_owner(p: Paths, clear_pending: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Usage, std.sys.IoError, bsqlite.Error } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { fail Usage { message: "owner approval needs a terminal" } }
+    if clear_pending { out("Type yes to deny all unanswered private pairing requests: ") }
+    else { out("Enter the code shown on your device: ") }
+    let input = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in_max(mut input, 32)?
+    let db = open_db(p)?
+    defer bsqlite.Database.close(move db)
+    if clear_pending {
+        if (input.to_str() ?? "").trim() != "yes" { fail Usage { message: "clearing cancelled" } }
+        let n = db.exec_params("UPDATE pairings SET state='denied',decided_by='setup' WHERE ip!='' AND state='pending' AND expires_at>?", [int(now_seconds())])?
+        out("Denied $n unanswered requests.\n")
+        return
+    }
+    let code = normalize_code((input.to_str() ?? "").trim())
+    let row = db.query_params("SELECT id,name,model,client_id,ip FROM pairings WHERE user_code=? AND ip!='' AND state='pending' AND expires_at>? AND client_id IN ('sanguine-phone','sanguine-desktop')", [txt(code), int(now_seconds())])?
+    if row.len() != 1 { fail Usage { message: "no matching private pairing is waiting" } }
+    out("Device: ${json_str(cell_str(row,0,1))}  Model: ${json_str(cell_str(row,0,2))}\nClient: ${cell_str(row,0,3)}  Address: ${cell_str(row,0,4)} (public)\n")
+    out("Check ${display_code(code)} on that device. Type yes to grant owner access: ")
+    let confirm = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in_max(mut confirm, 16)?
+    if (confirm.to_str() ?? "").trim() != "yes" { fail Usage { message: "owner approval cancelled" } }
+    let n = db.exec_params("UPDATE pairings SET state='approved',decided_by='setup',scopes=? WHERE id=? AND user_code=? AND state='pending' AND expires_at>?",
+        [txt(json_strs(["books","sync","import","devices"])), txt(cell_str(row,0,0)), txt(code), int(now_seconds())])?
+    if n != 1 { fail Usage { message: "pairing ended before approval" } }
+    out("Approved. Finish pairing on your device.\n")
+}
+
+priv fn device_route(mut db: bsqlite.Database, cfg: ServerCfg, req: http.Request, who: str, ip: str) -> http.Response
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { bsqlite.Error, Reject } {
+    let route = req.route_id()
+    let now = now_seconds()
+    let id = req.param(0) ?? ""
+    if route == 30 { return ask_device(mut db, cfg, oauth_input(req)?, now, ip)? }
+    if route == 31 {
+        if !ip.is_empty() {
+            let key = "poll:$ip"
+            if attempts(mut db, key, now - 60)? >= 60 { return access_error(429, "rate_limited") }
+            record_attempt(mut db, key, now)?
+            // Commit the address budget for invalid codes as well as valid polls.
+            return try { collect_device(mut db, cfg, oauth_input(req)?, now)? } catch {
+                Reject { status: 400, message } => access_error(400, message),
+                e => fail e,
+            }
+        }
+        return collect_device(mut db, cfg, oauth_input(req)?, now)?
+    }
+    if route == 32 {
+        if now >= cfg.setup_end || cfg.setup_hash.is_empty() || attempts(mut db, "spent", now - 900)? > 0 { fail reject(403, "setup_required") }
+        if attempts(mut db, "setup", now - 900)? >= 5 { fail reject(429, "setup_locked") }
+        let input = std.json.decode_bytes<SetupInput>(req.body_bytes()) ?? fail reject(400, "invalid_request")
+        if !same_secret(sha256_hex(normalize_code(input.setup_code)), cfg.setup_hash) {
+            record_attempt(mut db, "setup", now)?
+            return access_error(403, "invalid_code")
+        }
+        let code = normalize_code(input.user_code)
+        let row = db.query_params("SELECT id FROM pairings WHERE user_code=? AND state='pending' AND expires_at>? AND client_id IN ('sanguine-phone','sanguine-desktop')", [txt(code), int(now)])?
+        if row.len() == 0 { fail reject(404, "not_found") }
+        let _ = db.exec_params("UPDATE pairings SET state='approved',decided_by='setup',scopes=? WHERE id=?", [txt(json_strs(["books","sync","import","devices"])), txt(cell_str(row, 0, 0))])?
+        record_attempt(mut db, "spent", now)?
+        return json_text(200, r#"{"state":"approved"}"#)
+    }
+    if route == 33 {
+        let key = "lookup:$who"
+        if attempts(mut db, key, now - 600)? >= 5 { fail reject(429, "rate_limited") }
+        let code = normalize_code(query_param(query_text(req), "code") ?? "")
+        let row = db.query_params("SELECT id,name,model,client_id,created_at,expires_at,state,ip FROM pairings WHERE user_code=?", [txt(code)])?
+        if row.len() == 0 { record_attempt(mut db, key, now)?; return access_error(404, "not_found") }
+        if cell_str(row, 0, 6) != "pending" || cell_int(row, 0, 5) <= now { fail reject(410, "pairing_ended") }
+        return ok_json(PairInfo { id: cell_str(row, 0, 0), user_code: display_code(code), name: cell_str(row, 0, 1), model: cell_str(row, 0, 2),
+            ip: if ip.is_empty() { "127.0.0.1" } else { cell_str(row, 0, 7) }, via: cfg.via(),
+            client_id: cell_str(row, 0, 3), age: now - cell_int(row, 0, 4), expires_at: timestamp(cell_int(row, 0, 5)) })
+    }
+    if route == 34 || route == 35 {
+        let row = db.query_params("SELECT state,name,scopes,expires_at,decided_by FROM pairings WHERE id=?", [txt(id)])?
+        if row.len() == 0 { fail reject(404, "not_found") }
+        if now >= cell_int(row, 0, 3) { fail reject(410, "pairing_ended") }
+        let state = cell_str(row, 0, 0)
+        let decision = if route == 34 { "approved" } else { "denied" }
+        let name = cell_str(row, 0, 1)
+        let scopes: Vec<str> = []
+        if route == 34 {
+            let input = body_json<Approval>(req)?
+            if !ip.is_empty() && !input.held { fail reject(422, "held_required") }
+            name = checked_name(input.name)?
+            scopes.push("books")
+            for s in input.scopes {
+                if s != "books" && s != "sync" && s != "import" { fail reject(422, "invalid_scope") }
+                if !scopes.contains(s) { scopes.push(s.clone()) }
+            }
+        }
+        if state == "pending" {
+            let _ = db.exec_params("UPDATE pairings SET state=?,name=?,scopes=?,decided_by=? WHERE id=?", [txt(decision), txt(name), txt(json_strs(scopes)), txt(who), txt(id)])?
+        } else if (state != decision && !(state == "issued" && route == 34)) || name != cell_str(row, 0, 1) || json_strs(scopes) != cell_str(row, 0, 2) || cell_str(row, 0, 4) != who {
+            fail reject(409, "already_decided")
+        }
+        return json_text(200, "{\"state\":\"$decision\"}")
+    }
+    if route == 36 {
+        let rows = db.query("SELECT p.id,p.name,d.role,d.scopes,d.model,d.client_id,d.approved_by,d.last_seen_at,d.last_seen_via FROM principals p JOIN devices d ON p.id=d.principal_id WHERE p.revoked_at IS NULL ORDER BY p.created_at,p.id")?
+        let devices: Vec<DeviceRow> = []
+        for r in 0..rows.len() {
+            devices.push(DeviceRow { id: cell_str(rows,r,0), name: cell_str(rows,r,1), role: cell_str(rows,r,2), scopes: decode_strs(cell_str(rows,r,3)), model: cell_str(rows,r,4),
+                client_id: cell_str(rows,r,5), approved_by: cell_str(rows,r,6), last_seen_at: timestamp(cell_int(rows,r,7)), last_seen_via: cell_str(rows,r,8) })
+        }
+        return ok_json(Devices { devices })
+    }
+    if route == 37 {
+        let change = body_json<Rename>(req)?
+        let n = db.exec_params("UPDATE principals SET name=? WHERE id=? AND kind='device' AND revoked_at IS NULL", [txt(checked_name(change.name)?), txt(id)])?
+        if n == 0 { fail reject(404, "not_found") }
+        return ok_json(change)
+    }
+    if route == 39 {
+        let input = oauth_input(req)?
+        if req.header("authorization") is .Some(auth) {
+            if !same_secret("Bearer ${input.token}", auth) { fail reject(403, "device_mismatch") }
+        }
+        let _ = revoke(mut db, "device", who, who)?
+        return http.Response.text(200, "")
+    }
+    revoke(mut db, "device", id, who)?
+}

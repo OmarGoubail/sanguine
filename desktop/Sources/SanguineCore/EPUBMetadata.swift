@@ -126,7 +126,7 @@ private extension Data {
 }
 
 /// Finds the package document path in `META-INF/container.xml`.
-private final class RootfileFinder: NSObject, XMLParserDelegate {
+final class RootfileFinder: NSObject, XMLParserDelegate {
     var path: String?
 
     static func find(_ xml: Data) -> String? {

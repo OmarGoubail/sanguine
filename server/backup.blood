@@ -1,6 +1,7 @@
 namespace sanguine_server
 
-priv const TABLES: [str; 11] = ["meta", "blobs", "books", "collections", "memberships", "history", "changes", "heads", "aliases", "unmatched", "receipts"]
+priv const TABLES: [str; 20] = ["meta", "blobs", "books", "collections", "memberships", "history", "changes", "heads", "aliases", "unmatched", "receipts",
+    "principals", "devices", "agents", "agent_editions", "activity", "drafts", "jackets", "decisions", "decision_items"]
 
 @derive(std.Json, Eq, Show)
 pub struct TableSum { name: str, rows: i64, sha256: str }
@@ -61,7 +62,7 @@ pub fn table_sum(mut db: bsqlite.Database, table: str) -> TableSum needs { std.s
 /// Copies every row of `table` from `src` to `dst` in row order, a page at a time. Tables keyed by an integer ID
 /// keep their IDs; other tables keep their order, which is what the content hash compares.
 priv fn copy_table(mut src: bsqlite.Database, mut dst: bsqlite.Database, table: str) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let cols = columns(mut src, table)?
+    let cols = columns(mut dst, table)?
     let marks: Vec<str> = []
     for _ in cols { marks.push("?") }
     let insert = "INSERT INTO $table(${std.text.join(cols, ", ")}) VALUES (${std.text.join(marks, ",")})"
@@ -80,7 +81,11 @@ priv fn copy_table(mut src: bsqlite.Database, mut dst: bsqlite.Database, table: 
 
 priv fn read_manifest_parts(mut db: bsqlite.Database, created: str) -> Manifest needs { std.sys.Fs } fails { bsqlite.Error } {
     let tables: Vec<TableSum> = []
-    for t in TABLES { tables.push(table_sum(mut db, t)?) }
+    let legacy = meta_value(mut db, "schema")? == "1"
+    for t in TABLES {
+        if legacy && t == "principals" { break }
+        tables.push(table_sum(mut db, t)?)
+    }
     let blobs_digest = {
         let none: Vec<bsqlite.OwnedVal> = []
         let rows = db.query_params("SELECT sha256 FROM blobs ORDER BY sha256", none.view_of())?
@@ -108,7 +113,16 @@ pub fn backup(p: Paths, dest: str, at: str) -> BackupReport needs { std.sys.Fs }
     defer bsqlite.Database.close(move dst)
     let _ = dst.exec(SCHEMA)?
     let _ = dst.exec("BEGIN IMMEDIATE")?
-    for t in TABLES { copy_table(mut src, mut dst, t)? }
+    for t in manifest.tables { copy_table(mut src, mut dst, t.name)? }
+    // A snapshot predates future revocations. Keep the roster and audit trail,
+    // but never put a usable credential into a restorable snapshot.
+    if meta_value(mut src, "schema")? != "1" {
+        let created = std.time.parse_rfc3339(at) ?? fail reject(500, "Invalid backup time")
+        let _ = dst.exec_params("UPDATE principals SET token_hash=NULL,revoked_at=coalesce(revoked_at,?),revoked_by=coalesce(revoked_by,'backup')", [int(created.ns / 1_000_000_000)])?
+        for i in 0..manifest.tables.len() {
+            if manifest.tables[i].name == "principals" { manifest.tables[i] = table_sum(mut dst, "principals")? }
+        }
+    }
     let _ = dst.exec("COMMIT")?
     let none: Vec<bsqlite.OwnedVal> = []
     let blobs = src.query_params("SELECT sha256 FROM blobs ORDER BY sha256", none.view_of())?
@@ -134,7 +148,16 @@ pub fn verify_copy(p: Paths, manifest: Manifest) -> BackupReport needs { std.sys
     defer bsqlite.Database.close(move db)
     let _ = db.exec("BEGIN")?
     let now = read_manifest_parts(mut db, manifest.created)?
+    if meta_value(mut db, "schema")? != "1" {
+        if scalar_int(mut db, "SELECT count(*) FROM principals WHERE token_hash IS NOT NULL OR revoked_at IS NULL", [])? != 0 {
+            problems.push("backup contains active credentials")
+        }
+        for name in ["pairings", "connect_codes", "attempts"] {
+            if scalar_int(mut db, "SELECT count(*) FROM $name", [])? != 0 { problems.push("backup contains transient $name") }
+        }
+    }
     let _ = db.exec("COMMIT")?
+    if now.tables.len() != manifest.tables.len() { problems.push("table count differs") }
     for i in 0..manifest.tables.len() {
         let want = manifest.tables[i]
         let got = now.tables.get_cloned(i) ?? TableSum { name: "", rows: -1, sha256: "" }
@@ -153,7 +176,7 @@ pub fn read_manifest(dir: str) -> Manifest needs { std.sys.Fs } fails { std.sys.
 
 /// Restores a verified backup into `dest`, a new directory, then checks the result against the manifest.
 /// It never writes over an existing library.
-pub fn restore(backup_dir: str, dest: str) -> BackupReport needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError, Reject } {
+pub fn restore(backup_dir: str, dest: str) -> BackupReport needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject } {
     if std.sys.Fs.exists(dest)? { fail reject(409, "$dest already exists; restore into a new directory") }
     let manifest = read_manifest(backup_dir)?
     let source = verify_copy(Paths { data: backup_dir.clone() }, manifest)?
@@ -162,7 +185,32 @@ pub fn restore(backup_dir: str, dest: str) -> BackupReport needs { std.sys.Fs } 
     let out = Paths { data: dest.clone() }
     std.sys.Fs.create_dir_mode(dest, 0o700u32)?
     std.sys.Fs.create_dir_mode(out.blobs(), 0o700u32)?
-    std.sys.Fs.write_durable(out.db(), std.sys.Fs.read(src.db())?.view_of(), std.os.SyncMode.Stable)?
+    // Rebuild only verified tables. In particular, a schema-1 manifest cannot
+    // authorize any principal or pairing table present in the source file.
+    {
+        let input = bsqlite.Database.open(src.db())?
+        defer bsqlite.Database.close(move input)
+        let dst = bsqlite.Database.open_rw(out.db())?
+        defer bsqlite.Database.close(move dst)
+        let _ = input.exec("BEGIN")?
+        let _ = dst.exec(SCHEMA)?
+        let _ = dst.exec("BEGIN IMMEDIATE")?
+        for t in source.manifest.tables { copy_table(mut input, mut dst, t.name)? }
+        if scalar_int(mut dst, "SELECT count(*) FROM principals WHERE token_hash IS NOT NULL OR revoked_at IS NULL", [])? != 0 {
+            fail reject(422, "backup contains active credentials")
+        }
+        // Check the copied metadata before changing it. A restored log can reuse any
+        // revision, so retain the first generation as identity and rotate the cursor prefix.
+        if table_sum(mut dst, "meta")? != manifest.tables[0] || !is_uuid(manifest.generation) {
+            fail reject(422, "invalid backup metadata")
+        }
+        let _ = dst.exec_params("INSERT OR IGNORE INTO meta VALUES ('library_id', ?)", [txt(manifest.generation)])?
+        manifest.generation = new_generation()?
+        let _ = dst.exec_params("UPDATE meta SET value=? WHERE key='generation'", [txt(manifest.generation)])?
+        manifest.tables[0] = table_sum(mut dst, "meta")?
+        let _ = dst.exec("COMMIT")?
+        let _ = input.exec("COMMIT")?
+    }
     for prefix in std.sys.Fs.list(src.blobs())? {
         std.sys.Fs.create_dir_mode("${out.blobs()}/${prefix.name}", 0o700u32)?
         for f in std.sys.Fs.list("${src.blobs()}/${prefix.name}")? {

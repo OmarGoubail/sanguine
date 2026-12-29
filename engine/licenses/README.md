@@ -2,9 +2,11 @@
 
 | Package | Origin | Commit | License |
 | --- | --- | --- | --- |
+| `pkg/sanguine/search.blood` | [bgrep 0.1.9 in Blood v0.0.23, `next_fold_byte_hit256`](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/apps/bgrep/prefilter/fold.blood#L5-L49), adapted 32-byte loop only | f3fc22c | MIT, `bgrep-MIT.txt` |
 | `pkg/otf`, `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | jmorrell/typst-blood | 60c2e16 | Apache-2.0, see its NOTICE |
 | `pkg/raster` | jmorrell/typst-blood, `pkg/render/src/pixglyph.blood` | 60c2e16 | Apache-2.0, see its NOTICE |
 | `assets/fonts/Literata-*` | The Literata Project | | SIL Open Font License 1.1 |
+| `assets/fonts/FiraSans-*` | Fira Sans 4.203, unmodified [Google Fonts files](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/firasans) | d50d12f | SIL Open Font License 1.1, see `OFL-FiraSans.txt` |
 | `assets/fonts/test/NotoSerifJPSubset-Regular.ttf` | A CID-keyed CFF subset of Noto Serif CJK JP (Adobe, Google), made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-NotoSerifCJK.txt` |
 | `assets/fonts/test/Fira*` | Subsets of Fira Sans (Mozilla, Telefonica, Carrois, bBox Type), made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-FiraSans.txt` |
 | `assets/fonts/test/Noto*` | Noto Sans Armenian, Noto Sans Georgian (Noto Project Authors), a subset of Noto Serif Armenian and a Han subset of Noto Sans CJK (Adobe), subsets made with fontTools `pyftsubset` | | SIL Open Font License 1.1, see `OFL-Noto.txt` |

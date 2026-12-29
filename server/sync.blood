@@ -91,7 +91,8 @@ pub fn changes_page(mut db: bsqlite.Database, cursor: str, limit: i64) -> str ne
         last = c.revision
         items.push(change_json(c))
     }
-    "{\"items\":[${std.text.join(items, ",")}],\"cursor\":${json_str("$generation:$last")},\"more\":${if rows.len() > count { "true" } else { "false" }}}"
+    let library = meta_value(mut db, "library_id")?
+    "{\"items\":[${std.text.join(items, ",")}],\"cursor\":${json_str("$generation:$last")},\"libraryID\":${json_str(library)},\"more\":${if rows.len() > count { "true" } else { "false" }}}"
 }
 
 /// `(key, JSON text)` for each member of an object, in order; empty for anything else.
@@ -255,7 +256,7 @@ priv fn compatible(mut db: bsqlite.Database, kind: str, action: str, base_revisi
 
 /// Applies one device operation. Returns the receipt as JSON: the change it made, or the original change when the
 /// same operation ID and payload arrive again. A stale edit becomes a `conflictOnly` change for review.
-pub fn receive_operation(mut db: bsqlite.Database, body: [u8]) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, Reject } {
+pub fn receive_operation(mut db: bsqlite.Database, body: [u8], bound_device: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, Reject } {
     let op = std.json.Value.parse_bytes(body) ?? fail reject(422, "Expected an operation object")
     if !op.is_object() { fail reject(422, "Expected an operation object") }
     only_keys(op, ["operationID", "deviceID", "entityID", "baseRevision", "kind", "action", "edition", "patch"], "operation")?
@@ -282,6 +283,8 @@ pub fn receive_operation(mut db: bsqlite.Database, body: [u8]) -> str needs { st
         let c = change_by_revision(mut db, cell_int(old, 0, 1))? ?? fail reject(500, "Receipt without change")
         return change_json(Change { operation_id: operation_id.clone(), ..c })
     }
+    // A newly paired reader may recover a lost receipt, never submit a new write as its old identity.
+    if !bound_device.is_empty() && bound_device != device { fail reject(403, "device_mismatch") }
 
     let patch: std.json.Value = std.json.Value.Null
     if op.get_view("patch") is .Some(p) { patch = p.to_owned() }

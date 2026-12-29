@@ -108,6 +108,27 @@ pub fn Reader.bookmark(r: Reader) -> Location {
     Location { spine: r.spine, offset }
 }
 
+/// The exact page and turn history for a reversible reflow. A bookmark alone misses leading blank lines
+/// and the end of a short page built backwards. These cursors belong only to this reader and layout.
+pub struct PageState {
+    priv start: Cursor, priv end: Cursor,
+    priv history: Vec<Cursor>, priv earlier: Vec<Cursor>, priv previous: Vec<u64>,
+}
+
+/// Move the turn stacks out before the first preview instead of cloning them on every resize.
+pub fn Reader.take_page_state(mut r: Reader) -> PageState {
+    PageState { start: r.start, end: r.end, history: std.mem.take(mut r.history),
+        earlier: std.mem.take(mut r.earlier), previous: std.mem.take(mut r.previous) }
+}
+
+/// Call only after restoring the same settings and family, without intervening navigation.
+pub fn Reader.restore_page_state(mut r: Reader, move page: PageState) {
+    if !r.chapter.blocks.is_empty() { show_page(mut r, page.start, page.end) }
+    r.history = move page.history
+    r.earlier = move page.earlier
+    r.previous = move page.previous
+}
+
 /// Cross a spine boundary only when the current chapter runs out of pages.
 /// Parse before replacing the current page so an unreadable chapter cannot erase it.
 pub fn Reader.turn(mut r: Reader, book: Book, backwards: bool) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
@@ -319,6 +340,8 @@ priv fn show_page(mut r: Reader, start: Cursor, end: Cursor) {
 
 /// Makes `c` the current chapter, at spine index `spine`, and drops what belonged to the old one.
 priv fn enter_chapter(mut r: Reader, move c: Chapter, spine: u64) needs { Entries } {
+    // Publisher slots can name different faces in the new chapter. Glyphs are keyed by slot.
+    if r.fonts.chapter_fonts && !r.fonts.entries.is_empty() && !c.faces.is_empty() { r.cache = GlyphCache.new() }
     r.fonts.attach(mut c)
     r.cache.leave_chapter(r.chapter.pictures)
     r.chapter = move c
@@ -415,11 +438,16 @@ priv fn hold(mut r: Reader, offset: u64, y: f32) {
 
 /// Changes the reader's family. Publisher faces already loaded and the publisher setting stay, so this reads nothing.
 pub fn Reader.change_font(mut r: Reader, move fonts: Fonts, offset: u64, y: f32) {
+    let s = r.settings
+    r.change_font_and_resize(move fonts, s, offset, y)
+}
+
+/// Applies a font and page settings in one reflow, holding the original byte instead of an intermediate line.
+pub fn Reader.change_font_and_resize(mut r: Reader, move fonts: Fonts, s: Settings, offset: u64, y: f32) {
     r.fonts.replace_reader(move fonts)
     for i in 0..r.returns.len() { r.returns[i].exact = false }
     r.cache = GlyphCache.new()
     r.clear_window()
-    let s = r.settings
     r.resize(s, offset, y)
 }
 
@@ -555,11 +583,34 @@ pub fn Reader.contains(r: Reader, offset: u64) -> bool {
     false
 }
 
-pub fn Reader.forward(mut r: Reader) -> bool {
+/// Canonical forward bookmarks, without picture decoding or a back stack. Return the loaded faces for the
+/// next chapter of this book. A refusal never returns a partial count.
+pub fn Chapter.page_starts(move c: Chapter, move fonts: Fonts, s: Settings) -> (Vec<u64>, Fonts) needs { Entries } fails { BadBook } {
+    let starts: Vec<u64> = []
+    if c.blocks.is_empty() { return (move starts, move fonts) }
+    fonts.attach(mut c)
+    let r = Reader.new(move c, move fonts, s)
+    loop {
+        if starts.len() == 32768 { fail BadBook { reason: "chapter exceeds the pagination limit of 32768 pages" } }
+        starts.push(r.bookmark().offset)
+        if !r.advance(false) { break }
+    }
+    (move starts, move r.fonts)
+}
+
+pub fn Reader.forward(mut r: Reader) -> bool { r.advance(true) }
+
+priv fn Reader.advance(mut r: Reader, remember: bool) -> bool {
     if r.end.block == r.chapter.blocks.len() { return false }
     let next = r.end
-    if r.source.len() > 200000 && next.block != r.start.block { r.clear_window() }
-    if r.earlier.is_empty() { r.history.push(r.start) }
+    if r.source.len() > 200000 && next.block != r.start.block {
+        // A table is shaped as one unit. Evicting between its rows reshapes every cell on each page.
+        let cell = r.chapter.blocks[next.block].cell
+        if cell == 0 || r.chapter.tables[r.chapter.table_cells[(cell - 1).to_u64()].table.to_u64()].from == next.block {
+            r.clear_window()
+        }
+    }
+    if r.earlier.is_empty() { if remember { r.history.push(r.start) } }
     else {
         r.earlier.truncate(r.earlier.len() - 1)
         if !r.earlier.is_empty() {
@@ -770,6 +821,8 @@ pub fn Reader.page_cells(r: Reader) -> Vec<PageCell> {
     let starts: Vec<u64> = []
     let lefts: Vec<f32> = []
     let rights: Vec<f32> = []
+    let previous_top = std.f32.INFINITY
+    let previous_bottom = std.f32.INFINITY
     for i in pg.from.to_u64()..pg.to.to_u64() {
         let at = r.layout.placed[i]
         let line = r.layout.lines[at.line.to_u64()]
@@ -809,12 +862,27 @@ pub fn Reader.page_cells(r: Reader) -> Vec<PageCell> {
             rights[k] = std.f32.max(rights[k], pen.right)
         }
         if starts.is_empty() { continue }
+        let index = r.block_at(starts[0])
         let line_end = if line.glyph_end < para.glyph_end { r.source[line.glyph_end.to_u64()] } else {
-            let block = r.chapter.blocks[r.block_at(starts[0])]
+            let block = r.chapter.blocks[index]
             r.chapter.runs[block.to - 1].end
         }
-        let top = std.f32.floor(at.y - at.size * 1.1 + 0.5).to_i64()
-        let bottom = std.f32.floor(at.y + at.size * 0.4 + 0.5).to_i64()
+        // Invert place_lines using the cached paragraph metrics. Table cells share the table's type size.
+        let step = at.size * r.settings.leading
+        let middle = at.y - at.size * 0.33
+        if para.cell == 0 && r.rows.lookup(index) is .Some(rows) {
+            step = if rows.float { rows.pitch } else { rows.step }
+            middle -= rows.lift
+        }
+        // A shared half-pixel edge must round the same way on both lines despite f32 subtraction.
+        let edge = middle - step * 0.5
+        if std.f32.abs(edge - previous_bottom) < 0.01 { edge = previous_bottom }
+        // The next column on this baseline shares the snapped top, not the bottom.
+        else if std.f32.abs(edge - previous_top) < 0.01 { edge = previous_top }
+        previous_top = edge
+        previous_bottom = middle + step * 0.5
+        let top = std.f32.floor(edge + 0.5).to_i64()
+        let bottom = std.f32.floor(previous_bottom + 0.5).to_i64()
         let row = (i - pg.from.to_u64()).to_u32()
         for k in 0..starts.len() {
             let start = starts[k]

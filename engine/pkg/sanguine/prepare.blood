@@ -144,6 +144,9 @@ pub struct Fonts {
     pub hyphen_id: Vec<u16>
     /// Whether runs that the book's CSS gives a publisher family use it. False keeps every run in the reader's.
     pub publisher: bool
+    /// Select publisher faces independently for each chapter. Install reader fallbacks before the first attach.
+    pub chapter_fonts: bool = false
+    priv visited: u64 = 0
     /// The face whose hyphen a line ending in each face draws: the face itself, or a reader face if it has none.
     priv stand_in: Vec<u8>
     /// Each publisher font file asked for, and its place in `faces`, or 0 when it was refused.

@@ -42,7 +42,7 @@ extension SyncClient {
     /// Records a local highlight change for the server. A delete of a highlight the server never had sends nothing.
     public func queueAnnotation(id: String, edition: String, action: String, patch: [String: Any]?) throws {
         let body = try patch.map { try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) }
-        try mutateState { s in
+        try mutateState(keepLocalIntent: true) { s in
             let e = id.lowercased()
             // In review: the newest intent replaces what the review would send if this Mac's version is kept.
             if s.annConflicts[e] != nil {
@@ -60,7 +60,7 @@ extension SyncClient {
 
     /// `keepMine` sends this Mac's version against the current head. Otherwise the server's version stands.
     public func resolveAnnotation(id: String, keepMine: Bool) throws {
-        try mutateState { s in
+        try mutateState(keepLocalIntent: true) { s in
             guard let c = s.annConflicts[id] else { return }
             s.annConflicts[id] = nil
             if let head = s.annotations[id] { s.annBase[id] = head.revision }
@@ -98,7 +98,9 @@ extension SyncClient {
         var op = snapshot().annInflight[id]
         if op == nil {
             let s = snapshot()
-            guard s.annConflicts[id] == nil, let q = s.annQueued[id] else { return }
+            // A backup may predate the book. Keep its edits locally until that edition returns.
+            guard s.annConflicts[id] == nil, let q = s.annQueued[id],
+                  s.books.values.contains(where: { $0.edition == q.edition && !$0.trashed }) else { return }
             let opID = UUID().uuidString.lowercased()
             var body: [String: Any] = ["operationID": opID, "deviceID": s.deviceID, "entityID": id,
                                        "baseRevision": s.annBase[id] ?? 0, "kind": "annotation", "action": q.action,
@@ -106,11 +108,18 @@ extension SyncClient {
             if let p = q.patch, let obj = try? JSONSerialization.jsonObject(with: p) { body["patch"] = obj }
             let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
             let fresh = PendingAnnotation(operationID: opID, action: q.action, edition: q.edition, patch: q.patch, body: data)
-            // Saved before sending: a lost reply is retried with the same ID and body.
-            try mutateState { s in
-                s.annInflight[id] = fresh
-                if s.annQueued[id] == q { s.annQueued[id] = nil }
+            // Saved before sending: a lost reply is retried with the same ID and body. Claimed under the outbox
+            // lock: an edit a newer pairing decided about (see `OutboxTransfer`) stays queued here, unsent.
+            let root = statePath.deletingLastPathComponent()
+            try OutboxTransfer.locked(root) {
+                guard !OutboxTransfer.taken(root: root, file: statePath, kind: "annQueued", id: id, value: q) else { return }
+                try mutateState { s in
+                    guard s.annQueued[id] == q, s.annInflight[id] == nil, s.annConflicts[id] == nil else { return }
+                    s.annInflight[id] = fresh
+                    s.annQueued[id] = nil
+                }
             }
+            guard snapshot().annInflight[id] == fresh else { return }
             op = fresh
         }
         guard let op else { return }
@@ -120,6 +129,7 @@ extension SyncClient {
                   let revision = r["revision"] as? Int else { throw SyncError.malformed("receipt") }
             let review = (r["conflictOnly"] as? Bool ?? false) || (r["status"] as? String) == "needsReview"
             try mutateState { s in
+                guard s.annInflight[id]?.operationID == op.operationID else { return }
                 s.annInflight[id] = nil
                 if review {
                     s.noteReviewed(op.operationID)
@@ -140,7 +150,7 @@ extension SyncClient {
         // Busy or failing server: keep the request and its ID for the next attempt.
         if SyncError.transient(code) { throw SyncError.offline("server \(code)") }
         // Refused outright: drop this request so later changes can go, keep the local highlight.
-        try mutateState { s in s.annInflight[id] = nil }
+        try mutateState { s in if s.annInflight[id]?.operationID == op.operationID { s.annInflight[id] = nil } }
         throw SyncError.http(code, Self.message(data))
     }
 }

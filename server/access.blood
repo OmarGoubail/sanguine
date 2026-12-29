@@ -1,0 +1,139 @@
+namespace sanguine_server
+
+priv struct Principal { id: str = "", scopes: Vec<str> = [] }
+
+priv fn access_error(status: u16, code: str) -> http.Response {
+    let s = json_str(code)
+    json_text(status, "{\"error\":$s,\"code\":$s,\"message\":$s}")
+}
+
+priv fn timestamp(seconds: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: seconds * 1_000_000_000 })
+}
+
+priv fn secret() -> str needs { std.sys.Random } fails { Reject } {
+    let bytes = std.sys.Random.bytes(32) ?? fail reject(500, "entropy_unavailable")
+    hex(bytes.view_of())
+}
+
+priv fn principal_id() -> str needs { std.sys.Random } fails { Reject } {
+    let id = std.Uuid.v4() ?? fail reject(500, "entropy_unavailable")
+    id.text()
+}
+
+priv fn short_code() -> str needs { std.sys.Random } fails { Reject } {
+    let alphabet = "BCDFGHJKLMNPQRSTVWXZ"
+    let out = std.bytes.Bytes.new()
+    while out.len() < 8 {
+        let bytes = std.sys.Random.bytes(16) ?? fail reject(500, "entropy_unavailable")
+        for b in bytes {
+            if b < 240u8 { out.push_byte(alphabet.byte(b.to_u64() % 20)) }
+            if out.len() == 8 { break }
+        }
+    }
+    out.to_str() ?? fail reject(500, "code_error")
+}
+
+priv fn display_code(code: str) -> str { "${code[0..4]}-${code[4..8]}" }
+priv fn normalize_code(code: str) -> str { std.text.join(code.upper().split("-"), "") }
+
+priv fn checked_name(name: str) -> str fails { Reject } {
+    let n = name.trim()
+    if n.is_empty() || name.len() > 64 { fail reject(422, "invalid_name") }
+    let bytes: [u8] = name
+    for b in bytes { if b < 32 || b == 127 { fail reject(422, "invalid_name") } }
+    n.clone()
+}
+
+priv fn attempts(mut db: bsqlite.Database, key: str, since: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    scalar_int(mut db, "SELECT count(*) FROM attempts WHERE bucket=? AND at>?", [txt(key), int(since)])?
+}
+
+priv fn record_attempt(mut db: bsqlite.Database, key: str, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("DELETE FROM attempts WHERE at<=?", [int(now - 3600)])?
+    let _ = db.exec_params("INSERT INTO attempts VALUES (?,?)", [txt(key), int(now)])?
+}
+
+priv fn owner_count(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    scalar_int(mut db, "SELECT count(*) FROM devices d JOIN principals p ON p.id=d.principal_id WHERE d.role='owner' AND p.revoked_at IS NULL", [])?
+}
+
+priv fn reader_allowed(id: u32, scopes: Vec<str>) -> bool {
+    match id {
+        1 | 2 | 6 | 7 | 8 | 39 => true,
+        11 => scopes.contains("import"),
+        20 | 21 | 62 => scopes.contains("sync"),
+        _ => false,
+    }
+}
+
+/// The dedicated backend already checked the proxy. A direct listener still
+/// requires loopback for paired credentials and never infers TLS from headers.
+priv fn authenticate(mut db: bsqlite.Database, cfg: ServerCfg, req: http.Request) -> Principal
+    needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, Reject } {
+    let id = req.route_id()
+    if id == 0 { return Principal {} }
+    if id >= 22 && id <= 26 {
+        if same_secret(req.header("x-auth-user") ?? "", cfg.reader_user) && same_secret(req.header("x-auth-key") ?? "", cfg.reader_key) {
+            return Principal {}
+        }
+        fail reject(401, "Unauthorized")
+    }
+    let auth = req.header("authorization") ?? ""
+    if id == 39 && auth.is_empty() { auth = "Bearer ${oauth_input(req)?.token}" }
+    let legacy = !cfg.token.is_empty() && same_secret(auth, "Bearer ${cfg.token}")
+    if cfg.proxy_key.is_empty() && (id >= 30 || (!legacy && (auth.starts_with("Bearer sgd_") || auth.starts_with("Bearer sga_")))) {
+        let host = req.header("host") ?? ""
+        if !cfg.local || (host != "127.0.0.1:${cfg.port}" && host != "localhost:${cfg.port}") ||
+            req.header("forwarded").is_some() || req.header("x-forwarded-for").is_some() || req.header("x-forwarded-proto").is_some() {
+            fail reject(403, "tls_required")
+        }
+    }
+    if auth.is_empty() && (id == 30 || id == 31 || id == 32 || id == 45 || id == 58) { return Principal {} }
+    let agent_route_id = id >= 45 && id <= 51
+    if legacy {
+        if agent_route_id { fail reject(401, "agent_required") }
+        if id == 39 { fail reject(401, "device_required") }
+        return Principal { id: "legacy" }
+    }
+    let token = if auth.starts_with("Bearer ") { auth[7..auth.len()].clone() } else { "" }
+    let parts = token.split("_")
+    if parts.len() != 3 || !is_uuid(parts[1]) || !is_hex(parts[2], 64) { fail reject(401, "Unauthorized") }
+    let key = parts[1]
+    let row = db.query_params("SELECT kind,token_hash,revoked_at FROM principals WHERE id=?", [txt(key)])?
+    let agent = cell_str(row, 0, 0) == "agent"
+    if row.len() == 0 || parts[0] != (if agent { "sga" } else { "sgd" }) { fail reject(401, "Unauthorized") }
+    if !same_secret(sha256_hex(token), cell_str(row, 0, 1)) { fail reject(401, "Unauthorized") }
+    if !cell_null(row, 0, 2) { fail reject(401, "grant_revoked") }
+    let now = now_seconds()
+    if agent {
+        if !agent_route_id { fail reject(403, "owner_only") }
+        if id == 45 { fail reject(403, "code_required") }
+        let grant = db.query_params("SELECT operations,expires_at FROM agents WHERE principal_id=?", [txt(key)])?
+        if cell_int(grant, 0, 1) <= now { fail reject(401, "grant_expired") }
+        return Principal { id: key.clone(), scopes: decode_strs(cell_str(grant, 0, 0)) }
+    }
+    if agent_route_id { fail reject(401, "agent_required") }
+    let device = db.query_params("SELECT role,scopes FROM devices WHERE principal_id=?", [txt(key)])?
+    let role = cell_str(device, 0, 0)
+    let scopes = decode_strs(cell_str(device, 0, 1))
+    if role != "owner" && !(role == "reader" && reader_allowed(id, scopes)) { fail reject(403, "owner_only") }
+    let _ = db.exec_params("UPDATE devices SET last_seen_at=?,last_seen_via=? WHERE principal_id=?", [int(now), txt(cfg.via()), txt(key)])?
+    Principal { id: key.clone() }
+}
+
+priv fn revoke(mut db: bsqlite.Database, kind: str, id: str, by: str) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, Reject } {
+    let row = db.query_params("SELECT revoked_at FROM principals WHERE id=? AND kind=?", [txt(id), txt(kind)])?
+    if row.len() == 0 { fail reject(404, "not_found") }
+    if cell_null(row, 0, 0) {
+        if kind == "device" && scalar_int(mut db, "SELECT count(*) FROM devices WHERE principal_id=? AND role='owner'", [txt(id)])? > 0 && owner_count(mut db)? <= 1 {
+            fail reject(409, "last_owner")
+        }
+        // Only the real agent token may learn grant_revoked. Device revocation erases its hash.
+        let _ = db.exec_params("UPDATE principals SET revoked_at=?,revoked_by=?,token_hash=CASE WHEN kind='agent' THEN token_hash END WHERE id=?", [int(now_seconds()), txt(by), txt(id)])?
+        // An uncollected approval is still authority delegated by this device.
+        let _ = db.exec_params("UPDATE pairings SET state='denied' WHERE decided_by=? AND state='approved'", [txt(id)])?
+    }
+    http.Response.text(204, "")
+}

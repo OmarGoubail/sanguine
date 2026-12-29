@@ -1,6 +1,6 @@
 namespace sanguine_server
 
-/// What an EPUB says about itself in its package file. The server reads this once, at import.
+/// Metadata and navigation paths from the package file. No chapter text.
 @derive(Eq, Show)
 pub struct EpubInfo {
     title: str = "",
@@ -15,6 +15,9 @@ pub struct EpubInfo {
     identifiers: Vec<str> = [],
     /// Archive path of the cover picture, when the package names one that exists.
     cover: str = "",
+    spine: Vec<str> = [],
+    nav: str = "",
+    ncx: str = "",
 }
 
 @derive(Show)
@@ -99,7 +102,7 @@ pub fn read_epub(bytes: [u8]) -> EpubInfo fails { BadEpub } {
     let hrefs: Map<str, str> = Map.new()
     let cover_id = ""
     let cover_href = ""
-    let spine_items: u64 = 0
+    let spine_items: Vec<str> = []
     // The element whose text is being collected, and the text so far.
     let open = ""
     let scheme = ""
@@ -125,6 +128,10 @@ pub fn read_epub(bytes: [u8]) -> EpubInfo fails { BadEpub } {
                                 let full = if base.is_empty() { path.clone() } else { std.path.normalize(std.path.join(base, path)) }
                                 if token.attr(buf, "properties") is .Some(props) {
                                     if props.value(buf).split(" ").contains("cover-image") { cover_href = full.clone() }
+                                    if props.value(buf).split(" ").contains("nav") { info.nav = full.clone() }
+                                }
+                                if token.attr(buf, "media-type") is .Some(media) {
+                                    if media.value(buf) == "application/x-dtbncx+xml" { info.ncx = full.clone() }
                                 }
                                 hrefs.insert(id.value(buf), full)
                             }
@@ -138,7 +145,7 @@ pub fn read_epub(bytes: [u8]) -> EpubInfo fails { BadEpub } {
                             else if name == "calibre:series_index" { info.series_index = std.num.parse_f64(content.trim()) ?? 1.0 }
                         }
                     } else if local == "itemref" {
-                        spine_items += 1
+                        spine_items.push(if token.attr(buf, "idref") is .Some(ref) { ref.value(buf) } else { "" })
                     }
                 } else if token.kind is .Text || token.kind is .Cdata {
                     if !open.is_empty() {
@@ -165,7 +172,8 @@ pub fn read_epub(bytes: [u8]) -> EpubInfo fails { BadEpub } {
             .NeedMore | .Eof => break,
         }
     }
-    if spine_items == 0 { fail BadEpub { reason: "package file has an empty spine" } }
+    if spine_items.is_empty() { fail BadEpub { reason: "package file has an empty spine" } }
+    for id in spine_items { info.spine.push(hrefs.lookup(id) ?? "") }
     if cover_href.is_empty() && !cover_id.is_empty() {
         if hrefs.lookup(cover_id) is .Some(h) { cover_href = h }
     }

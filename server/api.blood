@@ -8,9 +8,16 @@ pub struct ServerCfg {
     /// KOSync account for e-readers. `reader_key` is the MD5 hex KOReader sends, and is itself a secret.
     reader_user: str = "",
     reader_key: str = "",
+    local: bool,
+    port: str,
+    origin: str,
+    pin: str,
+    proxy_key: str,
+    setup_hash: str,
+    setup_end: i64,
 }
 
-priv enum Access { Open, App, Reader }
+pub fn ServerCfg.via(cfg: ServerCfg) -> str { if cfg.proxy_key.is_empty() { "lan" } else { "public" } }
 
 @derive(std.Json)
 priv struct ErrorOut { code: i64, message: str }
@@ -21,12 +28,6 @@ priv struct RevertInput { seq: i64, revision: i64 }
 
 @derive(std.Json)
 priv struct StatusOut { books: i64, trashed: i64, collections: i64, changes: i64, generation: str, schema: str }
-
-priv fn route_access(id: u32) -> Access {
-    if id == 0u32 { return .Open }
-    if id >= 22u32 && id <= 26u32 { return .Reader }
-    .App
-}
 
 priv fn error_response(status: u16, message: str) -> http.Response {
     let code: i64 = if status == 401u16 { 2001 } else { 2003 }
@@ -68,27 +69,37 @@ priv fn file_name(b: BookOut) -> str {
     if name.is_empty() { "book-${b.id}.epub" } else { "$name.epub" }
 }
 
-priv fn authorized(cfg: ServerCfg, req: http.Request, access: Access) -> bool {
-    match access {
-        .Open => true,
-        .App => same_secret(req.header("authorization") ?? "", "Bearer ${cfg.token}"),
-        .Reader => same_secret(req.header("x-auth-user") ?? "", cfg.reader_user) && same_secret(req.header("x-auth-key") ?? "", cfg.reader_key),
-    }
-}
-
 /// Runs `route` with the database open and, for writes, inside one immediate transaction. Closing without
 /// `COMMIT` rolls the transaction back, so a refused request leaves no partial change.
 priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, Reject } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { bsqlite.Error, std.sys.IoError, Reject } {
     let id = req.route_id()
-    if id != 11u32 && req.body_bytes().len > 1024u64 * 1024 { fail reject(413, "Request too large") }
+    let ip = ""
+    if !cfg.proxy_key.is_empty() {
+        // This listener has no local requests. Authenticate even health checks and
+        // never use Host or forwarding headers to construct a trusted address.
+        if !same_secret(req.header("x-sanguine-proxy") ?? "", cfg.proxy_key) { fail reject(403, "forbidden") }
+        let source = std.sys.IpAddr.parse_bytes(req.header("x-sanguine-client-ip") ?? "") ?? fail reject(403, "forbidden")
+        ip = source.text()
+        if id == 32 || (id >= 22 && id <= 26) || (id >= 40 && id <= 51) { fail reject(403, "local_only") }
+    } else if req.header("x-sanguine-proxy").is_some() || req.header("x-sanguine-client-ip").is_some() {
+        fail reject(403, "forbidden")
+    }
     let p = cfg.paths
     let db = open_db(p)?
     defer bsqlite.Database.close(move db)
     let q = query_text(req)
     let at = now_text()
-    let write = !(req.method() is .Get)
+    let write = !(req.method() is .Get) || id >= 30 || (req.header("authorization") ?? "").starts_with("Bearer sgd_")
     if write { let _ = db.exec("BEGIN IMMEDIATE")? }
+    let who = authenticate(mut db, cfg, req)?
+    if id != 11u32 && req.body_bytes().len > 1024u64 * 1024 { fail reject(413, "Request too large") }
+    // A restore or a different library can win the race after the client's last GET.
+    // Check before reading receipts or applying edits, in the same transaction.
+    if id == 59 || id == 60 || id == 61 || id == 62 {
+        let expected = req.param(0) ?? ""
+        if !is_uuid(expected) || expected != meta_value(mut db, "generation")? { fail reject(412, "generation_mismatch") }
+    }
     let resp = match id {
         0u32 => json_text(200u16, "{\"ok\":true}"),
         1u32 => {
@@ -134,14 +145,16 @@ priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
         },
         11u32 => ok_json(import_epub(mut db, p, req.body_bytes(), Origin {}, at)?),
         12u32 => ok_json(import_status(mut db, req.param(0) ?? "")?),
-        13u32 => ok_json(list_collections(mut db, (query_param(q, "trashed") ?? "") == "1")?),
-        14u32 => ok_json(create_collection(mut db, body_json<CollectionInput>(req)?.name, at)?),
+        13u32 => ok_json(list_collections(mut db, (query_param(q, "trashed") ?? "") == "1")?)
+            .with_header("x-sanguine-collection-generation", meta_value(mut db, "generation")?),
+        60 | 61 => ok_json(set_membership(mut db, param_id(req, 1)?, param_id(req, 2)?, id == 60, at)?),
+        14 | 59 => ok_json(create_collection(mut db, body_json<CollectionInput>(req)?.name, at)?),
         15u32 => ok_json(rename_collection(mut db, param_id(req, 0)?, body_json<CollectionInput>(req)?, at)?),
         16u32 => ok_json(trash_collection(mut db, param_id(req, 0)?, at)?),
         17u32 => ok_json(restore_collection(mut db, param_id(req, 0)?, at)?),
         18u32 => ok_json(set_membership(mut db, param_id(req, 0)?, param_id(req, 1)?, true, at)?),
         19u32 => ok_json(set_membership(mut db, param_id(req, 0)?, param_id(req, 1)?, false, at)?),
-        20u32 => json_text(200u16, receive_operation(mut db, req.body_bytes())?),
+        20 | 62 => json_text(200u16, receive_operation(mut db, req.body_bytes(), if who.id == "legacy" { "" } else { who.id.clone() })?),
         21u32 => json_text(200u16, changes_page(mut db, query_param(q, "after") ?? "", query_int(q, "limit", 50, 1, 100)?)?),
         22u32 => json_text(200u16, "{\"authorized\":\"OK\"}"),
         23u32 => json_text(200u16, put_kosync(mut db, req.body_bytes(), now_seconds())?),
@@ -161,6 +174,11 @@ priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
         },
         28u32 => ok_json(list_unmatched(mut db)?),
         29u32 => json_text(200u16, link_document(mut db, req.param(0) ?? "", query_int(q, "book", 0, 1, 9_007_199_254_740_991)?)?),
+        30 | 31 | 32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 => device_route(mut db, cfg, req, who.id, ip)?,
+        40 | 41 | 42 | 43 | 44 | 45 => grant_route(mut db, req, who.id)?,
+        46 | 47 | 48 | 49 | 50 | 51 => agent_route(mut db, p, req, who)?,
+        52 | 53 | 54 | 55 | 56 | 57 => review_route(mut db, req)?,
+        58 => http.Response.text(200, "Open Sanguine on your phone"),
         _ => fail reject(404, "Not found"),
     }
     if write { let _ = db.exec("COMMIT")? }
@@ -183,6 +201,10 @@ layer Server(move cfg: ServerCfg): http.App needs { std.sys.Fs, std.sys.Clock, s
         b.add(.Post, "/v1/imports", 11)?
         b.add(.Get, "/v1/imports/{digest}", 12)?
         b.add(.Get, "/v1/collections", 13)?
+        b.add(.Post, "/v1/libraries/{generation}/operations", 62)?
+        b.add(.Post, "/v1/libraries/{generation}/collections", 59)?
+        b.add(.Put, "/v1/libraries/{generation}/collections/{id}/books/{book}", 60)?
+        b.add(.Delete, "/v1/libraries/{generation}/collections/{id}/books/{book}", 61)?
         b.add(.Post, "/v1/collections", 14)?
         b.add(.Patch, "/v1/collections/{id}", 15)?
         b.add(.Delete, "/v1/collections/{id}", 16)?
@@ -199,15 +221,45 @@ layer Server(move cfg: ServerCfg): http.App needs { std.sys.Fs, std.sys.Clock, s
         b.add(.Get, "/v1/status", 27)?
         b.add(.Get, "/v1/unmatched", 28)?
         b.add(.Put, "/v1/documents/{hash}", 29)?
+        b.add(.Post, "/oauth/device_authorization", 30)?
+        b.add(.Post, "/oauth/token", 31)?
+        b.add(.Post, "/v1/setup", 32)?
+        b.add(.Get, "/v1/pairings", 33)?
+        b.add(.Post, "/v1/pairings/{id}/approve", 34)?
+        b.add(.Post, "/v1/pairings/{id}/deny", 35)?
+        b.add(.Get, "/v1/devices", 36)?
+        b.add(.Patch, "/v1/devices/{id}", 37)?
+        b.add(.Delete, "/v1/devices/{id}", 38)?
+        b.add(.Post, "/oauth/revoke", 39)?
+        b.add(.Post, "/v1/agents", 40)?
+        b.add(.Get, "/v1/agents", 41)?
+        b.add(.Patch, "/v1/agents/{id}", 42)?
+        b.add(.Delete, "/v1/agents/{id}", 43)?
+        b.add(.Get, "/v1/agents/{id}/activity", 44)?
+        b.add(.Post, "/v1/agent/connect", 45)?
+        b.add(.Get, "/v1/agent/books", 46)?
+        b.add(.Get, "/v1/agent/books/{id}/contents", 47)?
+        b.add(.Post, "/v1/agent/jackets/drafts", 48)?
+        b.add(.Get, "/v1/agent/jackets/drafts/{id}", 49)?
+        b.add(.Post, "/v1/agent/paths/drafts", 50)?
+        b.add(.Get, "/v1/agent/paths/drafts/{id}", 51)?
+        b.add(.Get, "/v1/jackets/drafts", 52)?
+        b.add(.Post, "/v1/jackets/decisions", 53)?
+        b.add(.Post, "/v1/jackets/decisions/{id}/undo", 54)?
+        b.add(.Put, "/v1/books/{id}/jacket", 55)?
+        b.add(.Get, "/v1/books/{id}/jacket.svg", 56)?
+        b.add(.Get, "/v1/paths/drafts", 57)?
+        b.add(.Get, "/pair", 58)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(answer) {
             return error_response(answer.status, if answer.status == 405u16 { "Method not allowed" } else { "Not found" })
         }
-        if !authorized(cfg, req, route_access(req.route_id())) { return error_response(401, "Unauthorized") }
         try { route(cfg, req)? } catch {
-            Reject { status, message } => error_response(status, message),
+            Reject { status, message } => if req.route_id() >= 30 || status == 403 && req.route_id() != 25 {
+                access_error(status, message)
+            } else { error_response(status, message) },
             std.sys.IoError { .. } => {
                 std.sys.Stdio.eprintln("sanguine: file error on route ${req.route_id()}")
                 error_response(500, "Request failed")

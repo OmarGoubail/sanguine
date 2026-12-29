@@ -93,7 +93,7 @@ struct Palette {
 }
 
 private struct PaletteKey: EnvironmentKey {
-    static let defaultValue = Palette(theme: InkTheme.all[0], soft: false, fine: false, rounded: true)
+    static let defaultValue = Palette(theme: InkTheme.all[0], soft: false, fine: false, rounded: false)
 }
 
 extension EnvironmentValues {

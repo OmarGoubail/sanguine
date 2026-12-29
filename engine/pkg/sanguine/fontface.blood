@@ -246,8 +246,35 @@ pub fn Fonts.hyphen_face(f: Fonts, face: u8) -> u8 { f.stand_in[face.to_u64()] }
 
 /// Adds a publisher face read from `entry`, or refuses it. Returns its place in `faces`, or `.None` when refused.
 priv fn Fonts.load_face(mut f: Fonts, entry: u64, style: u8) -> Option<u8> needs { Entries } {
-    for k in 0..f.entries.len() {
+    let seen = if f.chapter_fonts { f.visited } else { f.entries.len() }
+    for k in 0..seen {
         if f.entries[k] == entry { return if f.slots[k] == 0u8 { .None } else { .Some(f.slots[k]) } }
+    }
+    if f.chapter_fonts {
+        f.visited += 1
+        if seen < f.entries.len() {
+            // Only an identical prefix of requests has the same remaining face and byte budgets.
+            // A face without a hyphen also depends on the style of its first declaration.
+            let slot = f.slots[seen]
+            if f.entries[seen] == entry {
+                if slot == 0u8 { return .None }
+                let hyphen = f.hyphen_face(slot)
+                if hyphen == slot || hyphen == style { return .Some(slot) }
+            }
+            for k in seen..f.slots.len() {
+                let i = f.slots[k].to_u64()
+                if i == 0 { continue }
+                for j in i..f.faces.len() { f.font_bytes -= f.faces[j].data.len() }
+                f.faces.truncate(i)
+                f.space.truncate(i)
+                f.hyphen.truncate(i)
+                f.hyphen_id.truncate(i)
+                f.stand_in.truncate(i)
+                break
+            }
+            f.entries.truncate(seen)
+            f.slots.truncate(seen)
+        }
     }
     let size = Entries.size(entry) ?? std.u64.MAX
     let room = publisher_faces(f) < MAX_BOOK_FACES && size <= MAX_FACE_BYTES && size <= MAX_BOOK_FONT_BYTES - f.font_bytes
@@ -324,6 +351,7 @@ priv fn Fonts.pick(mut f: Fonts, faces: [FontFace], family: u8, style: u8) -> u8
 /// chapter uses none, or the reader turned publisher fonts off, and then nothing is read.
 pub fn Fonts.attach(mut f: Fonts, mut c: Chapter) needs { Entries } {
     c.face_map = []
+    f.visited = 0
     if !f.publisher || c.faces.is_empty() { return }
     let families: u64 = 0
     for face in c.faces { families = std.num.max(families, face.family.to_u64()) }

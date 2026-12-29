@@ -10,6 +10,9 @@ priv struct Request {
     height: Option<u64> = .None,
     size: Option<f64> = .None,
     margin: Option<f64> = .None,
+    family: Option<str> = .None,
+    leading: Option<f64> = .None,
+    justify: Option<bool> = .None,
     progress: Option<str> = .None,
     x: Option<f64> = .None,
     y: Option<f64> = .None,
@@ -17,14 +20,30 @@ priv struct Request {
     fragment: Option<str> = .None,
     start: Option<u64> = .None,
     end: Option<u64> = .None,
+    query: Option<str> = .None,
+    limit: Option<u64> = .None,
+    exact: Option<bool> = .None,
+    cursor: Option<str> = .None,
 }
 
 /// A request the reader cannot carry out. The open book keeps its page and position.
 priv struct Refused { reason: str }
 
+/// The page before a sequence of previews. Only the original settings can reuse its line boundaries.
+priv struct Original { page: sanguine.PageState, settings: sanguine.Settings, family: str }
+
 /// The open book: its reader, the position the reader chose, and the page buffer that every reply reuses.
 /// `at` moves only on a turn. A resize lays the page out again around it, so repeated resizes cannot drift.
-priv struct Session { book: sanguine.Book, reader: sanguine.Reader, settings: sanguine.Settings, at: sanguine.Location, pixels: Vec<u8> }
+priv struct Session {
+    book: sanguine.Book, reader: sanguine.Reader, settings: sanguine.Settings, family: str,
+    at: sanguine.Location, pixels: Vec<u8>, original: Option<Original> = .None,
+}
+
+/// Created only by paginate. Keep one book's reusable data, never its chapters, pages or navigation history.
+priv struct Counter { book: sanguine.Book, sheets: sanguine.Sheets, fonts: Option<sanguine.Fonts> = .None, family: str = "" }
+
+/// At most six digits per bookmark and 32768 pages keep the whole JSON reply under 256 KiB.
+priv const COUNT_BYTES: u64 = 524288
 
 /// Largest page side in pixels, so that one page stays below 64 MiB.
 priv const MAX_SIDE: u64 = 8192
@@ -32,7 +51,7 @@ priv const MAX_SIDE: u64 = 8192
 /// Longest request line in bytes. Requests are short; a progress string is at most 117 bytes.
 priv const MAX_LINE: u64 = 65536
 
-/// The page settings of an `open` or `resize` request.
+/// The page settings of an `open`, `resize` or `paginate` request.
 priv fn settings(q: Request) -> sanguine.Settings fails { Refused } {
     let .Some(w) = q.width else { fail Refused { reason: "${q.op} needs width" } }
     let .Some(h) = q.height else { fail Refused { reason: "${q.op} needs height" } }
@@ -44,15 +63,21 @@ priv fn settings(q: Request) -> sanguine.Settings fails { Refused } {
     if !(margin >= 0.0) { fail Refused { reason: "margin must not be negative" } }
     let room = std.num.min(w, h).to_f64() - 2.0 * margin
     if !(room >= 2.0 * size) { fail Refused { reason: "the margins leave no room for two lines of this size" } }
-    sanguine.Settings { width: w.to_u32(), height: h.to_u32(), size: size.to_f32(), margin: margin.to_f32() }
+    let leading = q.leading ?? 1.5f64
+    if !(leading >= 1.2 && leading <= 2.0) { fail Refused { reason: "leading must be 1.2 to 2.0" } }
+    let name = q.family ?? "serif"
+    if name != "serif" && name != "sans" { fail Refused { reason: "family must be serif or sans" } }
+    sanguine.Settings { width: w.to_u32(), height: h.to_u32(), size: size.to_f32(), margin: margin.to_f32(), leading: leading.to_f32(), justify: q.justify ?? true }
 }
 
-/// The reader's family, `PREFIX-Regular.ttf` and the three other styles, as tools/render loads it.
-priv fn family(prefix: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, sanguine.BadBook } {
+/// Only the launcher's prefix and its bundled sibling can supply reader faces. A request never gives a path.
+priv fn family(prefix: str, name: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, sanguine.BadBook } {
+    let base = if name == "sans" { std.path.join(std.path.parent(prefix) ?? ".", "FiraSans") } else { prefix.clone() }
     let data: Vec<Vec<u8>> = []
-    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$prefix-$f.ttf")?) }
+    for f in ["Regular", "Italic", "Bold", "BoldItalic"] { data.push(std.sys.Fs.read("$base-$f.ttf")?) }
     let fonts = sanguine.Fonts.load(move data)?
     fonts.publisher = (std.sys.Env.var("SANGUINE_PUBLISHER_FONTS") ?? "1") != "0"
+    fonts.chapter_fonts = true
     let more = std.sys.Env.var("SANGUINE_FALLBACK_FONTS") ?? ""
     if !more.is_empty() {
         for path in more.split(":") { if !path.is_empty() { fonts.add_fallback(std.sys.Fs.read(path)?)? } }
@@ -71,32 +96,55 @@ priv fn start(q: Request, prefix: str) -> Session needs { std.sys.Fs, std.sys.En
     }
     if !text.is_empty() && saved is .Foreign { fail Refused { reason: "progress is not a sanguine:1 position" } }
     let book = sanguine.Book.open()?
-    let fonts = family(prefix)?
+    let name = (q.family ?? "serif").clone()
+    let fonts = family(prefix, name)?
     let pixels: Vec<u8> = []
     if saved is .Point { at, digest } {
         let reader = book.resume(move fonts, s, at, digest) catch {
             sanguine.Unresolved { reason } => fail Refused { reason: "cannot resume: $reason" },
             _ => ?,
         }
-        return Session { book: move book, reader: move reader, settings: s, at, pixels: move pixels }
+        return Session { book: move book, reader: move reader, settings: s, family: move name, at, pixels: move pixels }
     }
     let reader = book.read_at(move fonts, s, sanguine.Location { spine: 0, offset: 0 })?
     // An empty first spine entry leads to the first that shows something.
     reader.draw(mut pixels)
     if pixels.is_empty() && !reader.turn(book, false)? { fail Refused { reason: "the book shows nothing" } }
     let at = reader.bookmark()
-    Session { book: move book, reader: move reader, settings: s, at, pixels: move pixels }
+    Session { book: move book, reader: move reader, settings: s, family: move name, at, pixels: move pixels }
 }
 
 /// Turns one page. At either end of the book the page stays.
 priv fn turn(mut d: Session, backwards: bool) needs { sanguine.Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
-    if d.reader.turn(d.book, backwards)? { d.at = d.reader.bookmark() }
+    if !d.reader.turn(d.book, backwards)? { return }
+    d.at = d.reader.bookmark()
+    d.original = .None
 }
 
 /// Lays the page out again for new settings, with the chosen position at the top.
-priv fn resize(mut d: Session, q: Request) needs { sanguine.Entries } fails { Refused, std.sys.IoError } {
+priv fn resize(mut d: Session, q: Request, prefix: str) needs { std.sys.Fs, std.sys.Env, sanguine.Entries } fails { Refused, std.sys.IoError, sanguine.BadBook } {
     let s = settings(q)?
-    d.reader.resize(s, d.at.offset, s.margin)
+    if q.leading is .None { s.leading = d.settings.leading }
+    if q.justify is .None { s.justify = d.settings.justify }
+    let name = (q.family ?? d.family).clone()
+    if name == d.family && s == d.settings { return }
+    // Load all faces before taking the navigation state: a missing font must leave the session intact.
+    let fonts: Option<sanguine.Fonts> = if name == d.family { .None } else { .Some(family(prefix, name)?) }
+    let original = match std.mem.take(mut d.original) {
+        .Some(saved) => move saved,
+        .None => Original { page: d.reader.take_page_state(), settings: d.settings, family: d.family.clone() },
+    }
+    if fonts is .Some(fresh) {
+        d.reader.change_font_and_resize(move fresh, s, d.at.offset, s.margin)
+        d.family = move name
+    } else {
+        d.reader.resize(s, d.at.offset, s.margin)
+    }
+    if original.settings == s && original.family == d.family {
+        d.reader.restore_page_state(move original.page)
+    } else {
+        d.original = .Some(move original)
+    }
     d.settings = s
     let _ = d.reader.load_pictures()?
 }
@@ -123,6 +171,7 @@ priv fn follow(mut d: Session, q: Request) needs { sanguine.Entries } fails { Re
     let .Some(link) = link_under(d, q)? else { fail Refused { reason: "no link at this point" } }
     if !d.reader.follow(d.book, link)? { fail Refused { reason: "the link leads outside the book or to a place it does not have" } }
     d.at = d.reader.bookmark()
+    d.original = .None
 }
 
 /// Opens spine entry `spine` at its start, or with element `fragment` at the top of the page.
@@ -133,6 +182,45 @@ priv fn jump(mut d: Session, q: Request) needs { sanguine.Entries } fails { Refu
     if spine >= d.book.spine.len() { fail Refused { reason: "spine entry $spine is outside the book, which has ${d.book.spine.len()}" } }
     if !d.reader.jump(d.book, spine, fragment)? { fail Refused { reason: "spine entry $spine has no text${if f.is_empty() { "" } else { " or no element \"$f\"" }}" } }
     d.at = d.reader.bookmark()
+    d.original = .None
+}
+
+/// Walk a chapter from its start without drawing, loading page pictures or touching the reading session.
+priv fn paginate(q: Request, prefix: str, mut cache: Option<Counter>) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Env, sanguine.Entries } fails { Refused, std.sys.IoError, zip.Error, xml.Error, sanguine.BadBook } {
+    let .Some(spine) = q.spine else { fail Refused { reason: "paginate needs spine" } }
+    let s = settings(q)?
+    let c = match std.mem.take(mut cache) {
+        .Some(saved) => move saved,
+        .None => Counter { book: sanguine.Book.open()?, sheets: sanguine.Sheets.new() },
+    }
+    defer { cache = .Some(move c) }
+    let count = c.book.spine.len()
+    if spine >= count { fail Refused { reason: "spine entry $spine is outside the book, which has $count" } }
+    let entry = c.book.spine[spine]
+    if !c.book.images.contains(entry) && (sanguine.Entries.size(entry) ?? std.u64.MAX) > COUNT_BYTES {
+        fail Refused { reason: "spine entry $spine exceeds the pagination byte limit" }
+    }
+    let chapter = c.book.chapter_at(mut c.sheets, spine)?
+    if chapter.text.len() > COUNT_BYTES { fail Refused { reason: "chapter text exceeds the pagination byte limit" } }
+    let name = q.family ?? "serif"
+    let fonts = match std.mem.take(mut c.fonts) {
+        .Some(loaded) => {
+            if name != c.family { loaded.replace_reader(family(prefix, name)?) }
+            move loaded
+        },
+        .None => family(prefix, name)?,
+    }
+    let (starts, loaded) = sanguine.Chapter.page_starts(move chapter, move fonts, s)?
+    c.fonts = .Some(move loaded)
+    c.family = name.clone()
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"ok\":true,\"spine\":$spine,\"spineCount\":$count,\"starts\":[")
+    for i in 0..starts.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_str("${starts[i]}")
+    }
+    out.push_str("]}\n")
+    out
 }
 
 /// The book's table of contents. A heading without a place in the book has spine -1.
@@ -223,18 +311,20 @@ priv fn error(reason: str) -> std.bytes.Bytes {
 }
 
 /// The reply to one request line. `open` holds the open book, if any. A failed request leaves it as it was.
-priv fn answer(line: [u8], mut open: Vec<Session>, prefix: str) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Env, sanguine.Entries } {
+priv fn answer(line: [u8], mut open: Vec<Session>, mut cache: Option<Counter>, prefix: str) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Env, sanguine.Entries } {
     try {
         let q = std.json.decode_bytes<Request>(line)?
+        if q.op == "paginate" { return paginate(q, prefix, mut cache)? }
         if q.op == "open" {
             let d = start(q, prefix)?
             open.clear()
             open.push(move d)
             return page(mut open[0])
         }
-        let known: Vec<str> = ["next", "back", "resize", "note", "contents", "jump", "follow", "quote"]
+        let known: Vec<str> = ["next", "back", "resize", "note", "contents", "jump", "follow", "quote", "search", "locate"]
         if !known.contains(q.op) { fail Refused { reason: "unknown op \"${q.op}\"" } }
         if open.is_empty() { fail Refused { reason: "no book is open" } }
+        if q.op == "search" || q.op == "locate" { return lookup(open[0].book, q)? }
         if q.op == "note" {
             let (link, text) = note(open[0], q)?
             let out = std.bytes.Bytes.new()
@@ -245,13 +335,14 @@ priv fn answer(line: [u8], mut open: Vec<Session>, prefix: str) -> std.bytes.Byt
         }
         if q.op == "contents" { return contents(open[0])? }
         if q.op == "quote" { return quote(open[0], q)? }
-        if q.op == "resize" { resize(mut open[0], q)? }
+        if q.op == "resize" { resize(mut open[0], q, prefix)? }
         else if q.op == "jump" { jump(mut open[0], q)? }
         else if q.op == "follow" { follow(mut open[0], q)? }
         else { turn(mut open[0], q.op == "back")? }
         page(mut open[0])
     } catch {
         Refused { reason } => error(reason),
+        sanguine.Unresolved { reason } => error(reason),
         std.json.Bad { at, field, expected, .. } => error(if field is .Some(f) { "request field \"$f\" is missing or not $expected" } else { "request is not valid JSON: expected $expected at byte $at" }),
         sanguine.BadBook { reason } => error(reason),
         std.sys.IoError { path, .. } => error("cannot read $path"),
@@ -315,13 +406,14 @@ priv fn Lines.next(mut l: Lines) -> Got needs { std.sys.Stdio } fails { std.sys.
 /// Answers requests until standard input ends.
 priv fn serve(mut lines: Lines, prefix: str) needs { std.sys.Host, sanguine.Entries } fails { std.sys.IoError } {
     let open: Vec<Session> = []
+    let cache: Option<Counter> = .None
     loop {
         match lines.next()? {
             .End => return,
             .Long => std.sys.Stdio.write_out(error("request is longer than $MAX_LINE bytes").view_of())?,
             .Line { bytes } => {
                 if std.bytes.of_str(std.text.from_utf8_lossy(bytes.view_of()).trim()).is_empty() { continue }
-                std.sys.Stdio.write_out(answer(bytes.view_of(), mut open, prefix).view_of())?
+                std.sys.Stdio.write_out(answer(bytes.view_of(), mut open, mut cache, prefix).view_of())?
             },
         }
     }

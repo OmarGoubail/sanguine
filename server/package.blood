@@ -3,6 +3,8 @@ Package {
     version: "0.1.0"
     entry: "sanguine_server.main"
     toolchain: "0.0.23"
+    // std.os.Fd.fstat exposes the proxy secret's owner; std.sys.Stat omits it.
+    ffi: Ffi {}
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "zip", source: .Blood }

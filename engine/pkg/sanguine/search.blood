@@ -1,0 +1,188 @@
+namespace sanguine
+
+/// An exact chapter coordinate, before layout. Only Book.resume can check that a page shows it.
+pub struct Located { pub at: Location, pub chapter_bytes: u64, pub digest: str }
+
+/// Resolves a decoded contents fragment without entering the chapter or rounding to a line.
+pub fn Book.locate(book: Book, spine: u64, fragment: str) -> Located needs { Entries } fails { Unresolved, zip.Error, std.sys.IoError, xml.Error } {
+    if spine >= book.spine.len() { fail Unresolved { reason: "spine entry $spine is outside the book" } }
+    let sheets = Sheets.new()
+    let c = book.chapter_at(mut sheets, spine)?
+    if c.blocks.is_empty() { fail Unresolved { reason: "no text at the requested place" } }
+    let offset: u64 = 0
+    if !fragment.is_empty() {
+        let .Some(span) = c.ids.lookup(fragment) else { fail Unresolved { reason: "no such fragment in spine entry $spine" } }
+        offset = span.start
+        if offset == c.text.len() {
+            let .Some((i, next)) = after_anchor(book, mut sheets, spine)? else { fail Unresolved { reason: "no text after the anchor" } }
+            return Located { at: Location { spine: i, offset: 0 }, chapter_bytes: next.text.len(), digest: fingerprint(next.text) }
+        }
+    }
+    if offset >= c.text.len() || !c.text.is_char_boundary(offset) { fail Unresolved { reason: "no text at the requested place" } }
+    Located { at: Location { spine, offset }, chapter_bytes: c.text.len(), digest: fingerprint(c.text) }
+}
+
+pub const SEARCH_HITS: u64 = 60
+priv const SEARCH_CHAPTERS: u64 = 32
+priv const SEARCH_BYTES: u64 = 2_097_152
+priv const SEARCH_ENTRY_BYTES: u64 = 8_388_608
+
+/// A half-open range and its original text. A leading space may not be drawn, so open at the first nonspace.
+pub struct SearchHit { pub at: Location, pub open_at: Location, pub end: u64, pub digest: str, pub before: str, pub quote: str, pub after: str }
+pub struct SearchResults { pub hits: Vec<SearchHit>, pub next: Option<Location>, pub skipped: Vec<u64> }
+
+/// Studio removes U+0300..U+036F after canonical decomposition. Keep other scripts' components intact.
+priv fn search_accent(c: u32) -> bool { c >= 0x300 && c <= 0x36f }
+
+priv fn search_key(ch: std.text.Char, exact: bool) -> Option<std.text.Char> {
+    if exact { return .Some(ch) }
+    let cp: u32 = ch
+    if cp < 128 { return .Some(std.text.fold_char(ch)) }
+    if search_accent(cp) { return .None }
+    while bloodbuzz.unicode.decompose(cp) is .Some(pair) {
+        if pair.b != 0 && !search_accent(pair.b) { break }
+        cp = pair.a
+    }
+    .Some(std.text.fold_char(std.text.Char.check(cp) ?? ch))
+}
+
+/// The longest prefix still matched after reading `key`, for both the prefix table and the chapter scan.
+priv fn matched_prefix(pattern: Vec<std.text.Char>, prefix: Vec<u64>, matched: u64, key: std.text.Char) -> u64 {
+    let n = matched
+    while n > 0 && pattern[n] != key { n = prefix[n - 1] }
+    if pattern[n] == key { n + 1 } else { 0 }
+}
+
+// Adapted from anomalyco/blood f3fc22cb0beab5bef698feaf274a7d472deb61af, apps/bgrep/prefilter/fold.blood
+// (next_fold_byte_hit256, 32-byte loop only). Copyright (c) 2026 Anomaly. See licenses/bgrep-MIT.txt.
+// Stop at every non-ASCII scalar: only search_key knows what it folds to. Leave the tail to the same verifier.
+@inline
+priv fn next_candidate(a: [u8], from: u64, stop: u64, c: u8, m: u8) -> u64 {
+    let at = from
+    let vc = std.simd.u8x32.splat(c)
+    let vm = std.simd.u8x32.splat(m)
+    let high = std.simd.u8x32.splat(128u8)
+    while stop - at >= 32u64 {
+        let lane = std.simd.u8x32.load(a, at)
+        let pm = (((lane | vm) == vc) | ((lane & high) == high)).bitmask()
+        if pm != 0u32 { return at + pm.to_u64().trailing_zeros() }
+        at += 32u64
+    }
+    at
+}
+
+/// Search one batch in reading order. `only` restricts the search to a single spine entry. An empty batch
+/// with a `next` still has chapters left to scan. The cursor is transient, never a saved reading position.
+pub fn Book.search(book: Book, query: str, exact: bool, only: Option<u64>, limit: u64, cursor: Option<Location>) -> SearchResults needs { Entries } fails { Unresolved, zip.Error, std.sys.IoError, xml.Error } {
+    if limit == 0 || limit > SEARCH_HITS { fail Unresolved { reason: "search limit must be 1 to $SEARCH_HITS" } }
+    if query.len() > 800 || query.trim().is_empty() || query.char_count() > 200 { fail Unresolved { reason: "search needs nonblank text of at most 200 characters" } }
+    let at = cursor ?? Location { spine: only ?? 0, offset: 0 }
+    if at.spine >= book.spine.len() || (only is .Some(s) && s != at.spine) { fail Unresolved { reason: "search starts outside the requested spine range" } }
+    let stop = if only is .Some(_) { at.spine + 1 } else { book.spine.len() }
+
+    // Prefix lengths let a repeated partial match keep its suffix, even across overlapping hits.
+    // Work stays linear in the chapter length. Case folding never changes the source byte coordinates.
+    let pattern: Vec<std.text.Char> = []
+    let prefix: Vec<u64> = []
+    // A ring of source byte starts for the last pattern.len() searchable scalars. Ignored marks take no slot.
+    let starts: Vec<u64> = []
+    let leading: u64 = 0
+    for ch in query.chars() {
+        let .Some(key) = search_key(ch, exact) else { continue }
+        if leading == pattern.len() && std.text.is_whitespace(key) { leading += 1 }
+        let n = if pattern.is_empty() { 0u64 } else { matched_prefix(pattern, prefix, prefix[pattern.len() - 1], key) }
+        pattern.push(key)
+        prefix.push(n)
+        starts.push(0)
+    }
+    if leading == pattern.len() { fail Unresolved { reason: "search needs nonblank text after folding" } }
+    let head: u32 = pattern[0]
+    let probe = std.num.min(head, 128u32).to_u8()
+    let mask = if !exact && probe >= 'a' && probe <= 'z' { 32u8 } else { 0u8 }
+    let sheets = Sheets.new()
+    let result = SearchResults { hits: [], next: .None, skipped: [] }
+    let budget = SEARCH_BYTES
+    for spine in at.spine..stop {
+        let entry = book.spine[spine]
+        let bytes = if book.images.contains(entry) { 0u64 } else { Entries.size(entry) ?? std.u64.MAX }
+        // A large chapter gets a batch of its own. Never offer a cursor that fails on the same size limit.
+        if spine - at.spine == SEARCH_CHAPTERS || (spine > at.spine && bytes > budget) {
+            result.next = .Some(Location { spine, offset: 0 })
+            return result
+        }
+        if bytes > SEARCH_ENTRY_BYTES { result.skipped.push(spine); continue }
+        let c = book.chapter_at(mut sheets, spine)?
+        let text: str = c.text
+        if text.len() > SEARCH_ENTRY_BYTES { result.skipped.push(spine); budget = 0; continue }
+        let from = if spine == at.spine { at.offset } else { 0u64 }
+        if from > text.len() || !text.is_char_boundary(from) { fail Unresolved { reason: "invalid search cursor offset" } }
+        if spine > at.spine && text.len() > budget {
+            result.next = .Some(Location { spine, offset: 0 })
+            return result
+        }
+        let until = text.floor_char_boundary(std.num.min(from + budget, text.len()))
+        budget -= std.num.min(budget, std.num.max(bytes, text.len()))
+        let digest = ""
+        // Chapter.text has no separators between paragraphs. Group the parser's artificial pieces before
+        // matching, and clip each excerpt to that same paragraph without inserting any position bytes.
+        let first: u64 = 0
+        for i in 0..c.blocks.len() {
+            if c.blocks[i].seam != .None { continue }
+            let lo = c.runs[c.blocks[first].from].start
+            let hi = c.runs[c.blocks[i].to - 1].end
+            first = i + 1
+            if hi <= from { continue }
+            let end = std.num.max(lo, from)
+            let n: u64 = 0
+            let seen: u64 = 0
+            let stop_at = std.num.min(hi, until)
+            while end < stop_at {
+                if n == 0 && stop_at - end >= 32 {
+                    end = next_candidate(text, end, stop_at, probe, mask)
+                    if end == stop_at { break }
+                }
+                let d = std.text.decode_char(text, end)
+                end += d.len
+                let .Some(key) = search_key(d.c, exact) else { continue }
+                starts[seen % pattern.len()] = end - d.len
+                seen += 1
+                n = matched_prefix(pattern, prefix, n, key)
+                if n != pattern.len() { continue }
+                let start = starts[seen % pattern.len()]
+                n = prefix[n - 1]
+                // Include the final letter's original accents, even at a batch boundary. Never truncate a quote.
+                while !exact && end < hi && end - start <= QUOTE_BYTES {
+                    let mark = std.text.decode_char(text, end)
+                    if !search_accent(mark.c) { break }
+                    end += mark.len
+                }
+                if end - start > QUOTE_BYTES {
+                    if !result.skipped.contains(spine) { result.skipped.push(spine) }
+                    continue
+                }
+                let point = Location { spine, offset: start }
+                if result.hits.len() == limit { result.next = .Some(point); return result }
+                if digest.is_empty() { digest = fingerprint(text) }
+                let left = text.floor_char_boundary(start - std.num.min(start - lo, 60u64))
+                let right = text.floor_char_boundary(std.num.min(end + 60, hi))
+                let quote = text[start..end].clone()
+                let open_at = Location { spine, offset: starts[(seen + leading) % pattern.len()] }
+                result.hits.push(SearchHit { at: point, open_at, end, digest: digest.clone(), before: text[left..start].clone(), quote: move quote, after: text[end..right].clone() })
+            }
+            if until < text.len() && hi >= until {
+                // Revisit only the unfinished prefix. A completed match cannot be returned a second time.
+                if end < hi && n > 0 {
+                    // A pathological run of ignored marks cannot send the cursor back to the same place.
+                    while n > 0 && end - starts[(seen - n) % pattern.len()] >= QUOTE_BYTES {
+                        if !result.skipped.contains(spine) { result.skipped.push(spine) }
+                        n = prefix[n - 1]
+                    }
+                    if n > 0 { end = starts[(seen - n) % pattern.len()] }
+                }
+                result.next = .Some(Location { spine, offset: end })
+                return result
+            }
+        }
+    }
+    result
+}

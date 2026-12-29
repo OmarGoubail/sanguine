@@ -69,6 +69,23 @@ test "page cells cover each line's bytes in whole characters, and quotes check t
         }
         assert rows > 0
         assert r.quote(1, 6)? == "\u{e9}\u{4e2d}"
+        // A setting can change line spacing without changing any bytes of a selection.
+        for choice in [(20.0f32, 1.2f32, 24i64), (19.0f32, 1.3f32, 25i64), (20.0f32, 1.75f32, 35i64), (20.0f32, 2.0f32, 40i64)] {
+            let (size, leading, height) = choice
+            let s = Settings { width: 158, height: 400, margin: 24.0, size, leading, justify: false }
+            let stale = r.count_job()
+            r.resize(s, 1, s.margin)
+            assert !r.count_step(mut stale) && r.page_count() is .None
+            let placed = r.page_cells()
+            assert r.contains(1) && r.quote(placed[1].start, placed[2].end)? == "\u{e9}\u{4e2d}"
+            assert placed[0].y == 24 && placed[0].h == height
+            assert placed[placed.len() - 1].row >= 5
+            for i in 1..placed.len() {
+                let a = placed[i - 1]
+                let b = placed[i]
+                if a.row != b.row { assert a.y + a.h == b.y }
+            }
+        }
         for bad in [(2u64, 6u64), (1u64, 5u64), (3u64, 3u64), (6u64, 3u64), (0u64, 9999u64)] {
             let (a, b) = bad
             assert try { let _ = r.quote(a, b)?; false } catch { BadRange { .. } => true }

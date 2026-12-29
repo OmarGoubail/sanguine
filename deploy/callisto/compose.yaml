@@ -1,0 +1,79 @@
+# Sanguine on Callisto: a separate project beside /opt/reader. Run only through sanguinectl.
+# The only published port is 127.0.0.1:18443 (TLS, on the net holder). Tailscale serve forwards tailnet :9443 to it.
+name: sanguine
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  user: "10001:10001"
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: { max-size: "5m", max-file: "3" }
+
+services:
+  # Holds the network namespace that sanguine and caddy share, so either can restart alone.
+  # It runs only sleep. Loopback-only publish of caddy's TLS port; backend port 8080 is never published.
+  net:
+    <<: *hardening
+    image: sanguine-front:4c6e91c6ed0e
+    command: ["sleep", "2147483647"]
+    ports:
+      - "127.0.0.1:${SANGUINE_TLS_PORT:-18443}:18443"
+    mem_limit: 16m
+    pids_limit: 4
+
+  sanguine:
+    <<: *hardening
+    image: ${SANGUINE_IMAGE:?set by sanguinectl}
+    command: ["serve"]
+    environment:
+      SANGUINE_DATA: /data/${SANGUINE_LIBRARY:?set by sanguinectl}
+      SANGUINE_ADDR: 127.0.0.1
+      SANGUINE_PORT: "8080"
+      SANGUINE_HTTPS_ORIGIN: ${SANGUINE_HTTPS_ORIGIN:?set by sanguinectl}
+      SANGUINE_HTTPS_PIN: ${SANGUINE_HTTPS_PIN:?set by sanguinectl}
+      SANGUINE_PROXY_SECRET_FILE: /run/sanguine/proxy-secret
+    volumes:
+      - ${SANGUINE_ROOT:?}/data:/data
+      - ${SANGUINE_ROOT}/secrets/proxy-secret:/run/sanguine/proxy-secret:ro
+    network_mode: "service:net"
+    depends_on: [net]
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    stop_grace_period: 20s
+    mem_limit: 512m
+    pids_limit: 64
+    cpus: 2
+
+  caddy:
+    <<: *hardening
+    image: sanguine-front:4c6e91c6ed0e  # Dockerfile target front: pinned Caddy without file capabilities
+    network_mode: "service:net"
+    depends_on: [net, sanguine]
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_DATA_HOME: /tmp/data
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${SANGUINE_ROOT}/tls:/run/sanguine/tls:ro
+      - ${SANGUINE_ROOT}/secrets/proxy-secret:/run/sanguine/proxy-secret:ro
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: 128m
+    pids_limit: 64
+
+  # One-shot jobs: `docker compose run --rm tool <verb>`. Same image as the server, no network.
+  tool:
+    <<: *hardening
+    profiles: ["tool"]
+    restart: "no"
+    image: ${SANGUINE_IMAGE}
+    network_mode: none
+    environment:
+      SANGUINE_DATA: /data/${SANGUINE_LIBRARY}
+    volumes:
+      - ${SANGUINE_ROOT}/data:/data
+      - ${SANGUINE_ROOT}/backups:/backups
+      - ${SANGUINE_ROOT}/import:/import:ro
+    tmpfs: ["/tmp:size=16m,mode=1777"]

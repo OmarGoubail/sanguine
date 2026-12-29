@@ -1,6 +1,7 @@
 Package {
     name: "desk"
     entry: "desk.main"
+    ffi: Ffi { symbols: ["sanguine_*"] }
     deps: [
         Dep { name: "zip", source: .Blood }
         Dep { name: "xml", source: .Blood }

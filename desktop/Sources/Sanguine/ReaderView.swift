@@ -1,67 +1,145 @@
 import SwiftUI
 import SanguineCore
 
+/// Ink's desktop reader: a header, an optional sidebar beside the page, the page area and a footer. Quiet hides
+/// the header and footer; the sidebar is a separate choice. Both belong to this Mac.
 struct ReaderView: View {
     @ObservedObject var model: ReaderModel
     @EnvironmentObject var app: AppModel
     @Environment(\.palette) var pal
     @Environment(\.displayScale) var displayScale
 
+    static let headerHeight: CGFloat = 44
+    static let footerHeight: CGFloat = 40
+    static let sidebarWidth: CGFloat = 282
+
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .top) {
-                pal.paper.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    topStrip
-                    Spacer(minLength: 0)
-                    pages
-                    Spacer(minLength: 0)
-                    bottomStrip
+        GeometryReader { win in
+            VStack(spacing: 0) {
+                if !model.quiet { header }
+                HStack(spacing: 0) {
+                    if model.sidebarOn && !model.narrow {
+                        ReaderSidebar(model: model).frame(width: Self.sidebarWidth)
+                        Rectangle().fill(pal.ink).frame(width: pal.rule)
+                    }
+                    pageArea
                 }
-                if model.chrome { chromeBar }
-                if let sel = model.selection { selectionMenu(sel, in: geo.size) }
-                if let h = model.picked { highlightMenu(h, in: geo.size) }
-                if model.returnTo != nil && model.note == nil { returnBar }
-                if let n = model.note { noteCard(n, in: geo.size) }
-                if model.panel == "appearance" { AppearancePanel(model: model).transition(.move(edge: .trailing)) }
-                if model.panel == "contents" { ContentsPanel(model: model).transition(.move(edge: .trailing)) }
-                if model.panel == "highlights" { HighlightsPanel(model: model).transition(.move(edge: .trailing)) }
-                if let msg = model.unresolved { banner(msg, actions: [("Start from the beginning", { model.restart(at: "") }), ("Library", { app.closeReader() })]) }
-                if let r = model.remote { banner("Another device chose \(Int(((r.percentage ?? 0) * 100).rounded()))%\(r.device.map { " on \($0)" } ?? "").", actions: [("Go there", { model.acceptRemote() }), ("Stay here", { model.dismissRemote() })]) }
-                if let f = model.failure { banner(f, actions: [("Try again", { model.restart(at: model.left?.progress ?? (model.record.progress ?? "")) }), ("Library", { app.closeReader() })]) }
+                if !model.quiet {
+                    ReaderFooter(model: model).overlay(alignment: .top) { Rectangle().fill(pal.ink).frame(height: pal.rule) }
+                }
             }
-            .onAppear { model.layout(size: geo.size, scale: displayScale) }
-            .onChange(of: geo.size) { _, s in model.layout(size: s, scale: displayScale) }
-            .onChange(of: displayScale) { _, sc in model.layout(size: geo.size, scale: sc) }
+            .overlay(alignment: .top) {
+                if model.quiet && model.chrome { header.shadow(color: .black.opacity(0.15), radius: 6, y: 3).transition(.opacity) }
+            }
+            .onAppear { model.setWindow(width: win.size.width) }
+            .onChange(of: win.size.width) { _, w in model.setWindow(width: w) }
+            .onChange(of: model.contents) { _, _ in model.shareHeadings() }
+            .onChange(of: model.contentsAt) { _, _ in model.shareHeadings() }
         }
+        .background(pal.paper.ignoresSafeArea())
         .foregroundStyle(pal.ink)
+        .onContinuousHover { phase in
+            guard model.quiet else { return }
+            if case .active(let p) = phase {
+                let near = p.y < Self.headerHeight + 4
+                if near != model.chrome { model.chrome = near }
+            }
+        }
         .animation(.easeOut(duration: 0.12), value: model.note)
         .animation(.easeOut(duration: 0.16), value: model.panel)
+        .animation(.easeOut(duration: 0.12), value: model.chrome)
     }
 
-    private var topStrip: some View {
-        HStack {
-            Text(model.chrome ? "" : "Esc  Library").font(Fonts.mono(11)).foregroundStyle(pal.muted)
-            Spacer()
-            Text(model.record.title).font(Fonts.mono(12, bold: true)).textCase(.uppercase).tracking(1).lineLimit(1)
-            Spacer()
-            Text(model.loading ? "Opening…" : "← →  + −  T  C  H").font(Fonts.mono(11)).foregroundStyle(pal.muted)
-        }
-        .padding(.horizontal, PageGeometry.side)
-        .frame(height: PageGeometry.topStrip)
-    }
+    // MARK: Header
 
-    private var bottomStrip: some View {
-        HStack(spacing: 12) {
-            Text(model.left.map { "Section \($0.spine + 1)" } ?? "").font(Fonts.mono(12))
-            ZStack(alignment: .leading) {
-                Rectangle().fill(pal.press).frame(height: 3)
-                GeometryReader { g in Rectangle().fill(pal.accent).frame(width: g.size.width * (model.left?.percentage ?? 0), height: 3) }.frame(height: 3)
+    private var header: some View {
+        HStack(spacing: 2) {
+            headerButton("← Library", help: "Library (Esc)") { app.closeReader() }
+            separator
+            headerButton("Contents", pressed: model.sidebarOn && app.settings.sideTab == "contents", help: "Contents (C)") { model.setSidebar("contents") }
+            headerButton("Highlights", pressed: model.sidebarOn && app.settings.sideTab == "highlights", help: "Highlights (H)") { model.setSidebar("highlights") }
+            headerButton("Search", pressed: model.sidebarOn && app.settings.sideTab == "search", help: "Search this book (⌘F or /)") { model.setSidebar("search") }
+            separator
+            headerButton("Thought", help: "A private journal thought about this chapter (J). No page moves.") { model.composeThought() }
+            // The author gives way before the title does.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text(model.record.title).font(Fonts.serif(15, bold: true))
+                    if !model.record.author.isEmpty { Text("· \(model.record.author)").font(Fonts.ui(13)).foregroundStyle(pal.muted) }
+                }
+                Text(model.record.title).font(Fonts.serif(15, bold: true))
             }
-            Text(model.percentLabel).font(Fonts.mono(12)).frame(minWidth: 40, alignment: .trailing)
+            .lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            Button { model.openAa() } label: {
+                Text("Aa").font(Fonts.serif(15, bold: true)).padding(.horizontal, 13).frame(minHeight: Self.headerHeight - 4)
+            }
+            .buttonStyle(PressedStyle(pressed: model.panel == "appearance", pal: pal))
+            .help("Appearance (T)").accessibilityLabel("Appearance")
+            separator
+            headerButton("Sidebar", pressed: model.sidebarOn, help: "Sidebar (S)") { model.setSidebar() }
+            headerButton("Quiet", pressed: model.quiet, help: "Quiet: hide header and footer (Q)") { model.toggleQuiet() }
         }
-        .padding(.horizontal, PageGeometry.side)
-        .frame(height: PageGeometry.bottomStrip)
+        .padding(.horizontal, 8)
+        .frame(height: Self.headerHeight)
+        .background(pal.paper)
+        .overlay(alignment: .bottom) { Rectangle().fill(pal.ink).frame(height: pal.rule) }
+    }
+
+    private var separator: some View { Rectangle().fill(pal.ink.opacity(0.25)).frame(width: 1, height: 20).padding(.horizontal, 4) }
+
+    private func headerButton(_ label: String, pressed: Bool = false, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(Fonts.ui(12, bold: true)).padding(.horizontal, 13).frame(minHeight: Self.headerHeight - 4)
+        }
+        .buttonStyle(PressedStyle(pressed: pressed, pal: pal))
+        .help(help)
+        .accessibilityAddTraits(pressed ? .isSelected : [])
+    }
+
+    // MARK: Page area
+
+    private var pageArea: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                pal.paper
+                if model.geometry?.scroll == true {
+                    ColumnView(model: model, palette: pal).frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    pages.frame(width: geo.size.width, height: geo.size.height)
+                }
+                if let sel = model.selection { selectionMenu(sel, in: geo.size) }
+                if let h = model.picked { highlightMenu(h, in: geo.size) }
+                if let rp = model.returnPoint, model.note == nil { returnBar(rp).frame(width: geo.size.width, height: geo.size.height) }
+                if let n = model.note { noteCard(n, in: geo.size) }
+                if let msg = model.unresolved { banner(msg, actions: [("Start from the beginning", { model.restart(at: "") }), ("Library", { app.closeReader() })]).frame(width: geo.size.width, height: geo.size.height) }
+                if let r = model.remote { banner("Another device chose \(Int(((r.percentage ?? 0) * 100).rounded()))%\(r.device.map { " on \($0)" } ?? "").", actions: [("Go there", { model.acceptRemote() }), ("Stay here", { model.dismissRemote() })]).frame(width: geo.size.width, height: geo.size.height) }
+                if let f = model.failure { banner(f, actions: [("Try again", { model.restart(at: model.left?.progress ?? (model.record.progress ?? "")) }), ("Library", { app.closeReader() })]).frame(width: geo.size.width, height: geo.size.height) }
+                if model.sidebarOn && model.narrow {
+                    pal.ink.opacity(0.18).onTapGesture { model.sideOverlay = false }
+                    HStack(spacing: 0) {
+                        ReaderSidebar(model: model).frame(width: Self.sidebarWidth)
+                        Rectangle().fill(pal.ink).frame(width: pal.rule)
+                    }
+                    .background(pal.paper)
+                    .shadow(color: .black.opacity(0.2), radius: 14, x: 6)
+                    .transition(.move(edge: .leading))
+                }
+                if model.panel == "appearance" {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        AppearancePanel(model: model).frame(width: 372)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .clipped()
+            .onAppear { model.layout(area: geo.size, scale: displayScale) }
+            .onChange(of: geo.size) { _, s in model.layout(area: s, scale: displayScale) }
+            .onChange(of: displayScale) { _, sc in model.layout(area: geo.size, scale: sc) }
+        }
     }
 
     @ViewBuilder private var pages: some View {
@@ -90,11 +168,14 @@ struct ReaderView: View {
             }
         }.onEnded { v in
             if hypot(v.translation.width, v.translation.height) > 5 { return }
-            let total = g.twoUp ? g.pageWidth * 2 + PageGeometry.gap : g.pageWidth
             let x = (onRight ? g.pageWidth + PageGeometry.gap : 0) + v.location.x
-            model.click(at: v.location, onRight: onRight, fraction: Double(x / total))
+            model.click(at: v.location, onRight: onRight, fraction: Double(x / g.spreadWidth))
         })
-        .accessibilityLabel(onRight ? (model.right?.text ?? "") : (model.left?.text ?? ""))
+        // The engine draws the page as pixels; its text reaches VoiceOver as the page's static text.
+        .accessibilityRepresentation {
+            Text(onRight ? (model.right?.text ?? "") : (model.left?.text ?? ""))
+                .accessibilityHint(onRight ? "Right page" : (g.twoUp ? "Left page" : "Page"))
+        }
     }
 
     /// Highlights and the live selection, drawn over the engine's page from its cell rectangles.
@@ -105,20 +186,65 @@ struct ReaderView: View {
             return model.rects(lo: a.offset, hi: b.offset, onRight: onRight).map { ($0, InkTheme.highlight(h.color)) }
         }
         let sel: [CGRect] = model.selection.flatMap { $0.onRight == onRight ? model.rects(lo: $0.lo, hi: $0.hi, onRight: onRight) : nil } ?? []
+        // The opened search result: only on a page of the same chapter text.
+        let found: [CGRect] = model.hit.flatMap { h in
+            guard let p = model.page(onRight: onRight), p.spine == h.spine, p.chapterHash == h.chapterHash else { return nil }
+            return model.rects(lo: h.start, hi: h.end, onRight: onRight)
+        } ?? []
         let ink = pal.accent
         return Canvas { ctx, _ in
             for (r, c) in marks { ctx.fill(Path(r.insetBy(dx: -1, dy: 0)), with: .color(c.opacity(pal.isDark ? 0.45 : 0.38))) }
             for r in sel { ctx.fill(Path(r.insetBy(dx: -1, dy: 0)), with: .color(ink.opacity(0.28))) }
+            for r in found {
+                let box = Path(r.insetBy(dx: -2, dy: 1))
+                ctx.fill(box, with: .color(ink.opacity(0.16)))
+                ctx.stroke(box, with: .color(ink), lineWidth: 1.5)
+            }
         }
         .allowsHitTesting(false)
     }
 
-    /// Where a rectangle of a page sits in the window.
+    /// Where a page sits in the page area.
     private func pageOrigin(onRight: Bool, in size: CGSize) -> CGPoint {
-        let g = model.geometry ?? PageGeometry(pageWidth: 400, pageHeight: 600, twoUp: false, scale: 2)
-        let spreadW = g.twoUp ? g.pageWidth * 2 + PageGeometry.gap : g.pageWidth
-        return CGPoint(x: (size.width - spreadW) / 2 + (onRight ? g.pageWidth + PageGeometry.gap : 0),
-                       y: PageGeometry.topStrip + (size.height - PageGeometry.topStrip - PageGeometry.bottomStrip - g.pageHeight) / 2)
+        let g = model.geometry ?? .placeholder
+        return CGPoint(x: (size.width - g.spreadWidth) / 2 + (onRight ? g.pageWidth + PageGeometry.gap : 0),
+                       y: g.scroll ? 0 : (size.height - g.pageHeight) / 2)
+    }
+
+    static let returnHeight: CGFloat = 34
+
+    /// One way back to the passage before the last jump: a paper strip on the footer, as Studio's Back row. It sits
+    /// in the blank space below the page, so showing it never lays the page out again.
+    private func returnBar(_ rp: ReturnPoint) -> some View {
+        VStack(spacing: 0) {
+            Spacer()
+            HStack(spacing: 8) {
+                Button { model.returnToPassage() } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("↩").font(Fonts.ui(14)).accessibilityHidden(true)
+                        // Before a book's first located heading there is no name to give, as on iOS and Android.
+                        (rp.label.isEmpty ? Text("Return") : Text("Return to ") + Text(rp.label).bold()).font(Fonts.ui(14)).lineLimit(1).layoutPriority(1)
+                        if !rp.excerpt.isEmpty {
+                            Text(rp.excerpt).font(Fonts.serif(14).italic()).foregroundStyle(pal.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text("⌫").font(Fonts.ui(12)).foregroundStyle(pal.muted)
+                            .padding(.horizontal, 5).overlay(Rectangle().stroke(pal.muted, lineWidth: 1))
+                    }
+                    .frame(minHeight: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Return (⌫)")
+                .accessibilityLabel((rp.label.isEmpty ? "Return" : "Return to \(rp.label)") + ": \(rp.excerpt)")
+                Button { model.dismissReturn() } label: { Text("×").font(Fonts.ui(16)).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Stay here").accessibilityLabel("Stay here")
+            }
+            .padding(.leading, 14).padding(.trailing, 8)
+            .frame(height: Self.returnHeight)
+            .foregroundStyle(pal.ink)
+            .background(pal.paper)
+            .overlay(alignment: .top) { Rectangle().fill(pal.ink.opacity(0.25)).frame(height: 1) }
+        }
     }
 
     /// A floating bar above the first line of a range, or below it near the top of the page.
@@ -174,68 +300,16 @@ struct ReaderView: View {
         }
     }
 
-    private var returnBar: some View {
-        VStack {
-            Spacer()
-            HStack(spacing: 14) {
-                Button { model.returnToPassage() } label: {
-                    HStack(spacing: 8) { Image(systemName: "arrow.uturn.backward"); Text("Return to passage") }
-                        .font(Fonts.ui(14, bold: true))
-                }
-                .buttonStyle(.plain)
-                Rectangle().fill(pal.paper.opacity(0.5)).frame(width: 1, height: 20)
-                Button { model.dismissReturn() } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
-                    .buttonStyle(.plain).accessibilityLabel("Stay here")
-            }
-            .padding(.horizontal, 18).frame(height: 44)
-            .foregroundStyle(pal.paper)
-            .background(pal.accent, in: RoundedRectangle(cornerRadius: pal.radius))
-            .padding(.bottom, PageGeometry.bottomStrip + 12)
-        }
-    }
-
-    private var chromeBar: some View {
-        HStack(spacing: 0) {
-            Button { app.closeReader() } label: { Label("Library", systemImage: "chevron.left").font(Fonts.ui(14, bold: true)).padding(.horizontal, 18) }
-            Spacer()
-            Text(model.record.author).font(Fonts.ui(13)).foregroundStyle(pal.muted)
-            Spacer()
-            chromeTab("contents", "list.bullet.indent", "Contents")
-            chromeTab("highlights", "highlighter", "Highlights")
-            Button { model.panel = model.panel == "appearance" ? nil : "appearance" } label: {
-                Text("Aa").font(Fonts.serif(18, bold: true)).frame(width: 60, height: 52)
-            }
-            .background(model.panel == "appearance" ? pal.accent : .clear)
-            .foregroundStyle(model.panel == "appearance" ? pal.paper : pal.ink)
-            .overlay(alignment: .leading) { Rectangle().fill(pal.ink).frame(width: 1) }
-        }
-        .buttonStyle(.plain)
-        .frame(height: 52)
-        .background(pal.paper)
-        .overlay(alignment: .bottom) { Rectangle().fill(pal.ink).frame(height: pal.rule) }
-    }
-
-    private func chromeTab(_ key: String, _ icon: String, _ label: String) -> some View {
-        let on = model.panel == key
-        return Button { model.panel = on ? nil : key; if key == "contents" { model.loadContents() } } label: {
-            HStack(spacing: 8) { Image(systemName: icon); Text(label).font(Fonts.ui(13, bold: true)) }
-                .padding(.horizontal, 16).frame(height: 52)
-        }
-        .buttonStyle(.plain)
-        .background(on ? pal.accent : .clear)
-        .foregroundStyle(on ? pal.paper : pal.ink)
-        .overlay(alignment: .leading) { Rectangle().fill(pal.ink).frame(width: 1) }
-    }
-
     private func noteCard(_ n: NoteCard, in size: CGSize) -> some View {
-        let g = model.geometry ?? PageGeometry(pageWidth: 400, pageHeight: 600, twoUp: false, scale: 2)
-        let spreadW = g.twoUp ? g.pageWidth * 2 + PageGeometry.gap : g.pageWidth
-        let originX = (size.width - spreadW) / 2 + (n.onRight ? g.pageWidth + PageGeometry.gap : 0)
-        let originY = PageGeometry.topStrip + (size.height - PageGeometry.topStrip - PageGeometry.bottomStrip - g.pageHeight) / 2
+        let g = model.geometry ?? .placeholder
+        let o = pageOrigin(onRight: n.onRight, in: size)
         let w = min(420, g.pageWidth)
-        let cx = originX + n.point.x
+        // In Scroll the clicked page has moved under the view, so the note opens near the top of the column.
+        let point = g.scroll ? CGPoint(x: g.pageWidth / 2, y: 24) : n.point
+        let originX = o.x, originY = g.scroll ? 0 : o.y
+        let cx = originX + point.x
         let left = min(max(cx - w / 2, originX), originX + g.pageWidth - w)
-        let above = n.point.y > g.pageHeight * 0.45
+        let above = !g.scroll && point.y > g.pageHeight * 0.45
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Note").font(Fonts.mono(12, bold: true)).textCase(.uppercase).tracking(1).foregroundStyle(pal.accent)
@@ -265,7 +339,7 @@ struct ReaderView: View {
         .overlay(RoundedRectangle(cornerRadius: pal.radius).stroke(pal.ink, lineWidth: pal.rule))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: above ? .bottomLeading : .topLeading)
-        .offset(x: left, y: above ? -(size.height - (originY + n.point.y - 18)) : originY + n.point.y + 18)
+        .offset(x: left, y: above ? -(size.height - (originY + point.y - 18)) : originY + point.y + 18)
         .transition(.scale(scale: 0.96).combined(with: .opacity))
         .accessibilityAddTraits(.isModal)
     }
@@ -282,93 +356,281 @@ struct ReaderView: View {
             .padding(.horizontal, 18).padding(.vertical, 12)
             .foregroundStyle(pal.paper)
             .background(pal.ink, in: RoundedRectangle(cornerRadius: pal.radius))
-            .padding(.bottom, PageGeometry.bottomStrip + 14)
+            .padding(.bottom, 14)
             .frame(maxWidth: 760)
         }
     }
 }
 
-/// Ink's right-side appearance panel on desktop.
+
+/// A square header or segment button that fills with ink when pressed or chosen.
+struct PressedStyle: ButtonStyle {
+    let pressed: Bool
+    let pal: Palette
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(pressed ? pal.paper : pal.ink)
+            .background(pressed ? pal.ink : (configuration.isPressed ? pal.press : Color.clear))
+            .contentShape(Rectangle())
+    }
+}
+
+/// The sidebar beside the page: Contents and Highlights. It stays open while the reader turns pages.
+struct ReaderSidebar: View {
+    @ObservedObject var model: ReaderModel
+    @EnvironmentObject var app: AppModel
+    @Environment(\.palette) var pal
+
+    /// The lists the sidebar offers. Search adds its tab here.
+    static let tabs = [("contents", "Contents"), ("highlights", "Highlights"), ("search", "Search")]
+
+    var body: some View {
+        let tab = Self.tabs.contains { $0.0 == app.settings.sideTab } ? app.settings.sideTab : "contents"
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(Self.tabs, id: \.0) { key, label in
+                    Button { model.setSidebar(key) } label: {
+                        Text(label).font(Fonts.ui(12, bold: true)).frame(maxWidth: .infinity, minHeight: 38)
+                    }
+                    .buttonStyle(PressedStyle(pressed: tab == key, pal: pal))
+                    .accessibilityAddTraits(tab == key ? .isSelected : [])
+                }
+            }
+            .overlay(alignment: .bottom) { Rectangle().fill(pal.ink).frame(height: pal.rule) }
+            Group {
+                switch tab {
+                case "highlights": HighlightsPanel(model: model)
+                case "search": SearchPanel(model: model)
+                default: ContentsPanel(model: model)
+                }
+            }
+            .environment(\.sidebarEmbedded, true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+        }
+        .background(pal.paper)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sidebar")
+    }
+}
+
+/// Ink's Appearance panel. Every change shows on the page at once and is saved only by Done. Cancel puts back
+/// everything as it was when the panel opened. Each row names whose setting it changes.
 struct AppearancePanel: View {
     @ObservedObject var model: ReaderModel
     @EnvironmentObject var app: AppModel
     @Environment(\.palette) var pal
 
     var body: some View {
-        HStack(spacing: 0) {
-            Spacer()
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Appearance").font(Fonts.serif(22, bold: true)).foregroundStyle(pal.accent)
-                    Spacer()
-                    Button("Done") { model.panel = nil }.buttonStyle(.plain).font(Fonts.ui(13, bold: true))
-                }
-                .frame(height: 54)
-                ThemeGrid().padding(.bottom, 15)
-                Rectangle().fill(pal.ink).frame(height: 1)
-                row("Size") {
-                    HStack(spacing: 10) {
-                        square("−") { model.changeSize(-1) }
-                        Text("\(Int(app.typeSize)) pt").font(Fonts.mono(13)).frame(width: 56)
-                        square("+") { model.changeSize(1) }
-                    }
-                }
-                row("Pages") { options(["Auto", "Single", "Spread"], app.pagesMode) { app.pagesMode = $0; model.relayout() } }
-                row("Contrast") { options(["Soft", "Full"], app.softContrast ? "Soft" : "Full") { app.softContrast = $0 == "Soft"; model.retint() } }
-                row("Rules") { options(["Fine", "Bold"], app.fineRules ? "Fine" : "Bold") { app.fineRules = $0 == "Fine" } }
-                row("Corners") { options(["Sharp", "Soft"], app.roundedCorners ? "Soft" : "Sharp") { app.roundedCorners = $0 == "Soft" } }
-                HStack {
-                    Button("Restore defaults") {
-                        app.themeName = "Blood"; app.softContrast = false; app.fineRules = false; app.roundedCorners = true
-                        app.pagesMode = "Auto"
-                        if app.typeSize != 20 { app.typeSize = 20 }
-                        model.relayout()
-                    }
-                    .buttonStyle(.plain).underline()
-                    Spacer()
-                    Text("\(app.themeName) · Literata · \(Int(app.typeSize)) pt")
-                }
-                .font(Fonts.mono(12))
-                .frame(height: 46)
-                Spacer()
+        let t = model.type
+        let g = model.geometry
+        let ownCount = model.ownSettings
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Appearance · T").font(Fonts.mono(11)).textCase(.uppercase).foregroundStyle(pal.muted)
+                Text(model.record.title).font(Fonts.serif(21, bold: true)).foregroundStyle(pal.accent).lineLimit(2)
+                Text(ownCount > 0 ? "This book has its own type settings (\(ownCount)). Other books are not affected." : "This book follows your default type settings.")
+                    .font(Fonts.ui(12)).foregroundStyle(pal.muted)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 60)
-            .frame(width: 380)
-            .background(pal.paper)
-            .overlay(alignment: .leading) { Rectangle().fill(pal.ink).frame(width: pal.rule) }
+            .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 10)
+            .overlay(alignment: .bottom) { Rectangle().fill(pal.ink.opacity(0.25)).frame(height: 1) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    group("Page")
+                    row("Flow", scope: "This book", own: own(\.flow),
+                        help: t.flow == "Flip" ? "Flip: whole pages. ← → and Space turn them." : "Scroll: one long column. Space moves one screen.") {
+                        segment(["Flip", "Scroll"], t.flow) { v in model.setType { $0.flow = v } }
+                    }
+                    row("Columns", scope: "This book", own: own(\.columns), disabled: t.flow == "Scroll",
+                        help: t.flow == "Scroll" ? "" : g?.blocked == true ? "" : t.columns == "Auto" ? "Two when the page fits about 45 letters per column. Now: \(g?.twoUp == true ? "two" : "one")." : t.columns == "Two" ? "Facing pages, like an open book." : "One page, centred.",
+                        why: t.flow == "Scroll" ? "Scroll always shows one column. Your choice is kept for Flip." : g?.blocked == true ? "Two · needs a wider window, showing one. Your choice is kept." : "") {
+                        segment(["Auto", "One", "Two"], t.columns, blocked: g?.blocked == true) { v in model.setType { $0.columns = v } }
+                    }
+                    group("Type")
+                    row("Text size", scope: "This book", own: own(\.size)) {
+                        HStack(spacing: 0) {
+                            square("−", "Smaller") { model.changeSize(-1) }
+                            Text("\(Int(t.size))").font(Fonts.mono(13)).frame(width: 44, height: 32)
+                                .overlay(Rectangle().stroke(pal.ink, lineWidth: 1))
+                            square("+", "Larger") { model.changeSize(1) }
+                        }
+                        Text(t.size == app.settings.type.size ? "default" : "default \(Int(app.settings.type.size))").font(Fonts.ui(12)).foregroundStyle(pal.muted)
+                    }
+                    if app.hasSans {
+                        row("Font", scope: "This book", own: own(\.family)) {
+                            segment(BookType.families.map(\.1), t.familyName) { name in
+                                if let f = BookType.families.first(where: { $0.1 == name })?.0 { model.setType { $0.family = f } }
+                            }
+                        }
+                    }
+                    row("Line spacing", scope: "This book", own: own(\.spacing)) {
+                        segment(["Tight", "Normal", "Loose"], t.spacing) { v in model.setType { $0.spacing = v } }
+                    }
+                    row("Margins", scope: "This book", own: own(\.margins), help: "Wider margins give shorter lines.") {
+                        segment(["Narrow", "Normal", "Wide"], t.margins) { v in model.setType { $0.margins = v } }
+                    }
+                    row("Alignment", scope: "This book", own: own(\.align)) {
+                        segment(["Left", "Justified"], t.align) { v in model.setType { $0.align = v } }
+                    }
+                    group("Look")
+                    row("Theme", scope: "All books") {
+                        HStack(spacing: 5) {
+                            ForEach(InkTheme.all) { th in
+                                Button { model.setTheme(th.name) } label: {
+                                    Text("Aa").font(Fonts.serif(14, bold: true)).frame(width: 34, height: 32)
+                                        .foregroundStyle((th.accent ?? th.ink).color)
+                                        .background(th.paper.color)
+                                        .overlay(Rectangle().stroke(pal.ink, lineWidth: app.themeName == th.name ? 3 : 1))
+                                }
+                                .buttonStyle(.plain)
+                                .help(th.name)
+                                .accessibilityLabel("\(th.name) theme")
+                                .accessibilityAddTraits(app.themeName == th.name ? .isSelected : [])
+                            }
+                        }
+                        Text(app.themeName).font(Fonts.ui(12)).foregroundStyle(pal.muted)
+                    }
+                    row("Contrast", scope: "All books", help: "Soft lightens the text a little.") {
+                        segment(["Standard", "Soft"], app.softContrast ? "Soft" : "Standard") { v in model.setSoftContrast(v == "Soft") }
+                    }
+                    row("Rules", scope: "All books") {
+                        segment(["Bold", "Fine"], app.fineRules ? "Fine" : "Bold") { v in app.fineRules = v == "Fine" }
+                    }
+                    row("Corners", scope: "All books") {
+                        segment(["Square", "Soft"], app.roundedCorners ? "Soft" : "Square") { v in app.roundedCorners = v == "Soft" }
+                        Spacer(minLength: 0)
+                        Button("Reset appearance") { app.settings.resetLook(); model.retint() }
+                            .buttonStyle(.plain).font(Fonts.ui(12)).underline()
+                            .help("Theme, contrast, rules and corners go back to Ink's defaults")
+                    }
+                    group("Window")
+                    row("Quiet", scope: "This device", help: "Hides the header and footer while you read. The top edge or M shows the header. Q switches it.") {
+                        segment(["Off", "On"], model.quiet ? "On" : "Off") { v in if (v == "On") != model.quiet { model.toggleQuiet() } }
+                    }
+                    row("Sidebar", scope: "This device", help: model.narrow ? "This window is narrow, so the sidebar opens over the page. Your choice is kept." : "Contents and Highlights beside the page.") {
+                        segment(["Shown", "Hidden"], app.settings.sidebar ? "Shown" : "Hidden") { v in
+                            app.settings.sidebar = v == "Shown"
+                            if model.narrow { model.sideOverlay = false }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18).padding(.bottom, 10)
+            }
+            outcome
+            footer
         }
+        .background(pal.paper)
+        .overlay(alignment: .leading) { Rectangle().fill(pal.ink).frame(width: pal.rule) }
+        .shadow(color: .black.opacity(0.14), radius: 14, x: -6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Appearance")
     }
 
-    private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack {
-            Text(label).font(Fonts.ui(13, bold: true)).frame(width: 80, alignment: .leading)
-            content()
-            Spacer(minLength: 0)
+    private func own<V>(_ k: KeyPath<TypeOverride, V?>) -> Bool { app.settings.books[model.record.digest]?[keyPath: k] != nil }
+
+    private var outcome: some View {
+        let changes = model.aaEntry.map { model.changesSince($0) } ?? []
+        let before = model.aaPagesBefore, now = model.geometry
+        let pages: String = {
+            guard let now else { return "" }
+            if now.scroll { return "Scroll shows the book in one column." }
+            guard let before, !before.scroll, before.twoUp != now.twoUp else { return now.twoUp ? "Two pages per spread." : "One page at a time." }
+            return now.twoUp ? "Now two pages per spread." : "Now one page at a time."
+        }()
+        return VStack(alignment: .leading, spacing: 4) {
+            if changes.isEmpty {
+                Text("Changes show on the page as you make them.").foregroundStyle(pal.muted)
+            } else {
+                (Text("Changed: ").bold() + Text(changes.joined(separator: " · ")))
+            }
+            Text(pages)
+            Text("The passage you were reading stays on screen. Esc keeps · Cancel reverts.").font(Fonts.ui(11)).foregroundStyle(pal.muted)
         }
-        .frame(minHeight: 58)
+        .font(Fonts.ui(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .background(pal.soft8)
+        .overlay(alignment: .top) { Rectangle().fill(pal.ink.opacity(0.25)).frame(height: 1) }
+        .accessibilityElement(children: .combine)
     }
 
-    private func square(_ s: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(s).font(Fonts.ui(18, bold: true)).frame(width: 40, height: 40) }
+    private var footer: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                action("Reset this book", enabled: model.ownSettings > 0, help: "Drop this book's own type settings") { model.resetBook() }
+                action("Make default", help: "Use this book's type for all books that follow the default. Books with their own settings keep them.") { model.makeDefault() }
+            }
+            HStack(spacing: 6) {
+                action("Cancel", help: "Put everything back as it was when you opened this panel") { model.closeAa(keep: false) }
+                Button { model.closeAa(keep: true) } label: {
+                    Text("Done").font(Fonts.ui(13, bold: true)).frame(maxWidth: .infinity, minHeight: 34)
+                        .foregroundStyle(pal.paper).background(pal.accent)
+                }
+                .buttonStyle(.plain).help("Keep the changes (Esc)")
+            }
+        }
+        .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 12)
+        .overlay(alignment: .top) { Rectangle().fill(pal.ink).frame(height: pal.rule) }
+    }
+
+    private func action(_ label: String, enabled: Bool = true, help: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(label).font(Fonts.ui(12, bold: true)).frame(maxWidth: .infinity, minHeight: 34)
+                .overlay(Rectangle().stroke(pal.ink, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .help(help)
+    }
+
+    private func group(_ title: String) -> some View {
+        Text(title).font(Fonts.mono(11, bold: true)).textCase(.uppercase).tracking(1).foregroundStyle(pal.muted)
+            .padding(.top, 14).padding(.bottom, 2)
+    }
+
+    private func row<C: View>(_ label: String, scope: String, own: Bool = false, disabled: Bool = false, help: String = "", why: String = "",
+                              @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label).font(Fonts.ui(13, bold: true))
+                if own { Text("•").foregroundStyle(pal.accent).help("Differs from the default").accessibilityLabel("this book's own setting") }
+                Spacer()
+                Text(scope).font(Fonts.mono(10, bold: scope == "This book")).textCase(.uppercase)
+                    .foregroundStyle(scope == "This book" ? pal.accent : pal.muted)
+            }
+            HStack(spacing: 8) { content() }
+                .opacity(disabled ? 0.45 : 1)
+                .disabled(disabled)
+            if !help.isEmpty { Text(help).font(Fonts.ui(11.5)).foregroundStyle(pal.muted).fixedSize(horizontal: false, vertical: true) }
+            if !why.isEmpty { Text(why).font(Fonts.ui(11.5)).foregroundStyle(pal.accent).fixedSize(horizontal: false, vertical: true) }
+        }
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { Rectangle().fill(pal.ink.opacity(0.15)).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(label), \(scope)")
+    }
+
+    private func square(_ s: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(s).font(Fonts.ui(16, bold: true)).frame(width: 34, height: 32) }
             .buttonStyle(.plain)
-            .overlay(RoundedRectangle(cornerRadius: pal.radius).stroke(pal.ink, lineWidth: pal.rule))
+            .overlay(Rectangle().stroke(pal.ink, lineWidth: 1))
+            .accessibilityLabel(label)
     }
 
-    private func options(_ values: [String], _ current: String, _ set: @escaping (String) -> Void) -> some View {
+    private func segment(_ values: [String], _ current: String, blocked: Bool = false, _ set: @escaping (String) -> Void) -> some View {
         HStack(spacing: 0) {
             ForEach(values, id: \.self) { v in
                 Button { set(v) } label: {
-                    Text(v).font(Fonts.ui(13, bold: true)).frame(minWidth: 64, minHeight: 40)
-                        .background(v == current ? pal.accent : .clear)
-                        .foregroundStyle(v == current ? pal.paper : pal.ink)
+                    Text(v).font(Fonts.ui(12, bold: true)).padding(.horizontal, 10).frame(minWidth: 52, minHeight: 32)
+                        .strikethrough(v == current && blocked)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressedStyle(pressed: v == current, pal: pal))
                 .accessibilityAddTraits(v == current ? .isSelected : [])
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: pal.radius))
-        .overlay(RoundedRectangle(cornerRadius: pal.radius).stroke(pal.ink, lineWidth: pal.rule))
+        .overlay(Rectangle().stroke(pal.ink, lineWidth: 1))
     }
 }
 

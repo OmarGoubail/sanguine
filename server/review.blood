@@ -1,0 +1,113 @@
+namespace sanguine_server
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct DecisionItem { draft: str, action: str }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Decision { @std.Json(rename: "decisionID") id: str, items: Vec<DecisionItem> }
+@derive(std.Json)
+priv struct JacketChange { book: i64, from: Option<str>, to: Option<str> }
+@derive(std.Json)
+priv struct DecisionResult {
+    @std.Json(rename: "decisionID") id: str, changed: Vec<JacketChange> = [], untouched: Vec<i64> = [],
+}
+
+priv fn current_jacket(mut db: bsqlite.Database, book: i64) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("SELECT draft FROM jackets WHERE book=?", [int(book)])?
+    if rows.len() == 0 || cell_null(rows,0,0) { .None } else { .Some(cell_str(rows,0,0)) }
+}
+
+priv fn set_jacket(mut db: bsqlite.Database, book: i64, draft: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("DELETE FROM jackets WHERE book=?", [int(book)])?
+    if !draft.is_empty() { let _ = db.exec_params("INSERT INTO jackets VALUES (?,?)", [int(book),txt(draft)])? }
+}
+
+/// The owner uses the server's review ID, not an agent-chosen ID shared by unrelated grants.
+priv fn decide(mut db: bsqlite.Database, decision: Decision) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    if !is_uuid(decision.id) || decision.items.is_empty() || decision.items.len() > 200 { fail reject(422,"invalid_decision") }
+    let request = std.json.encode(decision)
+    let prior = db.query_params("SELECT request,receipt FROM decisions WHERE id=?", [txt(decision.id)])?
+    if prior.len() > 0 {
+        if cell_str(prior,0,0) != request { fail reject(409,"decision_id_reused") }
+        return json_text(200,cell_str(prior,0,1))
+    }
+    let _ = db.exec_params("INSERT INTO decisions VALUES (?,?,'',NULL)", [txt(decision.id),txt(request)])?
+    let result = DecisionResult { id: decision.id.clone() }
+    let changed: Set<i64> = Set.new()
+    for item in decision.items {
+        if item.action != "accept" && item.action != "skip" { fail reject(422,"invalid_action") }
+        let row = db.query_params("SELECT book,status FROM drafts WHERE id=? AND kind='jacket'", [txt(item.draft)])?
+        if row.len() == 0 { fail reject(404,"not_found") }
+        if cell_str(row,0,1) != "pending" { fail reject(409,"already_decided") }
+        let book = cell_int(row,0,0)
+        let previous = current_jacket(mut db,book)?
+        let _ = db.exec_params("INSERT INTO decision_items VALUES (?,?,?,?)", [txt(decision.id),txt(item.draft),opt_txt(previous ?? ""),txt(item.action)])?
+        let status = if item.action == "accept" { "accepted" } else { "skipped" }
+        let _ = db.exec_params("UPDATE drafts SET status=? WHERE id=?", [txt(status),txt(item.draft)])?
+        if item.action == "accept" {
+            if changed.contains(book) || get_book(mut db,book)?.trashed { fail reject(409,"book_unavailable") }
+            changed.insert(book)
+            set_jacket(mut db,book,item.draft)?
+            result.changed.push(JacketChange { book, from: previous, to: .Some(item.draft.clone()) })
+        }
+    }
+    let receipt = std.json.encode(result)
+    let _ = db.exec_params("UPDATE decisions SET receipt=? WHERE id=?", [txt(receipt),txt(decision.id)])?
+    json_text(200,receipt)
+}
+
+priv fn undo_decision(mut db: bsqlite.Database, id: str) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let prior = db.query_params("SELECT undo FROM decisions WHERE id=?", [txt(id)])?
+    if prior.len() == 0 { fail reject(404,"not_found") }
+    if !cell_null(prior,0,0) { return json_text(200,cell_str(prior,0,0)) }
+    let rows = db.query_params("SELECT i.draft,i.previous,i.action,d.book FROM decision_items i JOIN drafts d ON i.draft=d.id WHERE i.decision=? ORDER BY i.rowid", [txt(id)])?
+    let result = DecisionResult { id: id.clone() }
+    for r in 0..rows.len() {
+        let draft = cell_str(rows,r,0)
+        let book = cell_int(rows,r,3)
+        if cell_str(rows,r,2) == "accept" {
+            let current = current_jacket(mut db,book)?
+            if (current ?? "") != draft { result.untouched.push(book); continue }
+            let previous = cell_str(rows,r,1)
+            set_jacket(mut db,book,previous)?
+            result.changed.push(JacketChange { book, from: current, to: if previous.is_empty() { .None } else { .Some(previous) } })
+        }
+        let _ = db.exec_params("UPDATE drafts SET status='pending' WHERE id=?", [txt(draft)])?
+    }
+    let receipt = std.json.encode(result)
+    let _ = db.exec_params("UPDATE decisions SET undo=? WHERE id=?", [txt(receipt),txt(id)])?
+    json_text(200,receipt)
+}
+
+priv fn review_route(mut db: bsqlite.Database, req: http.Request) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error, Reject } {
+    let route = req.route_id()
+    let q = query_text(req)
+    if route == 52 || route == 57 {
+        let kind = if route == 52 { "jacket" } else { "path" }
+        let status = query_param(q,"status") ?? "pending"
+        let offset = query_int(q,"offset",0,0,1_000_000_000)?
+        let rows = db.query_params("SELECT d.id,d.client_id,d.agent,p.name,d.status,d.book,d.body FROM drafts d JOIN principals p ON p.id=d.agent WHERE d.kind=? AND d.status=? ORDER BY d.rowid LIMIT 100 OFFSET ?", [txt(kind),txt(status),int(offset)])?
+        let items: Vec<str> = []
+        for r in 0..rows.len() {
+            let fields = if route == 52 { "\"book\":${cell_int(rows,r,5)},\"spec\"" } else { "\"path\"" }
+            items.push("{\"id\":${json_str(cell_str(rows,r,0))},\"draftID\":${json_str(cell_str(rows,r,1))},\"agent\":${json_str(cell_str(rows,r,2))},\"agentName\":${json_str(cell_str(rows,r,3))},\"status\":${json_str(cell_str(rows,r,4))},$fields:${cell_str(rows,r,6)}}")
+        }
+        return json_text(200,"{\"drafts\":[${std.text.join(items,",")}]}")
+    }
+    if route == 53 { return decide(mut db,body_json<Decision>(req)?)? }
+    if route == 54 { return undo_decision(mut db,req.param(0) ?? "")? }
+    let book = get_book(mut db,param_id(req,0)?)?
+    if route == 55 {
+        let input = std.json.Value.parse_bytes(req.body_bytes()) ?? fail reject(422,"invalid_request")
+        let .Some(draft) = input.get_view("draft") else { fail reject(422,"draft_required") }
+        if !draft.is_null() || input.len() != 1 { fail reject(422,"invalid_request") }
+        set_jacket(mut db,book.id,"")?
+        return json_text(200,r#"{"draft":null}"#)
+    }
+    let id = current_jacket(mut db,book.id)? ?? fail reject(404,"no_jacket")
+    let row = db.query_params("SELECT body FROM drafts WHERE id=? AND book=? AND kind='jacket' AND status='accepted'", [txt(id),int(book.id)])?
+    let theme = query_param(q,"theme") ?? "Blood"
+    let art = try { compile_jacket(cell_str(row,0,0),book.digest,book.title,book.authors,theme)? } catch { e => return draft_failure(e) }
+    http.Response.text(200,art.svg).with_content_type("image/svg+xml").with_header("cache-control","private, no-store").with_header("content-security-policy","default-src 'none'")
+}

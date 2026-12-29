@@ -89,6 +89,25 @@ test "a table inside a cell, stray tags and a cut-off table stay text of the out
     assert odd.table_cells[2].cols == 1000 && odd.table_cells[2].rows == 1
 }
 
+test "selection boxes in every table column share fractional line edges" {
+    provide { std.sys.Host } {
+        let cell = "<td>A<br/>B<br/>C<br/>D<br/>E<br/>F<br/>G</td>"
+        let c = Chapter.parse("<body><table><tr>$cell$cell</tr></table></body>")?
+        let s = Settings { width: 500, height: 700, margin: 36.0, size: 22.0, leading: 1.35, justify: false }
+        let r = Reader.new(move c, literata()?, s)
+        let cells = r.page_cells()
+        assert cells.len() == 14
+        // The sixth line starts at 36 + 5 × 29.7 = 184.5 in both columns.
+        assert cells[10].y == 185 && cells[11].y == 185
+        for i in 0..7 {
+            let left = cells[2 * i]
+            let right = cells[2 * i + 1]
+            assert left.x < right.x && left.y == right.y && left.h == right.h
+            if i > 0 { assert cells[2 * i - 1].y + cells[2 * i - 1].h == left.y }
+        }
+    }
+}
+
 test "cells sit in aligned columns and rows, with spans, and each glyph once" {
     provide { std.sys.Host } {
         let fonts = literata()?

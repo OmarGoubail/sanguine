@@ -73,6 +73,21 @@ priv fn Reader.held(r: Reader, offset: u64) -> Return {
     back
 }
 
+/// Split books can leave empty files between an end anchor and the passage it names.
+priv fn after_anchor(book: Book, mut sheets: Sheets, spine: u64) -> Option<(u64, Chapter)> needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    for i in spine + 1..book.spine.len() {
+        let c = book.chapter_at(mut sheets, i)?
+        if !c.blocks.is_empty() && !c.text.is_empty() { return .Some((i, move c)) }
+    }
+    .None
+}
+
+priv fn Reader.enter_after_anchor(mut r: Reader, book: Book, spine: u64) -> Option<u64> needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
+    let .Some((i, c)) = after_anchor(book, mut r.sheets, spine)? else { return .None }
+    enter_chapter(mut r, move c, i)
+    .Some(0)
+}
+
 /// Makes spine chapter `spine` current and gives the byte where element `fragment` starts, or `offset` without one.
 /// Gives `.None` and keeps everything when the chapter is outside the book, has no text, or lacks the id.
 /// It parses a new chapter before it replaces the current one, so a chapter that cannot be read keeps the page too.
@@ -84,9 +99,7 @@ priv fn Reader.enter(mut r: Reader, book: Book, spine: u64, fragment: Option<str
         if r.chapter.blocks.is_empty() { return .None }
         let .Some(f) = fragment else { return .Some(offset) }
         let .Some(o) = r.chapter.ids.lookup(f) else { return .None }
-        if o.start >= r.chapter.text.len() {
-            if r.enter(book, spine + 1, .None, 0)? is .Some(at) { return .Some(at) }
-        }
+        if o.start >= r.chapter.text.len() { return r.enter_after_anchor(book, spine)? }
         return .Some(o.start)
     }
     let c = book.chapter_at(mut r.sheets, spine)?
@@ -95,16 +108,14 @@ priv fn Reader.enter(mut r: Reader, book: Book, spine: u64, fragment: Option<str
     if fragment is .Some(f) {
         let .Some(o) = c.ids.lookup(f) else { return .None }
         at = o.start
-        if at >= c.text.len() {
-            if r.enter(book, spine + 1, .None, 0)? is .Some(next) { return .Some(next) }
-        }
+        if at >= c.text.len() { return r.enter_after_anchor(book, spine)? }
     }
     enter_chapter(mut r, move c, spine)
     .Some(at)
 }
 
 /// Opens spine chapter `spine` at its start, or with element `fragment` (percent-decoded, without `#`) at the top
-/// of the page. For a table of contents. It reads only that chapter and records no way back.
+/// of the page. For a table of contents. Only an end anchor needs later chapters. Records no way back.
 /// Gives false and keeps the page when the target is missing.
 pub fn Reader.jump(mut r: Reader, book: Book, spine: u64, fragment: Option<str>) -> bool needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
     let .Some(at) = r.enter(book, spine, fragment, 0)? else { return false }

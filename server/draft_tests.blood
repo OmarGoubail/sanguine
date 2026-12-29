@@ -1,0 +1,225 @@
+namespace sanguine_server
+
+priv const WAR_PEACE: str = "c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e"
+priv const HIAWATHA: str = "2d679c5f33add53162844fceeb8c738c8520724330f4f4859332beea33b9be45"
+priv const CIRCLE: str = r#"{"kind":"circle","cx":98,"cy":36,"r":22,"fill":"accent"}"#
+
+priv fn drawing(shapes: str) -> str {
+    "{\"format\":\"sanguine-jacket/1\",\"edition\":\"$WAR_PEACE\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[$shapes]}"
+}
+
+test "draft jacket matches Studio's normalized hash and SVG bytes in every theme" {
+    let spec = drawing(r#"{"kind":"rect","x":-1,"y":2,"w":130,"h":16,"fill":"ink"},
+        {"kind":"circle","cx":98,"cy":36,"r":22,"fill":"accent"},
+        {"kind":"ellipse","cx":10,"cy":30,"rx":7,"ry":18,"stroke":"ink"},
+        {"kind":"polygon","points":[[0,112],[30,66],[140,112]],"fill":"ink"},
+        {"kind":"polyline","points":[[0,0],[1,2]],"stroke":"paper","width":0.5},
+        {"kind":"path","d":"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z","fill":"accent"},
+        {"kind":"repeat","count":7,"dx":16,"shape":{"kind":"line","x1":14,"y1":104,"x2":30,"y2":40,"stroke":"accent","width":2}}"#)
+    // SHA-256 of compileJacket(checkJacket(spec).spec, book, THEMES[name]) in studio/agents.html.
+    for golden in [
+        ("Blood", "2efb6a934ebfd120df48f825934eb0326183f9c83fe941dc76d275d71a19f787"),
+        ("Ink", "7ea54cbc3e90208f38a252f6ebce916cd231157c581a7c4f287293dc9db33d34"),
+        ("Linen", "0239c132f20c45d9fd99f500adf3a58fc9af20fabe2f725511c0dc936482e44c"),
+        ("Sage", "0e6d8d7726b3e57cd0b9b7b34a2654685509e5a9e993c556f473c468d16204ba"),
+        ("Slate", "a6fc1432a0976bc60e10210a27c1a48549cd1d7805c0375e9235561fc36a0e7b"),
+        ("Ember", "10df6875db71744880908eeab2c345cee8f4612f3359e3ff38b9d01fe7335897"),
+        ("Night", "d9c6dd898dfd7df63ab8d0da86e19e4bc70ad52a656432042e4e01f1efa9bfe6"),
+    ] {
+        let jacket = compile_jacket(spec, WAR_PEACE, "War and Peace", ["Leo Tolstoy"], golden.0)?
+        assert jacket.shapes == 13 && jacket.seen_revision == 4
+        assert jacket.spec_hash == "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24"
+        assert sha256_hex(jacket.svg) == golden.1
+    }
+}
+
+test "draft jacket uses escaped current metadata and preserves contrast in Ink" {
+    let spec = drawing(CIRCLE).replace("paper", "ink")
+    let a = compile_jacket(spec, WAR_PEACE, "\"><script>&", ["a&b", "<x>"], "Ink")?
+    assert a.svg.contains("&quot;&gt;&lt;script&gt;&amp;") && !a.svg.contains("<script>")
+    assert a.svg.contains("A&amp;B, &lt;X&gt;") && a.svg.contains("stroke=\"#ffffff\"")
+    let b = compile_jacket(spec.replace(":98,", ":98.004,"), WAR_PEACE, "Edited", [], "Blood")?
+    assert a.spec_hash == b.spec_hash && a.svg != b.svg
+    assert b.svg.contains(">Edited</text>")
+}
+
+priv fn bad_jacket(spec: str, ptr: str, status: u16) {
+    let result = try compile_jacket(spec, WAR_PEACE, "", [], "Ink")
+    let .Err(e) = result else { assert false; return }
+    assert e.status == status && e.pointer == ptr
+}
+
+test "draft jacket rejects markup, unexpected fields, invalid numbers and invalid path tokens at intake" {
+    bad_jacket("<svg><script/></svg>", "/", 422)
+    bad_jacket(drawing(CIRCLE).replace(WAR_PEACE, HIAWATHA), "/edition", 409)
+    bad_jacket(drawing(CIRCLE).replace("paper", "accent"), "/title", 422)
+    for key in ["href", "style", "__proto__", "onload", "fill"] {
+        bad_jacket(drawing(CIRCLE.replace("{", "{\"$key\":\"ink\",")), "/shapes/0/$key", 422)
+    }
+    for n in ["-40.001", "180.001", "1e309", "null", "\"98\""] {
+        bad_jacket(drawing(CIRCLE.replace("98", n)), "/shapes/0/cx", 422)
+    }
+    bad_jacket(drawing(CIRCLE.replace("98", "NaN")), "/", 422)
+    bad_jacket(drawing(CIRCLE.replace("accent", "url(#x)")), "/shapes/0/fill", 422)
+    bad_jacket(drawing(CIRCLE.replace("accent", "none")), "/shapes/0", 422)
+    bad_jacket(drawing(r#"{"kind":"polygon","points":[[1,2],[3]],"stroke":"ink"}"#), "/shapes/0/points/1", 422)
+    for d in ["M 1 1 l 3 4", "M 1 1 L 3e1 2", "M 1 1 H 0<script>", "M 1 1 Q 0 1", "M 0 0 V  1", "M 1 1 L 3 181", "M 0 0 Z"] {
+        bad_jacket(drawing("{\"kind\":\"path\",\"d\":${json_str(d)},\"fill\":\"ink\"}"), "/shapes/0/d", 422)
+    }
+}
+
+test "draft jacket enforces byte and expansion limits before rendering" {
+    let repeat = "{\"kind\":\"repeat\",\"count\":24,\"shape\":$CIRCLE}"
+    bad_jacket(drawing(repeat.replace("24", "25")), "/shapes/0/count", 422)
+    bad_jacket(drawing(repeat.replace(CIRCLE, repeat)), "/shapes/0/shape/kind", 422)
+    let parts = Vec.filled<str>(16, repeat.clone())
+    parts.push(repeat.replace("24", "16"))
+    let full = drawing(std.text.join(parts, ","))
+    assert compile_jacket(full, WAR_PEACE, "", [], "Ink")?.shapes == 400
+    bad_jacket(full.replace(":16,", ":17,"), "/shapes/16/count", 422)
+    let large = std.text.join(Vec.filled<str>(1024, "                "), "")
+    let at_limit = "${large[0..16384 - full.len()]}$full"
+    assert compile_jacket(at_limit, WAR_PEACE, "", [], "Ink")?.shapes == 400
+    bad_jacket(" $at_limit", "/", 413)
+    let cmds = std.text.join(Vec.filled<str>(127, " L 2 3"), "")
+    let path = drawing("{\"kind\":\"path\",\"d\":\"M 0 0$cmds\",\"stroke\":\"ink\"}")
+    assert compile_jacket(path, WAR_PEACE, "", [], "Ink")?.shapes == 1
+    bad_jacket(path.replace("M 0 0", "M 0 0 H 4"), "/shapes/0/d", 422)
+}
+
+test "draft jacket stops dense repeats before an oversized SVG, independent of book metadata" {
+    let curves = std.text.join(Vec.filled<str>(46, " C 100.12 123.45 123.45 123.45 123.45 123.45"), "")
+    let item = "{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"path\",\"d\":\"M 0 0$curves\",\"stroke\":\"ink\"}}"
+    let title = std.text.join(Vec.filled<str>(1024, "\""), "")
+    let ok = compile_jacket(drawing("$item,$item"), WAR_PEACE, title, ["A & B"], "Ink")?
+    assert ok.shapes == 48 && ok.svg.len() > 100000 && ok.svg.len() <= 131072
+    let nine = item.replace(":24,", ":9,")
+    let near_limit = drawing("$item,$item,$nine")
+    let accepted = compile_jacket(near_limit, WAR_PEACE, "Original", [], "Blood")?
+    let imported = std.text.join(Vec.filled<str>(9000, "&"), "")
+    let rendered = compile_jacket(near_limit, WAR_PEACE, "海 & sky $imported", [], "Blood")?
+    assert rendered.spec_hash == accepted.spec_hash && rendered.svg.len() <= 131072
+    assert rendered.svg.contains("aria-label=\"Jacket for 海 &amp; sky &amp;") && rendered.svg.contains("…\"><rect")
+    let dense = drawing(std.text.join(Vec.filled<str>(7, item.clone()), ","))
+    assert dense.len() < 16384
+    let r = try compile_jacket(dense, WAR_PEACE, "War and Peace", ["Leo Tolstoy"], "Blood")
+    let .Err(e) = r else { assert false; return }
+    assert e.status == 422 && e.code == "svg_too_large" && e.pointer == "/shapes/2"
+}
+
+test "draft jacket accessibility label cuts only between whole Unicode clusters" {
+    let prefix = std.text.join(Vec.filled<str>(198, "海"), "")
+    let spec = drawing(CIRCLE)
+    let exact = compile_jacket(spec, WAR_PEACE, "${prefix}e\u{301}", [], "Ink")?
+    assert exact.svg.contains("aria-label=\"Jacket for ${prefix}e\u{301}\"")
+    for suffix in ["e\u{301}x", "👩\u{200d}💻x"] {
+        let over = compile_jacket(spec, WAR_PEACE, "$prefix$suffix", [], "Ink")?
+        assert over.svg.contains("aria-label=\"Jacket for $prefix…\"")
+    }
+}
+
+priv fn proposal(steps: str) -> str {
+    "{\"format\":\"sanguine-path/1\",\"tree\":null,\"baseRevision\":0,\"title\":\"Study\",\"steps\":[$steps]}"
+}
+
+priv fn bad_path(path: str, scope: [DraftEdition], code: str, ptr: str) {
+    let r = try validate_path_draft(path, scope)
+    let .Err(e) = r else { assert false; return }
+    assert e.status == 422 && e.code == code && e.pointer == ptr
+}
+
+test "draft path enforces its own 16 KiB limit and bounds both candidate lists" {
+    let ten = json_strs(Vec.filled<str>(10, "名字"))
+    let eleven = json_strs(Vec.filled<str>(11, "名字"))
+    let steps = r#"{"id":"r","kind":"reading","candidate":{"title":"Novel","authors":AUTHORS,"identifiers":IDS}}"#
+    let valid = proposal(steps.replace("AUTHORS", ten).replace("IDS", ten))
+    let spaces = std.text.join(Vec.filled<str>(1024, "                "), "")
+    let full = "${spaces[0..16384 - valid.len()]}$valid"
+    validate_path_draft(full, [])?
+    let r = try validate_path_draft(" $full", [])
+    let .Err(e) = r else { assert false; return }
+    assert e.status == 413 && e.code == "too_large" && e.pointer == "/"
+    bad_path(proposal(steps.replace("AUTHORS", eleven).replace("IDS", ten)), [], "too_many_items", "/steps/0/candidate/authors")
+    bad_path(proposal(steps.replace("AUTHORS", ten).replace("IDS", eleven)), [], "too_many_items", "/steps/0/candidate/identifiers")
+}
+
+test "draft path checks Unicode display controls, not letters, marks or exact book fragments" {
+    let chapter = DraftChapter { label: "مُقَدِّمَة", spine: 1, fragment: "باب\u{200c}اول" }
+    let scope = [DraftEdition { edition: HIAWATHA, contents: [chapter] }]
+    let valid = proposal(r#"{"kind":"reading","id":"s","edition":"EDITION","spine":1,"fragment":"باب\u200cاول","label":"مُقَدِّمَة","note":"日本語, עברית, e\u0301"}"#.replace("EDITION", HIAWATHA))
+    validate_path_draft(valid, scope)?
+    bad_path(valid.replace("\\u200c", ""), scope, "unknown_chapter", "/steps/0")
+    for c in [0x1fu32, 0x7f, 0x80, 0x85, 0x9f, 0xad, 0x61c, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2060, 0x2066, 0x2069, 0xfeff, 0xe0061] {
+        let text = json_str("A${std.text.from_scalar(c)}B")
+        bad_path(valid.replace("\"Study\"", text), scope, "invalid_text", "/title")
+    }
+    bad_path(valid.replace("日本語", "\\u202e"), scope, "invalid_text", "/steps/0/note")
+    bad_path(proposal(r#"{"id":"r","kind":"reading","candidate":{"title":"A","authors":["a\u2067b"]}}"#), [], "invalid_text", "/steps/0/candidate/authors/0")
+}
+
+test "draft path allows shaping joiners and matches chapter labels exactly" {
+    let scope = [DraftEdition { edition: HIAWATHA, contents: [
+        DraftChapter { label: "می\u{200c}روم", spine: 1, fragment: "" },
+        DraftChapter { label: "क्\u{200d}ष", spine: 2, fragment: "" },
+    ] }]
+    let steps = r#"{"kind":"reading","id":"s","edition":"EDITION","spine":1,"fragment":"","label":"می\u200cروم",
+        "end":{"label":"क्\u200dष","spine":2,"fragment":""},"note":"👩\u200d💻"}"#
+    let path = proposal(steps.replace("EDITION", HIAWATHA)).replace("Study", "می\\u200cروم")
+    validate_path_draft(path, scope)?
+    bad_path(path.replace("\\u200c", ""), scope, "unknown_chapter", "/steps/0")
+    bad_path(path.replace("\\u200d", ""), scope, "unknown_chapter", "/steps/0/end")
+    bad_path(path.replace("\\u200d", "\\u202e"), scope, "invalid_text", "/steps/0/note")
+    bad_path(path.replace("می\\u200cروم", "\\u200c \\u200d"), scope, "invalid_text", "/title")
+}
+
+test "draft path checks the exact start and end in this edition, without resolving quotes or candidates" {
+    // Ordered entries from engine/bench/controlled/hiawatha.epub, OEBPS/nav.xhtml.
+    let scope = [DraftEdition { edition: HIAWATHA, contents: [
+        DraftChapter { label: "Before", spine: 0, fragment: "" },
+        DraftChapter { label: "Introduction", spine: 1, fragment: "" },
+        DraftChapter { label: "After", spine: 2, fragment: "" },
+    ] }]
+    let path = proposal(r#"{"id":"intro","kind":"reading","edition":"EDITION","label":"Introduction","spine":1,"fragment":"","quote":"With their frequent repetitions,","end":{"label":"After","spine":2,"fragment":""}},
+        {"id":"maybe","kind":"reading","parent":"one","candidate":{"title":"Fathers and Sons","authors":["Ivan Turgenev"]}},
+        {"id":"one","kind":"choice","label":"Choose one","requires":[{"id":"intro","reason":"Read the opening first."}]}"#.replace("EDITION", HIAWATHA))
+    validate_path_draft(path, scope)?
+    bad_path(path, [], "unknown_edition", "/steps/0/edition")
+    bad_path(path.replace(HIAWATHA, WAR_PEACE), scope, "unknown_edition", "/steps/0/edition")
+    bad_path(path.replace("Introduction", "Preface"), scope, "unknown_chapter", "/steps/0")
+    bad_path(path.replace(":1,", ":2,"), scope, "unknown_chapter", "/steps/0")
+    bad_path(path.replace("\"fragment\":\"\"", "\"fragment\":\"lost\""), scope, "unknown_chapter", "/steps/0")
+    bad_path(path.replace("After", "Imaginary"), scope, "unknown_chapter", "/steps/0/end")
+    bad_path(path.replace("After", "Before").replace(":2,", ":0,"), scope, "reversed_range", "/steps/0/end")
+    bad_path(path.replace("\"quote\"", "\"offset\""), scope, "not_allowed", "/steps/0/offset")
+    bad_path(path.replace("\"candidate\"", "\"spine\":1,\"candidate\""), scope, "not_allowed", "/steps/1/spine")
+}
+
+test "draft path rejects broken references, cycles, missing reasons and duplicate IDs" {
+    let steps = r#"{"id":"a","kind":"step","label":"Write","requires":[{"id":"b","reason":"Think first"}]},
+        {"id":"b","kind":"step","label":"Think"}"#
+    validate_path_draft(proposal(steps), [])?
+    bad_path(proposal(steps.replace("\"b\",\"kind\"", "\"a\",\"kind\"")), [], "duplicate_id", "/steps/1/id")
+    bad_path(proposal(steps.replace("\"b\",\"reason\"", "\"z\",\"reason\"")), [], "unknown_dependency", "/steps/0/requires/0/id")
+    bad_path(proposal(steps.replace("\"b\",\"reason\"", "\"a\",\"reason\"")), [], "dependency_cycle", "/steps/0/requires/0/id")
+    bad_path(proposal(steps.replace(",\"reason\":\"Think first\"", "")), [], "missing_field", "/steps/0/requires/0/reason")
+    bad_path(proposal(steps.replace("Think first", " ")), [], "invalid_text", "/steps/0/requires/0/reason")
+    let reason = std.text.join(Vec.filled<str>(120, "é"), "")
+    validate_path_draft(proposal(steps.replace("Think first", reason)), [])?
+    bad_path(proposal(steps.replace("Think first", "$reason!")), [], "invalid_text", "/steps/0/requires/0/reason")
+    bad_path(proposal(steps.replace("\"Think\"", "\"Think\",\"parent\":\"a\"")), [], "invalid_parent", "/steps/1/parent")
+    bad_path(proposal(steps.replace("\"Think\"", r#""Think","requires":[{"id":"a","reason":"Circular"}]"#)), [], "dependency_cycle", "/steps/1/requires/0/id")
+    bad_path(proposal(r#"{"id":"a","kind":"branch","label":"A","parent":"b"},{"id":"b","kind":"branch","label":"B","parent":"a"}"#), [], "dependency_cycle", "/steps/1/parent")
+}
+
+test "draft path limits depth and step count independently" {
+    let steps: Vec<str> = []
+    for i in 0..21u64 {
+        let parent = if i > 0 && i < 6 { ",\"parent\":\"${i - 1}\"" } else { "" }
+        steps.push("{\"id\":\"$i\",\"kind\":\"branch\",\"label\":\"Topic $i\"$parent}")
+    }
+    bad_path(proposal(std.text.join(steps, ",")), [], "invalid_steps", "/steps")
+    let _ = steps.pop()?
+    let valid = proposal(std.text.join(steps, ","))
+    validate_path_draft(valid, [])?
+    bad_path(valid.replace("\"Topic 6\"", "\"Topic 6\",\"parent\":\"5\""), [], "too_deep", "/steps/6/parent")
+}

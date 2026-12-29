@@ -243,9 +243,12 @@ check "verify backup" true "$("$BIN" verify-backup "$WORK/backup" | jq .ok)"
 check "restore" '[true,[]]' "$("$BIN" restore "$WORK/backup" "$WORK/restored" | jq -c '[.ok,.problems]')"
 check "restored dir owner-only" 700 "$(stat -c %a "$WORK/restored")"
 check "restore refuses an existing directory" 1 "$("$BIN" restore "$WORK/backup" "$WORK/restored" >/dev/null 2>&1; echo $?)"
-for t in books collections memberships changes heads receipts history aliases unmatched meta blobs; do
+for t in books collections memberships changes heads receipts history aliases unmatched blobs; do
   check "restored table $t" "$(sqlite3 "$WORK/restored/library.db" "select * from $t order by rowid" | sha256sum)" "$(sqlite3 "$WORK/backup/library.db" "select * from $t order by rowid" | sha256sum)"
 done
+check "restored metadata except cursor generation" \
+  "$(sqlite3 "$WORK/backup/library.db" "select key,value from meta where key!='generation' order by 1")" \
+  "$(sqlite3 "$WORK/restored/library.db" "select key,value from meta where key!='generation' order by 1")"
 R_PORT=$((SANGUINE_PORT + 1))
 SANGUINE_DATA="$WORK/restored" SANGUINE_PORT=$R_PORT "$BIN" serve >>"$WORK/restored.log" 2>&1 &
 RPID=$!
@@ -253,7 +256,9 @@ for _ in $(seq 50); do curl -sf "http://127.0.0.1:$R_PORT/healthz" >/dev/null 2>
 RB="http://127.0.0.1:$R_PORT"
 check "restored needs the token" 401 "$(code "$RB/v1/books")"
 check "restored books as at backup" "$books_then" "$(curl -s "${AUTH[@]}" "$RB/v1/books?limit=500&order=added")"
-check "restored change log as at backup" "$changes_then" "$(curl -s "${AUTH[@]}" "$RB/v1/changes?limit=100")"
+changes_restored=$(curl -s "${AUTH[@]}" "$RB/v1/changes?limit=100")
+check "restored change log as at backup" "$(jq -c '.cursor |= split(":")[1]' <<<"$changes_then")" "$(jq -c '.cursor |= split(":")[1]' <<<"$changes_restored")"
+check "snapshot cursor invalid after restore" 410 "$(code "${AUTH[@]}" "$RB/v1/changes?after=$(jq -r .cursor <<<"$changes_then")")"
 check "restored collections" "$collections_then" "$(curl -s "${AUTH[@]}" "$RB/v1/collections")"
 curl -s "${AUTH[@]}" "$RB/v1/books/$BIG/epub" -o "$WORK/restored.epub"
 check "restored EPUB is the original" "$(sha "$E/big-short.epub")" "$(sha "$WORK/restored.epub")"

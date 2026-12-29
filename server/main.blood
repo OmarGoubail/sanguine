@@ -1,9 +1,10 @@
 namespace sanguine_server
 
-priv const USAGE: str = "usage: sanguine-server serve | import FILE.epub... | import-calibre LIBRARY_COPY | check | backup DEST | verify-backup BACKUP | restore BACKUP NEW_DATA_DIR
+priv const USAGE: str = "usage: sanguine-server serve [--add-owner] | library-link | approve-owner [--clear-pending] | import FILE.epub... | import-calibre LIBRARY_COPY | check | backup DEST | verify-backup BACKUP | restore BACKUP NEW_DATA_DIR
 Environment: SANGUINE_DATA (library directory), SANGUINE_TOKEN (app Bearer token, at least 32 characters),
 READER_USER and READER_KEY (KOSync account; the key is KOReader's MD5 of the password), SANGUINE_PORT (default 8080),
 SANGUINE_ADDR (127.0.0.1 by default; 0.0.0.0 listens on every interface).
+Private HTTPS backend: SANGUINE_HTTPS_ORIGIN, SANGUINE_HTTPS_PIN, SANGUINE_PROXY_SECRET_FILE (all required together).
 "
 
 @derive(Show)
@@ -17,6 +18,30 @@ priv fn data_paths() -> Paths needs { std.sys.Env } fails { Usage } {
 
 priv fn out(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(text) ?? () }
 
+// Any proxy setting selects a dedicated backend. An incomplete configuration must
+// never silently expose the normal terminal setup listener to a TLS front end.
+priv fn proxy_secret(origin: str, pin: str, file: str) -> str needs { std.sys.Fs, std.os.Libc } fails { Usage, std.sys.IoError } {
+    let invalid = Usage { message: "private pairing requires an HTTPS origin, SPKI pin and private proxy secret file" }
+    let url = std.url.parse(origin) ?? fail invalid.clone()
+    if url.scheme != "https" || url.origin() != origin || url.port == .Some(0) || origin.contains("&") || origin.contains("+") ||
+        !pin.starts_with("sha256:") || pin.len() != 50 {
+        fail invalid.clone()
+    }
+    let digest = std.enc.base64_decode_vec(pin[7..50], .UrlNoPad) ?? fail invalid.clone()
+    if digest.len() != 32 || file.is_empty() { fail invalid.clone() }
+    let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = fd.fstat() ?? fail invalid.clone()
+    if std.sys.stat_mode(stat) != 0o100600u16 || std.os.current_euid() != .Some(std.sys.stat_uid(stat)) {
+        fail Usage { message: "the service user must own the regular proxy secret file with mode 0600" }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 65)?
+    let text = bytes.to_str() ?? fail invalid.clone()
+    let key = text.trim()
+    if !is_hex(key, 64) || (text != key && text != "$key\n") { fail invalid }
+    key.clone()
+}
+
 /// Runs `f` while holding the library's write lock, which a running server also holds.
 priv fn exclusively<R>(p: Paths, f: || -> R fails E) -> R needs { std.sys.Fs } fails { std.sys.IoError, Usage, E } {
     let .Some(lock) = std.sys.Fs.try_lock_path(p.lock())? else { fail Usage { message: "the library is in use by a running server or another command" } }
@@ -24,22 +49,49 @@ priv fn exclusively<R>(p: Paths, f: || -> R fails E) -> R needs { std.sys.Fs } f
     f()?
 }
 
-priv fn serve(p: Paths) needs { std.sys.Host } fails { Usage, std.sys.IoError, bsqlite.Error } {
+priv fn serve(p: Paths, add_owner: bool) needs { std.sys.Host, std.os.Libc } fails { Usage, std.sys.IoError, bsqlite.Error, Reject } {
     let token = std.sys.Env.var("SANGUINE_TOKEN") ?? ""
-    if token.len() < 32 { fail Usage { message: "SANGUINE_TOKEN must be at least 32 characters" } }
+    if !token.is_empty() && token.len() < 32 { fail Usage { message: "SANGUINE_TOKEN must be at least 32 characters" } }
     let reader_user = std.sys.Env.var("READER_USER") ?? ""
     let reader_key = std.sys.Env.var("READER_KEY") ?? ""
     if !reader_key.is_empty() && !is_hex(reader_key, 32) { fail Usage { message: "READER_KEY must be the 32-character MD5 hex KOReader sends" } }
     if same_secret(reader_key, token) { fail Usage { message: "READER_KEY must differ from SANGUINE_TOKEN" } }
     let port = std.num.parse_u64(std.sys.Env.var("SANGUINE_PORT") ?? "8080") ?? 0u64
     if port == 0 || port > 65535 { fail Usage { message: "SANGUINE_PORT must be 1 to 65535" } }
-    let any = (std.sys.Env.var("SANGUINE_ADDR") ?? "127.0.0.1") == "0.0.0.0"
+    let addr = std.sys.Env.var("SANGUINE_ADDR") ?? "127.0.0.1"
+    let any = addr == "0.0.0.0"
+    let origin = std.sys.Env.var("SANGUINE_HTTPS_ORIGIN")
+    let pin = std.sys.Env.var("SANGUINE_HTTPS_PIN")
+    let file = std.sys.Env.var("SANGUINE_PROXY_SECRET_FILE")
+    let proxy = origin.is_some() || pin.is_some() || file.is_some()
+    let key = ""
+    if proxy {
+        if addr != "127.0.0.1" || add_owner || std.sys.Env.var("SANGUINE_TOKEN").is_some() ||
+            std.sys.Env.var("READER_KEY").is_some() || std.sys.Env.var("READER_USER").is_some() {
+            fail Usage { message: "private pairing requires loopback, no legacy credentials and no --add-owner" }
+        }
+        key = proxy_secret(origin.clone() ?? "", pin.clone() ?? "", file ?? "")?
+    }
     init_library(p)?
     let .Some(lock) = std.sys.Fs.try_lock_path(p.lock())? else { fail Usage { message: "the library is in use by another server or command" } }
     defer std.sys.Fs.Lock.release(move lock)
     let report = startup_check(p)?
     std.sys.Stdio.eprintln("sanguine: serving ${report} from ${p.data} on ${if any { "0.0.0.0" } else { "127.0.0.1" }}:$port")
-    let cfg = ServerCfg { paths: p.clone(), token, reader_user, reader_key }
+    let setup = ""
+    {
+        let db = open_db(p)?
+        defer bsqlite.Database.close(move db)
+        // Never carry a pending request or a token retry window between trust domains.
+        let _ = db.exec(if proxy { "DELETE FROM pairings WHERE ip=''" } else { "DELETE FROM pairings WHERE ip!=''" })?
+        let _ = db.exec("DELETE FROM attempts WHERE bucket='setup' OR bucket='spent'")?
+        if !proxy && (add_owner || (token.is_empty() && owner_count(mut db)? == 0)) {
+            if any || !std.sys.Stdio.is_tty(1) { fail Usage { message: "owner setup needs a loopback listener and terminal stdout" } }
+            setup = short_code()?
+        }
+    }
+    let cfg = ServerCfg { paths: p.clone(), token, reader_user, reader_key, local: !any, port: "$port",
+        origin: origin ?? "http://127.0.0.1:$port", pin: pin ?? "", proxy_key: key,
+        setup_hash: if setup.is_empty() { "" } else { sha256_hex(setup) }, setup_end: now_seconds() + 900 }
     let options = http.ServeOptions {
         addr: if any { http.ANY_ADDR } else { http.LOOPBACK },
         config: http.Config { max_body: MAX_EPUB_BYTES + 65536 },
@@ -47,6 +99,7 @@ priv fn serve(p: Paths) needs { std.sys.Host } fails { Usage, std.sys.IoError, b
     provide { Server(cfg) } {
         let listener = http.listen_on(options.addr, port.to_u16())?
         defer { std.sys.Net.close(move listener) ?? () }
+        if !setup.is_empty() { out("Owner setup code: ${display_code(setup)} (15 minutes)\n") }
         let signals = std.sys.Signals.open([.Int, .Term])?
         defer signals.close() ?? ()
         try { http.serve_on_signals(listener, signals, options, { _ => .Continue })? } catch {
@@ -72,7 +125,7 @@ priv fn startup_check(p: Paths) -> str needs { std.sys.Fs } fails { bsqlite.Erro
     "$books books, ${rows.len()} files"
 }
 
-priv fn import_files(p: Paths, files: Vec<str>) -> u8 needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, Usage } {
+priv fn import_files(p: Paths, files: Vec<str>) -> u8 needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, Usage, Reject } {
     init_library(p)?
     exclusively(p) {
         let failed: u8 = 0
@@ -97,11 +150,24 @@ priv fn import_files(p: Paths, files: Vec<str>) -> u8 needs { std.sys.Host } fai
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.os.Libc, std.sys.Host } {
         let args = std.os.args()
         let verb = args.get_cloned(0) ?? ""
         try {
-            if verb == "serve" { serve(data_paths()?)?; return 0 }
+            if verb == "serve" {
+                if args.len() > 2 || (args.len() == 2 && args[1] != "--add-owner") { fail Usage { message: USAGE } }
+                serve(data_paths()?, args.len() == 2)?
+                return 0
+            }
+            let clear_pending = verb == "approve-owner" && args.len() == 2 && args[1] == "--clear-pending"
+            if clear_pending || ((verb == "approve-owner" || verb == "library-link") && args.len() == 1) {
+                let origin = std.sys.Env.var("SANGUINE_HTTPS_ORIGIN") ?? ""
+                let pin = std.sys.Env.var("SANGUINE_HTTPS_PIN") ?? ""
+                let _ = proxy_secret(origin, pin, std.sys.Env.var("SANGUINE_PROXY_SECRET_FILE") ?? "")?
+                if verb == "library-link" { out("sanguine://library?v=1&o=$origin&pin=$pin\n") }
+                else { approve_owner(data_paths()?, clear_pending)? }
+                return 0
+            }
             if verb == "import" {
                 if args.len() < 2 { fail Usage { message: "import needs at least one EPUB" } }
                 return import_files(data_paths()?, args.slice(1, args.len()))?

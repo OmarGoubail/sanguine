@@ -4,7 +4,8 @@
 # DESK      the engine executable built with `blood build desk.main` (copied to Contents/Helpers/desk)
 # FONT_DIR  directory holding Literata-{Regular,Italic,Bold,BoldItalic}.ttf (copied to Contents/Resources/fonts)
 # OUT_DIR   where Sanguine.app is written
-# SANGUINE_ATS_HOST  optional .ts.net/.local host allowed over plain HTTP, such as a Tailscale test server
+# SANGUINE_ATS_HOST  optional .ts.net/.local host whose library uses a pinned self-signed key. ATS needs the exception for
+#                    that key. The app still refuses plain HTTP to any host but this Mac.
 # Uses Xcode's toolchain when installed (SwiftUI macros need it), through DEVELOPER_DIR only.
 set -euo pipefail
 here=${0:A:h}/..
@@ -20,10 +21,24 @@ mkdir -p $app/Contents/{MacOS,Helpers,Resources/fonts}
 cp $bin/Sanguine $app/Contents/MacOS/Sanguine
 cp $desk $app/Contents/Helpers/desk
 chmod 755 $app/Contents/Helpers/desk
+# desk links bgrep, bloodbuzz/HarfRust, Unicode data and typst-blood code: ship every engine notice, as iOS does.
+engine=$fonts/../..
+if [[ -d $engine/licenses ]]; then
+  mkdir -p $app/Contents/Resources/licenses
+  cp $engine/licenses/*.txt $app/Contents/Resources/licenses/
+  [[ -f $engine/licenses/README.md ]] && cp $engine/licenses/README.md $app/Contents/Resources/licenses/
+  [[ -f $engine/pkg/bloodbuzz/LICENSE ]] && cp $engine/pkg/bloodbuzz/LICENSE $app/Contents/Resources/licenses/bloodbuzz-MIT.txt
+fi
 cp $fonts/Literata-{Regular,Italic,Bold,BoldItalic}.ttf $app/Contents/Resources/fonts/
 [[ -f $fonts/../../licenses/OFL-Literata.txt ]] && cp $fonts/../../licenses/OFL-Literata.txt $app/Contents/Resources/fonts/
+# The sans family is optional. desk looks for it beside Literata; Appearance offers it only when it is there.
+if [[ -f $fonts/FiraSans-Regular.ttf ]]; then
+  for f in Regular Italic Bold BoldItalic; do [[ -f $fonts/FiraSans-$f.ttf ]] || { print -u2 "missing $fonts/FiraSans-$f.ttf"; exit 1 }; done
+  [[ -f $fonts/../../licenses/OFL-FiraSans.txt ]] || { print -u2 "missing the Fira Sans license"; exit 1 }
+  cp $fonts/FiraSans-{Regular,Italic,Bold,BoldItalic}.ttf $fonts/../../licenses/OFL-FiraSans.txt $app/Contents/Resources/fonts/
+fi
 cp $here/Resources/Info.plist $app/Contents/Info.plist
-# One plain-HTTP exception for a private test server, named by host (ATS cannot name IP addresses).
+# One ATS exception for a library with a pinned self-signed key, named by host (ATS cannot name IP addresses).
 if [[ -n ${SANGUINE_ATS_HOST:-} ]]; then
   [[ $SANGUINE_ATS_HOST == *.ts.net || $SANGUINE_ATS_HOST == *.local ]] || { print -u2 "SANGUINE_ATS_HOST must be a .ts.net or .local name"; exit 1 }
   pb=/usr/libexec/PlistBuddy
