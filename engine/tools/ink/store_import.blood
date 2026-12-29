@@ -1,0 +1,120 @@
+namespace ink
+
+fn store_path(root: str, digest: str) -> str { "$root/books/$digest/book.epub" }
+
+// A dropped symlink may point to a regular book. Never follow a symlink in the
+// library, or wait for a writer if a path points to a pipe.
+priv fn store_source(path: str, local: bool) -> std.os.Fd needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Choose a local EPUB file up to 1 GiB" }
+    if path.contains("\0") || !std.text.ascii_lower_str(path).ends_with(".epub") { fail bad.clone() }
+    let fd = std.sys.Fs.open(path, if local { .ReadNonBlock } else { .ReadNonBlockNoFollow }) ?? fail bad.clone()
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd) ?? fail bad.clone()
+    if !(st.kind is .File) || st.len > 1_073_741_824 { fail bad }
+    move fd
+}
+
+fn drop_paths(raw: str) -> Vec<str> needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Drop local EPUB files only" }
+    if raw.len > 65536 { fail bad.clone() }
+    let paths: Vec<str> = []
+    for line in std.text.lines(raw) {
+        if line.is_empty() || line.starts_with("#") { continue }
+        let tail = line.strip_prefix("file:") ?? fail bad.clone()
+        let encoded = if tail.starts_with("//localhost/") { tail.strip_prefix("//localhost") ?? fail bad.clone() }
+            else if tail.starts_with("///") { tail.strip_prefix("//") ?? fail bad.clone() }
+            else { tail.clone() }
+        if !encoded.starts_with("/") || encoded.starts_with("//") || encoded.contains("?") || encoded.contains("#") { fail bad.clone() }
+        let path = ""
+        std.url.decode_segment(encoded, mut path) ?? fail bad.clone()
+        if path.starts_with("//") || path.contains("\n") || path.contains("\r") { fail bad.clone() }
+        std.sys.Fs.close_quiet(store_source(path, true)?)
+        paths.push(move path)
+    }
+    paths
+}
+
+// Hash exactly what we write. The size and descriptor stamp must still match
+// after the last chunk. No whole-file buffer, even for a large local edition.
+priv fn store_hash(input: std.os.Fd, output: Option<view std.os.Fd>) -> (str, u64)
+    needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "The book changed or could not be copied" }
+    let stamp = std.sys.Fs.stat_fd(input) ?? fail bad.clone()
+    if stamp.len > 1_073_741_824 { fail bad.clone() }
+    let hash = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(1_048_576)
+    let at: u64 = 0
+    while at < stamp.len {
+        chunk.clear()
+        let n = std.num.min(stamp.len - at, 1_048_576)
+        if (std.sys.Fs.read_at(input, at, n, mut chunk) ?? fail bad.clone()) != n { fail bad.clone() }
+        hash.update(chunk.view_of())
+        if output is .Some(fd) { std.sys.Fs.write_all(fd, chunk.view_of()) ?? fail bad.clone() }
+        at += n
+    }
+    if (std.sys.Fs.stat_fd(input) ?? fail bad.clone()) != stamp { fail bad }
+    (std.enc.hex_32(hash.finish()), at)
+}
+
+priv fn store_book_dirs(root: str, digest: str, create: bool) needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Invalid book fingerprint or folder" }
+    if !store_digest(digest) { fail bad.clone() }
+    for path in ["$root/books", "$root/books/$digest"] {
+        if create && !(std.sys.Fs.exists(path) ?? fail bad.clone()) {
+            store_private_dir(path)?
+        }
+        if !((std.sys.Fs.lstat(path) ?? fail bad.clone()).kind is .Dir) { fail bad.clone() }
+    }
+}
+
+fn store_verify(root: str, digest: str) needs { std.sys.Fs } fails { InkError } {
+    store_book_dirs(root, digest, false)?
+    let fd = store_source(store_path(root, digest), false)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let (actual, _) = store_hash(fd, .None)?
+    if actual != digest { fail InkError { message: "The stored copy changed. Import the book again." } }
+}
+
+fn store_import(root: str, mut db: Library, path: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { InkError } {
+    store_admit(root, mut db, path, "")?
+}
+
+fn store_admit(root: str, mut db: Library, path: str, expected: str) -> str
+    needs { std.sys.Fs, std.sys.Clock } fails { InkError } {
+    store_private_dir(root)?
+    let input = store_source(path, true)?
+    defer std.sys.Fs.close_quiet(move input)
+    let bad = InkError { message: "Cannot store the book. Check free space and permissions." }
+    let staged = std.sys.AtomicFile.create("$root/incoming", 384) ?? fail bad.clone()
+    let (tmp, fd) = staged.into_parts()
+    defer { let _ = try std.sys.Fs.remove_os(tmp) }
+    let (digest, size) = {
+        errdefer std.sys.Fs.close_quiet(move fd)
+        let result = store_hash(input, .Some(fd))?
+        std.sys.set_file_mode(fd, 292) ?? fail bad.clone()
+        std.sys.Fs.sync(fd, .Stable) ?? fail bad.clone()
+        result
+    }
+    std.sys.Fs.close(move fd) ?? fail bad.clone()
+    if expected != "" && expected != digest { fail InkError { message: "Downloaded book does not match this edition" } }
+    let meta = try {
+        provide { bookfile.Open(tmp.to_str()?) } {
+            let info = store_metadata()?
+            let book = sanguine.Book.open()?
+            let _ = sanguine.Entries.read(book.spine[0])?
+            info
+        }
+    } catch { _ => fail InkError { message: "Cannot read this EPUB's metadata or first chapter" } }
+    store_book_dirs(root, digest, true)?
+    if (try store_verify(root, digest)) is .Err(_) {
+        std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(store_path(root, digest))) ?? fail bad.clone()
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("$root/books/$digest")) ?? fail bad.clone()
+    }
+    for b in db.books { if b.digest == digest { return digest } }
+    if meta.title.is_empty() {
+        let source = std.path.OsPath.from_str(path)
+        if source.file_stem() is .Some(name) { meta.title = store_clean(std.text.from_utf8_lossy(name)) }
+    }
+    db.books.push(Book { digest: digest.clone(), title: meta.title, author: meta.author, size, added: now() })
+    digest
+}

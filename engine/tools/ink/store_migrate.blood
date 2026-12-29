@@ -1,0 +1,176 @@
+namespace ink
+
+// The Swift files and desktop.json v1 use the same book and mark records. The
+// edition of a mark is the key of its containing collection, never user input.
+@derive(std.Json)
+priv struct StoredMark {
+    id: str, start: str, end: str, quote: str, spine: u64, color: str,
+    created: str = "", updated: str = "", @std.Json(raw: true) extra: str = "{}",
+}
+
+priv fn StoredMark.mark(h: StoredMark, digest: str) -> Mark {
+    Mark { digest: digest.clone(), id: h.id.clone(), start: h.start.clone(), end: h.end.clone(),
+        quote: h.quote.clone(), spine: h.spine, color: h.color.clone(), created: h.created.clone(),
+        updated: h.updated.clone(), extra: h.extra.clone() }
+}
+
+@derive(std.Json)
+priv struct StoredType {
+    @std.Json(alias: "Size") size: Option<f64>, @std.Json(alias: "Family") family: Option<str>,
+    @std.Json(alias: "Spacing") spacing: Option<str>, @std.Json(alias: "Margins") margins: Option<str>,
+    @std.Json(alias: "Align") align: Option<str>, @std.Json(alias: "Columns") columns: Option<str>,
+    @std.Json(alias: "Flow") flow: Option<str>,
+}
+
+priv fn StoredType.style(t: StoredType, base: Typography) -> Typography {
+    let out = base.clone()
+    if t.size is .Some(n) { out.size = std.num.min(40.0, std.num.max(12.0, n)).to_u64() }
+    if t.family is .Some(f) { out.family = if f == "sans" { "Fira Sans" } else if f == "serif" { "Literata" } else { f.clone() } }
+    if t.spacing is .Some(v) { out.spacing = v.clone() }
+    if t.margins is .Some(v) { out.margins = v.clone() }
+    if t.align is .Some(v) { out.align = v.clone() }
+    if t.columns is .Some(v) { out.columns = v.clone() }
+    if t.flow is .Some(v) { out.flow = v.clone() }
+    out
+}
+
+@derive(std.Json)
+priv struct StoredSettings {
+    @std.Json(alias: "Theme") theme: str = "Blood",
+    @std.Json(alias: "Soft") softContrast: bool = false,
+    @std.Json(alias: "Fine") fineRules: bool = false,
+    @std.Json(alias: "Round") roundedCorners: bool = false,
+    @std.Json(alias: "Quiet") quiet: bool = false,
+    sidebar: bool = true, @std.Json(rename: "Hidden") hidden: bool = false,
+    @std.Json(rename: "type", alias: "Default") defaults: Option<StoredType> = .None,
+    @std.Json(alias: "Overrides") books: Map<str, StoredType> = Map.new(),
+    @std.Json(alias: "View") libraryView: str = "home", @std.Json(alias: "Sort") sort: str = "Recent",
+}
+
+priv fn StoredSettings.settings(p: StoredSettings) -> Settings {
+    let s = Settings { theme: p.theme.clone(), soft: p.softContrast, fine: p.fineRules, round: p.roundedCorners,
+        quiet: p.quiet, hidden: p.hidden || !p.sidebar, sort: p.sort.clone() }
+    if p.libraryView == "covers" || p.libraryView == "Covers" { s.view = "Covers" }
+    if p.libraryView == "index" || p.libraryView == "Index" { s.view = "Index" }
+    if p.defaults is .Some(t) { s.defaults = t.style(Typography {}) }
+    for d in p.books.keys_view() {
+        if p.books.get_view(d) is .Some(t) { s.overrides.push(Override { digest: d.clone(), style: t.style(s.defaults) }) }
+    }
+    s
+}
+
+@derive(std.Json)
+priv struct DesktopV1 {
+    version: u64, books: Vec<Book>, highlights: Map<str, Option<Vec<StoredMark>>>, settings: StoredSettings,
+    @std.Json(raw: true) journals: str, @std.Json(raw: true) stats: str, @std.Json(raw: true) sync: str,
+}
+
+fn store_v1(raw: str) -> Library fails { InkError } {
+    let old = std.json.decode<DesktopV1>(raw) ?? fail InkError { message: "Cannot read desktop library" }
+    let db = Library { books: old.books, settings: old.settings.settings(), journals: old.journals, stats: old.stats, sync: old.sync }
+    for d in old.highlights.keys_view() {
+        if old.highlights.lookup(d) is .Some(.Some(items)) {
+            for h in items { db.highlights.push(h.mark(d)) }
+        }
+    }
+    db
+}
+
+@derive(std.Json)
+priv struct SwiftRead {
+    status: str = "reading", started: str = "", ended: str = "", rating: u64 = 0,
+    liked: str = "", disliked: str = "", review: str = "", reviewPrivate: bool,
+}
+@derive(std.Json)
+priv struct SwiftThought {
+    read: u64, chapter: str = "", position: str = "", date: str = "", text: str, isPrivate: bool,
+}
+@derive(std.Json)
+priv struct SwiftHeading { offset: u64, label: str }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SwiftJournal {
+    reads: Vec<SwiftRead> = [], thoughts: Vec<SwiftThought> = [], privateHighlights: Vec<str> = [],
+    highlightReads: Map<str, u64> = Map.new(), chapters: Map<str, str> = Map.new(),
+    headings: Map<str, Vec<SwiftHeading>> = Map.new(),
+}
+@derive(std.Json)
+priv struct SwiftStats { version: u64 = 1, counting: bool, days: Map<str, Map<str, f64>> }
+
+priv fn SwiftJournal.journal(old: SwiftJournal, marks: Vec<StoredMark>) -> Journal {
+    let j = Journal { highlight_reads: old.highlightReads.clone() }
+    for r in old.reads {
+        let status = match r.status {
+            "paused" => "Paused", "finished" => "Finished", "stopped" => "Stopped", _ => "Reading",
+        }
+        j.reads.push(JournalRead { status, started: r.started.clone(), ended: r.ended.clone(), rating: r.rating,
+            liked: r.liked.clone(), disliked: r.disliked.clone(), review: r.review.clone(), private: r.reviewPrivate })
+    }
+    for t in old.thoughts {
+        j.thoughts.push(Thought { read: if t.read == 0 { 0 } else { t.read - 1 }, chapter: t.chapter.clone(),
+            position: t.position.clone(), date: t.date.clone(), text: t.text.clone(), private: t.isPrivate })
+    }
+    for id in old.privateHighlights { j.private.insert(id.clone(), true) }
+    for h in marks {
+        let spine = "${h.spine}"
+        let label = old.chapters.get(spine) ?? ""
+        if old.headings.get_view(spine) is .Some(headings) {
+            label = ""
+            if (sanguine.Saved.decode(h.start) ?? sanguine.Saved.Foreign) is .Point { at, digest: _ } {
+                for heading in headings.view_of() { if heading.offset <= at.offset { label = heading.label.clone() } }
+            }
+        }
+        j.locations.insert(h.id.clone(), label)
+    }
+    j
+}
+
+// Read Sanguine's existing files in place. No migration writes, and no server
+// credentials: only a successful store_save publishes the new snapshot.
+fn store_swift(root: str) -> Library needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Cannot import the existing Sanguine library. No changes were made." }
+    let db = Library {}
+    if store_optional("$root/library.json")? is .Some(raw) {
+        db.books = std.json.decode<Vec<Book>>(raw) ?? fail bad.clone()
+    }
+    let logs: Map<str, Journal> = Map.new()
+    for folder in ["journal", "highlights"] {
+        let path = "$root/$folder"
+        let st = std.sys.Fs.lstat(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            _ => fail bad.clone(),
+        }
+        if !(st.kind is .Dir) { fail bad.clone() }
+    }
+    for b in db.books {
+        let d = b.digest
+        if !store_digest(d) { fail bad.clone() }
+        let marks = if store_optional("$root/highlights/$d.json")? is .Some(raw) {
+            std.json.decode<Vec<StoredMark>>(raw) ?? fail bad.clone()
+        } else { [] }
+        for h in marks { db.highlights.push(h.mark(d)) }
+        let old = if store_optional("$root/journal/$d.json")? is .Some(raw) {
+            if !store_object(raw) { fail bad.clone() }
+            std.json.decode<SwiftJournal>(raw) ?? fail bad.clone()
+        } else { SwiftJournal {} }
+        logs.insert(d.clone(), old.journal(marks))
+    }
+    db.journals = std.json.encode(logs)
+    if store_optional("$root/settings.json")? is .Some(raw) {
+        db.settings = (std.json.decode<StoredSettings>(raw) ?? fail bad.clone()).settings()
+    }
+    let stats = ReadingStats {}
+    if store_optional("$root/stats.json")? is .Some(raw) {
+        if !store_object(raw) { fail bad.clone() }
+        let old = std.json.decode<SwiftStats>(raw) ?? fail bad.clone()
+        if old.version != 1 { fail bad.clone() }
+        stats.days = old.days
+        stats.paused = !old.counting
+    } else {
+        for entry in std.sys.Fs.list(root) ?? fail bad.clone() {
+            if entry.name.starts_with("stats-unreadable-") { stats.paused = true }
+        }
+    }
+    db.stats = std.json.encode(stats)
+    db
+}

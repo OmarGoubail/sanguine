@@ -1,0 +1,128 @@
+namespace ink
+
+priv struct StoreMetadata { title: str = "", author: str = "", covers: Vec<str> = [] }
+
+fn store_clean(raw: str) -> str {
+    let text = ""
+    let space = false
+    let count: u64 = 0
+    for c: u32 in raw.chars() {
+        if unicode.is_whitespace(c) { space = !text.is_empty(); continue }
+        if unicode.is_control(c) || unicode.is_default_ignorable(c) { continue }
+        if space { text.push(" "); space = false; count += 1 }
+        if count >= 256 { break }
+        text.push_char(std.text.Char(c))
+        count += 1
+        if count >= 256 { break }
+    }
+    text
+}
+
+priv fn store_entry(path: str, limit: u64) -> Vec<u8> needs { sanguine.Entries } fails { InkError } {
+    let bad = InkError { message: "Missing, damaged or oversized EPUB entry" }
+    let .Some(i) = sanguine.Entries.find(path) else { fail bad.clone() }
+    if (sanguine.Entries.size(i) ?? fail bad.clone()) > limit { fail bad.clone() }
+    sanguine.Entries.read(i) ?? fail bad
+}
+
+priv fn store_attr(t: xml.Token, bytes: [u8], name: str) -> str {
+    if t.attr(bytes, name) is .Some(a) { a.value(bytes) } else { "" }
+}
+
+// xml.Scanner checks individual tokens. Match qualified start and end tags here
+// and only accept metadata under the package, never a title from another element.
+fn store_metadata() -> StoreMetadata needs { sanguine.Entries } fails { InkError } {
+    let bad = InkError { message: "Invalid EPUB package" }
+    let opf = ""
+    let titles: Vec<str> = []
+    let authors: Vec<str> = []
+    let covers: Vec<str> = []
+    let cover_id = ""
+    let items: Map<str, str> = Map.new()
+    for container in [true, false] {
+        let path = if container { "META-INF/container.xml" } else { opf.clone() }
+        let scan = xml.Scanner.new()
+        scan.push(store_entry(path, 2_097_152)?)
+        scan.finish()
+        let stack: Vec<xml.Token> = []
+        let root = false
+        let spine = false
+        let text = ""
+        loop {
+            let .Token { token } = scan.next() ?? fail bad.clone() else { break }
+            let buf = scan.buffer()
+            let n = stack.len()
+            if token.kind is .Text || token.kind is .Cdata {
+                if !container && n == 3 && stack[1].named(buf, "metadata") && (stack[2].named(buf, "title") || stack[2].named(buf, "creator")) {
+                    if token.kind is .Text { text.push(xml.decode(token.content(buf))) }
+                    else { text.push(std.text.from_utf8_lossy(token.content(buf))) }
+                }
+            } else if token.kind is .EndTag {
+                let open = stack.pop() ?? fail bad.clone()
+                if !std.bytes.eq(open.qualified(buf), token.qualified(buf)) { fail bad.clone() }
+                if !container && n == 3 && stack[1].named(buf, "metadata") {
+                    if open.named(buf, "title") { titles.push(text.clone()) }
+                    if open.named(buf, "creator") { authors.push(text.clone()) }
+                    text = ""
+                }
+            } else if token.kind is .StartTag || token.kind is .EmptyTag {
+                if n == 0 {
+                    if root || !token.named(buf, if container { "container" } else { "package" }) { fail bad.clone() }
+                    root = true
+                }
+                if n == 2 {
+                    let parent = stack[1]
+                    if container && parent.named(buf, "rootfiles") && token.named(buf, "rootfile") && opf.is_empty() {
+                        opf = store_attr(token, buf, "full-path")
+                    } else if !container && parent.named(buf, "metadata") && token.named(buf, "meta") && store_attr(token, buf, "name") == "cover" {
+                        cover_id = store_attr(token, buf, "content")
+                    } else if !container && parent.named(buf, "manifest") && token.named(buf, "item") {
+                        let href = store_attr(token, buf, "href")
+                        let id = store_attr(token, buf, "id")
+                        if !href.is_empty() && !href.starts_with("/") && !href.contains(":") {
+                            let name = sanguine.stylesheet_path(opf, href)
+                            if !id.is_empty() { items.insert(id, name.clone()) }
+                            for property in std.text.split_whitespace(store_attr(token, buf, "properties")) {
+                                if property == "cover-image" { covers.push(name.clone()) }
+                            }
+                        }
+                    } else if !container && parent.named(buf, "spine") && token.named(buf, "itemref") { spine = true }
+                }
+                if n >= 256 { fail bad.clone() }
+                if token.kind is .StartTag { stack.push(token) }
+            }
+        }
+        if !root || !stack.is_empty() || opf.is_empty() || (!container && !spine) { fail bad.clone() }
+    }
+    if items.lookup(cover_id) is .Some(name) { covers.push(name) }
+    StoreMetadata { title: store_clean(std.text.join(titles, " · ")), author: store_clean(std.text.join(authors, ", ")), covers }
+}
+
+// The window takes premultiplied RGBA8 at twice the 145 by 204 display size.
+// A missing or unreadable cover leaves the window's fallback artwork in place.
+fn store_cover(root: str, digest: str) -> Vec<u8> needs { std.sys.Fs } {
+    let cover: Option<image.Image> = try {
+        store_verify(root, digest)?
+        provide { bookfile.Open(store_path(root, digest)) } {
+            let meta = store_metadata()?
+            let found: Option<image.Image> = .None
+            for name in meta.covers {
+                let bytes = store_entry(name, 8_388_608) ?? continue
+                found = .Some(image.decode(bytes, image.Caps { max_pixels: 16_000_000 }) ?? continue)
+                break
+            }
+            found ?? return []
+        }
+    }
+    let img = cover ?? return []
+    let rgba: Vec<u8> = Vec.with_capacity(290 * 408 * 4)
+    for y in 0..408 {
+        for x in 0..290 {
+            let i = ((y * img.h.to_u64() / 408) * img.w.to_u64() + x * img.w.to_u64() / 290) * 4
+            let alpha = img.pixels[i + 3]
+            for k in 0..3 { rgba.push((img.pixels[i + k].to_u32() * alpha.to_u32() / 255).to_u8()) }
+            rgba.push(alpha)
+        }
+    }
+    rgba
+}

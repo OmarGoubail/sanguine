@@ -1,0 +1,217 @@
+namespace ink
+
+priv const STORE_EDITION: str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+priv layer StoreNoRename: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.io(.Denied, to.display_safe())
+    }
+    ..
+}
+
+priv layer StoreNoFlush: std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        fail std.sys.io(.Denied, dir.display_safe())
+    }
+    ..
+}
+
+test "store serializes writers, keeps the last durable turn and rejects partial or late edits" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = "${tmp.path()}/library"
+        let lock = store_lock(root)?
+        defer std.sys.Fs.close_quiet(std.os.from_raw(lock))
+        assert (try store_lock(root)) is .Err(_)
+        assert (std.sys.Fs.stat(root)?.mode & 511) == 448
+        let db = store_load(root)?
+        db.books.push(Book { digest: STORE_EDITION, title: "Original" })
+        store_save(root, mut db)?
+        let late = store_load(root)?
+        db.books[0].progress = "sanguine:1:3:18:$STORE_EDITION"
+        store_save(root, mut db)?
+        assert (try store_save(root, mut late)) is .Err(_)
+        let before = store_read_private("$root/desktop.json", 4096)?
+        db.books[0].title = "Not saved"
+        provide { StoreNoRename } { assert (try store_save(root, mut db)) is .Err(_) }
+        let reopened = store_load(root)?
+        assert reopened.revision == db.revision && reopened.revision == 2
+        assert reopened.books[0].title == "Original" && reopened.books[0].progress == db.books[0].progress
+        assert std.bytes.eq(before, store_read_private("$root/desktop.json", 4096)?)
+        assert std.sys.Fs.list(root)?.len() == 3
+        db.journals = "{\"$STORE_EDITION\":{\"Private\":{\"x\":true,\"x\":false}}}"
+        assert (try store_save(root, mut db)) is .Err(_)
+        db.journals = "{}"
+        db.books[0].digest = "../outside"
+        assert (try store_save(root, mut db)) is .Err(_)
+        reopened.books[0].title = "Published but not flushed"
+        provide { StoreNoFlush } { assert (try store_save(root, mut reopened)) is .Err(_) }
+        let published = store_load(root)?
+        assert published.revision == 3 && published.books[0].title == "Published but not flushed"
+        assert (try store_save(root, mut reopened)) is .Err(_)
+        for bad in ["{", "{}", "{\"version\":2,\"revision\":2}", "{\"version\":99}"] {
+            store_write_private("$root/desktop.json", bad)?
+            assert (try store_load(root)) is .Err(_)
+            assert std.sys.Fs.read_text("$root/desktop.json")? == bad
+        }
+    }
+}
+
+test "store refuses links and non-private credentials" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        store_write_private("$root/secret", "abc")?
+        assert (try store_read_private("$root/secret", 2)) is .Err(_)
+        std.sys.Fs.symlink("$root/secret", "$root/link")?
+        assert (try store_read_private("$root/link", 3)) is .Err(_)
+        assert (try store_optional("$root/link")) is .Err(_)
+        std.sys.Fs.symlink(root, "$root/dir")?
+        assert (try store_private_dir("$root/dir")) is .Err(_)
+        assert (try store_private_dir("$root/dir/")) is .Err(_)
+        let fd = std.sys.Fs.open("$root/secret", .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.set_file_mode(fd, 420)?
+        assert (try store_read_private("$root/secret", 3)) is .Err(_)
+    }
+}
+
+test "store migrates Swift privacy, headings, settings and paused history without modifying originals" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let d = STORE_EDITION
+        store_private_dir("$root/journal")?
+        store_private_dir("$root/highlights")?
+        store_write_private("$root/library.json", "[{\"digest\":\"$d\",\"title\":\"Sample\"}]")?
+        store_write_private("$root/settings.json", "{\"theme\":\"Night\",\"type\":{\"size\":22},\"books\":{\"$d\":{\"family\":\"sans\"}}}")?
+        store_write_private("$root/stats.json", "{\"counting\":false,\"days\":{\"2026-01-01\":{\"$d\":731}}}")?
+        let original = "{\"reads\":[{\"status\":\"finished\",\"review\":\"Secret\",\"reviewPrivate\":true}],\"thoughts\":[{\"read\":1,\"text\":\"Hidden\",\"isPrivate\":true}],\"privateHighlights\":[\"note\"],\"headings\":{\"2\":[{\"offset\":3,\"label\":\"Before\"},{\"offset\":9,\"label\":\"After\"}]}}"
+        store_write_private("$root/journal/$d.json", original)?
+        store_write_private("$root/highlights/$d.json", "[{\"id\":\"note\",\"start\":\"sanguine:1:2:5:$d\",\"end\":\"sanguine:1:2:8:$d\",\"quote\":\"abc\",\"spine\":2,\"color\":\"blue\",\"extra\":{\"note\":\"kept\"}}]")?
+        let db = store_load(root)?
+        assert !std.sys.Fs.exists("$root/desktop.json")?
+        store_save(root, mut db)?
+        let saved = store_load(root)?
+        let log = journals(saved.journals)?.get(d)?
+        assert log.reads[0].private && log.reads[0].status == "Finished" && log.reads[0].review == "Secret"
+        assert log.thoughts[0].private && log.thoughts[0].read == 0 && log.private.get("note")?
+        assert log.locations.get("note")? == "Before" && saved.highlights[0].extra.contains("kept")
+        assert saved.settings.theme == "Night" && saved.settings.overrides[0].style.family == "Fira Sans"
+        assert saved.settings.overrides[0].style.size == 22
+        let history = std.json.decode<ReadingStats>(saved.stats)?
+        assert history.paused && history.days.get("2026-01-01")?.get(d)? == 731.0
+        assert std.sys.Fs.read_text("$root/journal/$d.json")? == original
+    }
+}
+
+test "store never guesses a lost pause choice or journal privacy when migrating" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let d = STORE_EDITION
+        store_write_private("$root/library.json", "[{\"digest\":\"$d\"}]")?
+        store_write_private("$root/stats-unreadable-1.json", "{")?
+        assert std.json.decode<ReadingStats>(store_load(root)?.stats)?.paused
+        store_write_private("$root/stats.json", "{\"version\":2,\"counting\":true,\"days\":{}}")?
+        assert (try store_load(root)) is .Err(_)
+        std.sys.Fs.remove("$root/stats.json")?
+        std.sys.Fs.symlink("$root/lost", "$root/journal")?
+        assert (try store_load(root)) is .Err(_)
+        std.sys.Fs.remove("$root/journal")?
+        store_private_dir("$root/journal")?
+        for raw in ["{\"reads\":[{\"review\":\"secret\"}]}", "{\"privateHighlights\":[\"a\"],\"privateHighlights\":[]}"] {
+            store_write_private("$root/journal/$d.json", raw)?
+            assert (try store_load(root)) is .Err(_)
+            assert std.sys.Fs.read_text("$root/journal/$d.json")? == raw
+        }
+        assert !std.sys.Fs.exists("$root/desktop.json")?
+    }
+}
+
+test "store keeps desktop v1 journal flags and opaque sync state on restart" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let d = STORE_EDITION
+        store_write_private("$root/desktop.json", "{\"version\":1,\"books\":[{\"digest\":\"$d\"}],\"highlights\":{\"$d\":null},\"settings\":{\"Overrides\":{},\"Default\":{\"Size\":24}},\"sync\":{\"pending\":[1]},\"journals\":{\"$d\":{\"Reads\":null,\"Private\":{\"saved\":true}}},\"stats\":{\"Days\":{},\"Paused\":true}}")?
+        let db = store_load(root)?
+        store_save(root, mut db)?
+        let saved = store_load(root)?
+        assert saved.version == 2 && saved.settings.defaults.size == 24
+        assert saved.sync == "{\"pending\":[1]}" && journals(saved.journals)?.get(d)?.private.get("saved")?
+    }
+}
+
+test "store admits a dropped EPUB once, verifies the edition, decodes the cover and repairs changed bytes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let db = store_load(root)?
+        let book = zip.Archive.new()
+        book.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path='OPS/content.opf'/></rootfiles></container>", .Deflated)?
+        book.put("OPS/content.opf", "<package xmlns:dc='urn:dc'><metadata><dc:title>A &amp;   B&#x202e;</dc:title><dc:title><![CDATA[III]]></dc:title><dc:creator>Y</dc:creator><dc:creator>Z</dc:creator></metadata><manifest><item href='ch.xhtml' id='ch'/><item href='a%20b.png' properties='nav cover-image'/></manifest><spine><itemref idref='ch'/></spine></package>", .Stored)?
+        book.put("OPS/ch.xhtml", "<body><p>Words</p></body>", .Deflated)?
+        let png = image.png_encode(image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 255, 0, 128] })?
+        book.put("OPS/a b.png", png, .Stored)?
+        let bytes = book.to_bytes()
+        let digest = std.enc.hex_32(std.crypto.sha256(bytes))
+        store_write_private("$root/file.epub", bytes)?
+        let source = "$root/A + B.EPUB"
+        std.sys.Fs.symlink("$root/file.epub", source)?
+        let paths = drop_paths("# Books\r\nfile://localhost$root/A%20+%20B.EPUB\r\nfile://$root/file.epub\n")?
+        assert paths.len() == 2 && paths[0] == source && paths[1] == "$root/file.epub"
+        for uri in ["file://remote$root/file.epub", "file://user@localhost$root/file.epub", "file:relative.epub", "file://$root/%00.epub", "file://$root/%zz.epub", "https://example.org/a.epub"] {
+            assert (try drop_paths(uri)) is .Err(_)
+        }
+        assert (try store_admit(root, mut db, source, STORE_EDITION)) is .Err(_)
+        assert db.books.is_empty() && !std.sys.Fs.exists("$root/books")?
+        assert store_import(root, mut db, source)? == digest
+        assert db.books[0].title == "A & B · III" && db.books[0].author == "Y, Z"
+        let copy = store_path(root, digest)
+        assert (std.sys.Fs.stat(copy)?.mode & 511) == 292 && db.books[0].size == bytes.len()
+        let cover = store_cover(root, digest)
+        assert cover.len() == 290 * 408 * 4
+        assert cover[0] == 255 && cover[1] == 0 && cover[3] == 255
+        assert cover[289 * 4 + 1] == 128 && cover[289 * 4 + 3] == 128
+        db.books[0].title = "Edited"
+        store_write_private(copy, "bad copy")?
+        assert (try store_verify(root, digest)) is .Err(_)
+        assert store_cover(root, digest).is_empty()
+        assert store_admit(root, mut db, source, digest)? == digest
+        assert db.books.len() == 1 && db.books[0].title == "Edited"
+        store_verify(root, digest)?
+        store_save(root, mut db)?
+        assert store_load(root)?.books[0].digest == digest
+    }
+}
+
+test "store rejects unreadable packages and redirected book folders without installing partial bytes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let db = store_load(root)?
+        let source = "$root/fixture.epub"
+        let archive = zip.Archive.new()
+        archive.put("META-INF/container.xml", "<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>", .Stored)?
+        archive.put("book.opf", "<package><manifest><item id='p' href='p.xhtml'/></manifest><spine><itemref idref='p'/></spine></package>", .Stored)?
+        store_write_private(source, archive.to_bytes())?
+        assert (try store_import(root, mut db, source)) is .Err(_)
+        assert db.books.is_empty() && std.sys.Fs.list(root)?.len() == 1
+        archive.put("p.xhtml", "<body>Hello</body>", .Stored)?
+        store_write_private(source, archive.to_bytes())?
+        std.sys.Fs.symlink(root, "$root/books")?
+        assert (try store_import(root, mut db, source)) is .Err(_)
+        assert db.books.is_empty() && std.sys.Fs.list(root)?.len() == 2
+        std.sys.Fs.remove("$root/books")?
+        let d = store_import(root, mut db, source)?
+        assert db.books[0].title == "fixture" && store_cover(root, d).is_empty()
+    }
+}

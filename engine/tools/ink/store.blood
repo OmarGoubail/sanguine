@@ -1,0 +1,157 @@
+namespace ink
+
+// A directory containing the library or credentials must already be private if it exists.
+fn store_private_dir(path: str) needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Choose a private Sanguine folder (mode 700)" }
+    // A trailing slash makes POSIX lstat follow the final symlink.
+    let end = path.len
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    let dir = path[0..end].clone()
+    if dir.is_empty() || dir.ends_with("/.") || dir.ends_with("/..") { fail bad.clone() }
+    if !(std.sys.Fs.exists(dir) ?? fail bad.clone()) {
+        std.sys.Fs.create_dir_mode(dir, 448) ?? fail bad.clone()
+        let parent = std.path.parent(dir) ?? "."
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(if parent.is_empty() { "." } else { parent.clone() })) ?? fail bad.clone()
+    }
+    let st = std.sys.Fs.lstat(dir) ?? fail bad.clone()
+    if !(st.kind is .Dir) || (st.mode & 511) != 448 { fail bad }
+}
+
+fn store_read_private(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Cannot read private file. Check its permissions (mode 600)." }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail bad.clone()
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd) ?? fail bad.clone()
+    if st.mode & 511 != 384 || st.nlink != 1 { fail bad.clone() }
+    let data = std.sys.Fs.read_regular_bounded_fd(fd, limit) ?? fail bad
+    data.into_vec()
+}
+
+fn store_write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Cannot save private file. Check free space and permissions." }
+    let staged = std.sys.AtomicFile.create(path, 384) ?? fail bad.clone()
+    staged.write_all(bytes) catch { _ => { staged.abort(); fail bad.clone() } }
+    staged.commit_durable_staged(.Stable) catch {
+        e => {
+            if e.is_published() { fail InkError { message: "File replaced, but directory flush failed. Reload before editing." } }
+            fail bad
+        }
+    }
+}
+
+// Only absence means an optional file has no data. A broken symlink, invalid UTF-8,
+// a directory or an unreadable file must never turn into an empty library.
+priv const STORE_LIMIT: u64 = 256 * 1024 * 1024
+
+fn store_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { InkError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, STORE_LIMIT) catch {
+        e => {
+            if e.kind is .NotFound { return .None }
+            fail InkError { message: "Cannot read $path" }
+        }
+    }
+    .Some(bytes.into_str() ?? fail InkError { message: "Invalid text in $path" })
+}
+
+// The application holds desktop.lock for its lifetime. Each writer opens a separate
+// descriptor for the commit lock, so two threads inside that application also serialize.
+priv fn store_guard(path: str, mode: std.os.FlockMode) -> std.os.Fd needs { std.sys.Fs } fails { InkError } {
+    let bad = InkError { message: "Cannot lock this library. It may already be open." }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 384) ?? fail bad.clone()
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd) ?? fail bad.clone()
+    if !(st.kind is .File) || st.nlink != 1 { fail bad.clone() }
+    std.sys.Fs.lock(fd, mode) ?? fail bad
+    move fd
+}
+
+fn store_lock(root: str) -> i32 needs { std.sys.Fs } fails { InkError } {
+    if root.is_empty() { fail InkError { message: "Choose a library folder" } }
+    let parent = std.path.parent(root) ?? ""
+    if !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent) ?? fail InkError { message: "Cannot create the library folder" }
+    }
+    store_private_dir(root)?
+    std.os.into_raw(store_guard("$root/desktop.lock", .ExclusiveNonBlocking)?)
+}
+
+fn store_digest(d: str) -> bool { d.len == 64 && std.enc.is_lower_hex(d) }
+
+// JSON maps keep the last value of a repeated key. A second copy of a journal
+// or a private flag must never silently replace the first one.
+priv fn store_unique(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } {
+        let seen: Set<str> = Set.new()
+        for i in 0..keys.len() {
+            if !seen.insert(keys.get(i).clone()) || !store_unique(values.get(i)) { return false }
+        }
+    } else if v is .List { items } {
+        for i in 0..items.len() { if !store_unique(items.get(i)) { return false } }
+    }
+    true
+}
+
+priv fn store_object(raw: str) -> bool {
+    let obj = std.json.Value.parse(raw) ?? return false
+    obj.is_object() && store_unique(obj)
+}
+
+priv fn store_validate(db: Library) fails { InkError } {
+    let bad = InkError { message: "Invalid library data. No changes were made." }
+    if db.version != 2 || db.settings.defaults.size < 12 || db.settings.defaults.size > 40 { fail bad.clone() }
+    if !store_object(db.sync) || !store_object(db.journals) || !store_object(db.stats) { fail bad.clone() }
+    let editions: Set<str> = Set.new()
+    for b in db.books {
+        if !store_digest(b.digest) || !editions.insert(b.digest.clone()) || !(b.percentage >= 0.0 && b.percentage <= 1.0) { fail bad.clone() }
+    }
+    let ids: Set<str> = Set.new()
+    for h in db.highlights {
+        if !editions.contains(h.digest) || h.id.is_empty() || !ids.insert(std.text.ascii_lower_str(h.id)) { fail bad.clone() }
+        if !store_object(h.extra) { fail bad.clone() }
+    }
+    for o in db.settings.overrides {
+        if !store_digest(o.digest) || o.style.size < 12 || o.style.size > 40 { fail bad.clone() }
+    }
+    journal_validate(db.journals, db.stats)?
+}
+
+fn store_load(root: str) -> Library needs { std.sys.Fs } fails { InkError } {
+    store_private_dir(root)?
+    let bad = InkError { message: "Cannot read this library version. No changes were made." }
+    let db = if store_optional("$root/desktop.json")? is .Some(raw) {
+        // Library has field defaults for a new reader. Never use them to fill holes
+        // in a saved snapshot: its journals and sync queue must be present.
+        let obj = std.json.Value.parse(raw) ?? fail bad.clone()
+        if !store_unique(obj) { fail bad.clone() }
+        for key in ["version", "books", "highlights", "settings", "journals", "stats", "sync"] {
+            if obj.get_view(key) is .None { fail bad.clone() }
+        }
+        let version = (obj.get("version") ?? fail bad.clone()).as_u64() ?? fail bad.clone()
+        if version == 1 {
+            let settings = obj.get("settings") ?? fail bad.clone()
+            let stats = obj.get("stats") ?? fail bad.clone()
+            if settings.get_view("Overrides").is_none() || stats.get_view("Days").is_none() { fail bad.clone() }
+            store_v1(raw)?
+        } else {
+            if version != 2 || obj.get_view("revision") is .None { fail bad.clone() }
+            std.json.decode<Library>(raw) ?? fail bad.clone()
+        }
+    } else { store_swift(root)? }
+    store_validate(db)?
+    db
+}
+
+fn store_save(root: str, mut db: Library) needs { std.sys.Fs } fails { InkError } {
+    store_validate(db)?
+    store_private_dir(root)?
+    let guard = store_guard("$root/commit.lock", .Exclusive)?
+    defer std.sys.Fs.close_quiet(move guard)
+    if store_load(root)?.revision != db.revision || db.revision == std.u64.MAX {
+        fail InkError { message: "Reading changed. Sync again." }
+    }
+    db.revision += 1
+    errdefer { db.revision -= 1 }
+    let bytes = std.json.encode(db)
+    if bytes.len > STORE_LIMIT { fail InkError { message: "Library data exceeds the storage limit" } }
+    store_write_private("$root/desktop.json", bytes)?
+}
