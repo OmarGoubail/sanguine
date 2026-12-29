@@ -75,10 +75,64 @@ pub fn tidy(s: str) -> str {
     out
 }
 
+/// The one flag value read despite bit 4 (0x0010), which APPNOTE 4.4.4 reserves for enhanced
+/// deflating (method 9): UTF-8 names, deflate options and bit 4. The reader accepts it too.
+priv const ZIP_FLAGS_0816: u16 = 0x0816
+/// General-purpose flag bit 4.
+priv const ZIP_FLAG_ENHANCED: u16 = 0x0010
+
+/// Opens the archive of an EPUB held in memory. Some EPUB writers set flags 0x0816 on stored and
+/// deflated entries, in both headers. Bit 4 has no meaning there, but the zip reader refuses it.
+/// Then a private copy with only that bit cleared is parsed. The zip reader still checks everything else, and callers
+/// store, hash and serve the original bytes.
+pub fn open_epub(bytes: [u8], opts: zip.Options) -> zip.Archive fails { BadEpub } {
+    let copy = without_enhanced_flag(bytes)
+    let data = if copy.is_empty() { bytes } else { copy.view_of() }
+    try { zip.Archive.from_bytes_with(data, opts)? } catch { _ => fail BadEpub { reason: "not a ZIP archive" } }
+}
+
+/// A copy of `d` with flag bit 4 cleared on each stored or deflated entry whose central and local
+/// headers both carry exactly 0x0816 and the same method. Other flag values keep bit 4. Empty when no entry qualifies, or when the classic end
+/// record is missing, damaged or points to ZIP64 records.
+priv fn without_enhanced_flag(d: [u8]) -> Vec<u8> {
+    let none: Vec<u8> = []
+    if d.len() < 22 { return none }
+    let lo = if d.len() > 65557 { d.len() - 65557 } else { 0 }
+    let eocd = d.len() - 22
+    while std.bytes.load_u32_le(d, eocd) != 0x0605_4b50u32 {
+        if eocd == lo { return none }
+        eocd = eocd - 1
+    }
+    let count = std.bytes.load_u16_le(d, eocd + 10).to_u64()
+    let size = std.bytes.load_u32_le(d, eocd + 12).to_u64()
+    let start = std.bytes.load_u32_le(d, eocd + 16).to_u64()
+    if count == 0xffff || size == 0xffff_ffff || start == 0xffff_ffff || start + size > eocd { return none }
+    let out = std.bytes.Bytes.with_capacity(0)
+    let p = start
+    for _ in 0..count {
+        if p + 46 > start + size || std.bytes.load_u32_le(d, p) != 0x0201_4b50u32 { return none }
+        let local = std.bytes.load_u32_le(d, p + 42).to_u64()
+        let flags = std.bytes.load_u16_le(d, p + 8)
+        let method = std.bytes.load_u16_le(d, p + 10)
+        // Only when the local header exists and agrees exactly: both 0x0816, same method, stored or
+        // deflated. Anything else stays, and the zip reader refuses the archive.
+        if flags == ZIP_FLAGS_0816 && (method == 0u16 || method == 8u16) && local + 30 <= d.len()
+            && std.bytes.load_u32_le(d, local) == 0x0403_4b50u32
+            && std.bytes.load_u16_le(d, local + 6) == flags && std.bytes.load_u16_le(d, local + 8) == method {
+            if out.is_empty() { out.push_bytes(d) }
+            out.put_u16_le(p + 8, flags ^ ZIP_FLAG_ENHANCED)
+            out.put_u16_le(local + 6, flags ^ ZIP_FLAG_ENHANCED)
+        }
+        p = p + 46 + std.bytes.load_u16_le(d, p + 28).to_u64() + std.bytes.load_u16_le(d, p + 30).to_u64()
+            + std.bytes.load_u16_le(d, p + 32).to_u64()
+    }
+    out.into_vec()
+}
+
 /// Reads `META-INF/container.xml` and the package file of an EPUB held in memory. The bytes are not changed.
 pub fn read_epub(bytes: [u8]) -> EpubInfo fails { BadEpub } {
     let opts = zip.Options.default()
-    let archive = try { zip.Archive.from_bytes_with(bytes, opts)? } catch { _ => fail BadEpub { reason: "not a ZIP archive" } }
+    let archive = open_epub(bytes, opts)?
     let container = try { zip.Archive.bytes(archive, "META-INF/container.xml", opts)? } catch {
         _ => fail BadEpub { reason: "no META-INF/container.xml" }
     }
@@ -193,6 +247,6 @@ priv fn identifier(scheme: str, value: str) -> str {
 /// The bytes of one archive entry, such as the cover.
 pub fn epub_entry(bytes: [u8], path: str) -> Vec<u8> fails { BadEpub } {
     let opts = zip.Options.default()
-    let archive = try { zip.Archive.from_bytes_with(bytes, opts)? } catch { _ => fail BadEpub { reason: "not a ZIP archive" } }
+    let archive = open_epub(bytes, opts)?
     try { zip.Archive.bytes(archive, path, opts)? } catch { _ => fail BadEpub { reason: "entry unreadable" } }
 }

@@ -48,6 +48,42 @@ test "broken books are refused with a reason" {
     assert reason == "package file has an empty spine"
 }
 
+/// Sets the flags of every local (`local`) or central header in a small archive to `flags`.
+fn with_flags(epub: Vec<u8>, local: bool, flags: u16) -> Vec<u8> {
+    let sig: u32 = if local { 0x0403_4b50u32 } else { 0x0201_4b50u32 }
+    let at: u64 = if local { 6 } else { 8 }
+    let out = epub.clone()
+    for p in 0..epub.len() - 4 {
+        if std.bytes.load_u32_le(epub.view_of(), p) == sig { out.put_u16_le(p + at, flags) }
+    }
+    out
+}
+
+test "flags 0x0816 in both headers are read; other bit-4 flags and encryption are refused" {
+    let opf = r#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Flags</dc:title></metadata>
+<manifest><item id="x" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="img/c%20v.png" properties="cover-image"/></manifest><spine><itemref idref="x"/></spine></package>"#
+    let plain = tiny_epub(opf, true)
+    let both = with_flags(with_flags(plain.clone(), true, 0x0816u16), false, 0x0816u16)
+    let info = read_epub(both.view_of())?
+    assert info.title == "Flags" && info.spine == ["OPS/c1.xhtml"]
+    assert epub_entry(both.view_of(), "OPS/c1.xhtml")? == std.bytes.of_str("<html><body><p>Hi</p></body></html>")
+    // Refused: 0x0816 on one side only, headers that disagree, bit 4 in any other value, and the
+    // flags the zip reader rejects.
+    let one_side = [with_flags(plain.clone(), true, 0x0816u16), with_flags(plain.clone(), false, 0x0816u16),
+        with_flags(with_flags(plain.clone(), true, 0x0816u16), false, 0x0806u16),
+        with_flags(with_flags(plain.clone(), true, 0x0816u16), false, 0x0016u16),
+        with_flags(with_flags(plain.clone(), true, 0x0010u16), false, 0x0010u16),
+        with_flags(with_flags(plain.clone(), true, 0x0816u16), false, 0x0816u16).slice(0, 4)]
+    for b in one_side {
+        let r = try read_epub(b.view_of())
+        assert r is .Err(_)
+    }
+    for bad in [0x0817u16, 0x0856u16, 0x0836u16, 0x0896u16] {
+        let r = try read_epub(with_flags(with_flags(plain.clone(), true, bad), false, bad).view_of())
+        assert r is .Err(_)
+    }
+}
+
 test "partial MD5 samples KOReader's offsets" {
     // Expected values come from KOReader's algorithm in Python (test/e2e.sh cross-checks real files too).
     let small: Vec<u8> = Vec.filled<u8>(200, 1u8)

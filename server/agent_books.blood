@@ -78,7 +78,7 @@ priv fn book_contents(p: Paths, digest: str) -> Vec<DraftChapter> needs { std.sy
         let path = info.spine[i]
         if !path.is_empty() && !index.contains(path) { index.insert(path.clone(), i) }
     }
-    let archive = zip.Archive.from_bytes(bytes.view_of()) ?? fail reject(422, "unreadable_package")
+    let archive = open_epub(bytes.view_of(), zip.Options.default()) ?? fail reject(422, "unreadable_package")
     for ncx in [false,true] {
         let doc = if ncx { info.ncx.clone() } else { info.nav.clone() }
         if doc.is_empty() { continue }
