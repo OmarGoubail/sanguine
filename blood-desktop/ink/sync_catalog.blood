@@ -70,7 +70,7 @@ fn sync_collection(a: SyncAuth, mut log: SyncLog, req: SyncRequest)
     fail sync_error("Select a current collection and book.")
 }
 
-fn sync_download(root: str, a: SyncAuth, mut db: Library, log: SyncLog, req: SyncRequest)
+fn sync_download(root: str, a: SyncAuth, log: SyncLog, req: SyncRequest) -> Book
     needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
     for b in log.books {
         if "${b.id}" != req.id || req.digest != b.digest { continue }
@@ -82,18 +82,33 @@ fn sync_download(root: str, a: SyncAuth, mut db: Library, log: SyncLog, req: Syn
         let path = "$root/.download-${sync_new_id()?}.epub"
         store_write_private(path,bytes) ?? fail sync_error("Cannot save download.")
         defer { let _ = try std.sys.Fs.remove(path) }
-        // A page turn or catalog refresh may have committed while receiving
-        // the body. Never save the snapshot from before the transfer.
-        db = store_load(root) catch { e => fail sync_error(e.message) }
-        let current = sync_log(db.sync)?
-        if current.device != log.device || current.library != log.library { fail sync_bad() }
-        let present = false
-        for entry in current.books { if entry.id == b.id && entry.digest == b.digest { present = true; break } }
-        if !present || std.tasks.scope_cancelled() { fail sync_error("Download cancelled.") }
+        let db = Library {}
         let digest = store_admit(root,mut db,path,b.digest) ?? fail sync_error("The download is not a readable EPUB.")
         if digest != b.digest { fail sync_bad() }
-        for i in 0..db.books.len() { if db.books[i].digest == digest { db.books[i].serverID = b.id; return } }
-        fail sync_bad()
+        return db.books[0].clone()
+    }
+    fail sync_error("Refresh the book list first.")
+}
+
+// Limit the lock to merging the verified edition into the latest snapshot.
+fn sync_commit_download(root: str, book: Book, source: SyncLog, req: SyncRequest, can_sync: bool) -> Library
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SyncError } {
+    let guard = store_guard("$root/commit.lock",.Exclusive) catch { e => fail sync_error(e.message) }
+    defer std.sys.Fs.close_quiet(move guard)
+    let db = store_load(root) catch { e => fail sync_error(e.message) }
+    let log = sync_log(db.sync)?
+    if log.device != source.device || log.library != source.library { fail sync_error("Library changed. Download cancelled.") }
+    for b in log.books {
+        if "${b.id}" != req.id || b.digest != book.digest || b.digest != req.digest { continue }
+        let index = book_index(db,b.digest) ?? db.books.len()
+        if index == db.books.len() { db.books.push(book.clone()) }
+        db.books[index].serverID = b.id
+        if can_sync { sync_merge(mut db,mut log,req)? }
+        db.sync = std.json.encode(log)
+        if std.tasks.scope_cancelled() { fail sync_error("Download cancelled.") }
+        let revision = db.revision
+        store_write_locked(root,mut db,revision) catch { e => fail sync_error(e.message) }
+        return db
     }
     fail sync_error("Refresh the book list first.")
 }

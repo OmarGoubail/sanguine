@@ -25,6 +25,45 @@ test "sync skips unsupported remote locators without sending pending marks or bl
     }
 }
 
+test "sync saves a verified download across an intervening page turn" {
+    provide { std.sys.Host } {
+        let epub = std.sys.Env.var("SANGUINE_TEST_EPUB") ?? return
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let db = Library { books: [Book { digest: sync_hash("reading") }] }
+        let book = Library {}
+        let d = store_import(root,mut book,epub)?
+        let log = SyncLog { device: "here", books: [SyncBook { id: 7, uuid: "book", digest: d.clone(), title: "Book", authors: [], size: book.books[0].size, trashed: false, progressID: sync_new_id()?, edition: "edition" }] }
+        sync_save(root,mut db,log)?
+        db.books[0].progress = "newer turn"
+        store_save(root,mut db)?
+        let req = SyncRequest { op: "download", id: "7", digest: d.clone() }
+        let _ = sync_commit_download(root,book.books[0],log,req,true)?
+        let saved = store_load(root)?
+        assert saved.books.len() == 2 && saved.books[0].progress == "newer turn" && saved.books[1].digest == d
+        store_verify(root,d)?
+    }
+}
+
+test "sync preserves a journal edit during legacy note acknowledgement" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let d = sync_hash("journal")
+        let original = Library { books: [Book { digest: d.clone() }], journals: "{\"$d\":{\"Notes\":{\"id\":\"saved\"}}}" }
+        store_save(tmp.path(),mut original)?
+        let worker = original.clone()
+        worker.journals = "{\"$d\":{}}"
+        store_save(tmp.path(),mut worker)?
+        let reader = original.clone()
+        reader.journals = "{\"$d\":{\"Notes\":{\"id\":\"saved\"},\"Reads\":[{\"Review\":\"typed now\"}]}}"
+        store_commit(tmp.path(),mut reader,.Some(move original))?
+        let entry = journals(store_load(tmp.path())?.journals)?.get(d) ?? fail sync_bad()
+        assert entry.notes.is_empty() && entry.reads[0].review == "typed now"
+    }
+}
+
 test "sync library joins cached editions by digest and retries without admitting failed downloads" {
     provide { std.sys.Host, SyncChannels } {
         defer SyncBus.stop()

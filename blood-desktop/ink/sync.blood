@@ -58,10 +58,9 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
             if can_sync { "Library refreshed." } else { "Books only. Positions and highlights stay local." }
         },
         "download" => {
-            sync_download(root,a,mut db,log,req)?
-            log = sync_log(db.sync)?
-            if std.tasks.scope_cancelled() { fail sync_error("Download cancelled.") }
-            "Book verified and downloaded."
+            let book = sync_download(root,a,log,req)?
+            db = sync_commit_download(root,book,log,req,can_sync)?
+            return sync_rows(db,sync_log(db.sync)?,SyncRequest {},"Book verified and downloaded.")?
         },
         "resolve" => {
             if !can_sync || !log.conflicts.contains(req.id) || (req.value != "local" && req.value != "server") {

@@ -51,7 +51,41 @@ fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkE
     }
     db.highlights = move merged
     if before.journals == db.journals { db.journals = latest.journals.clone() }
-    else if before.journals != latest.journals { fail stale.clone() }
+    else if before.journals != latest.journals {
+        let base = journals(before.journals)?
+        let reader = journals(db.journals)?
+        let worker = journals(latest.journals)?
+        for digest in worker.keys_view() {
+            let old = base.get(digest) ?? Journal {}
+            let saved = worker.get(digest) ?? fail stale.clone()
+            if std.json.encode(old) == std.json.encode(saved) { continue }
+            let j = reader.take_or(digest,Journal {})
+            // Sync can initialize a read and append private thoughts when an
+            // anchor disappears. Only the reader edits existing entries.
+            if j.reads.is_empty() { j.reads = saved.reads.clone() }
+            for i in old.thoughts.len()..saved.thoughts.len() { j.thoughts.push(saved.thoughts[i].clone()) }
+            // Apply acknowledgements and mark-ID migrations only where the
+            // reader left the original value alone.
+            for id in old.notes.keys_view() {
+                if !saved.notes.contains(id) && j.notes.lookup(id) == old.notes.lookup(id) { let _ = j.notes.remove(id) }
+            }
+            for id in old.private.keys_view() {
+                if !saved.private.contains(id) && j.private.lookup(id) == old.private.lookup(id) { let _ = j.private.remove(id) }
+            }
+            for id in old.locations.keys_view() {
+                if !saved.locations.contains(id) && j.locations.lookup(id) == old.locations.lookup(id) { let _ = j.locations.remove(id) }
+            }
+            for id in old.highlight_reads.keys_view() {
+                if !saved.highlight_reads.contains(id) && j.highlight_reads.lookup(id) == old.highlight_reads.lookup(id) { let _ = j.highlight_reads.remove(id) }
+            }
+            saved.notes.for_each { id, v => if !old.notes.contains(id) && !j.notes.contains(id) { j.notes.insert(id.clone(),v.clone()) } }
+            saved.private.for_each { id, v => if !old.private.contains(id) && !j.private.contains(id) { j.private.insert(id.clone(),v.clone()) } }
+            saved.locations.for_each { id, v => if !old.locations.contains(id) && !j.locations.contains(id) { j.locations.insert(id.clone(),v.clone()) } }
+            saved.highlight_reads.for_each { id, v => if !old.highlight_reads.contains(id) && !j.highlight_reads.contains(id) { j.highlight_reads.insert(id.clone(),v.clone()) } }
+            reader.insert(digest.clone(),move j)
+        }
+        db.journals = std.json.encode(reader)
+    }
     db.sync = if log.conflicts.len() == conflicts { latest.sync.clone() } else { std.json.encode(log) }
     db.revision = latest.revision
 }

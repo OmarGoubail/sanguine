@@ -151,7 +151,11 @@ fn store_commit(root: str, mut db: Library, before: Option<Library>) needs { std
     defer std.sys.Fs.close_quiet(move guard)
     let latest = store_load(root)?
     if latest.revision > db.revision && before is .Some(base) { rebase_reader(base,mut db,latest)? }
-    if latest.revision != db.revision || db.revision == std.u64.MAX {
+    store_write_locked(root,mut db,latest.revision)?
+}
+
+fn store_write_locked(root: str, mut db: Library, revision: u64) needs { std.sys.Fs } fails { InkError } {
+    if revision != db.revision || db.revision == std.u64.MAX {
         fail InkError { message: "Reading changed. Sync again." }
     }
     store_validate(db)?

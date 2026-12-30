@@ -142,10 +142,9 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
             assert list.rows.len() == 1
             let corrupt = sync_log(store_load(owner)?.sync)?
             corrupt.books[0].digest = sync_hash("wrong bytes")
-            let empty = Library {}
             let wrong = SyncRequest { digest: corrupt.books[0].digest.clone(), ..list.rows[0].action.clone() }
-            assert (try sync_download(owner,sync_owner(owner)?,mut empty,corrupt,wrong)) is .Err(_)
-            assert empty.books.is_empty() && !std.sys.Fs.exists("$owner/books")?
+            assert (try sync_download(owner,sync_owner(owner)?,corrupt,wrong)) is .Err(_)
+            assert store_load(owner)?.books.is_empty() && !std.sys.Fs.exists("$owner/books")?
             let _ = sync_run(owner,list.rows[0].action)?
             let db = store_load(owner)?
             let digest = db.books[0].digest.clone()
