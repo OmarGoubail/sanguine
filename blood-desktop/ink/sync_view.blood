@@ -41,6 +41,7 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
                 },
                 "approve" | "deny" | "trust" | "resolve" | "removeBook" => { s.m.panel = "Confirm"; return },
                 "open" => { s.openDigest = req.digest.clone(); return },
+                "copy" => { s.m.clipboard = req.value.clone(); s.m.notice = "Copied ${req.extra}"; return },
                 _ => (),
             }
         },
@@ -191,6 +192,8 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
                 }
                 if s.m.notice == s.sync.message { s.m.notice = "" }
             }
+            // The grant's settings screen already shows its intro sentence.
+            if s.m.screen == "Agents" && s.m.notice == s.sync.message && !s.sync.rows.is_empty() && s.sync.rows[0].action.op == "copy" { s.m.notice = "" }
             if s.sync.message != "" { s.m.rows.push([s.sync.message.clone(),"",""]) }
             for i in 0..s.sync.rows.len() {
                 let row = s.sync.rows[i]

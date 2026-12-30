@@ -155,8 +155,15 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
             assert sync_run(owner,shelf)?.rows.len() == 1
             let _ = sync_run(owner,SyncRequest { op: "removeBook", id: "1", digest: digest.clone() })?
             assert sync_run(owner,shelf)?.rows.is_empty()
-            let _ = sync_run(owner,SyncRequest { op: "grant", value: "Test agent", digest: digest.clone(), extra: "books.details" })?
+            let granted = sync_run(owner,SyncRequest { op: "grant", value: "Test agent", digest: digest.clone(), extra: "books.details" })?
+            // The owner receives settings that already work for the agent, and only for agent routes.
+            assert granted.rows.len() == 3 && granted.rows[0].action.value == url
+            let agent = SyncAuth { origin: url.clone(), token: granted.rows[1].action.value.clone() }
+            assert agent.token.starts_with("sga_") && granted.rows[2].action.value.contains("\"SANGUINE_AGENT_TOKEN\": \"${agent.token}\"")
+            assert sync_call(agent,"GET","/v1/agent/books","")?.contains(digest)
+            assert (try sync_call(agent,"GET","/v1/books","")) is .Err(_)
             let agents = sync_run(owner,SyncRequest { op: "agents" })?
+            assert agents.rows[0].detail.starts_with("Connected")
             let _ = sync_run(owner,SyncRequest { op: "revokeGrant", id: agents.rows[0].action.id.clone() })?
             db = store_load(owner)?
             db.highlights.push(Mark { digest: digest.clone(), id: sync_new_id()?, quote: "A passage", spine: 1,

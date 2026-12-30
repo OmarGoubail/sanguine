@@ -223,7 +223,17 @@ fn sync_admin(a: SyncAuth, req: SyncRequest) -> SyncReply
             let v = std.json.Value.parse(sync_call(a,"POST","/v1/agents",body)?) ?? fail sync_bad()
             let code = sync_field(v,"code")
             let _ = sync_code(code)?
-            SyncReply { message: "One-time agent code: $code (10 minutes)" }
+            // Redeem the one-time code here, without the owner token, so the owner gets
+            // the settings an agent needs. The server shows this token only once.
+            let anonymous = SyncAuth { origin: a.origin.clone(), pin: a.pin.clone() }
+            let connected = try { std.json.Value.parse(sync_call(anonymous,"POST","/v1/agent/connect","{\"code\":${std.json.encode(code)}}")?) ?? fail sync_bad() } catch {
+                // Nothing in the app can redeem the code later, so the grant would wait forever.
+                e => return SyncReply { message: "Access created, but Sanguine could not connect it: ${e.message} Refresh, revoke “${req.value}” and grant access again." }
+            }
+            let token = sync_field(connected,"token")
+            if !token.starts_with("sga_") || sync_clean(token) != token { fail sync_bad() }
+            SyncReply { message: "${req.value} can connect now. Copy these settings into your agent. Sanguine shows the token only once.",
+                rows: grant_settings(a.origin, token) }
         },
         _ => fail sync_error("Unknown library action."),
     }

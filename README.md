@@ -6,6 +6,7 @@ One Git checkout contains the EPUB engine, self-hosted library server, native Li
 | --- | --- | --- |
 | [engine](engine/README.md) | `blood check && blood test` | Native layout, drawing, navigation and tests |
 | [server](server/README.md) | `blood check && blood test` | Library and sync tests. Use disposable copies for imports. |
+| [mcp](mcp/README.md) | `blood check && blood test` | Stdio MCP server that gives an agent one grant's routes |
 | [blood-desktop](blood-desktop/README.md) | `blood-desktop/build.sh OUT_DIR` from the checkout root | Blood UI reader for Linux and macOS with local files, offline resume and optional server sync |
 | [archive](archive/) | Historical reference only | Swift desktop, Swift iOS and Android clients |
 | [prototypes](prototypes/README.md) | `./scripts/render.sh && python3 -I scripts/build.py` | Open `dist/ink.html` offline. The sample uses pre-rendered pages, not a live server. |

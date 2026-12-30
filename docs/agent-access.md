@@ -2,7 +2,7 @@
 
 **An agent gets a named grant that can only read book details and send drafts. Only the owner applies a draft.** Each grant lists its operations, its books and its end time. The owner can revoke it at any time. Jackets are typed drawings that Sanguine compiles to safe SVG. Ink always draws the title and author. The original cover never changes.
 
-Use [agent grants on loopback](../server/README.md#grant-an-agent-access-on-loopback). Private HTTPS refuses agent access and grant administration. Never share a device token or `SANGUINE_TOKEN` with an agent. The [interactive study](../prototypes/studio/agents.html) simulates requests.
+Use [agent grants](../server/README.md#grant-an-agent-access) on loopback or through private HTTPS. In the Blood app, **Agents → Grant access → Grant and connect** shows the library URL, the agent token and an MCP config once. Give those to the agent's [MCP server](../mcp/README.md). Never share a device token or `SANGUINE_TOKEN` with an agent. The [interactive study](../prototypes/studio/agents.html) simulates requests.
 
 ```
  Owner (device token)              Server                          Agent (grant token)
@@ -23,7 +23,8 @@ Use [agent grants on loopback](../server/README.md#grant-an-agent-access-on-loop
 | Area | Available now | Limit |
 | --- | --- | --- |
 | Credentials | Owners issue, edit and revoke scoped grants. | Grants expire after at most 30 days. |
-| HTTP | Agents use `/v1/agent/*` on loopback. | No general CLI or MCP adapter. |
+| HTTP | Agents use `/v1/agent/*` on loopback or through private HTTPS. | No general CLI. |
+| MCP | [`sanguine-mcp`](../mcp/README.md) wraps every agent route as a stdio tool. | One grant per server process |
 | Jackets | Blood owners review, accept, skip and undo. The server stores drawings separately. | Agents cannot apply drafts. |
 | [Reading paths](reading-paths.md) | Agents submit drafts. Blood checks ranges and records decisions locally. | The server does not sync accepted paths or marks. |
 | [Pairing](device-pairing.md) | Owners approve reader devices. | Device tokens cannot act as agent tokens. |
@@ -62,9 +63,9 @@ The UI tells the owner that the agent can send book details to its model provide
 
 ## Connect
 
-1. The owner creates the grant in Ink. The server returns a one-time code, for example `KQMV-TZPB`. Ink shows it once, next to the grant.
-2. Transfer the code privately to the HTTP client. Keep codes and tokens out of command arguments, logs and model conversations.
-3. Exchange the code once on loopback. Save the returned token securely.
+1. The owner creates the grant in Ink. The server returns a one-time code, for example `KQMV-TZPB`.
+2. The Blood app exchanges the code at once, without its owner token, and shows the library URL, the returned token and an MCP config. If the exchange fails, it shows the code instead.
+3. The owner copies those settings into the agent's MCP config. Keep codes and tokens out of command arguments, logs and model conversations. Another HTTP client can exchange a code itself.
 
 ```http
 POST /v1/agent/connect
@@ -82,8 +83,8 @@ Content-Type: application/json
 | Format | 8 characters shown as `XXXX-XXXX`. Case and hyphen are ignored. |
 | Alphabet | `BCDFGHJKLMNPQRSTVWXZ`: no digits and no vowels, the same as device pairing |
 | Life | 10 minutes, one use. An unused code ends with no grant connected. |
-| Wrong codes | Five failed exchanges in 10 minutes block all exchanges for 10 minutes. |
-| Rate | 10 exchanges per minute across the loopback server. More gives `429 rate_limited`. |
+| Wrong codes | Five failed exchanges in 10 minutes block exchanges from that client address for 10 minutes. Loopback counts as one address. |
+| Rate | 10 exchanges per minute from one address and 60 across the server. More gives `429 rate_limited`. |
 | Logs | The server logs the grant ID and the result. It never logs the code or the token. |
 
 The token has the form `sga_<grant>_<secret>`. The secret has 32 random bytes. The server stores only its SHA-256 and compares in constant time. It returns the token once.
@@ -274,16 +275,16 @@ Learning peers will share accepted paths through their own grants later. An agen
 
 Revoke stops new requests at once. Pending drafts from a revoked agent stay labeled until the owner discards them. The activity log keeps the grant name, the operation, the book ID, the status and the time. It never keeps tokens or request bodies.
 
-## Proposed adapters
+## MCP adapter
 
-These names describe a possible MCP adapter. Use the HTTP routes directly today.
+[`sanguine-mcp`](../mcp/README.md) maps each tool to one route. It adds a draft ID when the agent sends none.
 
 | MCP tool | HTTP |
 | --- | --- |
 | `list_books` | `GET /v1/agent/books` |
-| `check_jacket` | Local compiler |
-| `draft_jacket` | `POST /v1/agent/jackets/drafts` |
-| `draft_path` | `POST /v1/agent/paths/drafts` |
+| `get_contents` | `GET /v1/agent/books/{id}/contents` |
+| `draft_jacket`, `jacket_status` | `POST /v1/agent/jackets/drafts`, `GET …/{draftID}` |
+| `draft_path`, `path_status` | `POST /v1/agent/paths/drafts`, `GET …/{draftID}` |
 
 ## Test plan
 

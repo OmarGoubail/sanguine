@@ -11,6 +11,7 @@ fn screen(mut v: ui.View<Msg>, t: Ink, s: State) {
                 pairing_view(mut v, t, s, card)
                 return
             }
+            if m.screen == "Agents" && agent_settings(mut v, t, s) { return }
             if m.rows.is_empty() {
                 v.col("empty", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v => text(mut v, "none", empty_copy(m.screen), sans(13.0), t.muted) }
                 return
@@ -64,6 +65,50 @@ fn screen(mut v: ui.View<Msg>, t: Ink, s: State) {
             } else { heading(mut v, "editing", m.panel, serif_bold(22.0, 1.15), t.text) }
         }
     }
+}
+
+// After a grant: each setting the agent needs, in monospace, with a Copy button.
+// The token is a field so it can be selected; edits never reach the token.
+fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State) -> bool {
+    let rows = s.sync.rows
+    if rows.is_empty() || rows[0].action.op != "copy" { return false }
+    v.col("settings", ui.Box { gap: 18.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 6.0 } }) { mut v =>
+        text(mut v, "intro", s.sync.message, sans(14.0), t.text)
+        let code = v.style(ui.Style { bg: .Some(t.soft), border_w: 1.0, border: .Some(t.line), radius: t.radius, pad: ui.Insets.xy(12.0, 9.0) })
+        for i in 0..rows.len() {
+            let row = rows[i]
+            if row.action.op != "copy" { continue }
+            v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                    caps(mut v, "label", row.action.extra, t.muted)
+                    v.space()
+                    let copied = s.m.notice == "Copied ${row.action.extra}"
+                    btn(mut v, t, "copy", if copied { "Copied ✓" } else { row.title.clone() }, "remoteRow $i", if copied { Look.Ghost } else { Look.Primary }, copied)
+                }
+                if row.action.extra == "agent token" {
+                    // One line at any window width: shrink the face until the whole token fits.
+                    let room = s.width.to_f32() - RAIL_W - 2.0 * MAIN_PAD - 30.0
+                    let size: f32 = 13.0
+                    while size > 9.0 && v.measure_text(row.action.value, mono(size)) > room { size -= 0.5 }
+                    let st = v.style(ui.Style { bg: .Some(t.soft), color: .Some(t.text), border: .Some(t.line), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(12.0, 3.0) })
+                    v.field("token", "Agent token", row.action.value, ui.FieldSpec { style: st, font: .Some(mono(size)), h: .Fixed(36.0) }, |move x| .Extra(move x))
+                } else {
+                    // The token field above shows the whole token. Here it is shortened so
+                    // every line keeps its indent; Copy still copies the full config.
+                    let shown = row.action.value.clone()
+                    for other in rows { if other.action.extra == "agent token" && other.action.value.len() > 16 {
+                        let tok = other.action.value
+                        shown = std.text.replace(shown, tok, "${tok[0..12]}…${tok[tok.len() - 4..tok.len()]}")
+                    } }
+                    v.col("value", ui.Box { style: code }) { mut v =>
+                        let lines = std.text.lines(shown)
+                        for k in 0..lines.len() { line_text(mut v, "line$k", lines[k], mono(13.0), t.text) }
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 fn screen_label(name: str, n: u64) -> str {
