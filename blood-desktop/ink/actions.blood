@@ -46,7 +46,7 @@ fn reader_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Env, s
             return navigate(mut s,"jump",fields)?
         },
         "exact" => { s.m.exact = !s.m.exact; s.r.hits.clear(); s.r.cursor = ""; s.r.partial = false },
-        "find" | "more" => s.r.search(s.m.input,s.m.exact,op == "more")?,
+        "find" | "more" => { s.r.search(s.m.input,s.m.exact,op == "more")?; s.r.locate_all() },
         "hit" => if i < s.r.hits.len() {
             let h = s.r.hits[i].clone()
             let changed = navigate(mut s,"open",h.openProgress)?

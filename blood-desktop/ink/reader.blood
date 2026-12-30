@@ -178,26 +178,71 @@ fn search_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
             v.col_ix(i, ui.Box { style: st }) { mut v =>
                 v.on_click(.Act("hit $i"))
                 v.describe(0u8, "${h.before}${h.quote}${h.after}")
-                // One line of context around the match, cut at the pane's edge.
-                v.row("text", ui.Box { pad: ui.Insets.xy(16.0, 9.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                    let before = tail(h.before, 22)
-                    let plain = serif(14.0, 1.45)
-                    let bold = serif_bold(14.0, 1.45)
-                    if before != "" {
-                        let lead = "…$before"
-                        let w = std.f32.ceil(v.measure_text(lead, plain)) + 1.0
-                        v.text_box("before", lead, .Fixed(w), .Hug, v.style(ui.Style { font: plain, color: .Some(t.muted) }))
-                    }
-                    let w = std.f32.ceil(v.measure_text(h.quote, bold)) + 1.0
-                    plate(mut v, "match", h.quote, .Fixed(w + 4.0), .Hug, ui.Style { font: bold, color: .Some(t.text), bg: .Some(t.paper.mix_srgb(t.accent, 0.18)), pad: ui.Insets.xy(2.0, 0.0), radius: t.radius })
-                    let aw = std.f32.ceil(v.measure_text(h.after, plain)) + 1.0
-                    v.text_box("after", h.after, .Fixed(aw), .Hug, v.style(ui.Style { font: plain, color: .Some(t.text) }))
+                v.col("text", ui.Box { gap: 2.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                    small_caps(mut v, "chapter", r.label_at(h.spine, offset(h.progress)), t.muted)
+                    context(mut v, t, "…${tail(h.before, 40)}", h.quote, h.after, READER_SIDEBAR - 32.0)
                 }
                 hair(mut v, t, "line")
             }
         }
         if r.cursor != "" { v.col("more", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => btn(mut v, t, "more", "More results", "more", .Ghost, false) } }
         if r.partial { v.col("partial", ui.Box { pad: ui.Insets.xy(16.0, 6.0) }) { mut v => small_caps(mut v, "note", "Some sections could not be searched", t.accent) } }
+    }
+}
+
+// A match in its context, wrapped by measured words into at most three
+// lines. A match inside a word stays joined to the rest of the word, and
+// text cut at the end gets an ellipsis.
+fn context(mut v: ui.View<Msg>, t: Ink, before: str, quote: str, after: str, width: f32) {
+    let plain = serif(14.0, 1.45)
+    let bold = serif_bold(14.0, 1.45)
+    // Pieces: text, kind (0 before, 1 match, 2 after). A piece ends after a space.
+    let texts: Vec<str> = []
+    let kinds: Vec<u64> = []
+    let parts = [before.clone(), quote.clone(), after.clone()]
+    for k in 0..3 {
+        let piece = ""
+        for c: u32 in parts[k].chars() {
+            piece.push_char(std.text.Char(c))
+            if c == 32u32 && k != 1 { texts.push(move piece); kinds.push(k); piece = "" }
+        }
+        if piece != "" { texts.push(move piece); kinds.push(k) }
+    }
+    // Greedy lines of runs: each run joins pieces of one kind.
+    let lines: Vec<Vec<str>> = [[]]
+    let line_kinds: Vec<Vec<u64>> = [[]]
+    let used = 0.0
+    let cut = false
+    for i in 0..texts.len() {
+        let font = if kinds[i] == 1 { bold } else { plain }
+        let w = v.measure_text(texts[i], font)
+        // A piece that starts with a letter after the match belongs to its word.
+        let joined = i > 0 && kinds[i] != kinds[i - 1] && !texts[i - 1].ends_with(" ")
+        if used + w > width && used > 0.0 && !joined {
+            if lines.len() == 3 { cut = true; break }
+            lines.push([]); line_kinds.push([]); used = 0.0
+        }
+        let n = lines.len() - 1
+        let m = lines[n].len()
+        if m > 0 && line_kinds[n][m - 1] == kinds[i] { lines[n][m - 1].push(texts[i]) }
+        else { lines[n].push(texts[i].clone()); line_kinds[n].push(kinds[i]) }
+        used += w
+    }
+    // The engine cuts the context after a few words; say so unless it ends a sentence.
+    let end = after.trim_end()
+    if end != "" && !end.ends_with(".") && !end.ends_with("!") && !end.ends_with("?") && !end.ends_with("”") { cut = true }
+    for l in 0..lines.len() {
+        v.row_ix(l, ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            for j in 0..lines[l].len() {
+                let kind = line_kinds[l][j]
+                let font = if kind == 1 { bold } else { plain }
+                let last = l + 1 == lines.len() && j + 1 == lines[l].len()
+                let words = if last && cut { "${lines[l][j].trim_end()}…" } else { lines[l][j].clone() }
+                let w = std.f32.ceil(v.measure_text(words, font))
+                if kind == 1 { plate(mut v, "run$j", words, .Fixed(w), .Hug, ui.Style { font, color: .Some(t.text), bg: .Some(t.paper.mix_srgb(t.accent, 0.22)) }) }
+                else { v.text_box("run$j", words, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(if kind == 0 { t.muted } else { t.text }) })) }
+            }
+        }
     }
 }
 

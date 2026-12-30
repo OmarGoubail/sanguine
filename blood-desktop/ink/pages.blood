@@ -126,6 +126,17 @@ fn Reader.locate_all(mut r: Reader) needs { std.sys.Fs, std.sys.Env } {
     for i in 0..r.toc.len() { r.locate(i) }
 }
 
+// The contents label for a place, from headings already placed.
+fn Reader.label_at(r: Reader, spine: u64, pos: i64) -> str {
+    let best = -1i64
+    let name = ""
+    for h in r.toc {
+        if h.spine != spine.to_i64() || h.position < 0 || h.position > pos || h.position < best { continue }
+        best = h.position; name = h.label.clone()
+    }
+    if name == "" { "Section ${spine + 1}" } else { move name }
+}
+
 // The page, counted from 0 across the book, that holds this place.
 // Needs the page counts.
 fn Reader.page_index(r: Reader, spine: u64, pos: i64) -> u64 {
