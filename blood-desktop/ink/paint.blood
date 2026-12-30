@@ -1,8 +1,11 @@
 namespace ink
 
-fn paint(s: State, index: u64) -> Vec<u8> {
-    let pixels: Vec<u8> = []
-    pixels.resize_u8(s.m.pw*s.m.ph*4,0)
+// Paints into a buffer kept between pages: a fresh 10 MB buffer per turn costs
+// more than painting it. Only a full page overwrites every pixel.
+fn paint(mut pixels: Vec<u8>, s: State, index: u64) {
+    let n = s.m.pw*s.m.ph*4
+    let p = s.r.pages[index]
+    if pixels.len() != n || p.width*p.height*4 != n || s.r.layout.style.flow == "Scroll" { pixels.clear(); pixels.resize_u8(n,0) }
     let lut: Vec<u32> = []
     for n in 0..256 { lut.push(mix_rgb(s.m.palette[1],s.m.palette[0],n.to_u32())) }
     let marks: Vec<Mark> = []
@@ -13,7 +16,6 @@ fn paint(s: State, index: u64) -> Vec<u8> {
     if s.r.layout.style.flow == "Scroll" && s.r.pages.len() > 1 {
         paint_page(mut pixels,s.r.pages[1],lut,marks,s.m.palette[2],s.r.advance-s.r.scroll,s.r.trim)
     }
-    move pixels
 }
 
 fn paint_page(mut pixels: Vec<u8>, page: Page, lut: Vec<u32>, marks: Vec<Mark>, accent: u32, shift: i64, trim: i64) {
@@ -21,10 +23,13 @@ fn paint_page(mut pixels: Vec<u8>, page: Page, lut: Vec<u32>, marks: Vec<Mark>, 
     let first = std.num.max(trim,-shift).to_u64()*w
     let last = (page.height.to_i64()-std.num.max(0i64,shift)).to_u64()*w
     if first >= last { return }
+    // One store per pixel: each grey level as opaque RGBA bytes in a little-endian word.
+    let rgba: Vec<u32> = []
+    for c in lut { rgba.push(0xff000000u32 | ((c&255)<<16) | (c&0xff00) | ((c>>16)&255)) }
+    let out = pixels.view_of_mut()
     let j = (first.to_i64()+shift*w.to_i64()).to_u64()*4
     for i in first..last {
-        let c = lut[page.gray[i].to_u64()]
-        pixels[j] = (c>>16).to_u8(); pixels[j+1] = ((c>>8)&255).to_u8(); pixels[j+2] = (c&255).to_u8(); pixels[j+3] = 255
+        std.bytes.store_u32_le_slice(mut out, j, rgba[page.gray[i].to_u64()])
         j += 4
     }
     for mark in marks {

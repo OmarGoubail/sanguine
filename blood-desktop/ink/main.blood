@@ -9,7 +9,7 @@ enum Msg { Act(str), Edit(str), Extra(str), Down(u64, i32, i32), Up(u64, i32, i3
 // Window state that only the drawing and the event loop read.
 struct Chrome {
     demo: bool = false, down_page: u64 = 0,
-    paint_key: str = "", lut_key: str = "", lut: Vec<u32> = [],
+    paint_key: str = "", lut_key: str = "", lut: Vec<u32> = [], canvas: Vec<u8> = [],
     cover_keys: Vec<str> = [], covers_pending: bool = false,
     notice: str = "", notice_ns: i64 = 0,
     hover: ui.Id = ui.Id.none(), hover_ns: i64 = 0, tip: str = "", tip_x: f32 = 0.0, tip_y: f32 = 0.0,
@@ -220,10 +220,13 @@ fn paint_pages(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, s
     }
     for i in 0..s.m.texts.len() {
         let t0 = std.time.wall_ns()
-        let pixels = paint(s,i)
+        let pixels = move s.ui.canvas
+        s.ui.canvas = []
+        paint(mut pixels,s,i)
         let t1 = s.span("paint", t0)
         if s.images.len() <= i { s.images.push(ui.ImageId.none()) }
         s.images[i] = sh.replace_image(s.images[i], pixels.view_of(), s.m.pw, s.m.ph)
+        s.ui.canvas = move pixels
         let _ = s.span("image", t1)
         if s.images[i].is_none() { return false }
     }
