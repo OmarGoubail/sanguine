@@ -45,10 +45,16 @@ fn log_dates(r: JournalRead) -> str needs { std.sys.Clock } {
     "$start · ${if r.status == "Stopped" { "stopped" } else { "finished" }} ${journal_day(r.ended)}"
 }
 
-// The parts that say something, with a dot between them.
+// The parts that say something, with a dot between them. After a right-to-left part, a number
+// joins that direction and leaves its month behind, so a mark keeps "30 Dec 2026" in one piece.
 fn joined(parts: Vec<str>) -> str {
+    let mixed = false
+    for p in parts { for c: u32 in p.chars() { if rtl(c) { mixed = true } } }
     let kept: Vec<str> = []
-    for p in parts { if p != "" { kept.push(p.clone()) } }
+    for p in parts {
+        if p == "" { continue }
+        kept.push(if mixed && p.byte(0) >= 48 && p.byte(0) <= 57 { "\u{200E}$p" } else { p.clone() })
+    }
     std.text.join(kept, " · ")
 }
 
