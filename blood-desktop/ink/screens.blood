@@ -4,8 +4,9 @@ namespace ink
 // frame: actions in the top bar, then a column of rows under section labels.
 // `m` is the page to draw, which stays the same under an open dialog.
 fn screen(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
+    let side = s.page_sides()
     // Rows stand 16 pt out on both sides, so their hover fill frames text on the page's edge.
-    v.scroll("${m.screen}${m.panel}", ui.Box { h: .Fill, pad: ui.Insets { left: MAIN_PAD - 16.0, right: MAIN_PAD - 16.0, top: 22.0, bottom: 60.0 } }) { mut v =>
+    v.scroll("${m.screen}${m.panel}", ui.Box { h: .Fill, pad: ui.Insets { left: side.left - 16.0, right: side.right - 16.0, top: 22.0, bottom: 60.0 } }) { mut v =>
         if m.log is .Some(log) { v.col("page", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => reading_log(mut v, t, log, width) }; return }
         if m.panel == "Jacket preview" { v.col("page", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => jacket_page(mut v, t, s, m, width) }; return }
         if m.week is .Some(days) { statistics(mut v, t, m, days, width) }

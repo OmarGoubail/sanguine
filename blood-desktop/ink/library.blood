@@ -128,12 +128,12 @@ fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
 
 // The screen's name, or the way back from a page inside it, with its actions.
 fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
-    // The bar and its rule end at one edge on every page, so they stand still when the page changes.
-    let wide = TABLE_MAX + 2.0 * MAIN_PAD
+    // The bar and its rule keep to the page's column, so they stand still when the page changes.
+    let side = s.page_sides()
     let inside = paged(m.panel)
     v.col("top", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: TITLE_TOP, bottom: 0.0 } }) { mut v =>
         // The back button's own padding stands outside the text edge.
-        v.row("bar", ui.Box { align: .Center, gap: 8.0, h: .Fixed(TITLE_BAR), max_w: wide, pad: ui.Insets { left: if inside { MAIN_PAD - 10.0 } else { MAIN_PAD }, right: MAIN_PAD, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("bar", ui.Box { align: .Center, gap: 8.0, h: .Fixed(TITLE_BAR), pad: ui.Insets { left: if inside { side.left - 10.0 } else { side.left }, right: side.right, top: 0.0, bottom: 0.0 } }) { mut v =>
             if inside { icon_btn(mut v, t, "up", "arrow.left", m.screen, "Back to ${m.screen}", "escape", false) }
             else { title(mut v, "heading", if shelf(m) { "Library" } else { m.screen }, serif_bold(32.0, 1.0), t.accent) }
             v.space()
@@ -145,7 +145,7 @@ fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
             else { controls(mut v, t, m.controls, m.screen != "Statistics" && m.screen != "Journal" && !s.granted(m), "actions") }
         }
         v.spacer("gap", .Fill, .Fixed(TITLE_GAP))
-        v.col("under", ui.Box { max_w: wide, pad: ui.Insets.xy(MAIN_PAD, 0.0) }) { mut v =>
+        v.col("under", ui.Box { pad: side }) { mut v =>
             rule(mut v, t, "rule")
             // Choices such as the jacket filters sit under the rule, one row each.
             if !shelf(m) && has_choices(m) {
@@ -158,7 +158,8 @@ fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
 fn shelves(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
     let m = s.m
     let books = shelved(s)
-    v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: MAIN_PAD, right: std.num.max(MAIN_PAD, s.width.to_f32() - RAIL_W - 3.0 - MAIN_PAD - width), top: 22.0, bottom: 60.0 + (if s.sheet() { AA_SHEET } else { 0.0 }) } }) { mut v =>
+    let side = s.page_sides()
+    v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: side.left, right: side.right, top: 22.0, bottom: 60.0 + (if s.sheet() { AA_SHEET } else { 0.0 }) } }) { mut v =>
         if books.is_empty() {
             if s.filter != "" { text(mut v, "none", "No books match “${s.filter}”.", sans(13.0), t.muted) } else { empty_library(mut v, t) }
             return
@@ -199,6 +200,14 @@ fn shelves(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
 // The one column every library page keeps to, so its header, rows and jackets end at one edge.
 fn main_width(s: State) -> f32 {
     std.num.min(TABLE_MAX, std.num.max(s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD, 140.0))
+}
+
+// The space beside that column. A window wider than the column shares what is left over evenly.
+fn State.page_sides(s: State) -> ui.Insets {
+    let spare = s.width.to_f32() - RAIL_W - (if s.m.fine { 1.0 } else { 3.0 }) - TABLE_MAX
+    if spare <= 2.0 * MAIN_PAD { return ui.Insets.xy(MAIN_PAD, 0.0) }
+    let left = std.f32.floor(spare / 2.0)
+    ui.Insets { left, right: spare - left, top: 0.0, bottom: 0.0 }
 }
 
 fn empty_library(mut v: ui.View<Msg>, t: Ink) {

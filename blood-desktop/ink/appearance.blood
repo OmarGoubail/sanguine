@@ -15,7 +15,7 @@ fn State.inline_sidebar(s: State) -> bool {
 fn State.docked(s: State) -> bool { s.inline_sidebar() && s.m.panel != "Appearance" }
 // How far across the window a library page reaches.
 fn State.library_reach(s: State) -> f32 {
-    RAIL_W + 3.0 + 2.0 * MAIN_PAD + main_width(s)
+    s.width.to_f32() - s.page_sides().right + MAIN_PAD
 }
 // Whether these columns of text stand clear of a panel on the right.
 fn State.fits_beside(s: State, g: Layout) -> bool {
