@@ -34,7 +34,7 @@ if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/
   cp wgpu/lib/libwgpu_native.so ui/tools/ink/lib/
   cd ui/pkg/ui/linux
-  cp "$root"/blood-desktop/host/{drop_x11,drop_wayland,drop_host,shape_linux}.h .
+  cp "$root"/blood-desktop/host/{drop_x11,drop_wayland,drop_host,runs_linux,shape_linux,measure_linux}.h .
   echo '#include "drop_host.h"' >> shell_linux.c
   awk '
     /^static void x11_set_identity/ {print "#include \"drop_x11.h\""; hooks++}
@@ -67,6 +67,7 @@ if [[ $(uname) == Linux ]]; then
   awk '
     /^static uint32_t shape\(UiText/ {
         print "static bool ink_has_rtl(const uint8_t *s, uint32_t len);"
+        print "static float ink_reach(UiText *t, const TextRun *tr, const uint8_t *s, uint32_t len, bool end);"
         print "static uint32_t ink_shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, float *w);"
         inside=1; hooks++
     }
@@ -76,8 +77,12 @@ if [[ $(uname) == Linux ]]; then
         print "    if (ink) { n = ink_shape(t, f, fb, s, len, &w); count = n; }"
         sub(/i = 0/, "i = ink ? n : 0u"); inside=0; hooks++
     }
-    # A letter such as J can reach left of its own start, so the clip leaves it room.
-    /float cx = tr->rect\[0\] \+ shift_x, cy = / {sub(/shift_x, cy/, "shift_x - 2.0f, cy"); sub(/cw = tr->rect\[2\]/, "cw = tr->rect[2] + 4.0f"); hooks++}
+    # A letter such as J can reach left of its own start, so the clip of that run leaves it room.
+    /float cx = tr->rect\[0\] \+ shift_x, cy = / {
+        print "        float ink_l = ink_reach(t, tr, text_bytes + tr->byte_off, tr->byte_len, false);"
+        print "        float ink_r = ink_reach(t, tr, text_bytes + tr->byte_off, tr->byte_len, true);"
+        sub(/shift_x, cy/, "shift_x - ink_l, cy"); sub(/cw = tr->rect\[2\]/, "cw = tr->rect[2] + ink_l + ink_r"); hooks++
+    }
     {print}
     /uint32_t n = p1 > p0 \? shape\(/ {
         print "        if (n && ink_strong(s + p0, p1 - p0, 0) == 1) {"
@@ -90,6 +95,14 @@ if [[ $(uname) == Linux ]]; then
     END {if (hooks != 5) exit 1}
   ' text_linux.c > text.new
   mv text.new text_linux.c
+  # Blood UI measures text apart from drawing it, so joined letters need their width here too.
+  awk '
+    /^float ui_text_measure\(/ && !hooks {print "#include \"measure_linux.h\""; hooks++}
+    {print}
+    /^    double w_px = 0.0;/ && hooks == 1 {print "    if (ink_has_rtl(text, (uint32_t)text_len)) { w_px = ink_width(g_measure.buf, f, fb, text, (uint32_t)text_len); count = 0; }"; hooks++}
+    END {if (hooks != 2) exit 1}
+  ' wgpu_linux.c > wgpu.new
+  mv wgpu.new wgpu_linux.c
 else
   cd ui/pkg/ui/mac
   cp "$root"/blood-desktop/host/drop_{mac,host}.h .
