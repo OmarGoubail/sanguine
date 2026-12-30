@@ -53,6 +53,7 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
         s.r.starts = count.starts
         s.r.total = 0
         for starts in s.r.starts { s.r.total += starts.len() }
+        s.r.locate_all()
         refresh_model(mut s)
         changed = true
     }
@@ -288,6 +289,14 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
                 if lines[i] == "wait sync" {
                     if !s.sync.busy && s.sync.download.digest == "" { waits = 0; i += 1; continue }
                     if waits >= 500 { std.sys.Stdio.eprintln("Replay timed out waiting for sync"); return 6 }
+                    std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                    waits += 1
+                    continue
+                }
+                // Page counts come from a worker; captures of the footer wait for them.
+                if lines[i] == "wait pages" {
+                    if !s.m.reader || s.r.total > 0 { waits = 0; i += 1; continue }
+                    if waits >= 1000 { std.sys.Stdio.eprintln("Replay timed out waiting for page counts"); return 6 }
                     std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
                     waits += 1
                     continue

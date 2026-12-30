@@ -326,10 +326,13 @@ fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
         v.canvas_static("track", ui.Size { w: track, h: 16.0 }) { mut c =>
             let line = ui.canvas.StrokeStyle { width: 2.0, ink: t.line }
             c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: track, y: 8.0 }, line)
-            let tick = ui.canvas.StrokeStyle { width: 1.5, ink: t.text }
-            for k in 0..std.num.min(ticks.len(), 200u64) {
-                let x = std.f32.round(ticks[k].to_f32() * track)
-                c.line(ui.canvas.Pt { x, y: 3.0 }, ui.canvas.Pt { x, y: 13.0 }, tick)
+            // Many chapters get fine, short marks so the track stays readable.
+            let dense = ticks.len().to_f32() > track / 14.0
+            let tick = ui.canvas.StrokeStyle { width: if dense { 1.0 } else { 1.5 }, ink: if dense { t.muted } else { t.text } }
+            let reach = if dense { 3.0 } else { 5.0 }
+            for k in 0..ticks.len() {
+                let x = std.f32.round(ticks[k].to_f32() * track) + 0.5
+                c.line(ui.canvas.Pt { x, y: 8.0 - reach }, ui.canvas.Pt { x, y: 8.0 + reach }, tick)
             }
             let at = fraction.to_f32() * track
             c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: at, y: 8.0 }, ui.canvas.StrokeStyle { width: 4.0, ink: t.text })
@@ -343,38 +346,48 @@ fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
 }
 
 // Where the reader is in the book, and where its chapters start, as fractions.
+// Ticks mark the top level of the contents, so a book of parts shows parts.
 fn State.track(s: State) -> (f64, Vec<f64>) {
     let ticks: Vec<f64> = []
     let r = s.r
     if r.pages.is_empty() { return (0.0, ticks) }
     let page = r.pages[0]
     if r.total == 0 || page.spine >= r.starts.len() { return (page.percentage, ticks) }
-    let before: Vec<u64> = []
-    let n = 0u64
-    for list in r.starts { before.push(n); n += list.len() }
-    let seen: Vec<i64> = []
+    let top = std.u64.MAX
+    for h in r.toc { if h.position >= 0 { top = std.num.min(top, h.depth) } }
+    let seen: Vec<u64> = []
     for h in r.toc {
-        if h.spine <= 0 || h.depth > 0 || seen.contains(h.spine) || h.spine.to_u64() >= before.len() { continue }
-        seen.push(h.spine)
-        ticks.push(before[h.spine.to_u64()].to_f64() / r.total.to_f64())
+        if h.position < 0 || h.depth != top { continue }
+        let at = r.page_index(h.spine.to_u64(), h.position)
+        if at == 0 || seen.contains(at) { continue }
+        seen.push(at)
+        ticks.push(at.to_f64() / r.total.to_f64())
     }
-    let pos = offset(page.progress)
-    let at = before[page.spine]
-    for start in r.starts[page.spine] { if start.to_i64() <= pos { at += 1 } }
-    (std.num.min(1.0, std.num.max(0.0, (at.to_f64() - 0.5) / r.total.to_f64())), ticks)
+    let at = r.page_index(page.spine, offset(page.progress))
+    (std.num.min(1.0, (at.to_f64() + 0.5) / r.total.to_f64()), ticks)
 }
 
+// Pages after this spread up to the next heading of any level, as the
+// chapter label in the footer counts chapters.
 fn State.pages_left(s: State) -> str {
     let r = s.r
     if r.pages.is_empty() { return "" }
     let page = r.pages[0]
     if r.layout.style.flow == "Scroll" || r.total == 0 || page.spine >= r.starts.len() { return "${s.m.progress}%" }
     let pos = offset(page.progress)
-    let starts = r.starts[page.spine]
-    let i = 0u64
-    for start in starts { if start.to_i64() <= pos { i += 1 } }
-    let left = if starts.len() > i { starts.len() - i } else { 0 }
-    let shown = std.num.max(1u64, r.layout.cols) - 1
-    left = if left > shown { left - shown } else { 0 }
+    let here = r.page_index(page.spine, pos)
+    let end = r.total
+    for h in r.toc {
+        if h.position < 0 { continue }
+        let spine = h.spine.to_u64()
+        if spine < page.spine || (spine == page.spine && h.position <= pos) { continue }
+        let at = r.page_index(spine, h.position)
+        // A chapter that starts part way down a page ends on that page.
+        let first = spine < r.starts.len() && r.starts[spine].contains(h.position.to_u64())
+        let last = if first || at == 0 { at } else { at + 1 }
+        end = std.num.min(end, last)
+    }
+    let shown = std.num.max(1u64, r.layout.cols)
+    let left = if end > here + shown { end - here - shown } else { 0 }
     if left == 0 { "Last page of chapter" } else if left == 1 { "1 page left in chapter" } else { "$left pages left in chapter" }
 }

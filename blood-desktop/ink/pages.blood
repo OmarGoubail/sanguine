@@ -102,16 +102,37 @@ fn Reader.chapter_at(mut r: Reader, spine: i64, pos: i64) -> str needs { std.sys
     r.current = -1
     for i in 0..r.toc.len() {
         if r.toc[i].spine != spine { continue }
-        if r.toc[i].position == -2 {
-            r.toc[i].position = -1
-            let target = ask(mut r.handle,"locate",",\"spine\":$spine,\"fragment\":${std.json.encode(r.toc[i].fragment)}") ?? continue
-            if target.spine.to_i64() == spine { r.toc[i].position = target.offset.to_i64() }
-        }
+        r.locate(i)
         if r.toc[i].position > best && r.toc[i].position <= pos {
             best = r.toc[i].position; r.current = i.to_i64(); name = r.toc[i].label.clone()
         }
     }
     move name
+}
+
+// Where a heading starts in its spine file, asked of the engine once and kept.
+// -1 means the engine could not place it.
+fn Reader.locate(mut r: Reader, i: u64) needs { std.sys.Fs, std.sys.Env } {
+    if r.toc[i].position != -2 { return }
+    r.toc[i].position = -1
+    let spine = r.toc[i].spine
+    if spine < 0 { return }
+    let target = ask(mut r.handle,"locate",",\"spine\":$spine,\"fragment\":${std.json.encode(r.toc[i].fragment)}") ?? return
+    if target.spine.to_i64() == spine { r.toc[i].position = target.offset.to_i64() }
+}
+
+// Place every heading, so the footer can count pages by chapter.
+fn Reader.locate_all(mut r: Reader) needs { std.sys.Fs, std.sys.Env } {
+    for i in 0..r.toc.len() { r.locate(i) }
+}
+
+// The page, counted from 0 across the book, that holds this place.
+// Needs the page counts.
+fn Reader.page_index(r: Reader, spine: u64, pos: i64) -> u64 {
+    let n = 0u64
+    for i in 0..std.num.min(spine, r.starts.len()) { n += r.starts[i].len() }
+    if spine < r.starts.len() { for start in r.starts[spine] { if start.to_i64() <= pos { n += 1 } } }
+    if n > 0 { n - 1 } else { 0 }
 }
 
 fn Reader.search(mut r: Reader, value: str, exact: bool, more: bool) needs { std.sys.Fs, std.sys.Env } fails { InkError } {
