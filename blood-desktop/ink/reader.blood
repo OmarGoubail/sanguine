@@ -246,12 +246,18 @@ fn context(mut v: ui.View<Msg>, t: Ink, before: str, quote: str, after: str, wid
     let line_kinds: Vec<Vec<u64>> = [[]]
     let used = 0.0
     let cut = false
+    // A piece that does not follow a space continues the word before it, as
+    // "the" and "r " do after "o" in "other", so a line breaks only before a
+    // piece that starts a word, and only when the whole word does not fit.
+    let widths: Vec<f32> = []
+    for i in 0..texts.len() { widths.push(v.measure_text(texts[i], if kinds[i] == 1 { bold } else { plain })) }
     for i in 0..texts.len() {
-        let font = if kinds[i] == 1 { bold } else { plain }
-        let w = v.measure_text(texts[i], font)
-        // A piece that starts with a letter after the match belongs to its word.
-        let joined = i > 0 && kinds[i] != kinds[i - 1] && !texts[i - 1].ends_with(" ")
-        if used + w > width && used > 0.0 && !joined {
+        let w = widths[i]
+        let joined = i > 0 && !texts[i - 1].ends_with(" ")
+        let word = w
+        let j = i + 1
+        while j < texts.len() && !texts[j - 1].ends_with(" ") { word += widths[j]; j += 1 }
+        if used + word > width && used > 0.0 && !joined {
             if lines.len() == 3 { cut = true; break }
             lines.push([]); line_kinds.push([]); used = 0.0
         }

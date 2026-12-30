@@ -17,7 +17,8 @@ fn phone_reader(mut v: ui.View<Msg>, t: Ink, s: State) {
             phone_stage(mut v, t, s)
             if !quiet { phone_foot(mut v, t, s) }
         }
-        if s.r.back != "" && !s.peek { phone_back(mut v, t, s, quiet) }
+        // The strip floats above the page layer, so the drawer's scrim would not cover it.
+        if s.r.back != "" && !s.peek && !m.sidebar && m.panel == "" { phone_back(mut v, t, s, quiet) }
         if s.peek { phone_chrome(mut v, t, s) }
         phone_floats(mut v, t, s)
         if m.sidebar { phone_drawer(mut v, t, s) }
