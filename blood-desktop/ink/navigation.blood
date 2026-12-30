@@ -59,6 +59,25 @@ fn position(mut s: State) -> bool fails { InkError } {
     true
 }
 
+// Turns the engine to the page after a single page while the reader looks at
+// it, so the next turn need not wait for the engine.
+fn turn_ahead(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if s.r.digest == "" || s.r.pages.len() != 1 || s.r.layout.cols != 1 || s.r.layout.style.flow == "Scroll" { return }
+    let from = s.r.pages[0].progress.clone()
+    if s.r.ahead_from == from && s.r.ahead_layout == s.r.layout { return }
+    s.r.ahead = .None
+    s.r.ahead_from = ""
+    let t0 = std.time.wall_ns()
+    try {
+        if s.r.engine != from { let _ = s.r.at(from.clone())? }
+        let p = s.r.step("next","")?
+        s.r.ahead = .Some(move p)
+        s.r.ahead_from = move from
+        s.r.ahead_layout = s.r.layout.clone()
+    } catch { _ => () }
+    let _ = s.span("ahead", t0)
+}
+
 fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
     if s.m.note != "" && op != "follow" { s.m.note = ""; return false }
     let old = s.r.pages[0].progress.clone()
@@ -70,11 +89,18 @@ fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys
     let p = if previous { s.r.at(s.r.previous[s.r.previous.len()-1].clone())? }
         else if turn {
             let anchor = if op == "next" && s.r.layout.cols == 2 { s.r.pages[s.r.pages.len()-1].progress.clone() } else { old.clone() }
-            let t0 = std.time.wall_ns()
-            if s.r.engine != anchor { let _ = s.r.at(anchor)? }
-            let t1 = s.span("seek", t0)
-            let page = s.r.step(op,"")?
-            let _ = s.span("turn", t1)
+            let ready = move s.r.ahead
+            s.r.ahead = .None
+            let fresh = op == "next" && s.r.ahead_from == anchor && s.r.ahead_layout == s.r.layout
+            s.r.ahead_from = ""
+            let page = if ready is .Some(p) && fresh { move p } else {
+                let t0 = std.time.wall_ns()
+                if s.r.engine != anchor { let _ = s.r.at(anchor)? }
+                let t1 = s.span("seek", t0)
+                let p = s.r.step(op,"")?
+                let _ = s.span("turn", t1)
+                move p
+            }
             if page.progress == anchor { return false }
             if op == "back" && s.r.layout.cols == 2 { s.r.step("back","")? } else { move page }
         } else if op == "return" {

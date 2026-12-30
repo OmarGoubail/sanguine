@@ -128,6 +128,7 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
         w.invalidate()
     }
     if s.ui.covers_pending && load_covers(mut s, mut sh) { w.invalidate() }
+    if !changed { turn_ahead(mut s) }
     if s.r.counting {
         let job = CountJob { path: store_path(s.root,s.r.digest), font: s.m.font.clone(), layout: s.r.layout.clone() }
         if PageCounts.submit(move job) { s.r.counting = false }
