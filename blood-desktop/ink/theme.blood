@@ -50,6 +50,8 @@ struct Ink {
     paper: ui.Color, text: ui.Color, accent: ui.Color,
     muted: ui.Color, line: ui.Color, soft: ui.Color, press: ui.Color,
     rule: f32, radius: f32, dark: bool,
+    // The control that shows keyboard focus, or none.
+    focus: ui.Id = ui.Id.none(),
 }
 
 fn Ink.of(m: Model) -> Ink {

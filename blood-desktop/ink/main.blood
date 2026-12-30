@@ -14,6 +14,7 @@ struct Chrome {
     notice: str = "", notice_ns: i64 = 0,
     hover: ui.Id = ui.Id.none(), hover_ns: i64 = 0, tip: str = "", tip_x: f32 = 0.0, tip_y: f32 = 0.0,
     dark: u8 = 2, pointer: bool = false,
+    focus: ui.Id = ui.Id.none(),
 }
 
 const NOTICE_NS: i64 = 6000000000
@@ -37,6 +38,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus, PageCounts } {
     let vp = ui.Scene.vp(w)
+    // Keyboard focus draws an accent outline and takes Space from page turns.
+    let focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
+    if focus != s.ui.focus { s.ui.focus = focus; w.invalidate() }
     if vp.w.to_u64() != s.width || vp.h.to_u64() != s.height {
         s.width = vp.w.to_u64(); s.height = vp.h.to_u64()
         s.pending.push("resize ${s.width} ${s.height}")

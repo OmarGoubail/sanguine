@@ -86,10 +86,10 @@ fn sidebar(mut v: ui.View<Msg>, t: Ink, s: State) {
         v.row("tabs", ui.Box { h: .Fixed(38.0) }) { mut v =>
             for name in ["Contents", "Highlights", "Search"] {
                 let on = m.tab == name
-                let st = v.style(ui.Style {
+                let st = v.style(ring(t, v.scope_id().child(name), ui.Style {
                     bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
                     pressed_bg: .Some(if on { t.text } else { t.press }), animate: true,
-                })
+                }))
                 v.row(name, ui.Box { h: .Fixed(38.0), align: .Center, justify: .Center, style: st }) { mut v =>
                     v.on_click(.Act("tab $name"))
                     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
@@ -112,7 +112,7 @@ fn contents_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
             let h = toc[i]
             let current = s.r.current == i.to_i64()
             let jumpable = h.spine >= 0
-            let st = v.style(ui.Style { hover_bg: if jumpable { .Some(t.soft) } else { .None }, pressed_bg: if jumpable { .Some(t.press) } else { .None } })
+            let st = v.style(ring(t, v.scope_id().index(i), ui.Style { hover_bg: if jumpable { .Some(t.soft) } else { .None }, pressed_bg: if jumpable { .Some(t.press) } else { .None } }))
             v.row_ix(i, ui.Box { style: st }) { mut v =>
                 if jumpable { v.on_click(.Act("jump $i")) }
                 if current { v.rect("here", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent) }) }); v.decorative() }
@@ -132,7 +132,7 @@ fn highlights_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
         let n = 0u64
         for h in s.db.highlights {
             if h.digest != s.r.digest { continue }
-            let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) })
+            let st = v.style(ring(t, v.scope_id().index(n), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) }))
             v.col_ix(n, ui.Box { style: st }) { mut v =>
                 v.on_click(.Act("mark ${h.id}"))
                 v.describe(0u8, "${h.color} highlight: ${h.quote}")
@@ -177,7 +177,7 @@ fn search_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
         }
         for i in 0..r.hits.len() {
             let h = r.hits[i]
-            let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) })
+            let st = v.style(ring(t, v.scope_id().index(i), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) }))
             v.col_ix(i, ui.Box { style: st }) { mut v =>
                 v.on_click(.Act("hit $i"))
                 v.describe(0u8, "${h.before}${h.quote}${h.after}")
@@ -298,7 +298,7 @@ fn floats(mut v: ui.View<Msg>, t: Ink, s: State) {
             v.row("bar", ui.Box { w: .Hug, gap: 2.0, align: .Center, pad: ui.Insets.all(4.0), style: v.style(float_style(t, 1.5)) }) { mut v =>
                 v.describe(0u8, "Highlight")
                 for c in ["yellow", "green", "blue", "red", "purple"] {
-                    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), pad: ui.Insets.all(5.0), radius: t.radius })
+                    let st = v.style(ring(t, v.scope_id().child(c), ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), pad: ui.Insets.all(5.0), radius: t.radius }))
                     v.row(c, ui.Box { w: .Hug, style: st }) { mut v =>
                         v.on_click(.Act("color $c"))
                         v.describe(0u8, "Highlight $c")
@@ -355,7 +355,7 @@ fn State.float_anchor(s: State) -> (f32, f32) {
 fn back_strip(mut v: ui.View<Msg>, t: Ink, s: State) {
     hair(mut v, t, "back-line")
     v.row("back", ui.Box { h: .Fixed(BACK_STRIP - 1.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 6.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-        let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius, clip_children: true })
+        let st = v.style(ring(t, v.scope_id().child("go"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius, clip_children: true }))
         v.row("go", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
             v.on_click(.Act("return"))
             v.describe(0u8, "Back to ${s.r.backLabel}")

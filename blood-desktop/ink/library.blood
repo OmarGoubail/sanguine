@@ -73,7 +73,7 @@ fn nav_group(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
 
 // A full-width rail row with a count or a key hint on the right.
 fn nav_row(mut v: ui.View<Msg>, t: Ink, label: str, hint: str, command: str, on: bool) {
-    let st = Look.Nav.style(t, on)
+    let st = ring(t, v.scope_id().child(label), Look.Nav.style(t, on))
     v.row(label, ui.Box { h: .Fixed(31.0), align: .Center, gap: 8.0, style: v.style(st) }) { mut v =>
         v.on_click(.Act(command.clone()))
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
@@ -189,7 +189,7 @@ fn continue_card(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
     v.col("continue", ui.Box { gap: 12.0 }) { mut v =>
         section(mut v, t, "head", "Continue", "")
         v.row("card", ui.Box { gap: 26.0 }) { mut v =>
-            v.col("cover", ui.Box { w: .Fixed(150.0) }) { mut v =>
+            v.col("cover", ui.Box { w: .Fixed(150.0), style: v.style(ring(t, v.scope_id().child("cover"), ui.Style {})) }) { mut v =>
                 v.on_click(.Act(b.command.clone()))
                 v.describe(0u8, "Open ${b.title}")
                 cover(mut v, t, s, b, 150.0)
@@ -243,7 +243,7 @@ fn grid(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>, width: f32) 
 
 fn book_tile(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved, w: f32, i: u64) {
     let command = b.command()
-    v.col_ix(i, ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
+    v.col_ix(i, ui.Box { w: .Fixed(w), gap: 0.0, style: v.style(ring(t, v.scope_id().index(i), ui.Style {})) }) { mut v =>
         if command != "" { v.on_click(.Act(command.clone())) }
         v.describe(0u8, "${b.title}, ${b.author}. ${b.line()}")
         cover(mut v, t, s, b, w)
@@ -314,7 +314,7 @@ fn index(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>) {
         for i in 0..books.len() {
             let b = books[i]
             let command = b.command()
-            let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) })
+            let st = v.style(ring(t, v.scope_id().index(i), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) }))
             v.col_ix(i, ui.Box { style: st }) { mut v =>
                 if command != "" { v.on_click(.Act(command.clone())) }
                 v.describe(0u8, "${b.title}, ${b.author}. ${b.line()}")

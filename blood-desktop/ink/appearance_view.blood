@@ -166,7 +166,7 @@ fn swatch(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, name:
         color: .Some(ink), font, text_align: .Some(.Center), border_w: if on { 2.0 } else { 1.0 },
         border: .Some(if on { t.text } else { t.line }), radius: t.radius, animate: true,
     })
-    v.button_box(key, label, .Fixed(42.0), .Fixed(42.0), st, .Act(command.clone()))
+    v.button_box(key, label, .Fixed(42.0), .Fixed(42.0), v.style(ring(t, v.scope_id().child(key), v.lookup_style(st))), .Act(command.clone()))
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
 }
 

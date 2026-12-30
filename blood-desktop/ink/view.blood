@@ -9,10 +9,10 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool) {
         let action = row[1] == "export md" || row[1] == "export text"
         let clickable = row[1] != ""
         let caption = if !action { row[0] } else if m.input == "" { "Copy ${row[0]}" } else { "Save ${row[0]}" }
-        let st = v.style(ui.Style {
+        let st = v.style(ring(t, v.scope_id().index(i), ui.Style {
             bg: .Some(if current { t.soft } else { ui.Color.clear() }),
             hover_bg: if clickable { .Some(t.soft) } else { .None }, pressed_bg: if clickable { .Some(t.press) } else { .None },
-        })
+        }))
         v.col_ix(i, ui.Box { style: st }) { mut v =>
             if clickable { v.on_click(.Act(row[1].clone())) }
             v.row("body", ui.Box {}) { mut v =>
@@ -97,7 +97,7 @@ fn toast(mut v: ui.View<Msg>, t: Ink, m: Model, bottom: f32) {
         v.row("toast", ui.Box { w: .Hug, max_w: 640.0, gap: 10.0, align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 6.0, top: 6.0, bottom: 6.0 } }) { mut v =>
             v.describe(0u8, m.notice)
             text(mut v, "message", m.notice, sans(13.0), t.paper)
-            let x = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.paper.mix_srgb(t.text, 0.84)), color: .Some(t.paper), pad: ui.Insets.all(6.0), radius: t.radius })
+            let x = v.style(ring(t, v.scope_id().child("dismiss"), ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.paper.mix_srgb(t.text, 0.84)), color: .Some(t.paper), pad: ui.Insets.all(6.0), radius: t.radius }))
             v.row("dismiss", ui.Box { w: .Hug, style: x }) { mut v =>
                 v.on_click(.Act("dismiss"))
                 v.describe(0u8, "Dismiss")
@@ -107,7 +107,7 @@ fn toast(mut v: ui.View<Msg>, t: Ink, m: Model, bottom: f32) {
     }
 }
 
-fn keys(mut v: ui.View<Msg>, m: Model) {
+fn keys(mut v: ui.View<Msg>, m: Model, focused: bool) {
     v.key(.Escape, ui.Mods {}, .Act("escape"))
     v.key(.Char(108), ui.Mods { cmd: true }, .Act("library"))
     v.key(.Char(111), ui.Mods { cmd: true }, .Act("panel Import"))
@@ -123,7 +123,9 @@ fn keys(mut v: ui.View<Msg>, m: Model) {
     if !m.reader || m.panel != "" { return }
     v.key(.Char(102), ui.Mods { cmd: true }, .Act("tab Search"))
     v.key(.Right, ui.Mods {}, .Act("next")); v.key(.PageDown, ui.Mods {}, .Act("next"))
-    v.key(.Space, ui.Mods {}, .Act("next")); v.key(.Left, ui.Mods {}, .Act("back"))
+    // Space presses a focused control; with no keyboard focus it turns the page.
+    if !focused { v.key(.Space, ui.Mods {}, .Act("next")) }
+    v.key(.Left, ui.Mods {}, .Act("back"))
     v.key(.PageUp, ui.Mods {}, .Act("back")); v.key(.Backspace, ui.Mods {}, .Act("return"))
     v.key(.Char(43), ui.Mods { shift: true }, .Act("size +"))
     let chars = "=+-012ftch/sqmj"
@@ -133,9 +135,9 @@ fn keys(mut v: ui.View<Msg>, m: Model) {
 
 fn draw(s: State, mut v: ui.View<Msg>) {
     let m = s.m
-    let t = Ink.of(m)
+    let t = Ink { focus: s.ui.focus, ..Ink.of(m) }
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.paper), color: .Some(t.text) }) }) { mut v =>
-        keys(mut v, m)
+        keys(mut v, m, !s.ui.focus.is_none())
         if m.reader { reader(mut v, t, s) } else { library(mut v, t, s) }
         let quiet = s.preferences().quiet
         let strip = if m.reader && s.r.back != "" { BACK_STRIP } else { 0.0 }
