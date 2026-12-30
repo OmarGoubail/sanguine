@@ -13,6 +13,7 @@ static __typeof__(blood_ios_event) sanguine_event;
 #undef blood_ios_open
 #undef blood_ios_event
 #include <errno.h>
+#include <string.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // Page counts, sync and downloads each run on their own thread until the app
@@ -62,7 +63,13 @@ uint64_t blood_ui_field_offsets(uint64_t h, const uint8_t *text, uint64_t len, f
 uint64_t blood_ui_image(uint64_t h, uint64_t image, const uint8_t *rgba, uint64_t len, uint64_t w, uint64_t ht) {
     BloodSurface *s = surface(h);
     if (!s || !s.renderer || image > UINT32_MAX || w > UINT32_MAX || ht > UINT32_MAX) return 0;
-    return ui_metal_upload_image(s.renderer, (uint32_t)image, rgba, len, (uint32_t)w, (uint32_t)ht);
+    CFTimeInterval t0 = CACurrentMediaTime();
+    uint64_t ok = ui_metal_upload_image(s.renderer, (uint32_t)image, rgba, len, (uint32_t)w, (uint32_t)ht);
+    // With SANGUINE_TRACE=1, each upload's time goes beside the app's EVENT lines.
+    static int trace = -1;
+    if (trace < 0) trace = getenv("SANGUINE_TRACE") && !strcmp(getenv("SANGUINE_TRACE"), "1");
+    if (trace) fprintf(stderr, "UPLOAD %llux%llu %.0f us\n", w, ht, (CACurrentMediaTime() - t0) * 1e6);
+    return ok;
 }
 
 uint64_t blood_ui_image_release(uint64_t h, uint64_t image) {

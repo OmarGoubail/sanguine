@@ -20,6 +20,8 @@ struct IosApp {
     // The std.hot handle of the shared Mail.
     mail: u64,
     ready: bool = false,
+    // SANGUINE_TRACE=1 prints each event's update and frame times.
+    trace: bool = false,
 }
 
 // The keyboard may grow a field to this many bytes.
@@ -164,7 +166,8 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
             .Ok(m) => m,
             .Err(unboxed) => { mail_release(move unboxed); return 0 },
         }
-        std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme), mail })
+        let trace = (std.os.env("SANGUINE_TRACE") ?? "") == "1"
+        std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme), mail, trace })
     }
 }
 
@@ -238,12 +241,15 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         } else if kind != ui.engine.EV_PREEDIT {
             ui.ios.route_with(mut app.surf.window, mut app.s, ev, draw, on)
         }
+        let t0 = std.time.wall_ns()
         if !update(mut app.s, mut app.sh, mut app.surf.window) { std.hot.box_put(h, move app); return 0 }
+        let t1 = std.time.wall_ns()
         if app.s.focus_search {
             app.s.focus_search = false
             app.surf.window.input_with(mut app.s, .Focus { id: search_input_id(app.s) }, draw, on)
         }
         app.surf.frame_with(app.s, h, draw)
+        if app.trace { std.sys.Stdio.eprintln("EVENT $kind update=${(t1 - t0) / 1000} frame=${(std.time.wall_ns() - t1) / 1000} us") }
         let editing = app.surf.window.field_route(app.surf.window.focused()) is .Some(_)
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
         if app.s.phone.pick { app.s.phone.pick = false; flags = flags | IOS_PICK }
