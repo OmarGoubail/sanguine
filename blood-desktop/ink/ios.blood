@@ -254,7 +254,7 @@ pub fn ios_trim(h: u64) -> bool {
 pub fn ios_save(h: u64) -> bool {
     provide { std.sys.Host } {
         let app = std.hot.try_box_take<IosApp>(h) ?? return false
-        if app.s.unsaved.is_none() { std.hot.box_put(h, move app); return true }
+        if app.s.unsaved.is_none() && app.s.preview.is_none() { std.hot.box_put(h, move app); return true }
         let sync = mail_share(app.mail) ?? { std.hot.box_put(h, move app); return false }
         let counts = mail_share(app.mail) ?? { mail_release(move sync); std.hot.box_put(h, move app); return false }
         provide { MailSync(move sync), MailCounts(move counts) } { let _ = dispatch(mut app.s, "save") }

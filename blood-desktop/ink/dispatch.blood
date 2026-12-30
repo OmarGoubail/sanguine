@@ -157,6 +157,13 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
             s.preview = .None
             if p != s.db.settings { s.db.settings = move p; save = true }
         }
+        // Leaving the iPhone app keeps what Appearance shows, as Done would, and
+        // the sheet stays open: Cancel then drops only later edits.
+        if op == "save" && s.preview.is_some() {
+            let p = s.preferences()
+            if p != s.db.settings { s.db.settings = p.clone(); save = true }
+            s.preview = .Some(move p)
+        }
         reflow(mut s)?
         if op != "close" && journal_credit(mut s,"visibility") { save = true }
         let base = s.unsaved.clone() ?? before.clone()

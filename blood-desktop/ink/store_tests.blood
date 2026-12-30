@@ -45,6 +45,27 @@ test "Appearance keeps its changes when a tab or another book closes it, and dro
     }
 }
 
+test "leaving the iPhone app keeps an Appearance edit and leaves the sheet open" {
+    provide { std.sys.Host, SyncChannels } {
+        defer SyncBus.stop()
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = State { root: tmp.path().clone(), m: Model { font: "assets/fonts/Literata" } }
+        assert dispatch(mut s,"import ../blood-desktop/Fixtures/books/moby.epub")
+        let digest = s.r.digest.clone()
+        let before = store_load(s.root)?.settings.style(digest)
+        for c in ["appearance","size +"] { let _ = dispatch(mut s,c) }
+        assert store_load(s.root)?.settings.style(digest) == before
+        let _ = dispatch(mut s,"save")
+        let kept = store_load(s.root)?.settings.style(digest)
+        assert kept.size != before.size && s.m.panel == "Appearance" && s.preview.is_some()
+        // Cancel after coming back drops only what changed since.
+        for c in ["margins Large","cancel"] { let _ = dispatch(mut s,c) }
+        let after = store_load(s.root)?.settings.style(digest)
+        assert after.size == kept.size && after.margins == kept.margins && s.m.panel == ""
+    }
+}
+
 test "page turns save once turning stops or another command runs" {
     provide { std.sys.Host, SyncChannels } {
         defer SyncBus.stop()
