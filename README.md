@@ -50,4 +50,4 @@ Use a full Git clone for the prototype. Its renderer extracts a historical engin
 
 ## License
 
-The project has no license yet. Bundled fonts and third-party code keep their own licenses in [engine/licenses](engine/licenses/README.md).
+Sanguine is released under the [MIT License](LICENSE). Bundled fonts and third-party code keep their own licenses in [engine/licenses](engine/licenses/README.md).
