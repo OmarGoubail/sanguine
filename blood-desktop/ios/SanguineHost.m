@@ -356,6 +356,8 @@ static void sendCommands(NSArray<NSString *> *lines, NSUInteger i, double wait, 
     (void)session; (void)options;
     NSString *resources = NSBundle.mainBundle.resourcePath;
     setenv("SANGUINE_FONT", [resources stringByAppendingPathComponent:@"fonts/Literata"].UTF8String, 1);
+    // Pages render at the screen's pixel density, 3 on most iPhones.
+    setenv("SANGUINE_DPR", [NSString stringWithFormat:@"%.0f", ((UIWindowScene *)scene).screen.scale].UTF8String, 1);
     // Test builds carry fixture books and add them at launch.
     NSString *books = [resources stringByAppendingPathComponent:@"books"];
     NSArray *names = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:books error:nil] sortedArrayUsingSelector:@selector(compare:)];
