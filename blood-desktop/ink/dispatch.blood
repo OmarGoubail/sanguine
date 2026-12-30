@@ -104,6 +104,14 @@ fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkE
     db.revision = latest.revision
 }
 
+// Saves page turns that wait to save, merged onto what is on disk, before
+// something reloads the library and would drop them.
+fn save_turns(mut s: State) needs { std.sys.Fs } fails { InkError } {
+    let base = s.unsaved.clone() ?? return
+    store_commit(s.root,mut s.db,.Some(move base))?
+    s.unsaved = .None
+}
+
 fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Stdio, SyncBus } {
     let parts = std.text.split_once(command," ") ?? std.text.Pair { before: command.clone(), after: "" }
     let op = parts.before
@@ -119,6 +127,10 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
             if !network && !review && s.openDigest == "" && !flush { return false }
         } catch { InkError { message } => { s.m.notice = message; return true } }
     } else { s.m.notice = "" }
+    // Every other command, a sync request among them, starts from saved turns.
+    if !tick && !turn {
+        try { save_turns(mut s)? } catch { InkError { message } => { s.m.notice = "Not saved: $message"; return true } }
+    }
     s.m.clipboard = ""
     let before = s.db.clone()
     let journal = s.journal.clone()
@@ -152,7 +164,7 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
             if s.unsaved.is_none() { s.unsaved = .Some(before.clone()) }
             s.unsaved_ns = std.time.wall_ns()
             save = false
-        } else if s.unsaved.is_some() && (flush || !(tick || turn)) { save = true }
+        } else if s.unsaved.is_some() && flush { save = true }
         if save { writing = true; let t1 = std.time.wall_ns(); store_commit(s.root,mut s.db,.Some(base))?; s.unsaved = .None; let _ = s.span("save", t1) }
     } catch { InkError { message } => {
         // Reload what was saved, unless that would lose turns that only failed to wait.

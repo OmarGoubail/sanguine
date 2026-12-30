@@ -67,6 +67,29 @@ test "page turns save once turning stops or another command runs" {
     }
 }
 
+test "page turns waiting to save survive a sync reply and a download" {
+    provide { std.sys.Host, SyncChannels } {
+        defer SyncBus.stop()
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = State { root: tmp.path().clone(), m: Model { font: "assets/fonts/Literata" } }
+        assert dispatch(mut s,"import ../blood-desktop/Fixtures/books/moby.epub")
+        let turned = ""
+        for reply in ["sync", "download"] {
+            assert dispatch(mut s,"next") && dispatch(mut s,"next")
+            turned = s.r.pages[0].progress.clone()
+            assert s.unsaved.is_some() && store_load(s.root)?.books[0].progress != turned
+            // Both replies reload the library from disk.
+            if reply == "sync" { s.sync.busy = true; SyncBus.finish(SyncReply { message: "Synced" }) }
+            else { s.sync.download.digest = "other"; SyncBus.downloaded(SyncReply { message: "Downloaded" }) }
+            let _ = dispatch(mut s,"tick")
+            assert s.db.books[0].progress == turned && s.r.pages[0].progress == turned
+        }
+        let _ = dispatch(mut s,"close")
+        assert store_load(s.root)?.books[0].progress == turned
+    }
+}
+
 test "turning ahead keeps the reader's session on the shown page" {
     provide { std.sys.Host, SyncChannels } {
         defer SyncBus.stop()
