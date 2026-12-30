@@ -142,13 +142,19 @@ fn store_load(root: str) -> Library needs { std.sys.Fs } fails { InkError } {
 }
 
 fn store_save(root: str, mut db: Library) needs { std.sys.Fs } fails { InkError } {
-    store_validate(db)?
+    store_commit(root,mut db,.None)?
+}
+
+fn store_commit(root: str, mut db: Library, before: Option<Library>) needs { std.sys.Fs } fails { InkError } {
     store_private_dir(root)?
     let guard = store_guard("$root/commit.lock", .Exclusive)?
     defer std.sys.Fs.close_quiet(move guard)
-    if store_load(root)?.revision != db.revision || db.revision == std.u64.MAX {
+    let latest = store_load(root)?
+    if latest.revision > db.revision && before is .Some(base) { rebase_reader(base,mut db,latest)? }
+    if latest.revision != db.revision || db.revision == std.u64.MAX {
         fail InkError { message: "Reading changed. Sync again." }
     }
+    store_validate(db)?
     db.revision += 1
     errdefer { db.revision -= 1 }
     let bytes = std.json.encode(db)

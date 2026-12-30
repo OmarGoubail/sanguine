@@ -115,11 +115,13 @@ pub fn main() -> u8 {
             let s = State { root: move root, db: move db }
             scope {
                 let worker = fork { provide { std.sys.Env.Snapshot } { sync_worker() } }
+                let downloader = fork { provide { std.sys.Env.Snapshot } { download_worker() } }
                 let counter = fork { provide { std.sys.Env.Snapshot } { count_worker() } }
                 let result = provide { ui.WindowHost, Native } { run_window(mut s) }
                 SyncBus.stop()
                 PageCounts.stop()
                 std.tasks.Task.cancel(move counter)
+                std.tasks.Task.cancel(move downloader)
                 std.tasks.Task.cancel(move worker)
                 result
             }
@@ -165,7 +167,7 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
             if headless {
                 if i == lines.len() { return if i > 0 { 0 } else { 5 } }
                 if lines[i] == "wait sync" {
-                    if !s.sync.busy { waits = 0; i += 1; continue }
+                    if !s.sync.busy && s.sync.download.digest == "" { waits = 0; i += 1; continue }
                     if waits >= 500 { std.sys.Stdio.eprintln("Replay timed out waiting for sync"); return 6 }
                     std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
                     waits += 1

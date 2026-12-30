@@ -1,6 +1,106 @@
 namespace ink
 
 @timeout(ms: 8000)
+test "sync can refresh and cancel while a download is outstanding" {
+    provide { std.sys.Host, std.tasks.PoolTasks, SyncChannels } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {})?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        let root = tmp.path()
+        let id = sync_new_id()?
+        store_private_dir("$root/blood-access")?
+        sync_write("$root/blood-access/device.json",std.json.encode(SyncAuth { origin: "http://127.0.0.1:$port", token: "sgd_${id}_test", device_id: id.clone(), scopes: ["books"], role: "reader" }))?
+        let s = State { root: root.clone(), m: Model { screen: "Server" } }
+        let log = SyncLog { device: id.clone(), books: [SyncBook { id: 1, uuid: "book", digest: sync_hash("file"), title: "Book", authors: [], size: 4, trashed: false, progressID: sync_new_id()?, edition: "edition" }] }
+        sync_save(root,mut s.db,log)?
+        s.sync.rows = sync_rows(s.db,log,SyncRequest {},"")?.rows
+        scope {
+            let worker = fork { provide { std.sys.Env.Empty } { sync_worker() } }
+            let download = fork { provide { std.sys.Env.Empty } { download_worker() } }
+            defer std.tasks.Task.cancel(move worker)
+            defer std.tasks.Task.cancel(move download)
+            defer SyncBus.stop()
+            sync_action(mut s,"remoteRow","0")?
+            let socket = std.sys.Net.accept(listener)?
+            defer { std.sys.Net.close(move socket) ?? () }
+            assert !s.sync.busy
+            sync_action(mut s,"network","status")?
+            for i in 0..100u64 {
+                if sync_poll(mut s)? { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+            }
+            assert !s.sync.busy && s.sync.rows.len() == 1 && s.sync.download.digest != ""
+            sync_action(mut s,"network","cancelDownload")?
+            for i in 0..100u64 {
+                if sync_poll(mut s)? { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+            }
+            assert s.sync.download.digest == "" && s.m.notice == "Download cancelled." && store_load(root)?.books.is_empty()
+        }
+    }
+}
+
+test "sync saves a turn alongside a downloaded edition and remote annotation" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let d = sync_hash("local")
+        let before = Library { books: [Book { digest: d.clone() }] }
+        store_save(tmp.path(),mut before)?
+        let reader = before.clone()
+        reader.books[0].progress = "page 12"
+        let worker = before.clone()
+        worker.books[0].serverID = 7
+        worker.books.push(Book { digest: sync_hash("download") })
+        worker.highlights.push(Mark { digest: d.clone(), id: sync_new_id()? })
+        sync_save(tmp.path(),mut worker,SyncLog { device: "worker" })?
+        store_commit(tmp.path(),mut reader,.Some(move before))?
+        let saved = store_load(tmp.path())?
+        assert saved.books.len() == 2 && saved.books[0].serverID == 7 && saved.books[0].progress == "page 12"
+        assert saved.highlights.len() == 1 && saved.sync == worker.sync
+        let edited = saved.clone()
+        edited.highlights[0].color = "green"
+        let concurrent = saved.clone()
+        concurrent.highlights[0].color = "blue"
+        let key = "annotation:${saved.highlights[0].id}"
+        let log = sync_log(saved.sync)?
+        log.heads.insert(key.clone(),SyncHead { revision: 2, patch: "{}" })
+        sync_save(tmp.path(),mut concurrent,log)?
+        store_commit(tmp.path(),mut edited,.Some(move saved))?
+        assert edited.highlights[0].color == "green" && sync_log(edited.sync)?.conflicts.contains(key)
+    }
+}
+
+test "sync reports unavailable operations separately and keeps them for recovery" {
+    let log = SyncLog { device: "here" }
+    log.pending.insert("progress:x",SyncOperation { operationID: "id", deviceID: "here", entityID: "x", baseRevision: 0, kind: "progress", action: "upsert", edition: "gone" })
+    let rows = sync_rows(Library {},log,SyncRequest {},"Offline")?
+    assert !rows.message.contains("changes waiting") && rows.message.contains("kept locally")
+    assert log.pending.len() == 1
+}
+
+test "sync skips a damaged highlight without sending a deletion or blocking a turn" {
+    provide { std.sys.Host } {
+        let id = sync_new_id()?
+        let d = sync_hash("book")
+        let key = "annotation:$id"
+        let log = SyncLog { device: "here", books: [SyncBook { id: 1, uuid: "book", digest: d.clone(), title: "Book", authors: [], size: 1, trashed: false, progressID: sync_new_id()?, edition: "edition" }] }
+        log.base.insert(key.clone(),SyncHead { revision: 1, edition: "edition", patch: "{}" })
+        let db = Library { books: [Book { digest: d.clone(), progress: "page 9" }], highlights: [Mark { id: id.clone(), digest: d.clone(), color: "unknown" }] }
+        sync_merge(mut db,mut log,SyncRequest { op: "sync" })?
+        let rows = sync_rows(db,log,SyncRequest {},"Ready")?
+        assert rows.rows.len() == 1 && rows.message.contains("skipped")
+        assert log.pending.len() == 1 && !log.pending.contains(key) && !log.conflicts.contains(key) && db.highlights.len() == 1
+        db.highlights[0] = Mark { id: id.clone(), digest: d.clone(), quote: "quote", start: "sanguine:1:0:1:$d", end: "sanguine:1:0:6:$d",
+            extra: std.json.encode(SyncNote { note: .Some(std.text.repeat("x",4097)), before: .None, after: .None }) }
+        sync_merge(mut db,mut log,SyncRequest { op: "sync" })?
+        assert !log.conflicts.contains(key) && sync_rows(db,log,SyncRequest {},"Ready")?.message.contains("skipped")
+    }
+}
+
+@timeout(ms: 8000)
 test "sync keeps local turns writable while the library withholds a reply" {
     provide { std.sys.Host, std.tasks.PoolTasks, SyncChannels } {
         let tmp = std.test.TempDir.new()?
@@ -19,6 +119,8 @@ test "sync keeps local turns writable while the library withholds a reply" {
             let worker = fork { provide { std.sys.Env.Empty } { sync_worker() } }
             defer std.tasks.Task.cancel(move worker)
             defer SyncBus.stop()
+            s.m.screen = "Server"
+            s.sync.rows = [SyncRow { title: "Last catalog" }]
             sync_action(mut s,"sync","")?
             let socket = std.sys.Net.accept(listener)?
             defer { std.sys.Net.close(move socket) ?? () }
@@ -32,6 +134,7 @@ test "sync keeps local turns writable while the library withholds a reply" {
                 std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
             }
             assert !s.sync.busy && s.sync.message.contains("503") && s.db.books[0].progress == "next page"
+            assert s.sync.rows.len() == 1 && s.sync.rows[0].title == "Last catalog"
         }
     }
 }

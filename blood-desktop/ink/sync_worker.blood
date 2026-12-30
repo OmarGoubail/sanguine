@@ -1,6 +1,12 @@
 namespace ink
 
+struct Download {
+    digest: str = "", open: bool = false, cancelling: bool = false,
+    failed: Set<str> = Set.new(),
+}
+
 struct SyncState {
+    download: Download = Download {},
     busy: bool = false, message: str = "", rows: Vec<SyncRow> = [], target: SyncRow = SyncRow { title: "" },
     grant: GrantDraft = GrantDraft {},
     pairing: Option<PairingCard> = .None,
@@ -8,8 +14,13 @@ struct SyncState {
 }
 
 enum SyncJob { Library(str,SyncRequest), Review(str) }
+enum Transfer { Start(str,SyncRequest), Cancel, Done }
 
 shareable service SyncBus {
+    fn transfer(move event: Transfer) -> bool
+    fn next_transfer() -> Option<Transfer>
+    fn downloaded(move reply: SyncReply)
+    fn take_download() -> Option<SyncReply>
     fn submit(root: str, req: SyncRequest) -> bool
     fn take() -> Option<SyncReply>
     fn submit_review(job: str) -> bool
@@ -20,15 +31,23 @@ shareable service SyncBus {
     fn stop()
 }
 
-// A single worker owns the network. Each screen has at most one outstanding
-// request and polls its own reply without blocking the reader.
+// Transfers have their own queue. A slow book must not block the catalog,
+// permission checks, or reviews.
 layer SyncChannels: SyncBus {
+    let transfers: std.sync.Channel<Transfer> = std.sync.Channel.new(3)
+    defer sync_release_transfers(move transfers)
+    let downloads: std.sync.Channel<SyncReply> = std.sync.Channel.new(1)
+    defer sync_release_replies(move downloads)
     let jobs: std.sync.Channel<SyncJob> = std.sync.Channel.new(2)
     defer sync_release_jobs(move jobs)
     let replies: std.sync.Channel<SyncReply> = std.sync.Channel.new(1)
     defer sync_release_replies(move replies)
     let reviews: std.sync.Channel<str> = std.sync.Channel.new(1)
     defer sync_release_reviews(move reviews)
+    fn transfer(move event: Transfer) -> bool { transfers.try_send(move event) is .Ok(_) }
+    fn next_transfer() -> Option<Transfer> { .Some(transfers.recv() ?? return .None) }
+    fn downloaded(move reply: SyncReply) { let _ = downloads.send(move reply) }
+    fn take_download() -> Option<SyncReply> { if downloads.try_recv() is .Ok(r) { .Some(move r) } else { .None } }
     fn submit(root: str, req: SyncRequest) -> bool { jobs.try_send(.Library(root.clone(),req.clone())) is .Ok(_) }
     fn take() -> Option<SyncReply> { if replies.try_recv() is .Ok(r) { .Some(move r) } else { .None } }
     fn submit_review(job: str) -> bool { jobs.try_send(.Review(job.clone())) is .Ok(_) }
@@ -36,19 +55,43 @@ layer SyncChannels: SyncBus {
     fn next() -> Option<SyncJob> { .Some(jobs.recv() ?? return .None) }
     fn finish(move reply: SyncReply) { let _ = replies.send(move reply) }
     fn finish_review(move reply: str) { let _ = reviews.send(move reply) }
-    fn stop() { std.sync.Channel.close(jobs); std.sync.Channel.close(replies); std.sync.Channel.close(reviews) }
+    fn stop() {
+        std.sync.Channel.close(transfers); std.sync.Channel.close(downloads)
+        std.sync.Channel.close(jobs); std.sync.Channel.close(replies); std.sync.Channel.close(reviews)
+    }
 }
 
+fn sync_release_transfers(move q: std.sync.Channel<Transfer>) { std.sync.Channel.release(move q) }
 fn sync_release_jobs(move q: std.sync.Channel<SyncJob>) { std.sync.Channel.release(move q) }
 fn sync_release_replies(move q: std.sync.Channel<SyncReply>) { std.sync.Channel.release(move q) }
 fn sync_release_reviews(move q: std.sync.Channel<str>) { std.sync.Channel.release(move q) }
+
+fn download_worker() needs { SyncBus, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    while SyncBus.next_transfer() is .Some(event) {
+        let .Start(root,req) = event else { continue }
+        // Cancel only this HTTP scope. A late Cancel or Done is harmless:
+        // the UI cannot submit another Start until it takes the reply.
+        let result = scope {
+            let task = fork {
+                let reply = provide { std.sys.Env.Snapshot } {
+                    sync_run(root,req) catch { e => SyncReply { message: e.message.clone(), failed: true } }
+                }
+                let _ = SyncBus.transfer(.Done)
+                reply
+            }
+            if !(SyncBus.next_transfer() is .Some(.Done)) { std.tasks.CancelToken.cancel(std.tasks.scope_token()) }
+            std.tasks.Task.join_ok(move task)
+        }
+        SyncBus.downloaded(move result)
+    }
+}
 
 fn sync_worker() needs { SyncBus, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
     while SyncBus.next() is .Some(job) {
         match job {
             .Review(raw) => SyncBus.finish_review(review_worker(raw)),
             .Library(root,req) => {
-                let reply = sync_run(root,req) catch { e => SyncReply { message: e.message.clone() } }
+                let reply = sync_run(root,req) catch { e => SyncReply { message: e.message.clone(), failed: true } }
                 SyncBus.finish(move reply)
             },
         }

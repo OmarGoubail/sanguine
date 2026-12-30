@@ -1,6 +1,13 @@
 namespace ink
 
 fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkError } {
+    if op == "network" && arg == "cancelDownload" {
+        if s.sync.download.digest != "" && !s.sync.download.cancelling && SyncBus.transfer(.Cancel) {
+            s.sync.download.cancelling = true
+            s.m.notice = "Cancelling download…"
+        }
+        return
+    }
     if s.sync.busy {
         if op == "view" { s.sync.next_view = arg.clone(); return }
         fail InkError { message: "Wait for the current request to finish." }
@@ -52,27 +59,62 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
         _ => fail stale.clone(),
     }
     req.opened = s.r.digest.clone()
+    if req.op == "download" { start_download(mut s,req,false)?; return }
+    if s.sync.download.digest != "" && (req.op == "disconnect" || req.op == "forget" || req.op == "poll" || req.op == "setup") {
+        fail InkError { message: "Cancel the download before changing access." }
+    }
     if !SyncBus.submit(s.root,req) { fail InkError { message: "The library worker is busy. Try again." } }
-    s.sync = SyncState { busy: true, message: if req.op == "devices" { "Checking device access…" } else { "Contacting library…" } }
+    let rows = if s.m.screen == "Server" && op != "view" { s.sync.rows.clone() } else { Vec.new<SyncRow>() }
+    s.sync = SyncState { download: s.sync.download.clone(), busy: true, message: if req.op == "devices" { "Checking device access…" } else { "Contacting library…" } }
+    s.sync.rows = move rows
     if req.op == "resolve" && req.value == "server" && req.id.starts_with("progress:") { s.sync.reopen = req.digest.clone() }
     s.m.notice = s.sync.message.clone()
     if op != "sync" && op != "view" { s.m.panel = ""; s.m.input = ""; s.m.extra = "" }
 }
 
+fn start_download(mut s: State, req: SyncRequest, open: bool) needs { SyncBus } fails { InkError } {
+    if s.sync.download.digest != "" || !SyncBus.transfer(.Start(s.root.clone(),req.clone())) {
+        fail InkError { message: "Finish or cancel the current download first." }
+    }
+    s.sync.download.digest = req.digest.clone()
+    s.sync.download.open = open
+    let _ = s.sync.download.failed.remove(req.digest)
+    s.m.notice = "Downloading book…"
+}
+
 fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs, std.sys.Clock } fails { InkError } {
+    if SyncBus.take_download() is .Some(result) {
+        let d = s.sync.download.digest.clone()
+        let cancelled = s.sync.download.cancelling
+        s.sync.download.digest = ""
+        s.sync.download.cancelling = false
+        s.m.notice = if cancelled && result.failed { "Download cancelled." } else { result.message.clone() }
+        if result.failed {
+            if !cancelled { let _ = s.sync.download.failed.insert(d.clone()) }
+        } else {
+            s.db = store_load(s.root)?
+            s.m.coverRevision += 1
+            if !cancelled && s.sync.download.open && s.r.digest == "" && s.m.panel == "" {
+                s.openProgress = s.db.books[book_index(s.db,d)?].progress.clone()
+                s.openDigest = d.clone()
+            }
+            if s.m.screen == "Server" && !s.sync.busy { s.sync.rows = move result.rows }
+        }
+        return true
+    }
     if s.sync.pairing is .Some(card) && std.sys.Clock.wall().ns / 1000000000 >= card.expires {
-        s.sync = SyncState { message: "Pairing code expired. Request a new code." }
+        s.sync = SyncState { download: s.sync.download.clone(), message: "Pairing code expired. Request a new code." }
         return true
     }
     let .Some(reply) = SyncBus.take() else { return false }
     s.sync.busy = false
     s.sync.message = move reply.message
-    s.sync.rows = move reply.rows
+    if !reply.failed { s.sync.rows = move reply.rows }
     s.sync.pairing = move reply.pairing
     s.m.notice = s.sync.message.clone()
     // A failed POST can still have a durable preflight checkpoint.
     s.db = store_load(s.root)?
-    if s.sync.reopen != "" && s.sync.reopen == s.r.digest && !s.sync.rows.is_empty() {
+    if !reply.failed && s.sync.reopen != "" && s.sync.reopen == s.r.digest && !s.sync.rows.is_empty() {
         for b in s.db.books {
             if b.digest == s.r.digest { s.openDigest = b.digest.clone(); s.openProgress = b.progress.clone() }
         }
@@ -142,6 +184,10 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             if s.sync.message != "" { s.m.rows.push([s.sync.message.clone(),"",""]) }
             for i in 0..s.sync.rows.len() {
                 let row = s.sync.rows[i]
+                if row.action.op == "download" && row.action.digest == s.sync.download.digest {
+                    s.m.rows.push([row.title.clone(),"network cancelDownload","Downloading · Cancel"])
+                    continue
+                }
                 s.m.rows.push([row.title.clone(),"remoteRow $i",row.detail.clone()])
             }
         },

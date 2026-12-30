@@ -257,7 +257,22 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
         let _ = sync_run(owner,refresh)?
         let protected = store_load(owner)?
         assert sync_mark_index(protected,mark.id).is_some() && sync_log(protected.sync)?.conflicts.contains("annotation:${mark.id}")
+        // A different library at the same address may not silently replace
+        // our checkpoint. Explicit pairing must let this reader switch.
+        let old = store_load(other)?
+        let prior = sync_log(old.sync)?
+        prior.library = sync_new_id()?
+        old.books[0].progress = "private page"
+        sync_save(other,mut old,prior)?
+        assert (try sync_run(other,refresh)) is .Err(_)
         let _ = sync_run(other,SyncRequest { op: "disconnect" })?
         assert sync_credentials(other)?.token == ""
+        let _ = sync_test_pair(owner,other,url)?
+        let _ = sync_run(other,refresh)?
+        assert sync_log(store_load(other)?.sync)?.library == sync_log(store_load(owner)?.sync)?.library
+        assert store_load(other)?.books[0].digest == old.books[0].digest
+        assert store_load(other)?.books[0].progress == "private page"
+        let _ = sync_run(owner,refresh)?
+        assert store_load(owner)?.books[0].progress != "private page"
     }
 }

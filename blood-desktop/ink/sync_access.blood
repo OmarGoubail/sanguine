@@ -22,7 +22,7 @@ struct SyncRequest {
 }
 
 struct SyncRow { title: str, detail: str = "", action: SyncRequest = SyncRequest {} }
-struct SyncReply { message: str, rows: Vec<SyncRow> = [], pairing: Option<PairingCard> = .None }
+struct SyncReply { message: str, rows: Vec<SyncRow> = [], pairing: Option<PairingCard> = .None, failed: bool = false }
 
 fn sync_uuid(s: str) -> bool {
     if s.len() != 36 { return false }
@@ -166,7 +166,9 @@ fn sync_response(a: SyncAuth, method: str, path: str, body: str, limit: u64) -> 
     }
     let req = http.ClientRequest.new(verb, "${a.origin}$path")
     req.max_response_bytes = limit
-    req.timeout = http.ClientTimeout { headers_ms: 20000, total_ms: if limit > 8388608 { 600000u64 } else { 20000u64 } }
+    if path.ends_with("/epub") {
+        req.timeout = http.ClientTimeout { connect_ms: 20000, headers_ms: 20000, idle_ms: 20000, total_ms: 600000 }
+    } else { req.timeout = http.ClientTimeout { headers_ms: 20000, total_ms: 20000 } }
     if a.token != "" { req = req.with_bearer(a.token) ?? fail sync_error("Invalid device token.") }
     if body != "" { req = req.with_json_body(body) }
     let result = transport_call(a.origin, a.pin, req)?

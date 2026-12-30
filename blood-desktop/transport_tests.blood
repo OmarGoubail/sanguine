@@ -18,6 +18,7 @@ priv fn transport_case(origin: str, pin: str, path: str, status: u16, expected: 
     }
 }
 
+@timeout(ms: 40000)
 test "transport: authenticate before sending HTTP" {
     provide { std.sys.Host } {
         let dir = std.sys.Env.var("TRANSPORT_FIXTURE") ?? ""
@@ -52,6 +53,14 @@ test "transport: authenticate before sending HTTP" {
             transport_case(trusted, "sha256:broken", "/invalid", 0, "")?
             let cross = http.ClientRequest.get("$clear/other-origin")
             assert (try transport_call(trusted, "", cross)) is .Err(_)
+            auth.role = "owner"
+            let log = SyncLog { generation: "11111111-1111-1111-1111-111111111111" }
+            let created = try sync_collection(auth,mut log,SyncRequest { op: "collection", value: "Travel" })
+            let slow = try sync_response(SyncAuth { origin: sync_origin(clear)? },"GET","/v1/books/1/epub","",3145729)
+            if created is .Err(e) { dbg(e.message.clone()) }
+            if slow is .Err(e) { dbg(e.message.clone()) }
+            assert created is .Ok(_) && log.collections.len() == 1
+            assert slow is .Ok(_)
         }
     }
 }

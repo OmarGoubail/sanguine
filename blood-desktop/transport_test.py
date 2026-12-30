@@ -10,6 +10,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -20,6 +21,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        assert self.path == "/v1/books/1/epub"
+        self.send_response(200)
+        self.send_header("Content-Length", "3145728")
+        self.end_headers()
+        for _ in range(12):
+            time.sleep(1.8)
+            self.wfile.write(bytes(262144))
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.requests.append((self.path, self.headers.get("Authorization"), body))
@@ -27,9 +37,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(307 if redirect else 200)
         if redirect:
             self.send_header("Location", "/must-not-follow")
-        self.send_header("Content-Length", str(len(self.path)))
+        data = self.path.encode()
+        if self.path.endswith("/collections"):
+            data = b'{"id":1,"name":"Travel","revision":1,"books":[],"trashed":false}'
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(self.path.encode())
+        self.wfile.write(data)
 
 
 class Server(HTTPServer):
@@ -101,9 +114,10 @@ if __name__ == "__main__":
         env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [lib, env.get("LD_LIBRARY_PATH")]))
         subprocess.run(["blood", "test", "tools/ink", "-k", "transport: authenticate", "--engine", "native"],
                        env=env, check=True)
-        for name, paths, rejected in [("trusted", ["/trusted", "/redirect"], 2), ("private", ["/pinned"], 2),
+        collection = "/v1/libraries/11111111-1111-1111-1111-111111111111/collections"
+        for name, paths, rejected in [("trusted", ["/trusted", "/redirect", collection], 2), ("private", ["/pinned"], 2),
                                       ("clear", ["/local", "/literal"], 0), ("ipv6", ["/ipv6"], 0)]:
             s = servers[name]
             print(name, s.accepted, "accepted,", s.rejected, "refused, requests:", [r[0] for r in s.requests])
-            assert s.rejected == rejected and s.accepted == len(paths)
-            assert s.requests == [(path, "Bearer fixture-token", b"{}") for path in paths]
+            assert s.rejected == rejected and s.accepted == len(paths) + (name == "clear")
+            assert s.requests == [(path, "Bearer fixture-token", b'{"name":"Travel"}' if path == collection else b"{}") for path in paths]

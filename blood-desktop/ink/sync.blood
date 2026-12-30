@@ -25,13 +25,47 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
     if req.op != "sync" && device != log.device { fail sync_error("Refresh the library with this device first.") }
     let message = match req.op {
         "sync" => {
+            // Only a new paired identity can switch libraries. A restore of
+            // the same library still needs its old bases for conflict checks.
+            let switched = false
+            if a.device_id != "" && device != log.device && log.device != "" {
+                let library = ""
+                if can_sync {
+                    let first = sync_call(a,"GET","/v1/changes?limit=1","")?
+                    let page = std.json.decode<SyncPage>(first) ?? fail sync_bad()
+                    if !sync_uuid(page.libraryID) { fail sync_bad() }
+                    library = page.libraryID.clone()
+                }
+                if !can_sync || library != log.library {
+                    if sync_uuid(log.library) { sync_write("$root/blood-access/sync-${log.library}.json",db.sync)? }
+                    log = SyncLog { library: library.clone() }
+                    if can_sync {
+                        let saved = store_optional("$root/blood-access/sync-$library.json") ?? fail sync_bad()
+                        if saved is .Some(raw) { log = sync_log(raw)?; if log.library != library { fail sync_bad() } }
+                    }
+                    for i in 0..db.books.len() { db.books[i].serverID = 0 }
+                    switched = true
+                }
+            }
             if can_sync { sync_pull(a,mut log)? }
             sync_catalog(a,mut log)?
             log.device = device.clone()
+            if switched && can_sync {
+                // A shared digest does not grant permission to copy a prior
+                // library's private annotations or position to a new server.
+                let items = sync_items(db,log)?
+                for key in items.keys_view() {
+                    if items.get_view(key) is .Some(item) && item.local != (log.base.get(key) ?? SyncHead {}).patch {
+                        log.conflicts.insert(key.clone(),true)
+                    }
+                }
+            }
             if can_sync { "Library refreshed." } else { "Books only. Positions and highlights stay local." }
         },
         "download" => {
             sync_download(root,a,mut db,log,req)?
+            log = sync_log(db.sync)?
+            if std.tasks.scope_cancelled() { fail sync_error("Download cancelled.") }
             "Book verified and downloaded."
         },
         "resolve" => {
@@ -52,13 +86,12 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
     sync_save(root,mut db,log)?
     if req.op == "sync" && can_sync && log.pending.len() > 0 {
         let sent: Set<str> = Set.new()
-        let editions: Set<str> = Set.new()
-        for b in log.books { let _ = editions.insert(b.edition.clone()) }
+        let items = sync_items(db,log)?
         let keys = log.pending.keys_view().to_vec()
         keys.sort()
         for key in keys {
             let p = log.pending.get(key) ?? fail sync_bad()
-            if !editions.contains(p.edition) || p.deviceID != device || log.conflicts.contains(key) { continue }
+            if !sync_sendable(log,items,key) { continue }
             let raw = sync_call(a,"POST","/v1/libraries/${log.generation}/operations",std.json.encode(p))?
             let r = std.json.decode<SyncChange>(raw) ?? fail sync_bad()
             if r.operationID != p.operationID || r.revision == 0 || r.device != device || r.entityID != p.entityID || r.kind != p.kind { fail sync_bad() }

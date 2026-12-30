@@ -43,7 +43,7 @@ fn sync_catalog(a: SyncAuth, mut log: SyncLog)
 fn sync_collection(a: SyncAuth, mut log: SyncLog, req: SyncRequest)
     needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
     sync_require_owner(a)?
-    if !sync_uuid(log.generation) || !a.origin.starts_with("http://127.0.0.1:") { fail sync_error("Only the local library owner can edit collections.") }
+    if !sync_uuid(log.generation) { fail sync_error("Refresh before editing collections.") }
     let path = "/v1/libraries/${log.generation}/collections"
     if req.op == "collection" {
         let body = sync_call(a,"POST",path,"{\"name\":${std.json.encode(req.value)}}")?
@@ -78,9 +78,18 @@ fn sync_download(root: str, a: SyncAuth, mut db: Library, log: SyncLog, req: Syn
         let result = sync_response(a,"GET","/v1/books/${b.id}/epub","",b.size+1)?
         let bytes = result.0.bytes()
         if bytes.len != b.size || sync_hash(bytes) != b.digest { fail sync_error("Download incomplete or fingerprint changed. Sync and try again.") }
+        if std.tasks.scope_cancelled() { fail sync_error("Download cancelled.") }
         let path = "$root/.download-${sync_new_id()?}.epub"
         store_write_private(path,bytes) ?? fail sync_error("Cannot save download.")
         defer { let _ = try std.sys.Fs.remove(path) }
+        // A page turn or catalog refresh may have committed while receiving
+        // the body. Never save the snapshot from before the transfer.
+        db = store_load(root) catch { e => fail sync_error(e.message) }
+        let current = sync_log(db.sync)?
+        if current.device != log.device || current.library != log.library { fail sync_bad() }
+        let present = false
+        for entry in current.books { if entry.id == b.id && entry.digest == b.digest { present = true; break } }
+        if !present || std.tasks.scope_cancelled() { fail sync_error("Download cancelled.") }
         let digest = store_admit(root,mut db,path,b.digest) ?? fail sync_error("The download is not a readable EPUB.")
         if digest != b.digest { fail sync_bad() }
         for i in 0..db.books.len() { if db.books[i].digest == digest { db.books[i].serverID = b.id; return } }
@@ -102,6 +111,12 @@ fn sync_describe(key: str, patch: str) -> str fails { SyncError } {
     sync_clean(if note == "" { "${h.color} · ${h.quote}" } else { "${h.color} · $note · ${h.quote}" })
 }
 
+fn sync_sendable(log: SyncLog, items: Map<str,SyncItem>, key: str) -> bool {
+    let .Some(p) = log.pending.get_view(key) else { return false }
+    let .Some(item) = items.get_view(key) else { return false }
+    !item.skipped && !log.conflicts.contains(key) && p.deviceID == log.device && p.edition == log.books[item.book].edition
+}
+
 fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncReply fails { SyncError } {
     let out = SyncReply { message: message.clone() }
     let items = sync_items(db,log)?
@@ -109,6 +124,7 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
     choices.sort()
     for key in choices {
         let .Some(item) = items.get_view(key) else { continue }
+        if item.skipped { continue }
         let h = log.heads.get(key) ?? SyncHead {}
         for side in ["local","server"] {
             let patch = if side == "local" { item.local.clone() } else { h.patch.clone() }
@@ -116,14 +132,22 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
                 action: SyncRequest { op: "resolve", id: key.clone(), value: side.clone(), digest: log.books[item.book].digest.clone(), extra: sync_vote(item.local,h) } })
         }
     }
-    if !choices.is_empty() { out.message.push(" ${choices.len()} choices waiting.") }
-    let waiting = log.pending.len()
+    if !out.rows.is_empty() { out.message.push(" ${out.rows.len()/2} choices waiting.") }
+    let waiting = 0u64
+    let blocked = 0u64
+    let skipped = 0u64
+    for key in log.pending.keys_view() {
+        if sync_sendable(log,items,key) { waiting += 1 } else { blocked += 1 }
+    }
     for key in items.keys_view() {
         let e = items.get(key) ?? fail sync_bad()
+        if e.skipped { skipped += 1; continue }
         if e.local == "null" && key.starts_with("progress:") { continue }
         if !log.conflicts.contains(key) && !log.pending.contains(key) && e.local != (log.base.get(key) ?? SyncHead {}).patch { waiting += 1 }
     }
     if waiting > 0 { out.message.push(" $waiting changes waiting.") }
+    if blocked > 0 { out.message.push(" $blocked changes kept locally. Book or device unavailable.") }
+    if skipped > 0 { out.message.push(" $skipped local highlights skipped.") }
     let filter: Vec<u64> = []
     for c in log.collections {
         if req.id != "" {

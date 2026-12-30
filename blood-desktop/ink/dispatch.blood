@@ -1,18 +1,59 @@
 namespace ink
 
-// A sync checkpoint can arrive between a gesture and its save. Rebase a
-// disjoint edit once, never replay an action (it may export a file or send).
-fn persist(root: str, before: Library, mut db: Library) needs { std.sys.Fs } fails { InkError } {
-    try { store_save(root,mut db)? } catch { InkError { message } => {
-        let latest = store_load(root)?
-        if latest.revision == before.revision || latest.revision <= db.revision { fail InkError { message } }
-        let expected = before.clone()
-        expected.revision = latest.revision
-        if before.sync == db.sync { expected.sync = latest.sync.clone(); db.sync = latest.sync.clone() }
-        if std.json.encode(expected) != std.json.encode(latest) { fail InkError { message } }
-        db.revision = latest.revision
-        store_save(root,mut db)?
-    } }
+// Only the reader changes settings, statistics and opened dates. Sync can
+// append editions, update positions and add, edit or remove individual marks.
+fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkError } {
+    let stale = InkError { message: "Reading changed. Sync again." }
+    if before.revision != db.revision || before.sync != db.sync || before.books.len() > latest.books.len() { fail stale.clone() }
+    let log = sync_log(latest.sync) ?? fail stale.clone()
+    let conflicts = log.conflicts.len()
+    for i in 0..latest.books.len() {
+        let b = latest.books[i]
+        if i >= before.books.len() {
+            if (try book_index(db,b.digest)) is .Err(_) { db.books.push(b.clone()) }
+            continue
+        }
+        let old = before.books[i]
+        if old.digest != b.digest || i >= db.books.len() || db.books[i].digest != old.digest { fail stale.clone() }
+        db.books[i].serverID = b.serverID
+        if db.books[i].progress == old.progress && db.books[i].percentage == old.percentage {
+            db.books[i].progress = b.progress.clone()
+            db.books[i].percentage = b.percentage
+        } else if b.progress != old.progress && b.progress != db.books[i].progress {
+            for entry in log.books {
+                if entry.digest == b.digest { log.conflicts.insert("progress:${entry.progressID}",true); break }
+            }
+        }
+    }
+    let original: Map<str,Mark> = Map.new()
+    let remote: Map<str,Mark> = Map.new()
+    for h in before.highlights { original.insert(h.id.clone(),h.clone()) }
+    for h in latest.highlights { remote.insert(h.id.clone(),h.clone()) }
+    let merged: Vec<Mark> = []
+    for h in db.highlights {
+        let current = remote.remove(h.id)
+        if original.get_view(h.id) is .Some(old) && std.json.encode(old) == std.json.encode(h) {
+            if current is .Some(mark) { merged.push(move mark) }
+        } else {
+            // Keep the gesture. When sync also changed this mark, retain
+            // the server head as an explicit choice, not a new upload base.
+            if original.get_view(h.id) is .Some(old) {
+                let changed = if current is .Some(mark) { std.json.encode(mark) != std.json.encode(old) && std.json.encode(mark) != std.json.encode(h) } else { true }
+                if changed { log.conflicts.insert("annotation:${std.text.ascii_lower_str(h.id)}",true) }
+            }
+            merged.push(h.clone())
+        }
+    }
+    for h in latest.highlights {
+        if !remote.contains(h.id) { continue }
+        let .Some(old) = original.get_view(h.id) else { merged.push(h.clone()); continue }
+        if std.json.encode(old) != std.json.encode(h) { log.conflicts.insert("annotation:${std.text.ascii_lower_str(h.id)}",true) }
+    }
+    db.highlights = move merged
+    if before.journals == db.journals { db.journals = latest.journals.clone() }
+    else if before.journals != latest.journals { fail stale.clone() }
+    db.sync = if log.conflicts.len() == conflicts { latest.sync.clone() } else { std.json.encode(log) }
+    db.revision = latest.revision
 }
 
 fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Stdio, SyncBus } {
@@ -46,7 +87,7 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
         }
         reflow(mut s)?
         if op != "close" && journal_credit(mut s,"visibility") { save = true }
-        if save { writing = true; persist(s.root,before,mut s.db)? }
+        if save { writing = true; store_commit(s.root,mut s.db,.Some(before.clone()))? }
     } catch { InkError { message } => {
         s.db = store_load(s.root) ?? before.clone()
         s.journal = move journal

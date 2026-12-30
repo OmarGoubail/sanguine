@@ -2,7 +2,7 @@ namespace ink
 
 // The saved book and mark records are the offline queue. Pending contains
 // only operations checkpointed for delivery, not a second copy of every turn.
-struct SyncItem { book: u64, record: u64, local: str = "null" }
+struct SyncItem { book: u64, record: u64, local: str = "null", skipped: bool = false }
 
 fn sync_new_id() -> str needs { std.sys.Random } fails { SyncError } {
     let id = uuid()
@@ -11,6 +11,7 @@ fn sync_new_id() -> str needs { std.sys.Random } fails { SyncError } {
 }
 
 fn sync_valid(h: SyncHighlight) -> bool {
+    if (h.note ?? "").len() > 4096 || (h.before ?? "").len() > 1024 || (h.after ?? "").len() > 1024 { return false }
     let a = h.locator.start.split(":")
     let b = h.locator.end.split(":")
     if h.locator.sanguine != 1 || a.len() != 5 || b.len() != 5 || a[0] != "sanguine" || b[0] != "sanguine" || a[1] != "1" || b[1] != "1" ||
@@ -40,10 +41,15 @@ fn sync_items(db: Library, log: SyncLog) -> Map<str,SyncItem> fails { SyncError 
     for m in db.highlights {
         let .Some(item) = by_digest.lookup(m.digest) else { continue }
         let key = "annotation:${std.text.ascii_lower_str(m.id)}"
-        let extra = std.json.decode<SyncNote>(m.extra) ?? fail sync_error("Cannot read saved note.")
+        // Reserve the key even when the mark is unreadable. An absent key
+        // with a known base would otherwise become a deletion.
+        item.skipped = true
+        items.insert(key.clone(),item.clone())
+        let .Ok(extra) = try std.json.decode<SyncNote>(m.extra) else { continue }
         let h = SyncHighlight { quote: m.quote.clone(), spine: m.spine, color: m.color.clone(),
             locator: SyncLocator { sanguine: 1, start: m.start.clone(), end: m.end.clone() }, note: extra.note, before: extra.before, after: extra.after }
-        if !sync_uuid(m.id) || items.contains(key) || !sync_valid(h) { fail sync_error("Invalid local highlight. No changes sent.") }
+        if !sync_uuid(m.id) || !sync_valid(h) { continue }
+        item.skipped = false
         item.local = std.json.encode(h)
         items.insert(key.clone(),move item)
     }
@@ -137,6 +143,7 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
     for key in items.keys_view() {
         if req.op == "resolve" && req.id != key { continue }
         let item = items.get(key) ?? fail sync_bad()
+        if item.skipped { continue }
         let b = log.books[item.book]
         if req.op == "download" && (req.id != "${b.id}" || log.pending.contains(key)) { continue }
         db.books[item.record].serverID = b.id
