@@ -6,7 +6,8 @@
 #   --scheduled  do nothing while the screen is locked or the installed
 #                profile has more than 48 h left, so a job can run this
 #                every few hours; see dev.sanguine.blood.refresh.plist
-#   DEVICE       the iPhone's UDID; the default is the one paired iPhone
+#   DEVICE       the iPhone's UDID; the default is the one paired iPhone,
+#                not counting Simulators, which devicectl also lists
 # It builds the checkout's last commit, exported afresh, never uncommitted
 # work. Needs Xcode signed in to the team's Apple account, and Blood on PATH.
 # A scheduled run that needs Omar posts a notification and fails.
@@ -54,6 +55,7 @@ import json, sys
 devices = json.load(open(sys.argv[1]))["result"]["devices"]
 phones = [d["hardwareProperties"]["udid"] for d in devices
           if d.get("hardwareProperties", {}).get("deviceType") == "iPhone"
+          and d.get("hardwareProperties", {}).get("reality") == "physical"
           and d.get("connectionProperties", {}).get("pairingState") == "paired"]
 if len(phones) != 1:
     sys.exit(f"install-device.sh: {len(phones)} paired iPhones; set DEVICE to the UDID of one")

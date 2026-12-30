@@ -6,7 +6,9 @@ install-device.sh with scheduling at login, when the screen unlocks and every
 4 hours. That does nothing while the screen is locked, and rebuilds only
 within 48 hours of expiry. It keeps the last 1000 lines of OUT/refresh.log. To use it, replace ROOT with the checkout,
 OUT with a build folder, TEAM with the team ID and PATH_DIRS with the folders
-that hold blood and python3, then:
+that hold blood and python3. DEVELOPER_DIR names the Xcode to use, since
+xcode-select may point at the Command Line Tools; change it if Xcode is
+elsewhere. Then:
   cp dev.sanguine.blood.refresh.plist ~/Library/LaunchAgents/
   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.sanguine.blood.refresh.plist
 -->
@@ -25,6 +27,8 @@ that hold blood and python3, then:
 	<dict>
 		<key>TEAM</key>
 		<string>TEAM</string>
+		<key>DEVELOPER_DIR</key>
+		<string>/Applications/Xcode.app/Contents/Developer</string>
 		<key>PATH</key>
 		<string>PATH_DIRS:/usr/bin:/bin:/usr/sbin:/sbin</string>
 	</dict>
