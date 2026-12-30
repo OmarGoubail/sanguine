@@ -58,7 +58,7 @@ fn Layout.fields(g: Layout) -> str {
     // The Margins setting moves the side pad and the measure in geometry;
     // the engine's margin is the small edge round the text on every side.
     let margin = 2 * PAGE_MARGIN
-    ",\"width\":${g.w},\"height\":${g.h},\"size\":${2 * t.size},\"family\":\"$family\",\"justify\":$justify,\"leading\":$leading,\"margin\":$margin"
+    ",\"width\":${g.w},\"height\":${g.h},\"size\":${2 * t.size},\"family\":\"$family\",\"justify\":$justify,\"leading\":$leading,\"margin\":$margin,\"openers\":true"
 }
 fn Reader.at(mut r: Reader, progress: str) -> Page needs { std.sys.Fs, std.sys.Env } fails { InkError } {
     ask(mut r.handle, "open", "${r.layout.fields()},\"progress\":${std.json.encode(progress)}")?

@@ -5,7 +5,8 @@ pub struct BadBook { pub reason: str }
 
 /// An opened EPUB: the archive entries of its chapters, in reading order, and of its navigation files.
 /// `nav` is the EPUB 3 navigation document and `ncx` the EPUB 2 NCX; `Book.contents` reads them only when asked.
-pub struct Book { pub spine: Vec<u64>, pub nav: Option<u64> = .None, pub ncx: Option<u64> = .None, pub images: Vec<u64> = [] }
+/// `openers` sets each chapter's numbered first heading as a chapter opener; see `Chapter.open_with_number`.
+pub struct Book { pub spine: Vec<u64>, pub nav: Option<u64> = .None, pub ncx: Option<u64> = .None, pub images: Vec<u64> = [], pub openers: bool = false }
 
 priv fn is_picture_type(t: str) -> bool { t == "image/jpeg" || t == "image/png" || t == "image/gif" }
 
@@ -325,7 +326,9 @@ pub fn Sheets.chapter(mut cache: Sheets, entry: u64) -> Chapter needs { Entries 
 pub fn Book.chapter_at(book: Book, mut cache: Sheets, i: u64) -> Chapter needs { Entries } fails { zip.Error, std.sys.IoError, xml.Error } {
     let entry = book.spine[i]
     if book.images.contains(entry) { return Chapter.picture_page(entry) }
-    cache.chapter(entry)?
+    let c = cache.chapter(entry)?
+    if book.openers { c.open_with_number() }
+    c
 }
 
 /// Reads and shapes every chapter, spread over the cores. A chapter that cannot be read fails the book.

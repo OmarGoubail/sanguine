@@ -1,0 +1,47 @@
+namespace sanguine
+
+test "a numbered label splits from its title, and other headings do not" {
+    assert opener_split("CHAPTER 1. Loomings.") == 11
+    assert opener_split("Chapter XLII: The Whiteness of the Whale") == 14
+    assert opener_split("BOOK ONE") == 0
+    assert opener_split("Chapter 3") == 0
+    assert opener_split("Chapter 3. ") == 0
+    assert opener_split("Chapters of a life") == 0
+    assert opener_split("Etymology.") == 0
+    assert opener_split("Part 2 — 1812") == 7
+}
+
+test "openers keep the text and every offset, make each title bold and leave other blocks in order" {
+    let raw = "<html><body><h2><a id=\"c1\"/>CHAPTER 1. <i>Loomings.</i></h2><p>Call me Ishmael.</p><h3>CHAPTER 2. Not this one</h3></body></html>"
+    let plain = Chapter.parse(raw)?
+    let c = Chapter.parse(raw)?
+    c.open_with_number()
+    assert c.text == plain.text
+    assert c.blocks.len() == plain.blocks.len() + 2
+    let label = c.blocks[0]
+    let title = c.blocks[1]
+    assert c.text[c.runs[label.from].start..c.runs[label.to - 1].end] == "CHAPTER 1. "
+    assert c.text[c.runs[title.from].start..c.runs[title.to - 1].end] == "Loomings."
+    for r in title.from..title.to { assert (c.runs[r].style & BOLD) != 0u8 }
+    assert (c.runs[title.from].style & ITALIC) != 0u8
+    assert c.look(0).size == OPENER_LABEL && c.look(0).align == .Left
+    assert c.look(1).size == OPENER_TITLE && c.look(1).align == .Left
+    // The first paragraph starts flush.
+    assert (c.look(2).sets & LOOK_INDENT) != 0u8 && c.look(2).indent_em == 0.0
+    // The paragraph and the second heading keep their text and their place after the opener.
+    assert c.text[c.runs[c.blocks[2].from].start..c.runs[c.blocks[2].to - 1].end] == "Call me Ishmael."
+    // A second chapter in the same file gets its own opener.
+    assert c.text[c.runs[c.blocks[3].from].start..c.runs[c.blocks[3].to - 1].end] == "CHAPTER 2. "
+    assert c.text[c.runs[c.blocks[4].from].start..c.runs[c.blocks[4].to - 1].end] == "Not this one"
+    // The anchor before the label still names the chapter's start.
+    let .Some(span) = c.ids.lookup("c1") else { assert false; return }
+    assert span.start == 0
+}
+
+test "a heading without a numbered label stays one block" {
+    let raw = "<html><body><h1>Etymology.</h1><p>(Supplied by a Late Consumptive Usher.)</p></body></html>"
+    let plain = Chapter.parse(raw)?
+    let c = Chapter.parse(raw)?
+    c.open_with_number()
+    assert c.blocks.len() == plain.blocks.len() && c.looks.len() == plain.looks.len()
+}

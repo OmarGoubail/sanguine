@@ -13,6 +13,8 @@ priv struct Request {
     family: Option<str> = .None,
     leading: Option<f64> = .None,
     justify: Option<bool> = .None,
+    // Set each chapter's numbered first heading as an opener. Only the desktop app asks.
+    openers: Option<bool> = .None,
     progress: Option<str> = .None,
     x: Option<f64> = .None,
     y: Option<f64> = .None,
@@ -96,6 +98,7 @@ priv fn start(q: Request, prefix: str) -> Session needs { std.sys.Fs, std.sys.En
     }
     if !text.is_empty() && saved is .Foreign { fail Refused { reason: "progress is not a sanguine:1 position" } }
     let book = sanguine.Book.open()?
+    book.openers = q.openers ?? false
     let name = (q.family ?? "serif").clone()
     let fonts = family(prefix, name)?
     let pixels: Vec<u8> = []
@@ -194,6 +197,7 @@ priv fn paginate(q: Request, prefix: str, mut cache: Option<Counter>) -> std.byt
         .None => Counter { book: sanguine.Book.open()?, sheets: sanguine.Sheets.new() },
     }
     defer { cache = .Some(move c) }
+    c.book.openers = q.openers ?? false
     let count = c.book.spine.len()
     if spine >= count { fail Refused { reason: "spine entry $spine is outside the book, which has $count" } }
     let entry = c.book.spine[spine]
