@@ -199,6 +199,22 @@ pub fn ios_work(mail: u64) -> bool {
     }
 }
 
+// The host calls this when the app leaves the foreground, so page turns
+// that put off their save reach the disk before iOS can end the app.
+@export("blood_ios_save")
+pub fn ios_save(h: u64) -> bool {
+    provide { std.sys.Host } {
+        let app = std.hot.try_box_take<IosApp>(h) ?? return false
+        if app.s.unsaved.is_none() { std.hot.box_put(h, move app); return true }
+        let sync = mail_share(app.mail) ?? { std.hot.box_put(h, move app); return false }
+        let counts = mail_share(app.mail) ?? { mail_release(move sync); std.hot.box_put(h, move app); return false }
+        provide { MailSync(move sync), MailCounts(move counts) } { let _ = dispatch(mut app.s, "save") }
+        let saved = app.s.unsaved.is_none()
+        std.hot.box_put(h, move app)
+        saved
+    }
+}
+
 @export("blood_ios_close")
 pub fn ios_close(h: u64) -> bool {
     provide { std.sys.Host } {
@@ -262,7 +278,8 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         let editing = app.surf.window.field_route(app.surf.window.focused()) is .Some(_)
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
         if app.s.phone.pick { app.s.phone.pick = false; flags = flags | IOS_PICK }
-        if mail_busy(app.mail) { flags = flags | ui.ios.REQ_WANTS_FRAME }
+        // Frames also carry the save that page turns put off.
+        if mail_busy(app.mail) || app.s.unsaved.is_some() { flags = flags | ui.ios.REQ_WANTS_FRAME }
         std.hot.box_put(h, move app)
         flags
       }

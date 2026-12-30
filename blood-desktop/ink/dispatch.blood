@@ -108,11 +108,15 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
     let parts = std.text.split_once(command," ") ?? std.text.Pair { before: command.clone(), after: "" }
     let op = parts.before
     let tick = op == "tick"
+    // A durable save takes longer than a frame, so page turns leave the
+    // library unsaved until turning stops or another command saves.
+    let turn = op == "next" || op == "back" || op == "pointer" || op == "wheel" || op == "touch"
+    let flush = s.unsaved.is_some() && std.time.wall_ns() - s.unsaved_ns >= SAVE_DELAY_NS
     if tick {
         try {
             let network = sync_poll(mut s)?
             let review = review_poll(mut s)?
-            if !network && !review && s.openDigest == "" { return false }
+            if !network && !review && s.openDigest == "" && !flush { return false }
         } catch { InkError { message } => { s.m.notice = message; return true } }
     } else { s.m.notice = "" }
     s.m.clipboard = ""
@@ -141,9 +145,17 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
         }
         reflow(mut s)?
         if op != "close" && journal_credit(mut s,"visibility") { save = true }
-        if save { writing = true; store_commit(s.root,mut s.db,.Some(before.clone()))? }
+        let base = s.unsaved.clone() ?? before.clone()
+        if save && turn {
+            if s.unsaved.is_none() { s.unsaved = .Some(before.clone()) }
+            s.unsaved_ns = std.time.wall_ns()
+            save = false
+        } else if s.unsaved.is_some() && (flush || !(tick || turn)) { save = true }
+        if save { writing = true; store_commit(s.root,mut s.db,.Some(base))?; s.unsaved = .None }
     } catch { InkError { message } => {
-        s.db = store_load(s.root) ?? before.clone()
+        // Reload what was saved, unless that would lose turns that only failed to wait.
+        if writing || s.unsaved.is_none() { s.unsaved = .None; s.db = store_load(s.root) ?? before.clone() }
+        else { s.db = before.clone() }
         s.journal = move journal
         if op == "pause" { s.journal.pause_unsaved = true }
         if s.m.panel != "Position" {

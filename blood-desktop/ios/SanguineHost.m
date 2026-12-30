@@ -21,6 +21,15 @@ static __typeof__(blood_ios_event) sanguine_event;
 // default, so the workers' thread gets the 8 MB of the main thread.
 static uint64_t sanguine_open(const uint8_t *snapshot, size_t len) {
     uint64_t h = blood_ios_open(snapshot, len);
+    // Page turns put off their save. Leaving the foreground saves them,
+    // before iOS can end the app.
+    if (h) {
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil
+                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note;
+            if ([activeSurfaces() objectForKey:@(h)] == nil) blood_ios_save(h);
+        }];
+    }
     uint64_t mail = h ? blood_ios_mail(h) : 0;
     if (mail) {
         NSThread *workers = [[NSThread alloc] initWithBlock:^{ blood_ios_work(mail); }];

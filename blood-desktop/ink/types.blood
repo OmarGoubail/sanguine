@@ -60,5 +60,7 @@ struct State {
     covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false, focus_field: bool = false, focus_aa: bool = false,
     qr: ui.ImageId = ui.ImageId.none(), qr_size: f32 = 0.0,
     images: Vec<ui.ImageId> = [], pending: Vec<str> = [],
+    // Page turns save later: the library as last saved, and when the last turn left it unsaved.
+    unsaved: Option<Library> = .None, unsaved_ns: i64 = 0,
     x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780, ui: Chrome = Chrome {}, phone: Phone = Phone {},
 }
