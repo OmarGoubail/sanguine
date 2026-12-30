@@ -45,19 +45,21 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if c.starts_with("touch start") { cmds.after(std.time.Duration { ns: PHONE_HOLD_NS }, .Act("touch hold")) }
             s.pending.push(move c)
         }
-        .Edit(value) => {
-            s.m.input = move value
-            // Search and the library filter follow the field as you type.
-            if s.m.reader && s.m.sidebar && s.m.tab == "Search" && s.m.panel == "" && s.m.input.trim().len() >= 2 { s.pending.push("find") }
-            else if !s.m.reader && s.m.panel == "" && shelf(s.m) { s.pending.push("filter") }
-            // Typing takes away the last error, and may change what the filled button does.
-            else if s.m.panel == "Import" { s.pending.push("dismiss") }
-        }
+        .Edit(value) => s.edit(move value),
         .Extra(value) => s.m.extra = move value
         .Down(i,x,y) => { s.x = x; s.y = y; s.ui.down_page = i }
         .Up(i,x,y) => s.pending.push("pointer $i ${s.x} ${s.y} $x $y")
     }
     move cmds
+}
+
+// Search and the library filter follow the field as you type.
+fn State.edit(mut s: State, move value: str) {
+    s.m.input = move value
+    if s.m.reader && s.m.sidebar && s.m.tab == "Search" && s.m.panel == "" && s.m.input.trim().len() >= 2 { s.pending.push("find") }
+    else if !s.m.reader && s.m.panel == "" && shelf(s.m) { s.pending.push("filter") }
+    // Typing takes away the last error, and may change what the filled button does.
+    else if s.m.panel == "Import" { s.pending.push("dismiss") }
 }
 
 fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus, PageCounts } {

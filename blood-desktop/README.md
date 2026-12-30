@@ -55,7 +55,19 @@ out=$(mktemp -d)
 
 A window narrower than 600 points draws the phone screens from `prototypes/studio/phone.html`. They share the model, library, sync, storage, journal and reader code with the desktop. The `phone*.blood` files hold the phone layouts and page gestures. A tap in the outer third of a page turns it, a tap in the middle shows the controls, a sideways swipe turns the page and a held finger selects a sentence.
 
-`blood-desktop/phone.sh BIN OUT_DIR` replays the phone states headless at 393 × 759 points, the iPhone 16 Pro safe area. Set `W` and `H` for another size. When `agent-browser` and ImageMagick are installed, it also renders the same prototype states and writes `pair-*.png` with the prototype on the left. `PROTO=0` skips the prototype. Linux draws Unicode stand-ins for the SF Symbols that iOS shows.
+`blood-desktop/phone.sh BIN OUT_DIR` replays the phone states headless at 402 × 778 points, the safe area of the iPhone 18 Pro Simulator. Set `W` and `H` for another size. When `agent-browser` and ImageMagick are installed, it also renders the same prototype states and writes `pair-*.png` with the prototype on the left. `PROTO=0` skips the prototype. Linux draws Unicode stand-ins for the SF Symbols that iOS shows.
+
+## iPhone app
+
+The iPhone app runs the same Blood code inside Blood UI's UIKit adapter, `BloodViewController`. `ink/ios.blood` exports the four calls the adapter makes and runs the desktop loop once per event. `ios/SanguineHost.m` adds the host calls the adapter leaves to the app and the scene delegate. On a Mac with Xcode and Blood 0.0.23, `blood-desktop/ios/build.sh OUT_DIR` builds `OUT_DIR/Sanguine.app` for the Simulator with bundle ID `dev.sanguine.blood`. Add `fixtures` to bundle the fixture books, which the app adds at launch.
+
+```sh
+blood-desktop/ios/build.sh "$out" fixtures
+xcrun simctl install booted "$out/Sanguine.app"
+SIMCTL_CHILD_SANGUINE_BENCH=15 xcrun simctl launch booted dev.sanguine.blood
+```
+
+`SANGUINE_BENCH=SECONDS` waits that long, then drives the app with the events UIKit sends and times each one: 40 page turns by tap, 180 frames of scrolling in Scroll mode, and three searches in War and Peace. It writes the results to `Documents/bench.txt` in the app's data container. The library, sync and page-count workers do not run on iPhone yet, so sync is off and the footer shows the percentage read.
 
 ## Use the Blood reader
 

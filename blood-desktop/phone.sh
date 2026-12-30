@@ -2,13 +2,13 @@
 # Phone captures: replay the phone screens headless at an iPhone safe area and,
 # with agent-browser and ImageMagick, pair each with prototypes/studio/phone.html.
 # Usage: blood-desktop/phone.sh BIN OUT_DIR   (BIN from build.sh or a staged build)
-# W and H set the safe area in points (default 393 x 759, iPhone 16 Pro).
+# W and H set the safe area in points (default 402 x 778, iPhone 18 Pro in the Simulator).
 # PROTO=0 skips the prototype. Uses a temporary home and the fixture books.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:?Supply the Sanguine executable}
 out=${2:?Supply a capture directory without spaces}
-W=${W:-393} H=${H:-759}
+W=${W:-402} H=${H:-778}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=$(mktemp -d)
@@ -70,7 +70,8 @@ for g in reader chrome aa side hl library; do
   sleep 0.3
   agent-browser screenshot "$out/p-$g.png" >/dev/null
   # The prototype's app area sits between its 50 pt status bar and 30 pt home bar.
-  magick \( "$out/p-$g.png" -crop 786x1544+0+100 +repage \) \( "$out/b-$g.png" -background '#e6e5e2' -gravity north -extent 786x1544 \) \
+  ew=$((2*W > 786 ? 2*W : 786)) eh=$((2*H > 1544 ? 2*H : 1544))
+  magick \( "$out/p-$g.png" -crop 786x1544+0+100 +repage -background '#e6e5e2' -gravity north -extent ${ew}x$eh \) \( "$out/b-$g.png" -background '#e6e5e2' -gravity north -extent ${ew}x$eh \) \
     -bordercolor '#e6e5e2' -border 12 +append -resize 50% "$out/pair-$g.png"
 done
 agent-browser close >/dev/null
