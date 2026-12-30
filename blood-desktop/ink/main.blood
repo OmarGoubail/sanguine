@@ -20,11 +20,15 @@ struct Chrome {
     place_digest: str = "", place_label: str = "", place_words: str = "",
     // Today's date as YYYY-MM-DD, kept by the event loop for drawing.
     today: str = "", day: i64 = -1,
+    // Interface size in thousandths: the one chosen, and the one the window has.
+    zoom: u64 = 1000, zoomed: u64 = 1000,
     // Pages in the current chapter when Appearance opened.
     pages_before: u64 = 0,
 }
 
 const NOTICE_NS: i64 = 6000000000
+const MIN_WIDTH: u64 = 680
+const MIN_HEIGHT: u64 = 480
 const TIP_NS: i64 = 600000000
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -97,6 +101,20 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
         if PageCounts.submit(move job) { s.r.counting = false }
     }
     true
+}
+
+// The window keeps its place on the screen and shows less at a larger size, as in a
+// browser. A Mac window does so itself. On Linux Blood UI would enlarge the window,
+// which a maximized or tiled one cannot follow, so it gets fewer points instead.
+fn rescale(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let was = s.ui.zoomed
+    s.ui.zoomed = s.ui.zoom
+    if !sh.set_ui_scale(s.ui.zoom) || !std.os.linux() { return }
+    let half = s.ui.zoom / 2
+    let width = std.num.max(MIN_WIDTH, (s.width * was + half) / s.ui.zoom)
+    let height = std.num.max(MIN_HEIGHT, (s.height * was + half) / s.ui.zoom)
+    sh.set_logical_size(width.to_u32(), height.to_u32())
+    w.input_with(mut s, .Resize { width: width.to_f32(), height: height.to_f32() }, draw, on)
 }
 
 // Everything outside the view tree that follows the model: theme, title, QR, covers and pages.
@@ -270,12 +288,13 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
         let sh = ui.Window.open(width, height, "Sanguine", theme, mode)
         if !sh.is_open() { return 2 }
         defer sh.close()
-        let _ = sh.set_min_size(680.0, 480.0)
+        let _ = sh.set_min_size(MIN_WIDTH.to_f32(), MIN_HEIGHT.to_f32())
         let exe = (std.os.argv0_bytes() ?? return 3).to_str() ?? return 3
         let dir = (std.text.rsplit_once(exe,"/") ?? return 3).before
         let resources = if std.os.linux() { dir.clone() } else { "$dir/../Resources" }
         s.m.font = std.os.env("SANGUINE_FONT") ?? "$resources/fonts/Literata"
         s.m.screen = s.db.settings.view.clone()
+        s.ui.zoom = zoom_saved(s.root)
         // Scripted captures can show server-only rows before a server exists.
         s.ui.demo = headless && (std.os.env("SANGUINE_DEMO") ?? "") == "1"
         defer { let _ = dispatch(mut s,"close") }
@@ -292,6 +311,7 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
         loop {
             if !update(mut s, mut sh, mut w) { return 4 }
             let kind = w.step_host_with(s, mut sh, draw)
+            if s.ui.zoom != s.ui.zoomed { rescale(mut s, mut sh, mut w) }
             if s.focus_search {
                 s.focus_search = false
                 w.input_with(mut s, .Focus { id: search_input_id(s) }, draw, on)

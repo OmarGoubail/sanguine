@@ -126,6 +126,7 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
                 _ => (),
             }
         },
+        "zoom" => zoom(mut s,arg)?,
         "sort" => { s.db.settings.sort = arg.clone(); return true },
         "filter" => s.filter = s.m.input.clone(),
         "dismiss" => s.m.notice = "",

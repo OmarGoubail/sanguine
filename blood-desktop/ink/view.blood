@@ -128,6 +128,13 @@ fn keys(mut v: ui.View<Msg>, m: Model, focused: bool) {
     v.key(.Char(111), ui.Mods { cmd: true }, .Act("panel Import"))
     v.key(.Char(114), ui.Mods { cmd: true }, .Act("sync"))
     v.key(.Char(100), ui.Mods { cmd: true, shift: true }, .Act("view Devices"))
+    // ⌘+, ⌘− and ⌘0 set the text size of an open book, or the size of the interface.
+    let zoom = if m.reader { "size" } else { "zoom" }
+    for shift in [false, true] {
+        for plus in [43u32, 61u32] { v.key(.Char(plus), ui.Mods { cmd: true, shift }, .Act("$zoom +")) }
+    }
+    v.key(.Char(45), ui.Mods { cmd: true }, .Act("$zoom -"))
+    v.key(.Char(48), ui.Mods { cmd: true }, .Act("$zoom 0"))
     if m.submit != "" && !modal { v.key(.Enter, ui.Mods {}, .Act(m.submit.clone())) }
     if m.panel == "Appearance" {
         v.key(.Char(43), ui.Mods { shift: true }, .Act("size +"))

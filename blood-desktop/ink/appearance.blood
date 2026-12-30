@@ -56,12 +56,8 @@ fn appearance(mut s: State, op: str, arg: str) -> bool {
         _ => {
             match op {
                 "size" => {
-                    let steps: Vec<u64> = [14,16,18,20,22,24,28,32,36]
-                    for i in 0..steps.len() {
-                        let n = if arg == "-" { steps[steps.len()-1-i] } else { steps[i] }
-                        if (arg == "+" && n > t.size) || (arg == "-" && n < t.size) { t.size = n; break }
-                    }
-                    if s.preview is .None { s.m.notice = "${t.size} pt · this book" }
+                    t.size = if arg == "0" { p.defaults.size } else { next_step([14,16,18,20,22,24,28,32,36],t.size,arg) }
+                    if s.preview is .None { s.m.notice = if t.size == p.defaults.size { "${t.size} pt · your default" } else { "${t.size} pt · this book" } }
                 },
                 "font" => t.family = arg.clone(), "columns" => t.columns = arg.clone(),
                 "flow" => t.flow = if t.flow == "Flip" { "Scroll" } else { "Flip" },
@@ -80,6 +76,29 @@ fn appearance(mut s: State, op: str, arg: str) -> bool {
     if s.preview is .Some(_) { s.preview = .Some(move p); return false }
     s.db.settings = move p
     true
+}
+
+// The step over or under `now`, or `now` itself at the end of the steps.
+fn next_step(steps: Vec<u64>, now: u64, way: str) -> u64 {
+    for i in 0..steps.len() {
+        let n = if way == "-" { steps[steps.len()-1-i] } else { steps[i] }
+        if (way == "+" && n > now) || (way == "-" && n < now) { return n }
+    }
+    now
+}
+
+// The size of the whole interface, in thousandths. It belongs to this screen,
+// so it has its own small file and stays out of desktop.json.
+fn zoom(mut s: State, way: str) needs { std.sys.Fs } fails { InkError } {
+    let next = if way == "0" { 1000u64 } else { next_step([750,800,900,1000,1100,1250,1400,1600],s.ui.zoom,way) }
+    s.m.notice = "Interface ${next / 10}%"
+    if next == s.ui.zoom { return }
+    s.ui.zoom = next
+    store_write_private("${s.root}/interface-scale","$next") catch { _ => fail InkError { message: "Cannot save the interface size" } }
+}
+fn zoom_saved(root: str) -> u64 needs { std.sys.Fs } {
+    let n = std.num.parse_u64((std.sys.Fs.read_text("$root/interface-scale") ?? "").trim()) ?? 1000
+    if n < 750 || n > 1600 { 1000 } else { n }
 }
 
 fn mix_rgb(a: u32, b: u32, n: u32) -> u32 {

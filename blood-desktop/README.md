@@ -53,7 +53,7 @@ out=$(mktemp -d)
 
 ## Use the Blood reader
 
-Open local EPUBs from the command line, drop them on the window, or choose **Add books…**. Linux uses Zenity for the optional file picker. You can always enter a path. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
+Open local EPUBs from the command line, drop them on the window, or choose **Add books…**. Linux uses Zenity for the optional file picker. You can always enter a path. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). In a book, the same key with `+`, `-` and `0` changes that book's text size and sets it back to your default. In the library those keys change the size of the whole interface, from 75% to 160%, and Sanguine remembers it in `interface-scale`. Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
 
 In the Journal, open a book, then choose **Export books…**. The export starts with one book and excludes private entries. Select additional books to include them. A blank path copies the export. A new path saves it. The reader will not replace an existing file.
 
