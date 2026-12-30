@@ -148,7 +148,7 @@ fn stepper(mut v: ui.View<Msg>, t: Ink, size: u64) {
     v.row("stepper", ui.Box { w: .Hug, align: .Center, style: frame }) { mut v =>
         let st = v.style(ui.Style {
             bg: .Some(t.paper), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.text),
-            font: sans(15.0), text_align: .Some(.Center),
+            font: sans(15.0), text_align: .Some(.Center), text_trim: .Cap,
         })
         v.button_box("smaller", "−", .Fixed(34.0), .Fixed(30.0), st, .Act("size -"))
         v.describe(0u8, "Smaller")
@@ -163,7 +163,7 @@ fn stepper(mut v: ui.View<Msg>, t: Ink, size: u64) {
 fn swatch(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, name: str, font: ui.Font, bg: ui.Color, ink: ui.Color, on: bool) {
     let st = v.style(ui.Style {
         bg: .Some(bg), hover_bg: .Some(bg.mix_srgb(t.text, 0.92)), pressed_bg: .Some(bg.mix_srgb(t.text, 0.84)),
-        color: .Some(ink), font, text_align: .Some(.Center), border_w: if on { 2.0 } else { 1.0 },
+        color: .Some(ink), font, text_align: .Some(.Center), text_trim: .Cap, border_w: if on { 2.0 } else { 1.0 },
         border: .Some(if on { t.text } else { t.line }), radius: t.radius, animate: true,
     })
     v.button_box(key, label, .Fixed(42.0), .Fixed(42.0), v.style(ring(t, v.scope_id().child(key), v.lookup_style(st))), .Act(command.clone()))

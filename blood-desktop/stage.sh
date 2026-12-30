@@ -34,7 +34,7 @@ if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/
   cp wgpu/lib/libwgpu_native.so ui/tools/ink/lib/
   cd ui/pkg/ui/linux
-  cp "$root"/blood-desktop/host/drop_{x11,wayland,host}.h .
+  cp "$root"/blood-desktop/host/{drop_x11,drop_wayland,drop_host,shape_linux}.h .
   echo '#include "drop_host.h"' >> shell_linux.c
   awk '
     /^static void x11_set_identity/ {print "#include \"drop_x11.h\""; hooks++}
@@ -63,6 +63,31 @@ if [[ $(uname) == Linux ]]; then
     END {if (hooks != 6) exit 1}
   ' wayland_linux.c > wayland.new
   mv wayland.new wayland_linux.c
+  # Join Arabic letters and keep right-to-left words and lines in order.
+  awk '
+    /^static uint32_t shape\(UiText/ {
+        print "static bool ink_has_rtl(const uint8_t *s, uint32_t len);"
+        print "static uint32_t ink_shape(UiText *t, SizedFont *f, SizedFont *fb, const uint8_t *s, uint32_t len, float *w);"
+        inside=1; hooks++
+    }
+    /^static void emit_line\(/ {print "#include \"shape_linux.h\""; hooks++}
+    inside && /for \(uint32_t i = 0; i < n; i\+\+\)/ {
+        print "    bool ink = ink_has_rtl(s, len);"
+        print "    if (ink) { n = ink_shape(t, f, fb, s, len, &w); count = n; }"
+        sub(/i = 0/, "i = ink ? n : 0u"); inside=0; hooks++
+    }
+    {print}
+    /uint32_t n = p1 > p0 \? shape\(/ {
+        print "        if (n && ink_strong(s + p0, p1 - p0, 0) == 1) {"
+        print "            if (!ink_wrap(t, em, f, fb, shaped, n, s + p0, box_x, box_w, bottom, pitch, &base, &lines)) return;"
+        print "            if (p1 >= len) break;"
+        print "            p0 = p1 + 1; continue;"
+        print "        }"
+        hooks++
+    }
+    END {if (hooks != 4) exit 1}
+  ' text_linux.c > text.new
+  mv text.new text_linux.c
 else
   cd ui/pkg/ui/mac
   cp "$root"/blood-desktop/host/drop_{mac,host}.h .
