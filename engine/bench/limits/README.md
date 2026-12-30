@@ -31,7 +31,7 @@ The fixture is a 40-paragraph chapter in Literata at 1236×1648, size 44, margin
 | a layout with a fresh breaker | 25 | | | |
 | `lay_out_all` on 3 chapters, on one thread | 76 | | 0 | |
 
-Allocations and copies are exact, because they do not vary. Each step budget is its lowest pass plus about a tenth, so a small rewrite does not trip it, and a real regression does.
+Allocations and copies are exact, because they do not vary. Each step budget is its lowest pass plus about a tenth, so a small rewrite does not trip it, and a real regression does. Ragged lines measure their looseness against a fixed room at their end, which raised `warm_lay_out`'s lowest pass about 2%, from 5272558.
 
 `check.sh budgets` writes a control name to `build/budget-control`, and the first test then runs that control instead:
 
