@@ -49,7 +49,7 @@ pub fn Location.progress(at: Location, digest: str) -> str { "sanguine:1:${at.sp
 
 /// Lowercase hex SHA-256 of the normalized text of the chapter in view. It hashes each chapter it enters once.
 pub fn Reader.fingerprint(mut r: Reader) -> str {
-    if r.digest.is_empty() { r.digest = r.chapter.fingerprint() }
+    if r.digest.is_empty() { r.digest = fingerprint(r.chapter.text) }
     r.digest.clone()
 }
 
@@ -69,7 +69,7 @@ pub fn Book.resume(book: Book, move fonts: Fonts, s: Settings, at: Location, dig
     let sheets = Sheets.new()
     let c = book.chapter_at(mut sheets, at.spine)?
     if c.text.is_empty() { fail Unresolved { reason: "spine entry ${at.spine} has no text" } }
-    let found = c.fingerprint()
+    let found = fingerprint(c.text)
     if found != digest { fail Unresolved { reason: "the text of spine entry ${at.spine} differs from the saved chapter" } }
     if at.offset >= c.text.len() { fail Unresolved { reason: "byte ${at.offset} is past the chapter's ${c.text.len()} bytes" } }
     if !c.text.is_char_boundary(at.offset) { fail Unresolved { reason: "byte ${at.offset} is inside a UTF-8 character" } }

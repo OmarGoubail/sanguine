@@ -12,7 +12,8 @@ pub enum Kind { Body, Heading, Quote, Item, Picture, Caption, Math }
 /// Text of one style: `text[start..end)`. `family` is a place in Chapter.faces families from 1, or 0 for the
 /// reader's family. `scale` is its font size as a multiple of its paragraph's, as an inline `font-size` sets it.
 @derive(Copy)
-pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0, pub scale: f32 = 1.0 }
+/// `case` is a `CASE_` letter case that drawing applies, without changing the text; only chapter openers set it.
+pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0, pub scale: f32 = 1.0, pub case: u8 = 0 }
 
 /// One paragraph: `runs[from..to)`. A `.Picture` block holds one U+FFFC in the text and `pictures[picture - 1]`.
 /// `side` is `FLOAT_LEFT` or `FLOAT_RIGHT` for a picture that its CSS floats, else 0. A text block outside a table
@@ -22,6 +23,8 @@ pub struct Run { pub start: u64, pub end: u64, pub style: u8, pub family: u8 = 0
 pub struct Block {
     pub kind: Kind, pub level: u8, pub from: u64, pub to: u64, pub seam: Seam = .None, pub picture: u32 = 0, pub look: u16 = 0, pub side: u8 = 0, pub dir: Dir = .Auto, pub cell: u32 = 0,
     pub float_em: f32 = 0.0, pub float_pct: f32 = 0.0,
+    /// A chapter opener's label, which the next block's title continues: search reads them as one heading.
+    pub label: bool = false,
 }
 
 /// The text of one `<a href>`: `text[start..end)`, with its `href` as written and entity-decoded.
@@ -47,7 +50,6 @@ pub struct Chapter {
     pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [], pub rubies: Vec<Ruby> = [],
     pub overrides: Vec<Override> = [],
     pub tables: Vec<Table> = [], pub table_cells: Vec<TableCell> = [],
-    pub recased: Vec<Recase> = [],
 }
 
 /// The look of block `i`: a block's `look` is 0 for the reader's own layout, or else a place in `looks` + 1.

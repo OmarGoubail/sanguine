@@ -15,11 +15,11 @@ pub fn Book.locate(book: Book, spine: u64, fragment: str) -> Located needs { Ent
         offset = span.start
         if offset == c.text.len() {
             let .Some((i, next)) = after_anchor(book, mut sheets, spine)? else { fail Unresolved { reason: "no text after the anchor" } }
-            return Located { at: Location { spine: i, offset: 0 }, chapter_bytes: next.text.len(), digest: next.fingerprint() }
+            return Located { at: Location { spine: i, offset: 0 }, chapter_bytes: next.text.len(), digest: fingerprint(next.text) }
         }
     }
     if offset >= c.text.len() || !c.text.is_char_boundary(offset) { fail Unresolved { reason: "no text at the requested place" } }
-    Located { at: Location { spine, offset }, chapter_bytes: c.text.len(), digest: c.fingerprint() }
+    Located { at: Location { spine, offset }, chapter_bytes: c.text.len(), digest: fingerprint(c.text) }
 }
 
 pub const SEARCH_HITS: u64 = 60
@@ -127,7 +127,7 @@ pub fn Book.search(book: Book, query: str, exact: bool, only: Option<u64>, limit
         // matching, and clip each excerpt to that same paragraph without inserting any position bytes.
         let first: u64 = 0
         for i in 0..c.blocks.len() {
-            if c.blocks[i].seam != .None { continue }
+            if c.blocks[i].seam != .None || c.blocks[i].label { continue }
             let lo = c.runs[c.blocks[first].from].start
             let hi = c.runs[c.blocks[i].to - 1].end
             first = i + 1
@@ -162,7 +162,7 @@ pub fn Book.search(book: Book, query: str, exact: bool, only: Option<u64>, limit
                 }
                 let point = Location { spine, offset: start }
                 if result.hits.len() == limit { result.next = .Some(point); return result }
-                if digest.is_empty() { digest = c.fingerprint() }
+                if digest.is_empty() { digest = fingerprint(text) }
                 let left = text.floor_char_boundary(start - std.num.min(start - lo, 60u64))
                 let right = text.floor_char_boundary(std.num.min(end + 60, hi))
                 let quote = text[start..end].clone()

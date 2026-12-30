@@ -17,19 +17,48 @@ test "a heading that is only a label is a title, and nothing else is" {
     for t in ["CHAPTER II. The Party", "Chapter and verse", "BOOK ONE", "Book Civil", "Etymology."] { assert !opener_alone(t) }
 }
 
-test "a label-only heading reads in title case, bold and large, and keeps the book's fingerprint" {
+test "a label-only heading draws in title case, bold and large, and keeps the book's text" {
     let raw = "<html><body><h2>CHAPTER II</h2><p>Anna Pávlovna’s drawing room was gradually filling.</p></body></html>"
     let plain = Chapter.parse(raw)?
     let c = Chapter.parse(raw)?
     c.open_with_number()
-    assert c.text.len() == plain.text.len()
-    assert c.text[c.runs[c.blocks[0].from].start..c.runs[c.blocks[0].to - 1].end] == "Chapter II"
+    assert c.text == plain.text
     assert c.blocks.len() == plain.blocks.len()
     assert c.look(0).size == OPENER_TITLE && c.look(0).align == .Left
     for r in c.blocks[0].from..c.blocks[0].to { assert (c.runs[r].style & BOLD) != 0u8 }
+    // Only "HAPTER" is drawn in lower case.
+    for r in c.blocks[0].from..c.blocks[0].to {
+        let run = c.runs[r]
+        assert (run.case == CASE_LOWER) == (run.start == 1 && run.end == 7)
+    }
     assert (c.look(1).sets & LOOK_INDENT) != 0u8 && c.look(1).indent_em == 0.0
-    // Saved places hash the text as the book wrote it, so readers without openers find them.
-    assert c.fingerprint() == plain.fingerprint()
+}
+
+test "openers leave copies, highlight quotes, exact search and saved places byte for byte as without them" {
+    let archive = zip.Archive.new()
+    archive.put("a.xhtml", "<html><body><h2>CHAPTER III</h2><p>Anna Pávlovna’s reception was in full swing.</p><h2>CHAPTER 4. Loomings.</h2><p>Call me Ishmael.</p></body></html>", .Stored)?
+    provide { InMemory(archive) } {
+        let off = Book { spine: [0] }
+        let on = Book { spine: [0], openers: true }
+        let plain = off.chapter_at(mut Sheets.new(), 0)?
+        let opened = on.chapter_at(mut Sheets.new(), 0)?
+        // A copy or a highlight quote is a slice of Chapter.text.
+        assert opened.text == plain.text
+        assert opened.blocks.len() == plain.blocks.len() + 1
+        for q in ["CHAPTER III", "Chapter III", "CHAPTER 4. Loomings.", "swing.CHAPTER"] {
+            let a = off.search(q, true, .None, 60, .None)?
+            let b = on.search(q, true, .None, 60, .None)?
+            assert a.hits.len() == b.hits.len()
+            for i in 0..a.hits.len() {
+                assert a.hits[i].at == b.hits[i].at && a.hits[i].quote == b.hits[i].quote
+                assert a.hits[i].before == b.hits[i].before && a.hits[i].after == b.hits[i].after && a.hits[i].digest == b.hits[i].digest
+            }
+        }
+        assert on.search("CHAPTER III", true, .None, 60, .None)?.hits.len() == 1
+        assert on.search("CHAPTER 4. Loomings.", true, .None, 60, .None)?.hits.len() == 1
+        assert on.search("Chapter III", true, .None, 60, .None)?.hits.is_empty()
+        assert off.locate(0, "")?.digest == on.locate(0, "")?.digest
+    }
 }
 
 test "a right-to-left title keeps its heading whole" {

@@ -434,6 +434,15 @@ priv fn shape_runs(text: str, runs: [Run], dir: Dir, overrides: [Override], face
             pos += d.len
         }
         mark_breaks(text, mut w)
+        // A run's drawing case changes the shaped letters only; each glyph keeps its source byte.
+        for run in runs {
+            if run.case != CASE_LOWER { continue }
+            for k in 0..w.cps.len() {
+                if w.at[k] < run.start || w.at[k] >= run.end { continue }
+                // Openers recase ASCII label words only, so every glyph keeps its byte length.
+                if w.cps[k] >= 0x41 && w.cps[k] <= 0x5A { w.cps[k] += 0x20 }
+            }
+        }
         let index: Vec<u64> = []
         let marked = if overrides.len == 0 { Option<str>.None } else { with_overrides(text, to, overrides, w.at, mut index) }
         let bidi = dir == .Rtl || any_rtl(w.cps) || marked is .Some(_)

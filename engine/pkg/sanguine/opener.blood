@@ -15,11 +15,6 @@ priv const OPENER_AFTER: f32 = 1.0
 
 priv const LABEL_WORDS: [str; 6] = ["chapter", "book", "part", "letter", "section", "volume"]
 
-/// Bytes of `Chapter.text` from `start` that an opener changed in case only, and what they were. The chapter's
-/// fingerprint reads the original bytes, so saved places match readers that draw no openers.
-@derive(Copy)
-pub struct Recase { pub start: u64, pub end: u64 }
-
 /// The byte in `t` where a numbered label ends, after its `.` or `:`, or 0 when `t` does not start with one.
 /// The label is a word of `LABEL_WORDS` in any case, spaces, then a whole-word number: digits, or a valid Roman
 /// numeral in capitals.
@@ -116,13 +111,16 @@ priv fn Chapter.title_only(mut c: Chapter, h: u64, start: u64) {
     for r in b.from..b.to { c.runs[r].style = c.runs[r].style | BOLD }
     c.looks.push(Look { sets: LOOK_SIZE | LOOK_INDENT, align: .Left, size: OPENER_TITLE, ..c.look(h) })
     c.blocks[h].look = c.looks.len().to_u16()
+    // Only drawing changes the case: Chapter.text stays as the book wrote it, so copies, quotes, search and
+    // saved places read the book's own letters.
     let t: [u8] = c.text
     let i = start + 1
     let upper = true
     while i < t.len && ascii_letter(t[i]) { if t[i] >= 'a' { upper = false }; i += 1 }
     if upper && i > start + 1 {
-        c.recased.push(Recase { start: start + 1, end: i })
-        c.text = "${c.text[0..start + 1]}${c.text[start + 1..i].lower()}${c.text[i..c.text.len()]}"
+        let from = c.cut_runs(start + 1)
+        let to = c.cut_runs(i)
+        for r in from..to { c.runs[r].case = CASE_LOWER }
     }
     c.flush_after(h + 1)
 }
@@ -136,16 +134,20 @@ priv fn Chapter.flush_after(mut c: Chapter, i: u64) {
     c.blocks[i].look = c.looks.len().to_u16()
 }
 
-/// The chapter's fingerprint for saved places: the hash of its text as the book wrote it, before any opener
-/// changed the case of a label.
-pub fn Chapter.fingerprint(c: Chapter) -> str {
-    if c.recased.is_empty() { return fingerprint(c.text) }
-    let bytes: Vec<u8> = Vec.with_capacity(c.text.len())
-    let t: [u8] = c.text
-    for k in 0..t.len { bytes.push(t[k]) }
-    for r in c.recased { for k in r.start..r.end { if bytes[k] >= 'a' && bytes[k] <= 'z' { bytes[k] = bytes[k] - 32u8 } } }
-    let original = std.text.from_utf8_lossy(bytes.view_of())
-    fingerprint(original)
+/// The index of the run that starts at byte `at`, splitting the run that holds `at` in two when needed. Blocks keep
+/// their text: a block that held the split run holds both halves.
+priv fn Chapter.cut_runs(mut c: Chapter, at: u64) -> u64 {
+    let k = 0u64
+    while k < c.runs.len() && c.runs[k].end <= at { k += 1 }
+    if k >= c.runs.len() || c.runs[k].start >= at { return k }
+    let tail = Run { start: at, ..c.runs[k] }
+    c.runs.insert(k + 1, tail) ?? return k
+    c.runs[k].end = at
+    for i in 0..c.blocks.len() {
+        if c.blocks[i].from > k { c.blocks[i].from += 1 }
+        if c.blocks[i].to > k { c.blocks[i].to += 1 }
+    }
+    k + 1
 }
 
 /// Splits each heading that starts with a numbered label into a label block and a title block. One file can
@@ -169,21 +171,7 @@ priv fn Chapter.split_heading(mut c: Chapter, h: u64) -> bool {
     let cut = opener_split(heading)
     // A right-to-left title keeps its heading whole, aligned as the book set it.
     if cut == 0 || b.dir == .Rtl || right_to_left(heading[cut..heading.len]) { return false }
-    let at = start + cut
-    // The run that holds the cut, split in two when the cut falls inside it.
-    let k = b.from
-    while k < b.to && c.runs[k].end <= at { k += 1 }
-    if k >= b.to { return false }
-    if c.runs[k].start < at {
-        let tail = Run { start: at, ..c.runs[k] }
-        c.runs.insert(k + 1, tail) ?? return false
-        c.runs[k].end = at
-        k += 1
-        for i in 0..c.blocks.len() {
-            if c.blocks[i].from >= k && i != h { c.blocks[i].from += 1 }
-            if c.blocks[i].to >= k { c.blocks[i].to += 1 }
-        }
-    }
+    let k = c.cut_runs(start + cut)
     for r in b.from..c.blocks[h].to { c.runs[r].style = c.runs[r].style | BOLD }
     let old = c.look(h)
     let label = Look { sets: old.sets | LOOK_SIZE | LOOK_INDENT, align: .Left, size: OPENER_LABEL, indent_em: 0.0, indent_pct: 0.0, ..old }
@@ -191,10 +179,11 @@ priv fn Chapter.split_heading(mut c: Chapter, h: u64) -> bool {
     c.looks.push(label)
     c.looks.push(title)
     let n = c.looks.len().to_u16()
-    let second = Block { from: k, look: n, ..c.blocks[h] }
+    let second = Block { from: k, look: n, label: false, ..c.blocks[h] }
     c.blocks.insert(h + 1, second) ?? return false
     c.blocks[h].to = k
     c.blocks[h].look = n - 1
+    c.blocks[h].label = true
     c.flush_after(h + 2)
     // Tables and their cells name blocks by place.
     for i in 0..c.tables.len() {
