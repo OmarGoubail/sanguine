@@ -62,7 +62,7 @@ fn phone_foot(mut v: ui.View<Msg>, t: Ink, s: State) {
             v.describe_u64(0u8, (fraction * 100.0 + 0.5).to_u64())
         }
         v.row("left", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
-            let left = std.text.replace(s.pages_left(), " in chapter", "")
+            let left = std.text.replace(std.text.replace(s.pages_left(), " in chapter", ""), " of chapter", "")
             text(mut v, "text", left, font, t.muted)
         }
     }
