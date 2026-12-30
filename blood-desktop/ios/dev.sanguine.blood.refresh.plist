@@ -4,7 +4,7 @@
 Reinstalls the iPhone app before its free profile expires. It runs
 install-device.sh with scheduling at login, when the screen unlocks and every
 4 hours. That does nothing while the screen is locked, and rebuilds only
-within 48 hours of expiry. To use it, replace ROOT with the checkout,
+within 48 hours of expiry. It keeps the last 1000 lines of OUT/refresh.log. To use it, replace ROOT with the checkout,
 OUT with a build folder, TEAM with the team ID and PATH_DIRS with the folders
 that hold blood and python3, then:
   cp dev.sanguine.blood.refresh.plist ~/Library/LaunchAgents/

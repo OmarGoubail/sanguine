@@ -61,5 +61,11 @@ if [[ ${2:-} == fixtures ]]; then
   cp "$root/engine/bench/controlled/hiawatha.epub" "$root"/blood-desktop/Fixtures/books/{moby,warpeace}.epub "$app/books/"
 fi
 if [[ -n $profile ]]; then cp "$profile" "$app/embedded.mobileprovision"; fi
+# CHECK_UNLOCKED=1, for scheduled builds, stops with status 75 instead of
+# signing while the screen is locked.
+if [[ ${CHECK_UNLOCKED:-} == 1 ]] && ! "$root/blood-desktop/ios/unlocked.sh" >/dev/null; then
+  echo "build.sh: the screen is locked, so the app is not signed" >&2
+  exit 75
+fi
 codesign --force --sign "${SIGN:--}" ${entitlements[@]+"${entitlements[@]}"} "$app"
 echo "$out/$app"
