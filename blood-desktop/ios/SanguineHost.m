@@ -16,18 +16,18 @@ static __typeof__(blood_ios_event) sanguine_event;
 #include <string.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// Page counts, sync and downloads each run on their own thread until the app
-// closes; blood_ios_work returns then. Secondary threads get 512 KB of stack
-// by default, so the workers get the 8 MB of the main thread.
+// Page counts, sync and downloads run from one thread until the app closes;
+// blood_ios_work returns then. Secondary threads get 512 KB of stack by
+// default, so the workers' thread gets the 8 MB of the main thread.
 static uint64_t sanguine_open(const uint8_t *snapshot, size_t len) {
     uint64_t h = blood_ios_open(snapshot, len);
     uint64_t mail = h ? blood_ios_mail(h) : 0;
-    for (uint32_t kind = 0; mail && kind < 3; kind++) {
-        NSThread *worker = [[NSThread alloc] initWithBlock:^{ blood_ios_work(mail, kind); }];
-        worker.name = @[@"Sanguine page counts", @"Sanguine sync", @"Sanguine downloads"][kind];
-        worker.stackSize = 8u << 20;
-        worker.qualityOfService = kind == 0 ? NSQualityOfServiceUtility : NSQualityOfServiceUserInitiated;
-        [worker start];
+    if (mail) {
+        NSThread *workers = [[NSThread alloc] initWithBlock:^{ blood_ios_work(mail); }];
+        workers.name = @"Sanguine workers";
+        workers.stackSize = 8u << 20;
+        workers.qualityOfService = NSQualityOfServiceUserInitiated;
+        [workers start];
     }
     return h;
 }

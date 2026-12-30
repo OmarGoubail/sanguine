@@ -10,7 +10,7 @@ namespace ink
 // On the desktop the sync, download and page-count workers run as tasks in
 // main's scope and talk to the window over channels. Here no Blood scope lasts
 // between events, so the queues live in a mail box that the app and the
-// workers share, and the host runs each worker on its own thread through
+// workers share, and the host runs the workers on a thread of its own through
 // blood_ios_work. The workers are the desktop's own functions.
 
 struct IosApp {
@@ -171,20 +171,27 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
     }
 }
 
-// The host calls this once after blood_ios_open, then starts a thread for
-// each worker with the handle it returns.
+// The host calls this once after blood_ios_open, then starts a thread that
+// calls blood_ios_work with the handle it returns.
 @export("blood_ios_mail")
 pub fn ios_mail(h: u64) -> u64 { std.hot.try_with_box(h, |app: IosApp| app.mail) ?? 0 }
 
-// Runs one worker on the calling thread until the app closes: 0 counts pages,
-// 1 runs sync jobs and 2 downloads books.
+// Runs the workers until the app closes, as main does on the desktop: sync
+// and downloads as tasks, page counts on the calling thread. The download
+// worker forks its transfer, which needs a pool thread to fork from.
 @export("blood_ios_work")
-pub fn ios_work(mail: u64, kind: u32) -> bool {
+pub fn ios_work(mail: u64) -> bool {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = mail_share(mail) ?? return false
         let b = mail_share(mail) ?? { mail_release(move a); return false }
-        provide { std.sys.Env.Snapshot, MailSync(move a), MailCounts(move b) } {
-            if kind == 0u32 { count_worker() } else if kind == 1u32 { sync_worker() } else { download_worker() }
+        provide { MailSync(move a), MailCounts(move b) } {
+            scope {
+                let worker = fork { provide { std.sys.Env.Snapshot } { sync_worker() } }
+                let downloader = fork { provide { std.sys.Env.Snapshot } { download_worker() } }
+                provide { std.sys.Env.Snapshot } { count_worker() }
+                std.tasks.Task.join_ok(move downloader)
+                std.tasks.Task.join_ok(move worker)
+            }
         }
         true
     }
@@ -271,5 +278,5 @@ fn type_into(mut app: IosApp, value: str, now: u64) {
 fn ios_state(s: State) -> str {
     let at = if s.r.pages.is_empty() { "" } else { s.r.pages[0].progress.clone() }
     let code = if s.sync.pairing is .Some(card) { card.code.clone() } else { "" }
-    "STATE screen=${s.m.screen} reader=${s.m.reader} chapter=${s.m.chapter} at=$at scroll=${s.r.scroll} hits=${s.r.hits.len()} flow=${s.r.layout.style.flow} pages=${s.r.total} books=${s.db.books.len()} remote=${(sync_log(s.db.sync) ?? SyncLog {}).books.len()} pairing=$code busy=${s.sync.busy} sync=${s.sync.message}"
+    "STATE screen=${s.m.screen} reader=${s.m.reader} chapter=${s.m.chapter} at=$at scroll=${s.r.scroll} hits=${s.r.hits.len()} flow=${s.r.layout.style.flow} pages=${s.r.total} books=${s.db.books.len()} remote=${(sync_log(s.db.sync) ?? SyncLog {}).books.len()} pairing=$code busy=${s.sync.busy} downloading=${s.sync.download.digest != ""} sync=${s.sync.message}"
 }
