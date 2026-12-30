@@ -32,7 +32,7 @@ capture $out/$scale-turn.png
 drag $page 120 100 260 101
 capture $out/$scale-selection.png
 tap Copy
-copied sted like silent s
+copied s, which a few h
 capture $out/$scale-copied.png
 drag $page 120 100 260 101
 press root/reader/body/selection/bar/green
@@ -77,7 +77,7 @@ panel Pair
 capture $out/$scale-pair.png
 EOF
   "$app" "$root/prototypes/assets/books/moby.epub"
-  grep -q '"quote":"sted like silent s"' "$SANGUINE_HOME/desktop.json"
+  grep -q '"quote":"s, which a few h"' "$SANGUINE_HOME/desktop.json"
   grep -q '"color":"green"' "$SANGUINE_HOME/desktop.json"
   grep -q 'The narrator has a name.' "$SANGUINE_HOME/desktop.json"
   cat > "$work/script" <<EOF

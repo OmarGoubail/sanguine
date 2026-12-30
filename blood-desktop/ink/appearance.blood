@@ -24,9 +24,18 @@ fn State.geometry(s: State) -> Layout {
     if !p.quiet { h -= (READER_HEADER + READER_FOOTER).to_u64() + 2*rule }
     if s.r.back != "" { h -= BACK_STRIP.to_u64() }
     if s.inline_sidebar() { w -= READER_SIDEBAR.to_u64() + rule }
-    let cols = 1u64
-    if t.flow == "Flip" && ((t.columns == "Auto" && w >= 45*t.size+128) || (t.columns == "Two" && w >= 720)) { cols = 2 }
-    Layout { w: 2*std.num.min(1050u64,w/cols), h: 2*std.num.min(1900u64,h), cols, style: move t }
+    // As in the prototype: a side pad, then columns no wider than MEASURE
+    // letters of this size, and two columns only when both fit 45 letters.
+    let size = t.size.to_f32()
+    let pad = match t.margins { "Small" => 28.0, "Large" => 110.0, _ => 60.0 }
+    let measure = match t.margins { "Small" => 40.0, "Large" => 30.0, _ => 35.0 }
+    let avail = w.to_f32() - 2.0 * pad
+    let gap = std.num.max(44.0, size * 2.6)
+    let two = avail >= 2.0 * 45.0 * 0.49 * size + gap
+    let cols: u64 = if t.flow == "Flip" && t.columns != "One" && two { 2 } else { 1 }
+    let col = std.num.min(measure * size, if cols == 2 { (avail - gap) / 2.0 } else { avail })
+    let page = std.f32.floor(col).to_u64() + 2 * PAGE_MARGIN
+    Layout { w: 2*std.num.min(1050u64, page), h: 2*std.num.min(1900u64,h), cols, style: move t }
 }
 
 fn appearance(mut s: State, op: str, arg: str) -> bool {

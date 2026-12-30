@@ -19,6 +19,9 @@ const AA_PANEL: f32 = 372.0
 const SIDE_PANEL: f32 = 360.0
 const NARROW_WINDOW: u64 = 900
 const MAIN_PAD: f32 = 36.0
+// The space round the text inside a page image, in points. Two columns
+// stand two of these apart, near the prototype's gap.
+const PAGE_MARGIN: u64 = 30
 
 const HIGHLIGHTS: [str; 5] = ["yellow", "green", "blue", "red", "purple"]
 
