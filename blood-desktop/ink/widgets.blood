@@ -31,7 +31,7 @@ fn Look.style(look: Look, t: Ink, on: bool) -> ui.Style {
         },
         .Link => ui.Style {
             bg: .Some(clear), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.accent),
-            font: sans_strong(13.0), pad: ui.Insets.xy(2.0, 4.0), text_trim: .Cap, radius: t.radius,
+            font: sans_strong(13.0), pad: ui.Insets.xy(0.0, 4.0), text_trim: .Cap, radius: t.radius,
         },
         .Plain => ui.Style {
             bg: .Some(clear), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.text),
@@ -149,7 +149,8 @@ fn ellipsize(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32) -> str 
 }
 
 // `value` broken by measured words into at most `max` lines. Text that does not
-// fit ends the last line with an ellipsis; a word wider than a line is split.
+// fit ends the last line with an ellipsis; a word wider than a line is split,
+// with a hyphen where the cut falls between two letters.
 fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u64) -> Vec<str> {
     let words: Vec<str> = []
     for word in std.text.split_whitespace(value) {
@@ -163,7 +164,7 @@ fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u
             while n < chars.len() {
                 let next = piece.clone()
                 next.push_char(std.text.Char(chars[n]))
-                if n > at && v.measure_text(next, font) > width { break }
+                if n > at && v.measure_text("$next-", font) > width { break }
                 piece = move next
                 n += 1
             }
@@ -174,6 +175,7 @@ fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u
                 piece = ""
                 for k in at..n { piece.push_char(std.text.Char(chars[k])) }
             }
+            if n < chars.len() && latin(chars[n - 1]) && latin(chars[n]) { piece.push("-") }
             words.push(move piece)
             at = n
         }
@@ -203,6 +205,9 @@ fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u
     if line != "" { lines.push(move line) }
     lines
 }
+
+// A letter of a script that marks a broken word with a hyphen.
+fn latin(c: u32) -> bool { (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xC0u32 && c < 0x590u32) }
 
 // The whole-point pitch of a wrapped title. Arabic, Hebrew and other tall
 // scripts reach further from the baseline than Latin does.

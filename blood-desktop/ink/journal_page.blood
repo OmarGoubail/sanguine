@@ -57,6 +57,7 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
         let font = serif_bold(if w < 480.0 { 26.0 } else { 32.0 }, 1.25)
         let lines = wrap_lines(mut v, log.title, font, w, 4)
         lines_text(mut v, "title", log.title, lines, font, t.text, 1.25)
+        v.spacer("by", .Fixed(1.0), .Fixed(4.0))
         text(mut v, "author", log.author, sans(13.0), t.muted)
         v.spacer("gap", .Fixed(1.0), .Fixed(16.0))
         v.row("state", ui.Box { gap: 20.0, align: .Center }) { mut v =>
@@ -85,10 +86,10 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
         }
         log_section(mut v, t, "thoughts", "Thoughts", if log.thoughts.is_empty() { "" } else { "${log.thoughts.len()}" }, "Add a thought", "panel Thought")
         if log.thoughts.is_empty() { text(mut v, "thoughts-none", "Press J while you read to keep a thought with its place.", sans(13.0), t.muted) }
-        for i in 0..log.thoughts.len() { log_entry(mut v, t, "thought$i", log.thoughts[i], i > 0) }
+        for i in 0..log.thoughts.len() { log_entry(mut v, t, "thought$i", log.thoughts[i], i, log.thoughts.len()) }
         log_section(mut v, t, "highlights", "Highlights", if log.highlights.is_empty() { "" } else { "${log.highlights.len()}" }, "", "")
         if log.highlights.is_empty() { text(mut v, "highlights-none", "Drag across words on a page to highlight them.", sans(13.0), t.muted) }
-        for i in 0..log.highlights.len() { log_entry(mut v, t, "highlight$i", log.highlights[i], i > 0) }
+        for i in 0..log.highlights.len() { log_entry(mut v, t, "highlight$i", log.highlights[i], i, log.highlights.len()) }
         log_section(mut v, t, "reads", "Reads", if log.reads.is_empty() { "" } else { "${log.reads.len()}" }, "Start a new read", "read new")
         if log.reads.is_empty() { text(mut v, "reads-one", "This is your first read. A new one keeps everything above.", sans(13.0), t.muted) }
         for i in 0..log.reads.len() {
@@ -121,10 +122,10 @@ fn log_section(mut v: ui.View<Msg>, t: Ink, key: str, name: str, count: str, act
 }
 
 // A thought, or a highlight beside its colour. The words are the content; the
-// two actions under them stay quiet.
-fn log_entry(mut v: ui.View<Msg>, t: Ink, key: str, e: LogEntry, divided: bool) {
-    if divided { hair(mut v, t, "$key-line") }
-    v.row(key, ui.Box { gap: 14.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+// two actions under them stay quiet. The section spaces the first and the last.
+fn log_entry(mut v: ui.View<Msg>, t: Ink, key: str, e: LogEntry, i: u64, count: u64) {
+    if i > 0 { hair(mut v, t, "$key-line") }
+    v.row(key, ui.Box { gap: 14.0, pad: ui.Insets { left: 0.0, right: 0.0, top: if i > 0 { 10.0 } else { 0.0 }, bottom: if i + 1 < count { 10.0 } else { 0.0 } } }) { mut v =>
         if e.color != "" { v.rect("swatch", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(e.color))) }) }) }
         v.col("text", ui.Box { gap: 4.0 }) { mut v =>
             text(mut v, "words", e.text, serif(16.0, 1.6), t.text)

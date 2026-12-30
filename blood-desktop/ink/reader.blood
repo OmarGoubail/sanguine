@@ -218,7 +218,15 @@ fn context(mut v: ui.View<Msg>, t: Ink, before: str, quote: str, after: str, wid
     // Pieces: text, kind (0 before, 1 match, 2 after). A piece ends after a space.
     let texts: Vec<str> = []
     let kinds: Vec<u64> = []
-    let parts = [before.clone(), quote.clone(), after.clone()]
+    // The engine cuts the context after a few letters; say so unless it ends a sentence,
+    // and leave out the word it cut.
+    let end = after.trim_end().clone()
+    let whole = end == "" || end.ends_with(".") || end.ends_with("!") || end.ends_with("?") || end.ends_with("”")
+    if !whole && end.len() == after.len() {
+        let at = end.rfind(" ") ?? 0
+        if at > 0 { end = end[0..at].clone() }
+    }
+    let parts = [before.clone(), quote.clone(), end]
     for k in 0..3 {
         let piece = ""
         for c: u32 in parts[k].chars() {
@@ -247,9 +255,7 @@ fn context(mut v: ui.View<Msg>, t: Ink, before: str, quote: str, after: str, wid
         else { lines[n].push(texts[i].clone()); line_kinds[n].push(kinds[i]) }
         used += w
     }
-    // The engine cuts the context after a few words; say so unless it ends a sentence.
-    let end = after.trim_end()
-    if end != "" && !end.ends_with(".") && !end.ends_with("!") && !end.ends_with("?") && !end.ends_with("”") { cut = true }
+    if !whole { cut = true }
     for l in 0..lines.len() {
         v.row_ix(l, ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             for j in 0..lines[l].len() {
@@ -258,7 +264,12 @@ fn context(mut v: ui.View<Msg>, t: Ink, before: str, quote: str, after: str, wid
                 let last = l + 1 == lines.len() && j + 1 == lines[l].len()
                 let words = if last && cut { "${lines[l][j].trim_end()}…" } else { lines[l][j].clone() }
                 let w = std.f32.ceil(v.measure_text(words, font))
-                if kind == 1 { plate(mut v, "run$j", words, .Fixed(w), .Hug, ui.Style { font, color: .Some(t.text), bg: .Some(t.paper.mix_srgb(t.accent, 0.22)) }) }
+                // The mark is a row behind the words, so they keep the baseline of the line.
+                if kind == 1 {
+                    v.row("run$j", ui.Box { w: .Fixed(w), style: v.style(ui.Style { bg: .Some(t.paper.mix_srgb(t.accent, 0.22)) }) }) { mut v =>
+                        v.text_box("text", words, .Fill, .Hug, v.style(ui.Style { font, color: .Some(t.text) }))
+                    }
+                }
                 else { v.text_box("run$j", words, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(if kind == 0 { t.muted } else { t.text }) })) }
             }
         }

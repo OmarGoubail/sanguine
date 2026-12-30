@@ -76,6 +76,8 @@ if [[ $(uname) == Linux ]]; then
         print "    if (ink) { n = ink_shape(t, f, fb, s, len, &w); count = n; }"
         sub(/i = 0/, "i = ink ? n : 0u"); inside=0; hooks++
     }
+    # A letter such as J can reach left of its own start, so the clip leaves it room.
+    /float cx = tr->rect\[0\] \+ shift_x, cy = / {sub(/shift_x, cy/, "shift_x - 2.0f, cy"); sub(/cw = tr->rect\[2\]/, "cw = tr->rect[2] + 4.0f"); hooks++}
     {print}
     /uint32_t n = p1 > p0 \? shape\(/ {
         print "        if (n && ink_strong(s + p0, p1 - p0, 0) == 1) {"
@@ -85,7 +87,7 @@ if [[ $(uname) == Linux ]]; then
         print "        }"
         hooks++
     }
-    END {if (hooks != 4) exit 1}
+    END {if (hooks != 5) exit 1}
   ' text_linux.c > text.new
   mv text.new text_linux.c
 else
