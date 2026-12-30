@@ -283,8 +283,15 @@ fn floats(mut v: ui.View<Msg>, t: Ink, s: State) {
     if m.selection == "" && m.note == "" { return }
     let (x, y) = s.float_anchor()
     if m.selection != "" {
-        let w = if m.picked { 330.0 } else { 260.0 }
-        v.col("selection", ui.Box { pad: ui.Insets { left: std.num.max(8.0, std.num.min(x - w / 2.0, s.width.to_f32() - w - 8.0)), right: 0.0, top: if y >= 60.0 { y - 52.0 } else { y + 36.0 }, bottom: 0.0 } }) { mut v =>
+        // The bar's width from its parts: frame and padding, five 26 pt swatches,
+        // the separator, the measured text buttons, the close button and the gaps.
+        let words = v.measure_text("Copy", sans(13.0)) + 20.0 + if m.picked { v.measure_text("Remove", sans(13.0)) + 20.0 } else { 0.0 }
+        let parts = if m.picked { 9.0 } else { 8.0 }
+        let w = std.f32.ceil(11.0 + 5.0 * 26.0 + 1.0 + words + 35.0 + 2.0 * (parts - 1.0))
+        // Centred on the selection and kept over the page, clear of an inline sidebar.
+        let lo = (if s.inline_sidebar() { READER_SIDEBAR + 3.0 } else { 0.0 }) + 8.0
+        let left = std.num.max(lo, std.num.min(x - w / 2.0, s.width.to_f32() - w - 8.0))
+        v.col("selection", ui.Box { pad: ui.Insets { left, right: 0.0, top: if y >= 60.0 { y - 52.0 } else { y + 36.0 }, bottom: 0.0 } }) { mut v =>
             v.row("bar", ui.Box { w: .Hug, gap: 2.0, align: .Center, pad: ui.Insets.all(4.0), style: v.style(float_style(t, 1.5)) }) { mut v =>
                 v.describe(0u8, "Highlight")
                 for c in ["yellow", "green", "blue", "red", "purple"] {
