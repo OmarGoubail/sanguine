@@ -67,6 +67,25 @@ test "page turns save once turning stops or another command runs" {
     }
 }
 
+test "turning ahead keeps the reader's session on the shown page" {
+    provide { std.sys.Host, SyncChannels } {
+        defer SyncBus.stop()
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let s = State { root: tmp.path().clone(), m: Model { font: "assets/fonts/Literata" } }
+        assert dispatch(mut s,"import ../blood-desktop/Fixtures/books/moby.epub")
+        for _ in 0..2 {
+            turn_ahead(mut s)
+            let ready = if s.r.ahead is .Some(p) { p.progress.clone() } else { "" }
+            assert ready != "" && dispatch(mut s,"next") && s.r.pages[0].progress == ready
+        }
+        turn_ahead(mut s)
+        let ready = if s.r.ahead is .Some(p) { p.progress.clone() } else { "" }
+        // Notes, links and quotes ask the reader's session about the page under its cursor.
+        assert ready != s.r.pages[0].progress && ask(mut s.r.handle,"next","")?.progress == ready
+    }
+}
+
 priv layer StoreNoRename: std.sys.Fs needs { std.sys.Fs } {
     fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
         fail std.sys.io(.Denied, to.display_safe())

@@ -59,22 +59,30 @@ fn position(mut s: State) -> bool fails { InkError } {
     true
 }
 
-// Turns the engine to the page after a single page while the reader looks at
-// it, so the next turn need not wait for the engine.
+// Turns the spare session to the page after a single page while the reader
+// looks at it, so the next turn need not wait for the engine.
 fn turn_ahead(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.r.digest == "" || s.r.pages.len() != 1 || s.r.layout.cols != 1 || s.r.layout.style.flow == "Scroll" { return }
     let from = s.r.pages[0].progress.clone()
     if s.r.ahead_from == from && s.r.ahead_layout == s.r.layout { return }
     s.r.ahead = .None
     s.r.ahead_from = ""
+    let path = store_path(s.root,s.r.digest)
+    if s.r.spare_path != path { s.r.spare = desk.Desktop.open(path.clone(),s.m.font); s.r.spare_path = move path; s.r.spare_at = "" }
     let t0 = std.time.wall_ns()
     try {
-        if s.r.engine != from { let _ = s.r.at(from.clone())? }
-        let p = s.r.step("next","")?
+        // After a turn the spare is one page behind: a turn is cheaper than reopening.
+        let at = if s.r.spare_layout == s.r.layout { s.r.spare_at.clone() } else { "" }
+        s.r.spare_at = ""
+        if at != "" && at != from && s.r.spare_next == from { at = ask(mut s.r.spare,"next","")?.progress }
+        if at != from { let _ = ask(mut s.r.spare,"open","${s.r.layout.fields()},\"progress\":${std.json.encode(from)}")? }
+        let p = ask(mut s.r.spare,"next","")?
+        s.r.spare_at = p.progress.clone()
+        s.r.spare_layout = s.r.layout.clone()
         s.r.ahead = .Some(move p)
         s.r.ahead_from = move from
         s.r.ahead_layout = s.r.layout.clone()
-    } catch { _ => () }
+    } catch { _ => s.r.spare_path = "" }
     let _ = s.span("ahead", t0)
 }
 
@@ -93,7 +101,17 @@ fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys
             s.r.ahead = .None
             let fresh = op == "next" && s.r.ahead_from == anchor && s.r.ahead_layout == s.r.layout
             s.r.ahead_from = ""
-            let page = if ready is .Some(p) && fresh { move p } else {
+            let page = if ready is .Some(p) && fresh {
+                // The spare stands on the ready page, so it becomes the reader's session.
+                let own = move s.r.handle
+                s.r.handle = move s.r.spare
+                s.r.spare = move own
+                s.r.spare_next = if s.r.engine == anchor { p.progress.clone() } else { "" }
+                s.r.spare_at = move s.r.engine
+                s.r.spare_layout = s.r.layout.clone()
+                s.r.engine = p.progress.clone()
+                move p
+            } else {
                 let t0 = std.time.wall_ns()
                 if s.r.engine != anchor { let _ = s.r.at(anchor)? }
                 let t1 = s.span("seek", t0)
