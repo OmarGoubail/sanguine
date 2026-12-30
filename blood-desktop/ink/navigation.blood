@@ -65,8 +65,10 @@ fn turn_ahead(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.r.digest == "" || s.r.pages.len() != 1 || s.r.layout.cols != 1 || s.r.layout.style.flow == "Scroll" { return }
     let from = s.r.pages[0].progress.clone()
     if s.r.ahead_from == from && s.r.ahead_layout == s.r.layout { return }
+    // Note the attempt first, so a page the spare cannot turn is not tried again each frame.
     s.r.ahead = .None
-    s.r.ahead_from = ""
+    s.r.ahead_from = from.clone()
+    s.r.ahead_layout = s.r.layout.clone()
     let path = store_path(s.root,s.r.digest)
     if s.r.spare_path != path { s.r.spare = desk.Desktop.open(path.clone(),s.m.font); s.r.spare_path = move path; s.r.spare_at = "" }
     let t0 = std.time.wall_ns()
@@ -80,8 +82,6 @@ fn turn_ahead(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
         s.r.spare_at = p.progress.clone()
         s.r.spare_layout = s.r.layout.clone()
         s.r.ahead = .Some(move p)
-        s.r.ahead_from = move from
-        s.r.ahead_layout = s.r.layout.clone()
     } catch { _ => s.r.spare_path = "" }
     let _ = s.span("ahead", t0)
 }
