@@ -22,6 +22,7 @@ fn author_of(s: State) -> str {
 fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     let quiet = s.preferences().quiet
+    let scroll_back = s.r.back != "" && s.r.layout.style.flow == "Scroll"
     v.col("reader", ui.Box { h: .Fill }) { mut v =>
         if m.header && !quiet { header(mut v, t, s); rule(mut v, t, "top") }
         v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -43,8 +44,8 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
                     header(mut v, t, s); rule(mut v, t, "top")
                 }
             }
-            // The Back strip floats over the page's bottom margin, so it never changes the page size.
-            if s.r.back != "" {
+            // Flip has a bottom margin. Scroll reserves this space in geometry.
+            if s.r.back != "" && !scroll_back {
                 v.col("back-float", ui.Box { h: .Fill, justify: .End }) { mut v =>
                     v.col("strip", ui.Box { style: v.style(ui.Style { overlay: true, bg: .Some(t.paper), fade_enter: true, fade_exit: true }) }) { mut v => back_strip(mut v, t, s) }
                 }
@@ -56,6 +57,7 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
                 v.row("panel", ui.Box { h: .Fill, justify: .End }) { mut v => panel(mut v, t, m, true) }
             }
         }
+        if scroll_back { back_strip(mut v, t, s) }
         if m.header && !quiet { rule(mut v, t, "bottom"); footer(mut v, t, s) }
     }
 }

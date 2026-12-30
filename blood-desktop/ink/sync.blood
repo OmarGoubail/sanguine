@@ -5,6 +5,38 @@ fn sync_save(root: str, mut db: Library, log: SyncLog) needs { std.sys.Fs } fail
     store_save(root,mut db) catch { e => fail sync_error(e.message) }
 }
 
+// Merge against the latest reader state under the same lock as downloads.
+// A download can also change the sync log. Replay the pull from its cursor
+// outside the lock rather than replacing its pending operations or conflicts.
+fn sync_commit(root: str, mut db: Library, mut log: SyncLog, req: SyncRequest, can_sync: bool, switching: bool) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SyncError } {
+    let guard = store_guard("$root/commit.lock",.Exclusive) catch { e => fail sync_error(e.message) }
+    defer std.sys.Fs.close_quiet(move guard)
+    let latest = store_load(root) catch { e => fail sync_error(e.message) }
+    if latest.sync != db.sync {
+        let current = sync_log(latest.sync)?
+        let old = sync_log(db.sync)?
+        if current.device != old.device || current.library != old.library { fail sync_error("Library changed. Refresh the library first.") }
+        db = move latest
+        return false
+    }
+    db = move latest
+    if switching {
+        // The new catalog may be empty. Remember positions by digest until each edition appears.
+        for i in 0..db.books.len() {
+            db.books[i].serverID = 0
+            if db.books[i].progress != "" { log.prior.insert(db.books[i].digest.clone(),true) }
+        }
+        for h in db.highlights { log.prior.insert("annotation:${std.text.ascii_lower_str(h.id)}",true) }
+        for key in log.base.keys_view() { if key.starts_with("annotation:") { log.prior.insert(key.clone(),true) } }
+    }
+    if can_sync { sync_merge(mut db,mut log,req)? }
+    db.sync = std.json.encode(log)
+    let revision = db.revision
+    store_write_locked(root,mut db,revision) catch { e => fail sync_error(e.message) }
+    true
+}
+
 fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
     needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
     let db = store_load(root) catch { e => fail sync_error(e.message) }
@@ -23,6 +55,7 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
         return sync_rows(db,log,req,label)?
     }
     if req.op != "sync" && req.op != "connect" && device != log.device { fail sync_error("Refresh the library with this device first.") }
+    let switching = false
     let message = match req.op {
         "sync" | "connect" => {
             // Only a new paired identity can switch libraries. A restore of
@@ -36,25 +69,14 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
                     library = page.libraryID.clone()
                 }
                 if !can_sync || library != log.library {
-                    if sync_uuid(log.library) { sync_write("$root/blood-access/sync-${log.library}.json",db.sync)? }
+                    switching = true
                     log = SyncLog { library: library.clone() }
                     if can_sync {
                         let saved = store_optional("$root/blood-access/sync-$library.json") ?? fail sync_bad()
                         if saved is .Some(raw) { log = sync_log(raw)?; if log.library != library { fail sync_bad() } }
                     }
-                    // The new catalog may be empty. Its progress IDs are unknown
-                    // until each edition appears, so remember positions by digest.
-                    for i in 0..db.books.len() {
-                        db.books[i].serverID = 0
-                        if db.books[i].progress != "" { log.prior.insert(db.books[i].digest.clone(),true) }
-                    }
-                    for h in db.highlights { log.prior.insert("annotation:${std.text.ascii_lower_str(h.id)}",true) }
-                    for key in log.base.keys_view() { if key.starts_with("annotation:") { log.prior.insert(key.clone(),true) } }
                 }
             }
-            if can_sync { sync_pull(a,mut log)? }
-            sync_catalog(a,mut log)?
-            log.device = device.clone()
             if can_sync { "Library refreshed." } else { "Books only. Positions and highlights stay local." }
         },
         "download" => {
@@ -74,10 +96,22 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
             return sync_rows(db,log,SyncRequest {},"Collection saved.")?
         },
     }
-    if can_sync { sync_merge(mut db,mut log,req)? }
-    // The same atomic save checks for intervening reader edits and records the
-    // operation IDs. A lost POST reply is recoverable from the next pull.
-    sync_save(root,mut db,log)?
+    loop {
+        if switching {
+            let old = sync_log(db.sync)?
+            if sync_uuid(old.library) { sync_write("$root/blood-access/sync-${old.library}.json",db.sync)? }
+        }
+        if req.op != "resolve" {
+            if can_sync { sync_pull(a,mut log)? }
+            sync_catalog(a,mut log)?
+            log.device = device.clone()
+        }
+        if sync_commit(root,mut db,mut log,req,can_sync,switching)? { break }
+        if !switching {
+            log = sync_log(db.sync)?
+            if a.device_id == "" { log.legacy = device.clone() }
+        }
+    }
     if req.op == "sync" && can_sync && log.pending.len() > 0 {
         let sent: Set<str> = Set.new()
         let items = sync_items(db,log)?
@@ -91,9 +125,11 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
             if r.operationID != p.operationID || r.revision == 0 || r.device != device || r.entityID != p.entityID || r.kind != p.kind { fail sync_bad() }
             let _ = sent.insert(p.operationID.clone())
         }
-        sync_pull(a,mut log)?
-        sync_merge(mut db,mut log,req)?
-        sync_save(root,mut db,log)?
+        loop {
+            sync_pull(a,mut log)?
+            if sync_commit(root,mut db,mut log,req,true,false)? { break }
+            log = sync_log(db.sync)?
+        }
         for key in log.pending.keys_view() {
             if log.pending.get_view(key) is .Some(p) && sent.contains(p.operationID) { fail sync_error("The library has not confirmed all changes. Sync again.") }
         }

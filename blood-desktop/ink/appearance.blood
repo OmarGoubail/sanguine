@@ -13,8 +13,7 @@ fn State.inline_sidebar(s: State) -> bool {
 }
 fn State.sidebar(s: State) -> bool { s.inline_sidebar() || (s.r.digest != "" && s.overlay) }
 
-// The page gets what the header, footer and inline sidebar leave. Panels,
-// notices, the Back strip and the Quiet peek float over it and never change it.
+// Scroll joins pages without their blank margins. Give Back its own space.
 fn State.geometry(s: State) -> Layout {
     let p = s.preferences()
     let t = p.style(s.r.digest)
@@ -22,6 +21,7 @@ fn State.geometry(s: State) -> Layout {
     let w = std.num.max(s.width, 680u64)
     let h = std.num.max(s.height, 480u64)
     if !p.quiet { h -= (READER_HEADER + READER_FOOTER).to_u64() + 2*rule }
+    if t.flow == "Scroll" && s.r.back != "" { h -= BACK_STRIP.to_u64() }
     if s.inline_sidebar() { w -= READER_SIDEBAR.to_u64() + rule }
     // As in the prototype: a side pad, then columns no wider than MEASURE
     // letters of this size, and two columns only when both fit 45 letters.

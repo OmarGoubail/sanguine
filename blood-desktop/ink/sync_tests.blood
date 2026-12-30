@@ -434,11 +434,10 @@ test "sync retries the saved operation, honors later turns and guards the open b
         let receipt = SyncChange { revision: 1, kind: "progress", device: sent.deviceID.clone(), entityID: id.clone(),
             edition: "sample", operationID: sent.operationID.clone(), deleted: false, data: "{\"chosen\":${sent.patch}}" }
         sync_apply(mut log,receipt)?
-        assert (try sync_save(root,mut late,log)) is .Err(_)
+        assert sync_commit(root,mut late,mut log,req,true,false)?
         db = store_load(root)?
         log = sync_log(db.sync)?
-        sync_apply(mut log,receipt)?
-        sync_merge(mut db,mut log,req)?
+        assert db.books[0].progress == "later"
         let next = log.pending.get(key) ?? fail sync_bad()
         assert next.operationID != sent.operationID && next.baseRevision == 1 && std.json.decode<SyncPlace>(next.patch)?.progress == "later"
         sync_apply(mut log,SyncChange { revision: 2, operationID: next.operationID.clone(), data: "{\"chosen\":${next.patch}}", ..receipt.clone() })?

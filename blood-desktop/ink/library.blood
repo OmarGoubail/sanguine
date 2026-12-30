@@ -286,8 +286,11 @@ fn book_tile(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved, w: f32, i: u64) 
         v.describe(0u8, "${b.title}, ${b.author}. ${b.line()}")
         cover(mut v, t, s, b, w)
         v.spacer("gap", .Fixed(1.0), .Fixed(9.0))
-        clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, w, 3)
-        text(mut v, "author", b.author, sans(12.0), t.muted)
+        // Reserve three title lines and one author line across the row.
+        v.col("caption", ui.Box { h: .Fixed(86.0) }) { mut v =>
+            clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, w, 3)
+            clamp_text(mut v, "author", b.author, sans(12.0), t.muted, w, 1)
+        }
         v.spacer("gap2", .Fixed(1.0), .Fixed(5.0))
         status_line(mut v, t, b, w)
     }
