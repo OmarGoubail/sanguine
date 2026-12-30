@@ -334,6 +334,16 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
 @property(nonatomic) SanguineBench *bench;
 @end
 
+static void sendCommands(NSArray<NSString *> *lines, NSUInteger i, double wait, UIWindow *window) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        for (NSUInteger j = i; j < lines.count; j++) {
+            NSString *line = lines[j];
+            if ([line hasPrefix:@"sleep "]) { sendCommands(lines, j + 1, [line substringFromIndex:6].doubleValue, window); return; }
+            if (line.length) [findSurface(window) send:Command mods:0 a:0 b:0 text:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        }
+    });
+}
+
 @implementation SanguineScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session; (void)options;
@@ -372,17 +382,11 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
         _bench = [SanguineBench new];
         [_bench after:wait.doubleValue run:^{ [self.bench run]; }];
     }
-    // SANGUINE_COMMANDS sends app commands, one per line, 3 s after launch, so
-    // a script can show a state such as "browse" for a screenshot.
+    // SANGUINE_COMMANDS sends app commands, one per line, from 3 s after
+    // launch, so a script can show a state such as "browse" for a screenshot.
+    // A "sleep SECONDS" line waits before the next one.
     NSString *commands = NSProcessInfo.processInfo.environment[@"SANGUINE_COMMANDS"];
-    if (commands.length) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            BloodSurface *surface = findSurface(window);
-            for (NSString *line in [commands componentsSeparatedByString:@"\n"]) {
-                if (line.length) [surface send:Command mods:0 a:0 b:0 text:[line dataUsingEncoding:NSUTF8StringEncoding]];
-            }
-        });
-    }
+    if (commands.length) sendCommands([commands componentsSeparatedByString:@"\n"], 0, 3, window);
 }
 @end
 

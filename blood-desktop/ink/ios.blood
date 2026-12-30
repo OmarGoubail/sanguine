@@ -264,5 +264,6 @@ fn type_into(mut app: IosApp, value: str, now: u64) {
 
 fn ios_state(s: State) -> str {
     let at = if s.r.pages.is_empty() { "" } else { s.r.pages[0].progress.clone() }
-    "STATE screen=${s.m.screen} reader=${s.m.reader} chapter=${s.m.chapter} at=$at scroll=${s.r.scroll} hits=${s.r.hits.len()} flow=${s.r.layout.style.flow} pages=${s.r.total}"
+    let code = if s.sync.pairing is .Some(card) { card.code.clone() } else { "" }
+    "STATE screen=${s.m.screen} reader=${s.m.reader} chapter=${s.m.chapter} at=$at scroll=${s.r.scroll} hits=${s.r.hits.len()} flow=${s.r.layout.style.flow} pages=${s.r.total} books=${s.db.books.len()} remote=${(sync_log(s.db.sync) ?? SyncLog {}).books.len()} pairing=$code busy=${s.sync.busy} sync=${s.sync.message}"
 }

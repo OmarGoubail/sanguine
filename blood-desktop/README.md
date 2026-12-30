@@ -71,7 +71,7 @@ SIMCTL_CHILD_SANGUINE_BENCH=15 xcrun simctl launch booted dev.sanguine.blood
 
 The desktop runs its page-count, sync and download workers as tasks that talk to the window over channels. UIKit owns the iPhone's run loop, so no Blood scope lasts between events. There the queues live in a shared `std.hot` box, and `SanguineHost.m` starts one thread per worker. Each thread calls `blood_ios_work`, which runs the desktop's worker function until the app closes. While a worker has work or a reply waits, the app asks UIKit for frames, so replies arrive without input, as the desktop loop polls.
 
-Add books opens the Files picker. The app sets a request bit that `SanguineHost.m` clears before the adapter reads the rest, presents `UIDocumentPickerViewController` for EPUBs, and sends each copy back as `import PATH`. `SANGUINE_COMMANDS` sends app commands, one per line, 3 s after launch, so a script can show a state such as `browse` without touching the screen.
+Add books opens the Files picker. The app sets a request bit that `SanguineHost.m` clears before the adapter reads the rest, presents `UIDocumentPickerViewController` for EPUBs, and sends each copy back as `import PATH`. `SANGUINE_COMMANDS` sends app commands, one per line, from 3 s after launch, so a script can show a state such as `browse` without touching the screen. A `sleep SECONDS` line waits before the next command, and `state` prints where the app is, including the pairing code, to standard error.
 
 ## Use the Blood reader
 
