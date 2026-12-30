@@ -22,9 +22,12 @@ fn State.library_reach(s: State) -> f32 {
 fn State.fits_beside(s: State, g: Layout) -> bool {
     g.cols.to_f32() * (g.w.to_f32() / 2.0 - PAGE_MARGIN.to_f32()) <= s.width.to_f32() - AA_PANEL
 }
-// Appearance stands along the bottom where, on the right, it would cover the page.
+// Appearance stands along the bottom where, on the right, it would cover the page or cut its own controls.
 fn State.sheet(s: State) -> bool {
     if s.m.panel != "Appearance" { return false }
+    // Quiet hides the bars, but switching it must not move Appearance, so their room is always left out.
+    let bars = if s.r.digest != "" { READER_HEADER + READER_FOOTER + 6.0 } else { 0.0 }
+    if s.height.to_f32() - bars < AA_PANEL_MIN { return true }
     if s.r.digest != "" { s.ui.aa_sheet } else { s.library_reach() > s.width.to_f32() - AA_PANEL }
 }
 fn State.sidebar(s: State) -> bool { s.inline_sidebar() || (s.r.digest != "" && s.overlay) }

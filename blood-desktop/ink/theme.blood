@@ -23,6 +23,8 @@ const READER_SIDEBAR: f32 = 279.0
 // The Back strip fits the page's bottom margin, PAGE_MARGIN.
 const BACK_STRIP: f32 = 30.0
 const AA_PANEL: f32 = 372.0
+// The height at which the panel shows its longest tab whole. Lower windows use the sheet.
+const AA_PANEL_MIN: f32 = 686.0
 // Appearance along the bottom: tall enough that no tab scrolls.
 const AA_SHEET: f32 = 284.0
 const AA_SHEET_MAX: f32 = 724.0

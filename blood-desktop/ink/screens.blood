@@ -42,10 +42,25 @@ fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
                     btn(mut v, t, "copy", if copied { "Copied ✓" } else { row.title.clone() }, "remoteRow $i", if copied || row.action.extra != "MCP config" { Look.Ghost } else { Look.Primary }, copied)
                 }
                 if row.action.extra == "agent token" {
-                    // One line at any window width: shrink the face until the whole token fits.
+                    // One line in a field where it fits, or else whole lines at the full size.
                     let room = width - 26.0
                     let size: f32 = 13.0
-                    while size > 9.0 && v.measure_text(row.action.value, mono(size)) > room { size -= 0.5 }
+                    while size > 12.0 && v.measure_text(row.action.value, mono(size)) > room { size -= 0.5 }
+                    if v.measure_text(row.action.value, mono(size)) > room {
+                        let token = row.action.value
+                        let most = (room / v.measure_text("0", mono(13.0))).to_u64()
+                        v.col("value", ui.Box { style: code }) { mut v =>
+                            v.describe(0u8, "Agent token: $token")
+                            let at = 0u64
+                            while at < token.len() {
+                                let end = std.num.min(at + most, token.len())
+                                line_text(mut v, "line$at", token[at..end], mono(13.0), t.text)
+                                v.decorative()
+                                at = end
+                            }
+                        }
+                        return
+                    }
                     let st = v.style(ui.Style { bg: .Some(t.soft), color: .Some(t.text), border: .Some(t.line), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(12.0, 3.0) })
                     v.field("token", "Agent token", row.action.value, ui.FieldSpec { style: st, font: .Some(mono(size)), h: .Fixed(36.0) }, |move x| .Extra(move x))
                 } else {
