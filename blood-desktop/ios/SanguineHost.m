@@ -232,10 +232,9 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
     [_surface send:Command mods:0 a:0 b:0 text:[text dataUsingEncoding:NSUTF8StringEncoding]];
     return (CACurrentMediaTime() - t0) * 1000;
 }
-- (double)tapAt:(CGPoint)p {
+- (double)point:(uint32_t)kind at:(CGPoint)p {
     CFTimeInterval t0 = CACurrentMediaTime();
-    [_surface point:Down at:p];
-    [_surface point:Up at:p];
+    [_surface point:kind at:p];
     return (CACurrentMediaTime() - t0) * 1000;
 }
 - (void)note:(NSString *)line {
@@ -249,10 +248,15 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
 - (void)after:(double)seconds run:(void (^)(void))block {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
-- (void)turns:(NSInteger)left at:(CGPoint)p into:(NSMutableArray *)times then:(void (^)(void))next {
+// A finger rests 80 ms on the glass, as in a quick tap. The page turns when
+// it lifts, so the lift's time is the tap's time to the next page.
+- (void)turns:(NSInteger)left at:(CGPoint)p downs:(NSMutableArray *)downs ups:(NSMutableArray *)ups then:(void (^)(void))next {
     if (left == 0) { next(); return; }
-    [times addObject:@([self tapAt:p])];
-    [self after:0.3 run:^{ [self turns:left - 1 at:p into:times then:next]; }];
+    [downs addObject:@([self point:Down at:p])];
+    [self after:0.08 run:^{
+        [ups addObject:@([self point:Up at:p])];
+        [self after:0.3 run:^{ [self turns:left - 1 at:p downs:downs ups:ups then:next]; }];
+    }];
 }
 - (void)scrollFrames:(NSInteger)count then:(void (^)(void))next {
     _sends = [NSMutableArray array];
@@ -291,13 +295,14 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
     CGSize size = _surface.bounds.size;
     [self note:[NSString stringWithFormat:@"surface %.0fx%.0f pt at %.0fx", size.width, size.height, _surface.window.screen.scale]];
     CGPoint right = CGPointMake(size.width * 0.85, size.height * 0.5);
-    NSMutableArray *turns = [NSMutableArray array];
+    NSMutableArray *downs = [NSMutableArray array], *ups = [NSMutableArray array];
     [self note:[NSString stringWithFormat:@"open chapter %.2f ms", [self command:@"jump 4"]]];
     [self after:1.0 run:^{
         [self command:@"state"];
-        [self turns:40 at:right into:turns then:^{
+        [self turns:40 at:right downs:downs ups:ups then:^{
             [self command:@"state"];
-            [self summary:@"tap to next page" of:turns];
+            [self summary:@"finger down" of:downs];
+            [self summary:@"finger up to next page" of:ups];
             [self note:[NSString stringWithFormat:@"scroll mode %.2f ms", [self command:@"flow"]]];
             [self after:1.0 run:^{
                 [self command:@"state"];
