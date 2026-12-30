@@ -81,7 +81,9 @@ priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
         if !same_secret(req.header("x-sanguine-proxy") ?? "", cfg.proxy_key) { fail reject(403, "forbidden") }
         let source = std.sys.IpAddr.parse_bytes(req.header("x-sanguine-client-ip") ?? "") ?? fail reject(403, "forbidden")
         ip = source.text()
-        if id == 32 || (id >= 22 && id <= 26) || (id >= 40 && id <= 51) { fail reject(403, "local_only") }
+        // Grant administration (40–44) and agent routes (45–51) pass: `authenticate`
+        // still limits them to owner devices and agent tokens.
+        if id == 32 || (id >= 22 && id <= 26) { fail reject(403, "local_only") }
     } else if req.header("x-sanguine-proxy").is_some() || req.header("x-sanguine-client-ip").is_some() {
         fail reject(403, "forbidden")
     }
@@ -175,7 +177,7 @@ priv fn route(cfg: ServerCfg, req: http.Request) -> http.Response
         28u32 => ok_json(list_unmatched(mut db)?),
         29u32 => json_text(200u16, link_document(mut db, req.param(0) ?? "", query_int(q, "book", 0, 1, 9_007_199_254_740_991)?)?),
         30 | 31 | 32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 => device_route(mut db, cfg, req, who.id, ip)?,
-        40 | 41 | 42 | 43 | 44 | 45 => grant_route(mut db, req, who.id)?,
+        40 | 41 | 42 | 43 | 44 | 45 => grant_route(mut db, req, who.id, ip)?,
         46 | 47 | 48 | 49 | 50 | 51 => agent_route(mut db, p, req, who)?,
         52 | 53 | 54 | 55 | 56 | 57 => review_route(mut db, req)?,
         58 => http.Response.text(200, "Open Sanguine on your phone"),

@@ -462,6 +462,7 @@ def private_pairing():
         p = subprocess.run([binary, "serve"], env={**env, **config}, capture_output=True, timeout=4)
         assert p.returncode != 0 and key.encode() not in p.stderr + p.stdout
 
+    run("import", fixtures / "engine/bench/controlled/hiawatha.epub")
     refused(SANGUINE_TOKEN=legacy)
     refused(READER_USER="legacy")
     refused(SANGUINE_ADDR="0.0.0.0")
@@ -496,7 +497,8 @@ def private_pairing():
         request("/oauth/device_authorization", body=dict(client_id=client), status=403,
                 headers={"X-Sanguine-Proxy": secrets.token_hex(32), "X-Sanguine-Client-IP": "127.0.0.1"})
         assert front("/v1/setup", body={}, status=403)["error"] == "local_only"
-        front("/v1/agent/connect", body={}, status=403)
+        # Agent connect is no longer local_only. An empty code counts as a wrong code.
+        assert front("/v1/agent/connect", body={}, status=409)["error"] == "code_used"
         front("/users/auth", status=403)
         # One address cannot take all five slots, even before the first owner pairs.
         start = "/oauth/device_authorization"
@@ -537,7 +539,24 @@ def private_pairing():
         assert owner_reply["sanguine"]["role"] == "owner"
         adm = owner_reply["access_token"]
         request("/v1/devices", adm, status=403)
-        front("/v1/agents", adm, status=403)
+        request("/v1/agents", adm, status=403)
+        # The owner grants and the agent connects through the front end, with the usual checks.
+        edition = front("/v1/books", adm)["items"][0]["digest"]
+        issued = front("/v1/agents", adm, dict(name="Helper", editions=[edition], expires_in=3600), 201)
+        agent = front("/v1/agent/connect", body=dict(code=issued["code"]), status=201)["token"]
+        front("/v1/agent/connect", body=dict(code=issued["code"]), status=409)
+        assert [b["edition"] for b in front("/v1/agent/books", agent)["books"]] == [edition]
+        front("/v1/agent/books/1/contents", agent, status=403)
+        front("/v1/agents", agent, status=403)
+        front("/v1/books", agent, status=403)
+        front("/v1/agent/books", adm, status=401)
+        assert front("/v1/agents", adm)["agents"][0]["connected"]
+        # Wrong codes lock out only their own address, never another client's valid code.
+        spare = front("/v1/agents", adm, dict(name="Second", editions=[edition], expires_in=3600), 201)
+        for _ in range(5):
+            front("/v1/agent/connect", body=dict(code="BBBB-BBBB"), ip="192.0.2.66", status=409)
+        front("/v1/agent/connect", body=dict(code=spare["code"]), ip="192.0.2.66", status=429)
+        front("/v1/agent/connect", body=dict(code=spare["code"]), ip="192.0.2.5", status=201)
         info = front("/v1/pairings?code=" + phone["user_code"], adm)
         assert info["via"] == "public" and info["ip"] == "192.0.2.11"
         path = "/v1/pairings/" + info["id"] + "/approve"
@@ -559,6 +578,7 @@ def private_pairing():
         token = reply["access_token"]
         front("/v1/changes", token)
         front("/v1/devices", token, status=403)
+        front("/v1/agents", token, status=403)
         assert all(d["last_seen_via"] == "public" for d in front("/v1/devices", adm)["devices"])
         front("/v1/devices/" + reply["sanguine"]["device_id"], adm, method="DELETE", status=204)
         front("/v1/books", token, status=401)

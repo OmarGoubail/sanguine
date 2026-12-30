@@ -2,7 +2,7 @@
 
 A reading path turns a goal, such as "understand why some nations grow rich", into books, chapters and parts of chapters. It is optional. Sanguine works the same without it.
 
-**Blood desktop checks drafts, saves accepted paths and tracks learning marks locally.** It uses [layout-free `locate`](../engine/tools/desk/README.md) to find chapter starts and checks saved ranges against the local edition. The [server](../server/README.md#grant-an-agent-access-on-loopback) validates agent proposals at `POST /v1/agent/paths/drafts`. Owners fetch them at `GET /v1/paths/drafts`. Local decisions leave the server draft pending. Accepted paths and marks do not sync.
+**Blood desktop checks drafts, saves accepted paths and tracks learning marks locally.** It uses [layout-free `locate`](../engine/tools/desk/README.md) to find chapter starts and checks saved ranges against the local edition. The [server](../server/README.md#grant-an-agent-access) validates agent proposals at `POST /v1/agent/paths/drafts`. Owners fetch them at `GET /v1/paths/drafts`. Local decisions leave the server draft pending. Accepted paths and marks do not sync.
 
 **Lead with one next step, keep the tree behind it.** Show the reader the next item to read. Show the whole tree as an outline the reader can open. An assistant may propose a tree, but only the reader accepts it. Every chapter it names must match the reader's own edition before the reader can start it.
 

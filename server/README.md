@@ -75,9 +75,9 @@ The front end must verify the pin against its certificate before accepting clien
 
 Each client address can hold two of the five open pairing slots. An approval holds its slot until collection or expiry. If unanswered requests fill the queue, run `sanguine-server approve-owner --clear-pending` in the service terminal. Type `yes` to deny all unanswered private requests. This preserves approvals, paired devices and hourly limits.
 
-The backend refuses `/v1/setup`, agent grants, agent access and KOSync. Paired owners can manage devices. Switching between direct and proxy mode closes pending exchanges. To recover an owner, repeat terminal approval for a new request. To rotate the proxy secret, stop both services, replace the file and restart both. To rotate the TLS key, replace its certificate and configured pin together. Distribute the new trusted link and pair devices again. Remove old device credentials separately: changing a pin does not revoke a token.
+The backend refuses `/v1/setup` and KOSync. Paired owners can manage devices and agent grants. Agent tokens can use `/v1/agent/*`. Switching between direct and proxy mode closes pending exchanges. To recover an owner, repeat terminal approval for a new request. To rotate the proxy secret, stop both services, replace the file and restart both. To rotate the TLS key, replace its certificate and configured pin together. Distribute the new trusted link and pair devices again. Remove old device credentials separately: changing a pin does not revoke a token.
 
-## Grant an agent access on loopback
+## Grant an agent access
 
 An owner sends `POST /v1/agents` with `name`, `operations`, `expires_in` in seconds and one selection. Select `editions` (an array of 64-character `digest` values), `collection` (numeric ID) or `all: true`. The server fixes that selection at creation. The allowed durations are 3600, 86400 (default), 604800 and 2592000. The default operations are `books.details` and `jackets.draft`. `books.contents` and `paths.draft` need explicit permission.
 

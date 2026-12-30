@@ -67,10 +67,17 @@ priv fn set_scope(mut db: bsqlite.Database, agent: str, input: GrantInput) needs
     } else { fail reject(422, "scope_required") }
 }
 
-priv fn connect_agent(mut db: bsqlite.Database, req: http.Request, now: i64) -> http.Response
+/// `ip` is the proxy's client address, empty on loopback. Wrong codes lock out only
+/// their own address, so one tailnet client cannot block another's valid code.
+priv fn connect_agent(mut db: bsqlite.Database, req: http.Request, now: i64, ip: str) -> http.Response
     needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, Reject } {
-    // Loopback has one client address. Its 10/minute ceiling also bounds the server total.
-    if attempts(mut db, "connect", now - 60)? >= 10 || attempts(mut db, "locked", now - 600)? > 0 { fail reject(429, "rate_limited") }
+    let connect = "connect:$ip"
+    let wrong = "wrong:$ip"
+    let locked = "locked:$ip"
+    if attempts(mut db, connect, now - 60)? >= 10 || attempts(mut db, "connect", now - 60)? >= 60 || attempts(mut db, locked, now - 600)? > 0 {
+        fail reject(429, "rate_limited")
+    }
+    record_attempt(mut db, connect, now)?
     record_attempt(mut db, "connect", now)?
     let input = std.json.decode_bytes<ConnectCode>(req.body_bytes()) ?? ConnectCode { code: "" }
     let hash = sha256_hex(normalize_code(input.code))
@@ -78,8 +85,8 @@ priv fn connect_agent(mut db: bsqlite.Database, req: http.Request, now: i64) -> 
     let id = cell_str(row,0,0)
     if !same_secret(hash, cell_str(row,0,1)) || cell_int(row,0,2) != 0 || cell_int(row,0,3) <= now || cell_int(row,0,4) <= now || !cell_null(row,0,5) {
         if !id.is_empty() { log_activity(mut db, id, "connect", 0, 409, now)? }
-        record_attempt(mut db, "wrong", now)?
-        if attempts(mut db, "wrong", now - 600)? >= 5 { record_attempt(mut db, "locked", now)? }
+        record_attempt(mut db, wrong, now)?
+        if attempts(mut db, wrong, now - 600)? >= 5 { record_attempt(mut db, locked, now)? }
         return access_error(409, "code_used")
     }
     let token = "sga_${id}_${secret()?}"
@@ -90,12 +97,12 @@ priv fn connect_agent(mut db: bsqlite.Database, req: http.Request, now: i64) -> 
     json_text(201, std.json.encode(Connected { token, grant: grant_info(mut db, id)? }))
 }
 
-priv fn grant_route(mut db: bsqlite.Database, req: http.Request, owner: str) -> http.Response
+priv fn grant_route(mut db: bsqlite.Database, req: http.Request, owner: str, ip: str) -> http.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, Reject } {
     let route = req.route_id()
     let now = now_seconds()
     let id = req.param(0) ?? ""
-    if route == 45 { return connect_agent(mut db, req, now)? }
+    if route == 45 { return connect_agent(mut db, req, now, ip)? }
     if route == 41 {
         let agents: Vec<GrantInfo> = []
         let rows = db.query("$GRANTS ORDER BY p.created_at,p.id")?
