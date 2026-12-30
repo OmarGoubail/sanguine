@@ -9,7 +9,7 @@ Run `blood-desktop/build.sh OUT_DIR` from the checkout root. Use an empty output
 
 Both builds need Blood 0.0.23, Bash, curl, tar, patch and shasum. The first build needs network access. The script verifies the Blood sources and the Linux wgpu-native download. Set `BLOOD_SOURCE` to the absolute path of a Blood Git clone with the locked revision to skip the source download. Set `WGPU_ZIP` to the absolute path of the Linux x86-64 v29.0.1.1 release zip to reuse it.
 
-`blood-desktop/ink` implements the app in Blood. It calls the `desk` EPUB engine directly. The Mac build shares `desktop/Resources` and the tests share `desktop/Fixtures` with the [Swift reader](../desktop/README.md). Blood UI uses Metal on macOS and Vulkan on Linux. Only the temporary build copy receives the native file drop hooks and the Blood HTTPS patch for server key checks. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
+`blood-desktop/ink` implements the app in Blood. It calls the `desk` EPUB engine directly. The Mac build uses `blood-desktop/Resources`. Tests use the EPUBs and jacket cases in `blood-desktop/Fixtures`. Blood UI uses Metal on macOS and Vulkan on Linux. Only the temporary build copy receives the native file drop hooks and the Blood HTTPS patch for server key checks. The Mac bundle has a separate identifier and an ad hoc signature. The ZIP has no notarization or Developer ID signature.
 
 ## Build and check a disposable copy
 
@@ -24,7 +24,7 @@ blood-desktop/check.sh "$bin" "$out/captures"
 # Optional: decode pairing screenshots with Python 3 and ZBar (zbarimg).
 python3 blood-desktop/pairing_test.py "$bin" "$out/pairing"
 # Optional interactive launch. Use a fresh home, with no linked library.
-env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" prototypes/assets/books/moby.epub
+env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" blood-desktop/Fixtures/books/moby.epub
 ```
 
 `SANGUINE_SCRIPT` names a replay script; the app then runs headless in the window size from `SANGUINE_WIDTH` and `SANGUINE_HEIGHT` (default 1120 × 780) and exits at the end. Each line is one step. `tap LABEL` clicks the first control with that accessible label, `press PATH` clicks a node by its key path such as `root/reader/header/aa` (a `#3` segment names the fourth row of a list), and `drag PATH X1 Y1 X2 Y2` drags inside that node. `key`, `cmd`, `text`, `wheel`, `do COMMAND` and `capture FILE` drive the window; `labels` prints every label on screen. Checks such as `screen`, `panel`, `chapter`, `notice`, `field`, `copied`, `size`, `theme`, `sidebar`, `quiet`, `sees` and `lacks` stop the script on a mismatch and print what they found. `SANGUINE_DEMO=1` adds placeholder server-only, downloading and failed rows to the shelves for captures.

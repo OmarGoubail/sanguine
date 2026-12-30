@@ -22,23 +22,23 @@ targets:
     sources:
       - path: Sanguine
       # The library store, EPUB metadata and desk reply parsing are shared with the macOS reader.
-      - path: ../desktop/Sources/SanguineCore/Library.swift
+      - path: ../swift-desktop/Sources/SanguineCore/Library.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/EPUBMetadata.swift
+      - path: ../swift-desktop/Sources/SanguineCore/EPUBMetadata.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/DeskProtocol.swift
+      - path: ../swift-desktop/Sources/SanguineCore/DeskProtocol.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/Access.swift
+      - path: ../swift-desktop/Sources/SanguineCore/Access.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/Sync.swift
+      - path: ../swift-desktop/Sources/SanguineCore/Sync.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/Annotations.swift
+      - path: ../swift-desktop/Sources/SanguineCore/Annotations.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/Highlights.swift
+      - path: ../swift-desktop/Sources/SanguineCore/Highlights.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/Link.swift
+      - path: ../swift-desktop/Sources/SanguineCore/Link.swift
         group: Shared
-      - path: ../desktop/Sources/SanguineCore/OutboxTransfer.swift
+      - path: ../swift-desktop/Sources/SanguineCore/OutboxTransfer.swift
         group: Shared
     dependencies:
       - package: SanguineMobile
@@ -67,7 +67,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -e
-          engine="$SRCROOT/../engine"
+          engine="$SRCROOT/../../engine"
           res="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
           mkdir -p "$res/fonts" "$res/licenses"
           for face in Regular Italic Bold BoldItalic; do cp "$engine/assets/fonts/Literata-$face.ttf" "$res/fonts/"; done
@@ -83,13 +83,13 @@ targets:
     platform: iOS
     sources:
       - path: SanguineTests
-      - path: ../engine/bench/controlled/hiawatha.epub
+      - path: ../../engine/bench/controlled/hiawatha.epub
         buildPhase: resources
         group: Books
-      - path: ../prototypes/assets/books/moby.epub
+      - path: ../../prototypes/assets/books/moby.epub
         buildPhase: resources
         group: Books
-      - path: ../prototypes/assets/books/warpeace.epub
+      - path: ../../prototypes/assets/books/warpeace.epub
         buildPhase: resources
         group: Books
     dependencies:

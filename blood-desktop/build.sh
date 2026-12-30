@@ -41,10 +41,8 @@ EOF
     bin="$contents/MacOS"
     resources="$contents/Resources"
     mkdir -p "$bin" "$contents/Resources"
-    cp "$root/desktop/Resources/Sanguine.icns" "$contents/Resources/"
-    cp "$root/desktop/Resources/Info.plist" "$contents/Info.plist"
-    plutil -replace CFBundleIdentifier -string app.sanguine.blood "$contents/Info.plist"
-    plutil -replace LSMinimumSystemVersion -string 15.0 "$contents/Info.plist"
+    cp "$root/blood-desktop/Resources/Sanguine.icns" "$contents/Resources/"
+    cp "$root/blood-desktop/Resources/Info.plist" "$contents/Info.plist"
     ;;
   *) exit 1 ;;
 esac

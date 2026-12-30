@@ -1,0 +1,780 @@
+{
+ "source": "prototypes/studio/agents.html",
+ "edition": "3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c",
+ "cases": [
+  {
+   "name": "steppe in Blood",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "beae8c7f3e8e049be782aaaf05efd96fbdc25eb4874bdd591a75ce3a9d2ccfad",
+   "svgBytes": 1817
+  },
+  {
+   "name": "steppe in Ink",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Ink",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "6d47319d81096e180dc79612fcc9620951ab88422644aa053df32f6cc5b0ccaa",
+   "svgBytes": 1817
+  },
+  {
+   "name": "steppe in Linen",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Linen",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "156e0502d3a3eefaabe073a76dacc77504d6a4e640935a0280c23e2d3f829fc4",
+   "svgBytes": 1817
+  },
+  {
+   "name": "steppe in Sage",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Sage",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "e0fd0b75a04b4b5a37061ba36ba58c2d839af0a2888c2e9adbde71ceedef52d4",
+   "svgBytes": 1817
+  },
+  {
+   "name": "steppe in Slate",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Slate",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "d2580a08615b1d38f934cb6e4291e7ca962d709cd20c2af424dc1743301bd283",
+   "svgBytes": 1817
+  },
+  {
+   "name": "steppe in Ember",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Ember",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "a825a42b50386a9d74b9c94173e58db9bc4bc5e681ef002ea981535a245fb13a",
+   "svgBytes": 1817
+  },
+  {
+   "name": "steppe in Night",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Night",
+   "ok": true,
+   "hash": "9c12c291f16e6dbe178ddb6b7c18517d0a50c7b63a69150c7cdbf6dbf0f926b9",
+   "shapes": 9,
+   "svgSHA256": "c4d6b2a7704bcafa3aefa2b104120ea712926f3e984713b275d26b3548af6cfb",
+   "svgBytes": 1817
+  },
+  {
+   "name": "whale in Blood",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"path\",\"d\":\"M 14 62 Q 56 30 108 52 L 128 38 L 123 60 L 134 74 L 110 66 Q 66 86 14 62 Z\",\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":34,\"cy\":58,\"r\":2,\"fill\":\"paper\"},{\"kind\":\"repeat\",\"count\":5,\"dy\":6,\"shape\":{\"kind\":\"path\",\"d\":\"M 0 84 Q 17.5 76 35 84 Q 52.5 92 70 84 Q 87.5 76 105 84 Q 122.5 92 140 84\",\"stroke\":\"accent\",\"width\":2.5}}]}",
+   "title": "Moby-Dick; or, The Whale",
+   "authors": [
+    "Herman Melville"
+   ],
+   "theme": "Blood",
+   "ok": true,
+   "hash": "0a0a5d934b1d38d1dc0d08a21c0afe390285d3e98a72bb85be423d36bd4fcb27",
+   "shapes": 7,
+   "svgSHA256": "ff64767ea968d98fb0fb69914ea2ad36aa264dbada01f16424f298020e6d9006",
+   "svgBytes": 1930
+  },
+  {
+   "name": "orbit in Blood",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"ink\",\"shapes\":[{\"kind\":\"repeat\",\"count\":9,\"rotate\":20,\"cx\":70,\"cy\":56,\"shape\":{\"kind\":\"ellipse\",\"cx\":70,\"cy\":56,\"rx\":54,\"ry\":13,\"stroke\":\"accent\",\"width\":1.5}},{\"kind\":\"circle\",\"cx\":70,\"cy\":56,\"r\":8,\"fill\":\"ink\"}]}",
+   "title": "Middlemarch: A Study of Provincial Life",
+   "authors": [
+    "George Eliot"
+   ],
+   "theme": "Blood",
+   "ok": true,
+   "hash": "09eb7810e852dd02fa6805339ccde2a0b7683f78a51b8b4b6902e0f0caca6a3a",
+   "shapes": 10,
+   "svgSHA256": "d5e8eca0f1ae1997e6e92e3bef3a24520d3ae566fce0ca4e57b1cd73e6df8eb6",
+   "svgBytes": 2194
+  },
+  {
+   "name": "every shape in Blood",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"accent\",\"title\":\"paper\",\"shapes\":[{\"kind\":\"rect\",\"x\":10.004,\"y\":8.125,\"w\":40,\"h\":30,\"fill\":\"ink\",\"stroke\":\"paper\",\"width\":1.255},{\"kind\":\"polyline\",\"points\":[[0,100],[35.5,60.25],[70,100],[140,40]],\"stroke\":\"ink\",\"width\":3},{\"kind\":\"ellipse\",\"cx\":100,\"cy\":30,\"rx\":20,\"ry\":10,\"fill\":\"accent\",\"stroke\":\"ink\"},{\"kind\":\"line\",\"x1\":-10,\"y1\":0,\"x2\":150,\"y2\":112,\"stroke\":\"accent\"},{\"kind\":\"path\",\"d\":\"M 10 10 H 50 V 40 C 60 50 70 50 80 40 Z\",\"fill\":\"paper\"},{\"kind\":\"repeat\",\"count\":3,\"dx\":-12.5,\"dy\":4,\"rotate\":-15,\"cx\":120,\"cy\":90,\"shape\":{\"kind\":\"rect\",\"x\":110,\"y\":80,\"w\":10,\"h\":10,\"fill\":\"accent\"}}]}",
+   "title": "Extraordinarily <Long> & \"Quoted\" Titles Wrap",
+   "authors": [
+    "Ann Example",
+    "Bob Q. Writer-Longname"
+   ],
+   "theme": "Blood",
+   "ok": true,
+   "hash": "b3623f5e7c262b3be3eca23ba8ddd0ccec5d3c2c04bd77a44455db39937edc90",
+   "shapes": 8,
+   "svgSHA256": "802d85d59220d5c2be2f4d0e15b4665cc15534e50749bd0ba5f35f81c790d796",
+   "svgBytes": 1766
+  },
+  {
+   "name": "whale in Ink",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"path\",\"d\":\"M 14 62 Q 56 30 108 52 L 128 38 L 123 60 L 134 74 L 110 66 Q 66 86 14 62 Z\",\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":34,\"cy\":58,\"r\":2,\"fill\":\"paper\"},{\"kind\":\"repeat\",\"count\":5,\"dy\":6,\"shape\":{\"kind\":\"path\",\"d\":\"M 0 84 Q 17.5 76 35 84 Q 52.5 92 70 84 Q 87.5 76 105 84 Q 122.5 92 140 84\",\"stroke\":\"accent\",\"width\":2.5}}]}",
+   "title": "Moby-Dick; or, The Whale",
+   "authors": [
+    "Herman Melville"
+   ],
+   "theme": "Ink",
+   "ok": true,
+   "hash": "0a0a5d934b1d38d1dc0d08a21c0afe390285d3e98a72bb85be423d36bd4fcb27",
+   "shapes": 7,
+   "svgSHA256": "62d58a88637e167df9ea44c3caf96996846f253d828f1977d3637fc8da8fc366",
+   "svgBytes": 1930
+  },
+  {
+   "name": "orbit in Ink",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"ink\",\"shapes\":[{\"kind\":\"repeat\",\"count\":9,\"rotate\":20,\"cx\":70,\"cy\":56,\"shape\":{\"kind\":\"ellipse\",\"cx\":70,\"cy\":56,\"rx\":54,\"ry\":13,\"stroke\":\"accent\",\"width\":1.5}},{\"kind\":\"circle\",\"cx\":70,\"cy\":56,\"r\":8,\"fill\":\"ink\"}]}",
+   "title": "Middlemarch: A Study of Provincial Life",
+   "authors": [
+    "George Eliot"
+   ],
+   "theme": "Ink",
+   "ok": true,
+   "hash": "09eb7810e852dd02fa6805339ccde2a0b7683f78a51b8b4b6902e0f0caca6a3a",
+   "shapes": 10,
+   "svgSHA256": "de9cd3af4d54cc9e1a5ae3ece833e348858f7c7c29ab1dcec06b6de7165bd01d",
+   "svgBytes": 2194
+  },
+  {
+   "name": "every shape in Ink",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"accent\",\"title\":\"paper\",\"shapes\":[{\"kind\":\"rect\",\"x\":10.004,\"y\":8.125,\"w\":40,\"h\":30,\"fill\":\"ink\",\"stroke\":\"paper\",\"width\":1.255},{\"kind\":\"polyline\",\"points\":[[0,100],[35.5,60.25],[70,100],[140,40]],\"stroke\":\"ink\",\"width\":3},{\"kind\":\"ellipse\",\"cx\":100,\"cy\":30,\"rx\":20,\"ry\":10,\"fill\":\"accent\",\"stroke\":\"ink\"},{\"kind\":\"line\",\"x1\":-10,\"y1\":0,\"x2\":150,\"y2\":112,\"stroke\":\"accent\"},{\"kind\":\"path\",\"d\":\"M 10 10 H 50 V 40 C 60 50 70 50 80 40 Z\",\"fill\":\"paper\"},{\"kind\":\"repeat\",\"count\":3,\"dx\":-12.5,\"dy\":4,\"rotate\":-15,\"cx\":120,\"cy\":90,\"shape\":{\"kind\":\"rect\",\"x\":110,\"y\":80,\"w\":10,\"h\":10,\"fill\":\"accent\"}}]}",
+   "title": "Extraordinarily <Long> & \"Quoted\" Titles Wrap",
+   "authors": [
+    "Ann Example",
+    "Bob Q. Writer-Longname"
+   ],
+   "theme": "Ink",
+   "ok": true,
+   "hash": "b3623f5e7c262b3be3eca23ba8ddd0ccec5d3c2c04bd77a44455db39937edc90",
+   "shapes": 8,
+   "svgSHA256": "504f29be1241b766773babe08555f996d5da8810f4328d359a2b63f350253047",
+   "svgBytes": 1766
+  },
+  {
+   "name": "whale in Ember",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"path\",\"d\":\"M 14 62 Q 56 30 108 52 L 128 38 L 123 60 L 134 74 L 110 66 Q 66 86 14 62 Z\",\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":34,\"cy\":58,\"r\":2,\"fill\":\"paper\"},{\"kind\":\"repeat\",\"count\":5,\"dy\":6,\"shape\":{\"kind\":\"path\",\"d\":\"M 0 84 Q 17.5 76 35 84 Q 52.5 92 70 84 Q 87.5 76 105 84 Q 122.5 92 140 84\",\"stroke\":\"accent\",\"width\":2.5}}]}",
+   "title": "Moby-Dick; or, The Whale",
+   "authors": [
+    "Herman Melville"
+   ],
+   "theme": "Ember",
+   "ok": true,
+   "hash": "0a0a5d934b1d38d1dc0d08a21c0afe390285d3e98a72bb85be423d36bd4fcb27",
+   "shapes": 7,
+   "svgSHA256": "4050a5f6e3bf60ca96f94b8a2f294dc3faf7216f10fc48a769b3023e6789ac5e",
+   "svgBytes": 1930
+  },
+  {
+   "name": "orbit in Ember",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"ink\",\"shapes\":[{\"kind\":\"repeat\",\"count\":9,\"rotate\":20,\"cx\":70,\"cy\":56,\"shape\":{\"kind\":\"ellipse\",\"cx\":70,\"cy\":56,\"rx\":54,\"ry\":13,\"stroke\":\"accent\",\"width\":1.5}},{\"kind\":\"circle\",\"cx\":70,\"cy\":56,\"r\":8,\"fill\":\"ink\"}]}",
+   "title": "Middlemarch: A Study of Provincial Life",
+   "authors": [
+    "George Eliot"
+   ],
+   "theme": "Ember",
+   "ok": true,
+   "hash": "09eb7810e852dd02fa6805339ccde2a0b7683f78a51b8b4b6902e0f0caca6a3a",
+   "shapes": 10,
+   "svgSHA256": "c2956ab32d9d3c60bb9238925780129a47090f4901b05e35fd922051f9e88a7e",
+   "svgBytes": 2194
+  },
+  {
+   "name": "every shape in Ember",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"accent\",\"title\":\"paper\",\"shapes\":[{\"kind\":\"rect\",\"x\":10.004,\"y\":8.125,\"w\":40,\"h\":30,\"fill\":\"ink\",\"stroke\":\"paper\",\"width\":1.255},{\"kind\":\"polyline\",\"points\":[[0,100],[35.5,60.25],[70,100],[140,40]],\"stroke\":\"ink\",\"width\":3},{\"kind\":\"ellipse\",\"cx\":100,\"cy\":30,\"rx\":20,\"ry\":10,\"fill\":\"accent\",\"stroke\":\"ink\"},{\"kind\":\"line\",\"x1\":-10,\"y1\":0,\"x2\":150,\"y2\":112,\"stroke\":\"accent\"},{\"kind\":\"path\",\"d\":\"M 10 10 H 50 V 40 C 60 50 70 50 80 40 Z\",\"fill\":\"paper\"},{\"kind\":\"repeat\",\"count\":3,\"dx\":-12.5,\"dy\":4,\"rotate\":-15,\"cx\":120,\"cy\":90,\"shape\":{\"kind\":\"rect\",\"x\":110,\"y\":80,\"w\":10,\"h\":10,\"fill\":\"accent\"}}]}",
+   "title": "Extraordinarily <Long> & \"Quoted\" Titles Wrap",
+   "authors": [
+    "Ann Example",
+    "Bob Q. Writer-Longname"
+   ],
+   "theme": "Ember",
+   "ok": true,
+   "hash": "b3623f5e7c262b3be3eca23ba8ddd0ccec5d3c2c04bd77a44455db39937edc90",
+   "shapes": 8,
+   "svgSHA256": "36986a9b5076fe42641b0b6bda3341a9b7fbbabf1f8c333a76b2893c1969a96b",
+   "svgBytes": 1766
+  },
+  {
+   "name": "script in a path",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"path\",\"d\":\"M 0 0 L 10 10 <script>alert(1)</script>\",\"fill\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/d",
+    "message": "/shapes/0/d may use only M L H V Q C Z, numbers and spaces"
+   }
+  },
+  {
+   "name": "href",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\",\"href\":\"https://evil.example/p.png\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "not_allowed",
+    "pointer": "/shapes/0/href",
+    "message": "/shapes/0/href is not allowed"
+   }
+  },
+  {
+   "name": "style",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\",\"style\":\"fill:red\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "not_allowed",
+    "pointer": "/shapes/1/style",
+    "message": "/shapes/1/style is not allowed"
+   }
+  },
+  {
+   "name": "__proto__",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"__proto__\":{\"x\":1},\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "not_allowed",
+    "pointer": "/__proto__",
+    "message": "/__proto__ is not allowed"
+   }
+  },
+  {
+   "name": "agent text",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}],\"text\":\"BUY NOW\"}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "not_allowed",
+    "pointer": "/text",
+    "message": "/text is not allowed"
+   }
+  },
+  {
+   "name": "NaN",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":NaN,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/",
+    "message": "/ is not valid JSON"
+   }
+  },
+  {
+   "name": "1e309",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":1e309,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/cx",
+    "message": "/shapes/0/cx must be a finite number"
+   }
+  },
+  {
+   "name": "25 repeats",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":25,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "too_many_shapes",
+    "pointer": "/shapes/2/count",
+    "message": "/shapes/2/count must be from 2 to 24"
+   }
+  },
+  {
+   "name": "401 shapes",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}},{\"kind\":\"repeat\",\"count\":24,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "too_many_shapes",
+    "pointer": "/shapes/16/count",
+    "message": "/shapes/16/count makes more than 400 shapes"
+   }
+  },
+  {
+   "name": "49 shapes",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "too_many_shapes",
+    "pointer": "/shapes",
+    "message": "/shapes holds more than 48 shapes"
+   }
+  },
+  {
+   "name": "lowercase path command",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"path\",\"d\":\"M 0 0 l 10 10\",\"fill\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/d",
+    "message": "/shapes/0/d may use only M L H V Q C Z, numbers and spaces"
+   }
+  },
+  {
+   "name": "e notation in a path",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"path\",\"d\":\"M 0 0 L 1e2 10\",\"fill\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/d",
+    "message": "/shapes/0/d may use only M L H V Q C Z, numbers and spaces"
+   }
+  },
+  {
+   "name": "17 KiB body",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 413,
+    "code": "too_large",
+    "pointer": "/",
+    "message": "/ is larger than 16 KiB"
+   }
+  },
+  {
+   "name": "raw colour",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"#00ff00\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/fill",
+    "message": "/shapes/0/fill must be paper, ink, accent or none"
+   }
+  },
+  {
+   "name": "title equals ground",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"paper\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/title",
+    "message": "/title must differ from ground"
+   }
+  },
+  {
+   "name": "no shapes",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes",
+    "message": "/shapes must hold at least one shape"
+   }
+  },
+  {
+   "name": "width without stroke",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\",\"width\":2},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/width",
+    "message": "/shapes/0/width needs a stroke"
+   }
+  },
+  {
+   "name": "line without stroke",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/2/shape",
+    "message": "/shapes/2/shape needs a stroke"
+   }
+  },
+  {
+   "name": "repeat in a repeat",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"repeat\",\"count\":2,\"shape\":{\"kind\":\"circle\",\"cx\":1,\"cy\":1,\"r\":1,\"fill\":\"ink\"}}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/2/shape/kind",
+    "message": "/shapes/2/shape/kind a repeat cannot hold a repeat"
+   }
+  },
+  {
+   "name": "number out of range",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,181],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/1/points/2/1",
+    "message": "/shapes/1/points/2/1 must be from -40 to 180"
+   }
+  },
+  {
+   "name": "radius over 120",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":121,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/r",
+    "message": "/shapes/0/r must be from 0 to 120"
+   }
+  },
+  {
+   "name": "boolean as number",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":true,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/shapes/0/cx",
+    "message": "/shapes/0/cx must be a finite number"
+   }
+  },
+  {
+   "name": "wrong format",
+   "body": "{\"format\":\"sanguine-jacket/2\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/format",
+    "message": "/format must be sanguine-jacket/1"
+   }
+  },
+  {
+   "name": "upper-case edition",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3E2756014AEC73E33AF4B353D7AD5845BBCCC936121CF6EDB4BFE0981AAE086C\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/edition",
+    "message": "/edition must be 64 lowercase hex characters"
+   }
+  },
+  {
+   "name": "fractional revision",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":1.5,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/seenRevision",
+    "message": "/seenRevision must be a whole number"
+   }
+  },
+  {
+   "name": "two unknown keys",
+   "body": "{\"zeta\":1,\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}],\"alpha\":2}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "not_allowed",
+    "pointer": "/zeta",
+    "message": "/zeta is not allowed"
+   }
+  },
+  {
+   "name": "not JSON",
+   "body": "{\"format\":",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": false,
+   "error": {
+    "status": 422,
+    "code": "jacket_invalid",
+    "pointer": "/",
+    "message": "/ is not valid JSON"
+   }
+  },
+  {
+   "name": "server validator spec in Blood",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "2efb6a934ebfd120df48f825934eb0326183f9c83fe941dc76d275d71a19f787",
+   "svgBytes": 2116
+  },
+  {
+   "name": "server validator spec in Ink",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Ink",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "7ea54cbc3e90208f38a252f6ebce916cd231157c581a7c4f287293dc9db33d34",
+   "svgBytes": 2116
+  },
+  {
+   "name": "server validator spec in Linen",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Linen",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "0239c132f20c45d9fd99f500adf3a58fc9af20fabe2f725511c0dc936482e44c",
+   "svgBytes": 2116
+  },
+  {
+   "name": "server validator spec in Sage",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Sage",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "0e6d8d7726b3e57cd0b9b7b34a2654685509e5a9e993c556f473c468d16204ba",
+   "svgBytes": 2116
+  },
+  {
+   "name": "server validator spec in Slate",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Slate",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "a6fc1432a0976bc60e10210a27c1a48549cd1d7805c0375e9235561fc36a0e7b",
+   "svgBytes": 2116
+  },
+  {
+   "name": "server validator spec in Ember",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Ember",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "10df6875db71744880908eeab2c345cee8f4612f3359e3ff38b9d01fe7335897",
+   "svgBytes": 2116
+  },
+  {
+   "name": "server validator spec in Night",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"c856e9e16693084763aa3fd68f1b1b6dbc41123db6c1e5bb48af78302f2f921e\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"rect\",\"x\":-1,\"y\":2,\"w\":130,\"h\":16,\"fill\":\"ink\"},{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"ellipse\",\"cx\":10,\"cy\":30,\"rx\":7,\"ry\":18,\"stroke\":\"ink\"},{\"kind\":\"polygon\",\"points\":[[0,112],[30,66],[140,112]],\"fill\":\"ink\"},{\"kind\":\"polyline\",\"points\":[[0,0],[1,2]],\"stroke\":\"paper\",\"width\":0.5},{\"kind\":\"path\",\"d\":\"M 1 0 L 2 3 H 9 V 8 Q 1 2 3 4 C 5 6 7 8 9 10 Z\",\"fill\":\"accent\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Night",
+   "ok": true,
+   "hash": "35f4e592e24252fc2e474d4f59f3c0dd4f6ba8026a016aff1862f1e1c4373e24",
+   "shapes": 13,
+   "svgSHA256": "d9c6dd898dfd7df63ab8d0da86e19e4bc70ad52a656432042e4e01f1efa9bfe6",
+   "svgBytes": 2116
+  },
+  {
+   "name": "edition of another book",
+   "body": "{\"format\":\"sanguine-jacket/1\",\"edition\":\"3e2756014aec73e33af4b353d7ad5845bbccc936121cf6edb4bfe0981aae086c\",\"seenRevision\":4,\"ground\":\"paper\",\"title\":\"accent\",\"shapes\":[{\"kind\":\"circle\",\"cx\":98,\"cy\":36,\"r\":22,\"fill\":\"accent\"},{\"kind\":\"polygon\",\"points\":[[0,112],[0,78],[30,66],[62,80],[96,62],[140,76],[140,112]],\"fill\":\"ink\"},{\"kind\":\"repeat\",\"count\":7,\"dx\":16,\"shape\":{\"kind\":\"line\",\"x1\":14,\"y1\":104,\"x2\":30,\"y2\":40,\"stroke\":\"accent\",\"width\":2}}]}",
+   "title": "War and Peace",
+   "authors": [
+    "Leo Tolstoy"
+   ],
+   "theme": "Blood",
+   "bookEdition": "851d8b095680d3171c99c158533e297fc904cb129528a8b8e4ca67a4245c52cd",
+   "ok": false,
+   "error": {
+    "status": 409,
+    "code": "edition_mismatch",
+    "pointer": "/edition",
+    "message": "/edition names another edition"
+   }
+  }
+ ]
+}

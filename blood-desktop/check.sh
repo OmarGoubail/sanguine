@@ -76,7 +76,7 @@ tap Pair
 panel Pair
 capture $out/$scale-pair.png
 EOF
-  "$app" "$root/prototypes/assets/books/moby.epub"
+  "$app" "$root/blood-desktop/Fixtures/books/moby.epub"
   grep -q '"quote":"ht and left, the s"' "$SANGUINE_HOME/desktop.json"
   grep -q '"color":"green"' "$SANGUINE_HOME/desktop.json"
   grep -q 'The narrator has a name.' "$SANGUINE_HOME/desktop.json"
@@ -115,24 +115,24 @@ tap Export books…
 panel Export
 capture $out/$scale-reset.png
 EOF
-  "$app" "$root/prototypes/assets/books/warpeace.epub"
+  "$app" "$root/blood-desktop/Fixtures/books/warpeace.epub"
   grep -q 'Moby Dick' "$work/$scale.md"
   grep -q 'War and Peace' "$work/$scale.md"
 done
 export SANGUINE_HOME="$work/drop"
 cat > "$work/script" <<EOF
-drop file://$root/prototypes/assets/books/moby.epub|https://example.invalid/bad.epub|file://$root/prototypes/assets/books/warpeace.epub
+drop file://$root/blood-desktop/Fixtures/books/moby.epub|https://example.invalid/bad.epub|file://$root/blood-desktop/Fixtures/books/warpeace.epub
 notice Skipped 1 item. Drop local EPUB files only.
 screen Reading
 books 2
 capture $out/drop-library.png
-drop file://$root/prototypes/assets/books/warpeace.epub
+drop file://$root/blood-desktop/Fixtures/books/warpeace.epub
 title War and Peace
 capture $out/drop-cover.png
 tap CHAPTER I
 chapter CHAPTER I
 capture $out/drop-before.png
-drop file://$root/README.md|file://$root/prototypes/assets/books/moby.epub
+drop file://$root/README.md|file://$root/blood-desktop/Fixtures/books/moby.epub
 notice Skipped 1 item: README.md. Choose a local EPUB file.
 title War and Peace
 chapter CHAPTER I
