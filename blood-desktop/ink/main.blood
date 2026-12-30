@@ -15,6 +15,13 @@ struct Chrome {
     hover: ui.Id = ui.Id.none(), hover_ns: i64 = 0, tip: str = "", tip_x: f32 = 0.0, tip_y: f32 = 0.0,
     dark: u8 = 2, pointer: bool = false,
     focus: ui.Id = ui.Id.none(),
+    // The last place read in this session, for the Continue card: the book,
+    // its chapter and the first words of the left page.
+    place_digest: str = "", place_label: str = "", place_words: str = "",
+    // Today's date as YYYY-MM-DD, kept by the event loop for drawing.
+    today: str = "", day: i64 = -1,
+    // Pages in the current chapter when Appearance opened.
+    pages_before: u64 = 0,
 }
 
 const NOTICE_NS: i64 = 6000000000
@@ -38,6 +45,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus, PageCounts } {
     let vp = ui.Scene.vp(w)
+    let day = std.time.wall_ns() / 86400000000000
+    if day != s.ui.day { s.ui.day = day; s.ui.today = std.time.format_rfc3339(std.time.Timestamp { ns: std.time.wall_ns() })[0..10].clone() }
     // Keyboard focus draws an accent outline and takes Space from page turns.
     let focus = if w.focus_visible() { w.focused() } else { ui.Id.none() }
     if focus != s.ui.focus { s.ui.focus = focus; w.invalidate() }

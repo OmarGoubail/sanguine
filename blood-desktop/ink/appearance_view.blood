@@ -101,7 +101,7 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                     seg(mut v, t, "seg", ["Shown", "Hidden"], ["sidebar", "sidebar"], if p.hidden { "Hidden" } else { "Shown" }, true)
                 }
             }
-            outcome(mut v, t, saved, p, digest)
+            outcome(mut v, t, saved, p, digest, s)
             v.col("footer", ui.Box { gap: 6.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 10.0, bottom: 12.0 } }) { mut v =>
                 v.row("wide", ui.Box { gap: 6.0 }) { mut v =>
                     if book { btn_wide(mut v, t, "reset", "Reset this book", "reset", Look.Ghost, own > 0) }
@@ -171,7 +171,7 @@ fn swatch(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, name:
 }
 
 // What changed since the panel opened, so the reader can judge before Done.
-fn outcome(mut v: ui.View<Msg>, t: Ink, saved: Settings, now: Settings, digest: str) {
+fn outcome(mut v: ui.View<Msg>, t: Ink, saved: Settings, now: Settings, digest: str, s: State) {
     let changes = differences(saved.style(digest), now.style(digest))
     if saved.theme != now.theme { changes.push("Theme ${saved.theme} → ${now.theme}") }
     if saved.soft != now.soft { changes.push("Contrast ${if now.soft { "Soft" } else { "Standard" }}") }
@@ -183,7 +183,13 @@ fn outcome(mut v: ui.View<Msg>, t: Ink, saved: Settings, now: Settings, digest: 
         else {
             let joined = ""
             for c in changes { joined = if joined == "" { c.clone() } else { "$joined · $c" } }
-            text(mut v, "changes", "Changed: $joined", sans(12.5), t.text)
+            two_fonts(mut v, "changes", "Changed:", sans_strong(12.5), joined, sans(12.5), t.text, AA_PANEL - 36.0)
+        }
+        if now.style(digest).flow == "Scroll" { text(mut v, "pages", "Scroll shows all chapters in one column.", sans(12.5), t.text) }
+        else if s.ui.pages_before > 0 {
+            let after = s.r.chapter_pages()
+            let two = s.r.layout.cols == 2
+            two_fonts(mut v, "pages", "This chapter: ${s.ui.pages_before} →", sans(12.5), "${if after > 0 { "$after" } else { "…" }} pages${if two { " (two per spread)" } else { "" }}.", sans_strong(12.5), t.text, AA_PANEL - 36.0)
         }
         text(mut v, "keys", "The passage you were reading stays on screen. Esc keeps · Cancel reverts.", sans(11.5), t.muted)
     }

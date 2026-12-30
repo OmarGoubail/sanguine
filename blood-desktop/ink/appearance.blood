@@ -42,7 +42,7 @@ fn appearance(mut s: State, op: str, arg: str) -> bool {
     let p = s.preferences()
     let t = p.style(s.r.digest)
     match op {
-        "appearance" => { s.preview = .Some(move p); s.m.panel = "Appearance"; return false },
+        "appearance" => { s.preview = .Some(move p); s.m.panel = "Appearance"; s.ui.pages_before = s.r.chapter_pages(); return false },
         "done" => { s.preview = .None; s.m.panel = ""; s.m.notice = "Appearance saved" },
         "cancel" => { s.preview = .None; s.m.panel = ""; s.m.notice = "Appearance put back as it was"; return false },
         "theme" => p.theme = arg.clone(), "contrast" => p.soft = !p.soft,

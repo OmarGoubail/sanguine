@@ -110,6 +110,12 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
             return true
         },
         "library" | "view" => {
+            if s.r.digest != "" && !s.r.pages.is_empty() {
+                let p = s.r.pages[0]
+                s.ui.place_digest = s.r.digest.clone()
+                s.ui.place_label = s.r.label_at(p.spine, offset(p.progress))
+                s.ui.place_words = first_words(p.text, 10)
+            }
             s.r = Reader {}; s.m.panel = ""; s.m.note = ""; s.m.input = ""; s.m.extra = ""; s.filter = ""
             s.overlay = false; s.peek = false; s.preview = .None
             s.m.screen = if arg == "" { s.db.settings.view.clone() } else { arg.clone() }

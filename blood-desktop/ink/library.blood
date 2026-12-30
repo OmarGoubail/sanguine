@@ -6,7 +6,7 @@ const COVER_RATIO: f32 = 1.407
 // A book on a shelf. Model.books rows are [title, author, digest, status,
 // availability, button, command]; availability is local, remote, downloading
 // or failed, and the command opens, downloads, cancels or retries.
-struct Shelved { title: str, author: str, digest: str, status: str, fraction: f64, started: bool, state: str, button: str, command: str, slot: u64 }
+struct Shelved { title: str, author: str, digest: str, status: str, fraction: f64, started: bool, opened: str = "", state: str, button: str, command: str, slot: u64 }
 
 fn shelved(s: State) -> Vec<Shelved> {
     let out: Vec<Shelved> = []
@@ -14,11 +14,12 @@ fn shelved(s: State) -> Vec<Shelved> {
         let b = s.m.books[i]
         let fraction = 0.0
         let started = false
-        for book in s.db.books { if book.digest == b[2] { fraction = book.percentage; started = book.progress != "" } }
+        let opened = ""
+        for book in s.db.books { if book.digest == b[2] { fraction = book.percentage; started = book.progress != ""; opened = book.opened.clone() } }
         let state = if b.len() > 4 { b[4].clone() } else { "local" }
         let button = if b.len() > 5 { b[5].clone() } else if started { "Resume" } else { "Open" }
         let command = if b.len() > 6 { b[6].clone() } else { "open ${b[2]}" }
-        out.push(Shelved { title: b[0].clone(), author: b[1].clone(), digest: b[2].clone(), status: b[3].clone(), fraction, started, state, button, command, slot: i })
+        out.push(Shelved { title: b[0].clone(), author: b[1].clone(), digest: b[2].clone(), status: b[3].clone(), fraction, started, opened, state, button, command, slot: i })
     }
     // Replay fixtures for the server states, so captures cover them without a server.
     if s.ui.demo {
@@ -34,6 +35,17 @@ fn Shelved.line(b: Shelved) -> str {
         "local" => if b.started { "${(100.0*b.fraction+0.5).to_u64()}% read" } else { "Not started" },
         "remote" => "On the server · ${b.button}",
         _ => "${b.status} · ${b.button}",
+    }
+}
+
+// The state alone, short enough for one line under a narrow jacket.
+// The whole tile carries the action, and its spoken name says it in full.
+fn Shelved.short(b: Shelved) -> str {
+    match b.state {
+        "remote" => "On the server",
+        "failed" => "Failed · ${b.button}",
+        "downloading" => b.status.clone(),
+        _ => b.line(),
     }
 }
 
@@ -198,7 +210,13 @@ fn continue_card(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
                 caps(mut v, "author", b.author, t.muted)
                 heading(mut v, "title", b.title, serif_bold(if s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0 < 480.0 { 26.0 } else { 34.0 }, 1.08), t.text)
                 v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
-                text(mut v, "where", "${(100.0*b.fraction+0.5).to_u64()}% read · your place on this device", serif(17.0, 1.5), t.text)
+                // Where you are: the chapter and its first words, as the prototype shows them.
+                let pct = "${(100.0*b.fraction+0.5).to_u64()}% read"
+                if s.ui.place_digest == b.digest && s.ui.place_words != "" {
+                    let width = std.num.min(560.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)
+                    two_fonts(mut v, "where", "${s.ui.place_label} ·", serif(17.0, 1.5), "“${s.ui.place_words}”", serif_italic(17.0, 1.5), t.text, width)
+                } else { text(mut v, "where", pct, serif(17.0, 1.5), t.text) }
+                text(mut v, "from", "Your place · on this Mac · ${ago(b.opened, s.ui.today)}", sans(13.0), t.muted)
                 v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
                 meter(mut v, t, "meter", b.fraction, std.num.max(120.0, std.num.min(420.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)))
                 v.spacer("gap3", .Fixed(1.0), .Fixed(8.0))
@@ -208,6 +226,26 @@ fn continue_card(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
             }
         }
     }
+}
+
+// The first words of a passage, ending with an ellipsis when cut.
+fn first_words(value: str, n: u64) -> str {
+    let words = std.text.split_whitespace(value)
+    let out = ""
+    for i in 0..std.num.min(n, words.len()) { out = if i == 0 { words[0].clone() } else { "$out ${words[i]}" } }
+    if words.len() > n { out.push("…") }
+    move out
+}
+
+// When a book was last opened, by calendar day.
+fn ago(stamp: str, today: str) -> str {
+    if stamp.len() < 10 { return "not yet" }
+    if stamp[0..10] == today { return "today" }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let m = std.text.parse_u64(stamp[5..7]) ?? 0
+    let d = std.text.parse_u64(stamp[8..10]) ?? 0
+    if m < 1 || m > 12 { return stamp[0..10].clone() }
+    "${months[m - 1]} $d"
 }
 
 fn tiles(mut v: ui.View<Msg>, t: Ink, s: State, key: str, title: str, books: Vec<Shelved>, tile: f32, width: f32) {
@@ -248,7 +286,7 @@ fn book_tile(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved, w: f32, i: u64) 
         v.describe(0u8, "${b.title}, ${b.author}. ${b.line()}")
         cover(mut v, t, s, b, w)
         v.spacer("gap", .Fixed(1.0), .Fixed(9.0))
-        text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text)
+        clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, w, 3)
         text(mut v, "author", b.author, sans(12.0), t.muted)
         v.spacer("gap2", .Fixed(1.0), .Fixed(5.0))
         status_line(mut v, t, b, w)
@@ -258,8 +296,8 @@ fn book_tile(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved, w: f32, i: u64) 
 fn status_line(mut v: ui.View<Msg>, t: Ink, b: Shelved, w: f32) {
     v.row("status", ui.Box { gap: 6.0, align: .Center }) { mut v =>
         if b.state == "downloading" { ui.kit.spinner(mut v, "spin", 10.0, t.accent) }
-        if b.state == "failed" { badge(mut v, t, "line", b.line()) }
-        else { small_caps(mut v, "line", b.line(), if b.state == "remote" { t.accent } else { t.muted }) }
+        if b.state == "failed" { badge(mut v, t, "line", b.short()) }
+        else { line_text(mut v, "line", b.short().upper(), mono(10.0), if b.state == "remote" { t.accent } else { t.muted }) }
         v.decorative()
     }
     if b.state == "local" && b.started { v.spacer("gap", .Fixed(1.0), .Fixed(4.0)); meter(mut v, t, "meter", b.fraction, std.num.min(w, 118.0)) }

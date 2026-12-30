@@ -146,6 +146,24 @@ fn Reader.page_index(r: Reader, spine: u64, pos: i64) -> u64 {
     if n > 0 { n - 1 } else { 0 }
 }
 
+// Pages in the chapter you are reading, or 0 before the counts arrive.
+fn Reader.chapter_pages(r: Reader) -> u64 {
+    if r.starts.is_empty() || r.current < 0 || r.current.to_u64() >= r.toc.len() { return 0 }
+    let i = r.current.to_u64()
+    let h = r.toc[i]
+    if h.spine < 0 || h.position < 0 { return 0 }
+    let first = r.page_index(h.spine.to_u64(), h.position)
+    let end = 0u64
+    for s in r.starts { end += s.len() }
+    for j in i + 1..r.toc.len() {
+        let n = r.toc[j]
+        if n.spine < 0 || n.position < 0 || n.spine < h.spine || n.spine == h.spine && n.position <= h.position { continue }
+        end = r.page_index(n.spine.to_u64(), n.position)
+        break
+    }
+    if end > first { end - first } else { 1 }
+}
+
 fn Reader.search(mut r: Reader, value: str, exact: bool, more: bool) needs { std.sys.Fs, std.sys.Env } fails { InkError } {
     if value.trim().len() < 2 { fail InkError { message: "Enter at least two letters" } }
     if !more || r.query != value { r.hits.clear(); r.cursor = ""; r.partial = false }

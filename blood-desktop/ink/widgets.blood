@@ -110,6 +110,80 @@ fn line_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.C
     }
 }
 
+// Text wrapped by measured words into at most `max` lines. Text that does
+// not fit ends the last line with an ellipsis.
+fn clamp_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color, width: f32, max: u64) {
+    let words = std.text.split_whitespace(value)
+    let lines: Vec<str> = []
+    let line = ""
+    let cut = false
+    for word in words {
+        let next = if line == "" { word.clone() } else { "$line $word" }
+        if line != "" && v.measure_text(next, font) > width {
+            if lines.len() + 1 == max { cut = true; break }
+            lines.push(move line)
+            line = word.clone()
+        } else { line = move next }
+    }
+    if cut {
+        // Drop words from the end until the line and its ellipsis fit.
+        let kept = std.text.split_whitespace(line)
+        let n = kept.len()
+        line = "${line}…"
+        while n > 1 && v.measure_text(line, font) > width {
+            n -= 1
+            line = ""
+            for k in 0..n { line = if k == 0 { kept[0].clone() } else { "$line ${kept[k]}" } }
+            if line.ends_with(",") || line.ends_with(";") || line.ends_with(":") { line = line[0..line.len() - 1].clone() }
+            line = "${line}…"
+        }
+    }
+    if line != "" { lines.push(move line) }
+    // Whole text keeps its own name; cut lines are only drawn, and the caller names the whole.
+    if !cut { text(mut v, key, value, font, ink); return }
+    v.col(key, ui.Box {}) { mut v =>
+        for i in 0..lines.len() { line_text(mut v, "line$i", lines[i], font, ink); v.decorative() }
+    }
+}
+
+// Words in two fonts, wrapped together by measure: `lead` in `a`, then
+// `rest` in `b`. Blood UI text nodes hold one font, so each line is a row of runs.
+fn two_fonts(mut v: ui.View<Msg>, key: str, lead: str, a: ui.Font, rest: str, b: ui.Font, ink: ui.Color, width: f32) {
+    let lines: Vec<Vec<str>> = [[""]]
+    let fonts: Vec<Vec<u64>> = [[0]]
+    let used = 0.0
+    for k in 0..2 {
+        let font = if k == 0 { a } else { b }
+        for word in std.text.split_whitespace(if k == 0 { lead } else { rest }) {
+            let piece = "$word "
+            let w = v.measure_text(piece, font)
+            let n = lines.len() - 1
+            if used + w - v.measure_text(" ", font) > width && used > 0.0 {
+                lines.push([""]); fonts.push([k]); used = 0.0
+            } else if fonts[n][fonts[n].len() - 1] != k { lines[n].push(""); fonts[n].push(k) }
+            let n2 = lines.len() - 1
+            let j = lines[n2].len() - 1
+            lines[n2][j].push(piece)
+            used += w
+        }
+    }
+    v.col(key, ui.Box {}) { mut v =>
+        v.describe(0u8, "$lead $rest")
+        for l in 0..lines.len() {
+            v.row_ix(l, ui.Box { align: .Baseline }) { mut v =>
+                v.decorative()
+                for j in 0..lines[l].len() {
+                    let font = if fonts[l][j] == 0 { a } else { b }
+                    let words = if j + 1 == lines[l].len() { lines[l][j].trim_end().clone() } else { lines[l][j].clone() }
+                    if words == "" { continue }
+                    let w = std.f32.ceil(v.measure_text(words, font)) + 1.0
+                    v.text_box("run$j", words, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+                }
+            }
+        }
+    }
+}
+
 fn heading(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
     text(mut v, key, value, font, ink)
     v.describe_heading()
