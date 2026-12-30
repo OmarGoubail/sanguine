@@ -7,6 +7,7 @@ fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkE
     if before.revision != db.revision || before.sync != db.sync || before.books.len() > latest.books.len() { fail stale.clone() }
     let log = sync_log(latest.sync) ?? fail stale.clone()
     let conflicts = log.conflicts.len()
+    let pending = log.pending.len()
     for i in 0..latest.books.len() {
         let b = latest.books[i]
         if i >= before.books.len() {
@@ -29,6 +30,18 @@ fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkE
     let remote: Map<str,Mark> = Map.new()
     for h in before.highlights { original.insert(h.id.clone(),h.clone()) }
     for h in latest.highlights { remote.insert(h.id.clone(),h.clone()) }
+    // Keep local replaces a tombstoned ID. Compare the reader's snapshot
+    // and edits under that exact replacement, even for identical passages.
+    for old in log.renamed.keys_view() {
+        if remote.contains(old) { continue }
+        let id = log.renamed.get(old) ?? fail stale.clone()
+        if !remote.contains(id) { continue }
+        let .Some(mark) = original.remove(old) else { continue }
+        original.insert(id.clone(),Mark { id: id.clone(), ..mark })
+        let index = sync_mark_index(db,std.text.ascii_lower_str(old))
+        if index is .Some(i) { db.highlights[i].id = id.clone() }
+        else { let _ = log.pending.remove("annotation:$id") }
+    }
     let merged: Vec<Mark> = []
     for h in db.highlights {
         let current = remote.remove(h.id)
@@ -86,7 +99,7 @@ fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkE
         }
         db.journals = std.json.encode(reader)
     }
-    db.sync = if log.conflicts.len() == conflicts { latest.sync.clone() } else { std.json.encode(log) }
+    db.sync = if log.conflicts.len() == conflicts && log.pending.len() == pending { latest.sync.clone() } else { std.json.encode(log) }
     db.revision = latest.revision
 }
 

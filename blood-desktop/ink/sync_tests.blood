@@ -142,6 +142,87 @@ test "sync can refresh and cancel while a download is outstanding" {
     }
 }
 
+priv fn sync_test_rename(root: str, twin: bool) -> Library needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { SyncError } {
+    let d = sync_hash("local")
+    let id = sync_new_id()?
+    let key = "annotation:$id"
+    let log = SyncLog { device: "here", books: [SyncBook { id: 1, uuid: "book", digest: d.clone(), title: "Book", authors: [], size: 1, trashed: false, progressID: sync_new_id()?, edition: "edition" }] }
+    let before = Library { books: [Book { digest: d.clone() }], highlights: [Mark { id: id.clone(), digest: d.clone(), quote: "local", start: "sanguine:1:0:1:$d", end: "sanguine:1:0:6:$d" }] }
+    log.heads.insert(key.clone(),SyncHead { revision: 2, edition: "edition" })
+    sync_merge(mut before,mut log,SyncRequest { op: "sync" })?
+    if twin {
+        let other = sync_new_id()?
+        before.highlights.push(Mark { id: other.clone(), ..before.highlights[0].clone() })
+        let item = sync_items(before,log)?.get(key) ?? fail sync_bad()
+        log.base.insert("annotation:$other",SyncHead { revision: 1, edition: "edition", patch: item.local.clone() })
+        log.heads.insert("annotation:$other",SyncHead { revision: 3, edition: "edition" })
+    }
+    sync_save(root,mut before,log)?
+    let worker = before.clone()
+    let choice = sync_rows(before,log,SyncRequest {},"")?.rows[0].action.clone()
+    if choice.value != "local" { fail sync_bad() }
+    sync_merge(mut worker,mut log,SyncRequest { op: "sync" })?
+    sync_merge(mut worker,mut log,choice)?
+    sync_save(root,mut worker,log)?
+    before
+}
+
+test "sync applies a concurrent recolor to the renamed Keep local highlight" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let before = sync_test_rename(tmp.path(),false)?
+        let id = before.highlights[0].id.clone()
+        let key = "annotation:$id"
+        let renamed = store_load(tmp.path())?.highlights[0].id.clone()
+        assert renamed != id
+        let reader = before.clone()
+        reader.highlights[0].color = "green"
+        store_commit(tmp.path(),mut reader,.Some(move before))?
+        let saved = store_load(tmp.path())?
+        assert saved.highlights.len() == 1 && saved.highlights[0].id == renamed && saved.highlights[0].color == "green"
+        let log = sync_log(saved.sync)?
+        assert !log.conflicts.contains(key)
+        sync_merge(mut saved,mut log,SyncRequest { op: "sync" })?
+        assert log.pending.len() == 1 && (log.pending.get("annotation:$renamed") ?? fail sync_bad()).patch.contains("green")
+    }
+}
+
+test "sync keeps a deleted twin's recolor separate from the renamed highlight" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let before = sync_test_rename(tmp.path(),true)?
+        let deleted = before.highlights[1].id.clone()
+        let worker = store_load(tmp.path())?
+        assert worker.highlights.len() == 1 && worker.highlights[0].id != before.highlights[0].id
+        let reader = before.clone()
+        reader.highlights[1].color = "green"
+        store_commit(tmp.path(),mut reader,.Some(move before))?
+        let saved = store_load(tmp.path())?
+        assert saved.highlights.len() == 2
+        assert saved.highlights[sync_mark_index(saved,deleted) ?? fail sync_bad()].color == "green"
+        assert saved.highlights[sync_mark_index(saved,worker.highlights[0].id) ?? fail sync_bad()].color == "yellow"
+        assert sync_log(saved.sync)?.conflicts.contains("annotation:$deleted")
+    }
+}
+
+test "sync honors a concurrent delete of the renamed Keep local highlight" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let before = sync_test_rename(tmp.path(),false)?
+        let reader = before.clone()
+        reader.highlights = []
+        store_commit(tmp.path(),mut reader,.Some(move before))?
+        let saved = store_load(tmp.path())?
+        let log = sync_log(saved.sync)?
+        assert saved.highlights.is_empty() && log.pending.is_empty()
+        sync_merge(mut saved,mut log,SyncRequest { op: "sync" })?
+        assert saved.highlights.is_empty() && log.pending.is_empty()
+    }
+}
+
 test "sync saves a turn alongside a downloaded edition and remote annotation" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.new()?

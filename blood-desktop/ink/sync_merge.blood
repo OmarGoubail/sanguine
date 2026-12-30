@@ -248,6 +248,7 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
                 logs.insert(b.digest.clone(),move j)
                 db.journals = std.json.encode(logs)
             }
+            log.renamed.insert(old,id.clone())
             db.highlights[index].id = id.clone()
             remote = SyncHead {}
         }

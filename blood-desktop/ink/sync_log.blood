@@ -36,6 +36,7 @@ struct SyncLog {
     @std.Json(alias: "Heads") heads: Map<str,SyncHead> = Map.new(), @std.Json(alias: "Base") base: Map<str,SyncHead> = Map.new(),
     @std.Json(alias: "Pending") pending: Map<str,SyncOperation> = Map.new(), @std.Json(alias: "Conflicts") conflicts: Map<str,bool> = Map.new(),
     prior: Map<str,bool> = Map.new(),
+    renamed: Map<str,str> = Map.new(),
 }
 
 @derive(std.Json)
