@@ -125,7 +125,7 @@ fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
 // The screen's name, or the way back from a page inside it, with its actions.
 fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
     // Shelves use the whole width. Any other page is one column, and its bar and rule end with it.
-    let wide = if shelf(m) { 0.0 } else { TEXT_MAX + 2.0 * MAIN_PAD }
+    let wide = if shelf(m) { 0.0 } else { TABLE_MAX + 2.0 * MAIN_PAD }
     let inside = paged(m.panel)
     v.col("top", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: TITLE_TOP, bottom: 0.0 } }) { mut v =>
         // The back button's own padding stands outside the text edge.
@@ -138,7 +138,7 @@ fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
                     v.col("filter", ui.Box { w: .Fixed(230.0) }) { mut v => field(mut v, t, "search", "Title or author", if modal { s.filter.clone() } else { m.input.clone() }, false, false) }
                 }
             } else if m.log.is_some() { btn(mut v, t, "export", "Export books…", "edit Export", .Ghost, false) }
-            else { controls(mut v, t, m.controls, m.screen != "Statistics" && m.screen != "Journal", "actions") }
+            else { controls(mut v, t, m.controls, m.screen != "Statistics" && m.screen != "Journal" && !s.granted(m), "actions") }
         }
         v.spacer("gap", .Fill, .Fixed(TITLE_GAP))
         v.col("under", ui.Box { max_w: wide, pad: ui.Insets.xy(MAIN_PAD, 0.0) }) { mut v =>

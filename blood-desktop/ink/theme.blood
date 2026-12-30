@@ -32,8 +32,9 @@ const MAIN_PAD: f32 = 36.0
 const TITLE_TOP: f32 = 18.0
 const TITLE_BAR: f32 = 44.0
 const TITLE_GAP: f32 = 10.0
-// Text columns stop here, so lines stay readable in a wide window.
+// Running text stops here, so lines stay readable in a wide window.
 const TEXT_MAX: f32 = 680.0
+// Pages of rows and the index stop here, so a row's two ends stay together.
 const TABLE_MAX: f32 = 1180.0
 // Below this a row of two controls stands as two rows.
 const PAIR_MIN: f32 = 520.0

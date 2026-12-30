@@ -4,14 +4,14 @@ namespace ink
 // frame: actions in the top bar, then a column of rows under section labels.
 // `m` is the page to draw, which stays the same under an open dialog.
 fn screen(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
-    let w = std.num.min(TEXT_MAX, width)
+    let w = std.num.min(TABLE_MAX, width)
     // Rows stand 16 pt out on both sides, so their hover fill frames text on the page's edge.
     v.scroll("${m.screen}${m.panel}", ui.Box { h: .Fill, pad: ui.Insets { left: MAIN_PAD - 16.0, right: MAIN_PAD - 16.0, top: 22.0, bottom: 60.0 } }) { mut v =>
         if m.log is .Some(log) { v.col("page", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => reading_log(mut v, t, log, w) }; return }
         if m.panel == "Jacket preview" { v.col("page", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => jacket_page(mut v, t, s, m, width) }; return }
         if m.week is .Some(days) { statistics(mut v, t, m, days, w) }
         if (m.screen == "Devices" || m.screen == "Server") && s.sync.pairing is .Some(card) { pairing_view(mut v, t, s, card, width); return }
-        if m.screen == "Agents" && !s.sync.rows.is_empty() && s.sync.rows[0].action.op == "copy" { agent_settings(mut v, t, s, w); return }
+        if s.granted(m) { agent_settings(mut v, t, s, w); return }
         if m.rows.is_empty() { empty_page(mut v, t, empty_copy(m.screen), width); return }
         if m.rows.len() == 1 && m.rows[0][1] == "" && m.panel == "" { empty_page(mut v, t, said(m.rows[0]), width); return }
         v.col("column", ui.Box { w: .Fixed(w + 32.0) }) { mut v =>
@@ -20,6 +20,9 @@ fn screen(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
         }
     }
 }
+
+// Whether the page shows the settings of a new grant.
+fn State.granted(s: State, m: Model) -> bool { m.screen == "Agents" && !s.sync.rows.is_empty() && s.sync.rows[0].action.op == "copy" }
 
 // After a grant: each setting the agent needs, in monospace, with a Copy button.
 // The token is a field so it can be selected; edits never reach the token.
@@ -36,7 +39,7 @@ fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
                     caps(mut v, "label", row.action.extra, t.muted)
                     v.space()
                     let copied = s.m.notice == "Copied ${row.action.extra}"
-                    btn(mut v, t, "copy", if copied { "Copied ✓" } else { row.title.clone() }, "remoteRow $i", if copied { Look.Ghost } else { Look.Primary }, copied)
+                    btn(mut v, t, "copy", if copied { "Copied ✓" } else { row.title.clone() }, "remoteRow $i", if copied || row.action.extra != "MCP config" { Look.Ghost } else { Look.Primary }, copied)
                 }
                 if row.action.extra == "agent token" {
                     // One line at any window width: shrink the face until the whole token fits.
@@ -117,7 +120,7 @@ fn empty_page(mut v: ui.View<Msg>, t: Ink, words: Vec<str>, width: f32) {
     let room = std.num.min(EMPTY_MAX, width)
     let font = serif_bold(EMPTY_TITLE, 1.15)
     let lines = wrap_lines(mut v, words[0], font, room, 4)
-    v.col("empty", ui.Box { align: .Center, max_w: TEXT_MAX + 32.0, pad: ui.Insets { left: 0.0, right: 0.0, top: EMPTY_TOP, bottom: 0.0 } }) { mut v =>
+    v.col("empty", ui.Box { align: .Center, max_w: TABLE_MAX + 32.0, pad: ui.Insets { left: 0.0, right: 0.0, top: EMPTY_TOP, bottom: 0.0 } }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(room), gap: 12.0, align: .Center }) { mut v =>
             v.col("title", ui.Box { align: .Center }) { mut v =>
                 for i in 0..lines.len() { heading(mut v, "line$i", lines[i], font, t.text) }
@@ -147,7 +150,7 @@ fn empty_copy(name: str) -> Vec<str> {
 
 // The last seven days: one bar a day on a hairline, today in accent.
 fn statistics(mut v: ui.View<Msg>, t: Ink, m: Model, days: Vec<Vec<str>>, width: f32) {
-    let column = std.f32.floor((width + 12.0) / days.len().to_f32()) - 12.0
+    let column = (width + 12.0) / days.len().to_f32() - 12.0
     v.col("week", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 22.0 } }) { mut v =>
         caps(mut v, "label", "Last 7 days", t.muted)
         v.spacer("gap", .Fixed(1.0), .Fixed(14.0))

@@ -124,7 +124,7 @@ fn aa_controls(mut v: ui.View<Msg>, t: Ink, s: State, sheet: bool) {
                 }
                 let scroll = e.flow == "Scroll"
                 let cols = if scroll { "Scroll always shows one column. Your choice is kept for Flip." }
-                    else if e.columns == "Auto" { "Two when the window fits about 45 letters per column. Now: ${if s.r.layout.cols == 2 { "two" } else { "one" }}." }
+                    else if e.columns == "Auto" { "Two when each fits about 45 letters. Showing ${if s.r.layout.cols == 2 { "two" } else { "one" }}." }
                     else if e.columns == "Two" && s.r.layout.cols < 2 { "Two needs a wider window, showing one. Your choice is kept." }
                     else if e.columns == "Two" { "Facing pages, like an open book." } else { "One column, centred." }
                 aa_row(mut v, t, !sheet, "columns", "Columns", e.columns != p.defaults.columns && book, cols) { mut v =>

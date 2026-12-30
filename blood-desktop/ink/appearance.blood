@@ -15,7 +15,7 @@ fn State.inline_sidebar(s: State) -> bool {
 fn State.docked(s: State) -> bool { s.inline_sidebar() && s.m.panel != "Appearance" }
 // How far across the window the open library page reaches. Shelves of jackets use it all.
 fn State.library_reach(s: State) -> f32 {
-    let w = if s.m.screen == "Index" { TABLE_MAX } else if shelf(s.m) { s.width.to_f32() } else { TEXT_MAX }
+    let w = if s.m.screen != "Index" && shelf(s.m) { s.width.to_f32() } else { TABLE_MAX }
     RAIL_W + 3.0 + 2.0 * MAIN_PAD + std.num.min(w, main_width(s))
 }
 // Whether these columns of text stand clear of a panel on the right.

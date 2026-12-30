@@ -79,7 +79,7 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
             btn(mut v, t, "edit", "Edit dates", "edit Dates", .Link, false)
         }
         log_section(mut v, t, "review", "Review", if log.private && log.review != "" { "Private" } else { "" }, if log.review == "" { "Write a review" } else { "Edit" }, "edit Review")
-        if log.review != "" { text(mut v, "review-text", log.review, serif(16.0, 1.6), t.text) }
+        if log.review != "" { prose(mut v, t, "review-text", log.review) }
         else { text(mut v, "review-none", "Say what you made of it.", sans(13.0), t.muted) }
         log_section(mut v, t, "impressions", "Liked and disliked", "", if log.liked == "" && log.disliked == "" { "Add" } else { "Edit" }, "edit Impressions")
         if log.liked == "" && log.disliked == "" { text(mut v, "impressions-none", "Nothing noted yet.", sans(13.0), t.muted) }
@@ -87,7 +87,7 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
             if pair[1] == "" { continue }
             v.row(pair[0], ui.Box { gap: 12.0, align: .Baseline }) { mut v =>
                 v.text_box("name", pair[0], .Fixed(64.0), .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted) }))
-                text(mut v, "words", pair[1], serif(16.0, 1.6), t.text)
+                prose(mut v, t, "words", pair[1])
             }
         }
         log_section(mut v, t, "thoughts", "Thoughts", if log.thoughts.is_empty() { "" } else { "${log.thoughts.len()}" }, "Add a thought", "panel Thought")
@@ -113,6 +113,11 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
     }
 }
 
+// The reader's own words and the book's, no wider than a page of text.
+fn prose(mut v: ui.View<Msg>, t: Ink, key: str, value: str) {
+    v.col(key, ui.Box { max_w: TEXT_MAX }) { mut v => text(mut v, "text", value, serif(16.0, 1.6), t.text) }
+}
+
 // A section with its one action on the same line, level with the heading.
 fn log_section(mut v: ui.View<Msg>, t: Ink, key: str, name: str, count: str, action: str, command: str) {
     v.col(key, ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 24.0, bottom: 10.0 } }) { mut v =>
@@ -134,7 +139,7 @@ fn log_entry(mut v: ui.View<Msg>, t: Ink, key: str, e: LogEntry, i: u64, count: 
     v.row(key, ui.Box { gap: 14.0, pad: ui.Insets { left: 0.0, right: 0.0, top: if i > 0 { 10.0 } else { 0.0 }, bottom: if i + 1 < count { 10.0 } else { 0.0 } } }) { mut v =>
         if e.color != "" { v.rect("swatch", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(e.color))) }) }) }
         v.col("text", ui.Box { gap: 4.0 }) { mut v =>
-            text(mut v, "words", e.text, serif(16.0, 1.6), t.text)
+            prose(mut v, t, "words", e.text)
             if e.note != "" { text(mut v, "note", e.note, sans(13.0), t.text) }
             v.row("foot", ui.Box { gap: 14.0, align: .Center }) { mut v =>
                 if e.about != "" { label(mut v, "about", e.about, sans(12.0), t.muted) }
