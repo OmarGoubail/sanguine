@@ -20,6 +20,9 @@ struct IosApp {
     // The std.hot handle of the shared Mail.
     mail: u64,
     ready: bool = false,
+    // Debug builds of the host set SANGUINE_DEBUG=1. Only they take
+    // automation commands and SANGUINE_TRACE.
+    debug: bool = false,
     // SANGUINE_TRACE=1 prints each event's update and frame times.
     trace: bool = false,
 }
@@ -29,8 +32,9 @@ const IOS_FIELD_BYTES: u32 = 1024
 // The bit of an event's requests that asks the host for the Files picker.
 // The host clears it before the adapter reads the rest.
 const IOS_PICK: u32 = 2147483648u32
-// An event that runs an app command, such as "jump 4", for automation and
-// timing. "edit TEXT" types TEXT into the search or filter, and "state"
+// An event that runs an app command. The Files picker sends "import PATH".
+// Debug builds also take any command, such as "jump 4", for automation and
+// timing: "edit TEXT" types TEXT into the search or filter, and "state"
 // prints where the reader is.
 const IOS_COMMAND: u32 = 4096u32
 
@@ -202,9 +206,10 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
             .Ok(m) => m,
             .Err(unboxed) => { mail_release(move unboxed); return 0 },
         }
-        let trace = (std.os.env("SANGUINE_TRACE") ?? "") == "1"
+        let debug = (std.os.env("SANGUINE_DEBUG") ?? "") == "1"
+        let trace = debug && (std.os.env("SANGUINE_TRACE") ?? "") == "1"
         s.ui.trace = trace
-        std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme), mail, trace })
+        std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme), mail, debug, trace })
     }
 }
 
@@ -293,7 +298,9 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now }
         if kind == IOS_COMMAND {
             let command = std.bytes.to_str(text) ?? ""
-            if command.starts_with("edit ") { app.s.edit(command[5..command.len()].clone()) }
+            if command.starts_with("import ") { app.s.pending.push(command) }
+            else if !app.debug {}
+            else if command.starts_with("edit ") { app.s.edit(command[5..command.len()].clone()) }
             else if command == "state" { std.sys.Stdio.eprintln(ios_state(app.s)) }
             else { app.s.pending.push(command) }
         } else if kind == ui.engine.EV_COMMIT {

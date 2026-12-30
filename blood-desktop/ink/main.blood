@@ -35,10 +35,14 @@ struct Chrome {
     aa_tab: str = "Text", aa_sheet: bool = false, aa_width: u64 = 0,
 }
 
+// The time a trace span starts, read only while tracing, so spans cost a test otherwise.
+fn State.clock(s: State) -> i64 needs { std.sys.Clock } { if s.ui.trace { std.time.wall_ns() } else { 0 } }
+
 // Notes the time since t0 as a trace span and returns the time now.
 fn State.span(mut s: State, name: str, t0: i64) -> i64 needs { std.sys.Clock } {
+    if !s.ui.trace { return 0 }
     let t = std.time.wall_ns()
-    if s.ui.trace { s.ui.spans.push(" $name=${(t - t0) / 1000}") }
+    s.ui.spans.push(" $name=${(t - t0) / 1000}")
     t
 }
 
@@ -103,7 +107,7 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
     let commands = move s.pending
     s.pending = []
     for c in commands {
-        let t0 = std.time.wall_ns()
+        let t0 = s.clock()
         if !dispatch(mut s,c) { continue }
         let t1 = s.span("dispatch", t0)
         refresh_model(mut s)
@@ -220,7 +224,7 @@ fn paint_pages(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, s
         s.ui.lut_key = move lut_key
     }
     for i in 0..s.m.texts.len() {
-        let t0 = std.time.wall_ns()
+        let t0 = s.clock()
         let pixels = move s.ui.canvas
         s.ui.canvas = []
         paint(mut pixels,s,i)

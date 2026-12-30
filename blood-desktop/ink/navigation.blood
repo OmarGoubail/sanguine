@@ -71,7 +71,7 @@ fn turn_ahead(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     s.r.ahead_layout = s.r.layout.clone()
     let path = store_path(s.root,s.r.digest)
     if s.r.spare_path != path { s.r.spare = desk.Desktop.open(path.clone(),s.m.font); s.r.spare_path = move path; s.r.spare_at = "" }
-    let t0 = std.time.wall_ns()
+    let t0 = s.clock()
     try {
         // After a turn the spare is one page behind: a turn is cheaper than reopening.
         let at = if s.r.spare_layout == s.r.layout { s.r.spare_at.clone() } else { "" }
@@ -112,7 +112,7 @@ fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys
                 s.r.engine = p.progress.clone()
                 move p
             } else {
-                let t0 = std.time.wall_ns()
+                let t0 = s.clock()
                 if s.r.engine != anchor { let _ = s.r.at(anchor)? }
                 let t1 = s.span("seek", t0)
                 let p = s.r.step(op,"")?
@@ -126,7 +126,7 @@ fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys
             s.r.at(s.r.back.clone())?
         } else if op == "open" { s.r.at(arg)? }
         else { s.r.step(op,arg)? }
-    let t2 = std.time.wall_ns()
+    let t2 = s.clock()
     s.r.spread(move p)?
     let _ = s.span("spread", t2)
     if previous { s.r.previous.truncate(s.r.previous.len()-1) }

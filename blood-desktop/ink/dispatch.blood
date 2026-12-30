@@ -142,7 +142,7 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
     let save = journal_credit(mut s,op)
     let writing = false
     try {
-        let t0 = std.time.wall_ns()
+        let t0 = s.clock()
         if !tick && action(mut s,op,parts.after)? { save = true }
         if !tick { let _ = s.span(op, t0) }
         if s.openDigest != "" {
@@ -165,7 +165,7 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
             s.unsaved_ns = std.time.wall_ns()
             save = false
         } else if s.unsaved.is_some() && flush { save = true }
-        if save { writing = true; let t1 = std.time.wall_ns(); store_commit(s.root,mut s.db,.Some(base))?; s.unsaved = .None; let _ = s.span("save", t1) }
+        if save { writing = true; let t1 = s.clock(); store_commit(s.root,mut s.db,.Some(base))?; s.unsaved = .None; let _ = s.span("save", t1) }
     } catch { InkError { message } => {
         // Reload what was saved, unless that would lose turns that only failed to wait.
         if writing || s.unsaved.is_none() { s.unsaved = .None; s.db = store_load(s.root) ?? before.clone() }

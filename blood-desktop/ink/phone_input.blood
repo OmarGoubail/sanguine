@@ -124,7 +124,7 @@ fn phone_tap(mut s: State, i: u64, x: i32, y: i32) -> bool needs { std.sys.Fs, s
     if s.r.pages.len() > 1 { let _ = s.r.at(s.r.pages[i].progress.clone())? }
     let page = s.r.pages[i]
     let xy = ",\"x\":$px,\"y\":$py"
-    let t0 = std.time.wall_ns()
+    let t0 = s.clock()
     let result = ask(mut s.r.handle,"note",xy)?
     let _ = s.span("note", t0)
     if result.link {

@@ -74,10 +74,14 @@ uint64_t blood_ui_image(uint64_t h, uint64_t image, const uint8_t *rgba, uint64_
     if (!s || !s.renderer || image > UINT32_MAX || w > UINT32_MAX || ht > UINT32_MAX) return 0;
     CFTimeInterval t0 = CACurrentMediaTime();
     uint64_t ok = ui_metal_upload_image(s.renderer, (uint32_t)image, rgba, len, (uint32_t)w, (uint32_t)ht);
+#ifdef SANGUINE_DEBUG
     // With SANGUINE_TRACE=1, each upload's time goes beside the app's EVENT lines.
     static int trace = -1;
     if (trace < 0) trace = getenv("SANGUINE_TRACE") && !strcmp(getenv("SANGUINE_TRACE"), "1");
     if (trace) fprintf(stderr, "UPLOAD %llux%llu %.0f us\n", w, ht, (CACurrentMediaTime() - t0) * 1e6);
+#else
+    (void)t0;
+#endif
     return ok;
 }
 
@@ -162,9 +166,12 @@ uint64_t blood_ui_unwatch_fd(uint64_t w) { (void)w; return 0; }
 // Files dropped on the desktop window. The phone imports through the Files picker instead.
 uint64_t ink_take_drop(void *out, size_t cap) { (void)out; (void)cap; return 0; }
 
-// An app command for automation, such as "jump 4" or "edit Natasha".
+// An app command. The Files picker sends "import PATH". Debug builds
+// (build.sh with DEBUG=1) also send automation commands, such as "jump 4" or
+// "edit Natasha", and only they take them.
 enum { Command = 4096 };
 
+#ifdef SANGUINE_DEBUG
 @interface BloodSurface (Sanguine)
 - (void)point:(uint32_t)kind at:(CGPoint)p;
 @end
@@ -178,6 +185,7 @@ enum { Command = 4096 };
 @property(nonatomic) NSInteger frames, target;
 @property(nonatomic, copy) void (^done)(void);
 @end
+#endif
 
 static BloodSurface *findSurface(UIView *view) {
     if ([view isKindOfClass:BloodSurface.class]) return (BloodSurface *)view;
@@ -233,6 +241,7 @@ static uint32_t sanguine_event(uint64_t h, uint32_t kind, uint32_t mods, int32_t
     return requests & ~(uint32_t)PickFiles;
 }
 
+#ifdef SANGUINE_DEBUG
 static double percentile(NSArray<NSNumber *> *values, double p) {
     if (!values.count) return 0;
     NSArray *sorted = [values sortedArrayUsingSelector:@selector(compare:)];
@@ -345,11 +354,6 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
 }
 @end
 
-@interface SanguineScene : UIResponder <UIWindowSceneDelegate>
-@property(nonatomic) UIWindow *window;
-@property(nonatomic) SanguineBench *bench;
-@end
-
 static void sendCommands(NSArray<NSString *> *lines, NSUInteger i, double wait, UIWindow *window) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         for (NSUInteger j = i; j < lines.count; j++) {
@@ -359,11 +363,23 @@ static void sendCommands(NSArray<NSString *> *lines, NSUInteger i, double wait, 
         }
     });
 }
+#endif
+
+@interface SanguineScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic) UIWindow *window;
+#ifdef SANGUINE_DEBUG
+@property(nonatomic) SanguineBench *bench;
+#endif
+@end
 
 @implementation SanguineScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session; (void)options;
     NSString *resources = NSBundle.mainBundle.resourcePath;
+#ifdef SANGUINE_DEBUG
+    // The app takes automation commands and SANGUINE_TRACE only in debug builds.
+    setenv("SANGUINE_DEBUG", "1", 1);
+#endif
     setenv("SANGUINE_FONT", [resources stringByAppendingPathComponent:@"fonts/Literata"].UTF8String, 1);
     // Pages render at the screen's pixel density, 3 on most iPhones.
     setenv("SANGUINE_DPR", [NSString stringWithFormat:@"%.0f", ((UIWindowScene *)scene).screen.scale].UTF8String, 1);
@@ -395,6 +411,7 @@ static void sendCommands(NSArray<NSString *> *lines, NSUInteger i, double wait, 
     window.rootViewController = [[BloodViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"Sanguine.snapshot"]];
     self.window = window;
     [window makeKeyAndVisible];
+#ifdef SANGUINE_DEBUG
     NSString *wait = NSProcessInfo.processInfo.environment[@"SANGUINE_BENCH"];
     if (wait.doubleValue > 0) {
         _bench = [SanguineBench new];
@@ -405,6 +422,7 @@ static void sendCommands(NSArray<NSString *> *lines, NSUInteger i, double wait, 
     // A "sleep SECONDS" line waits before the next one.
     NSString *commands = NSProcessInfo.processInfo.environment[@"SANGUINE_COMMANDS"];
     if (commands.length) sendCommands([commands componentsSeparatedByString:@"\n"], 0, 3, window);
+#endif
 }
 @end
 
