@@ -1,6 +1,11 @@
 namespace ink
 
-fn State.preferences(s: State) -> Settings { s.preview.clone() ?? s.db.settings.clone() }
+// The settings on screen. Appearance edits a copy, but the shelf and its order are not part of it.
+fn State.preferences(s: State) -> Settings {
+    let p = s.preview.clone() ?? s.db.settings.clone()
+    p.view = s.db.settings.view.clone(); p.sort = s.db.settings.sort.clone()
+    move p
+}
 fn Settings.style(p: Settings, digest: str) -> Typography {
     for item in p.overrides { if item.digest == digest { return item.style.clone() } }
     p.defaults.clone()

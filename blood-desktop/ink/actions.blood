@@ -118,7 +118,7 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
                 s.ui.place_words = first_words(after_heading(p.text, s.ui.place_label), 10)
             }
             s.r = Reader {}; s.m.panel = ""; s.m.note = ""; s.m.input = ""; s.m.extra = ""; s.filter = ""
-            s.overlay = false; s.peek = false; s.preview = .None
+            s.overlay = false; s.peek = false
             s.m.screen = if arg == "" { s.db.settings.view.clone() } else { arg.clone() }
             match arg {
                 "Reading" | "Covers" | "Index" => { s.db.settings.view = arg.clone(); return true },

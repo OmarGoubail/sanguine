@@ -10,7 +10,7 @@ fn open_book(mut s: State, digest: str, at: str) needs { std.sys.Fs, std.sys.Env
     store_verify(s.root,digest)?
     s.chosen = digest.clone()
     s.m.panel = ""; s.m.input = ""; s.m.note = ""; s.m.tab = "Contents"; s.m.exact = false
-    s.overlay = false; s.peek = false; s.preview = .None
+    s.overlay = false; s.peek = false
     s.r = Reader { digest: digest.clone(), handle: desk.Desktop.open(store_path(s.root,digest),s.m.font) }
     errdefer { s.r = Reader {} }
     s.r.layout = s.geometry()

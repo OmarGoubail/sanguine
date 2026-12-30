@@ -133,6 +133,12 @@ fn dispatch(mut s: State, command: str) -> bool needs { std.sys.Fs, std.sys.Cloc
             open_book(mut s,d,at)?
             save = true
         }
+        // Only Cancel drops an edit in Appearance. Any other way out of it keeps the edit, as Done does.
+        if s.preview.is_some() && (s.m.panel != "Appearance" || op == "close") {
+            let p = s.preferences()
+            s.preview = .None
+            if p != s.db.settings { s.db.settings = move p; save = true }
+        }
         reflow(mut s)?
         if op != "close" && journal_credit(mut s,"visibility") { save = true }
         if save { writing = true; store_commit(s.root,mut s.db,.Some(before.clone()))? }

@@ -22,6 +22,29 @@ test "Scroll keeps pagination through a jump, Stay and Return" {
     }
 }
 
+test "Appearance keeps its changes when a tab or another book closes it, and drops them on Cancel" {
+    provide { std.sys.Host, SyncChannels } {
+        defer SyncBus.stop()
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let s = State { root: root.clone(), db: store_load(root)?, m: Model { font: "assets/fonts/Literata" } }
+        for c in ["appearance","theme Night","view Covers"] { let _ = dispatch(mut s,c) }
+        let saved = store_load(root)?.settings
+        assert saved.theme == "Night" && saved.view == "Covers"
+        for c in ["appearance","theme Sage","cancel","view Index"] { let _ = dispatch(mut s,c) }
+        assert store_load(root)?.settings.theme == "Night"
+        let books = "../blood-desktop/Fixtures/books"
+        let _ = dispatch(mut s,"import $books/moby.epub")
+        let first = s.r.digest.clone()
+        for c in ["appearance","size +","margins Large","import $books/warpeace.epub"] { let _ = dispatch(mut s,c) }
+        assert s.r.digest != first
+        let db = store_load(root)?
+        assert db.settings.style(first).size == 22 && db.settings.style(first).margins == "Large"
+        assert db.settings.style(s.r.digest) == db.settings.defaults
+    }
+}
+
 priv layer StoreNoRename: std.sys.Fs needs { std.sys.Fs } {
     fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
         fail std.sys.io(.Denied, to.display_safe())
