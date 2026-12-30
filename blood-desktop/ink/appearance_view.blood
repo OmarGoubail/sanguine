@@ -128,7 +128,7 @@ fn group(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
 fn aa_row(mut v: ui.View<Msg>, t: Ink, key: str, label: str, where: str, differs: bool, help: str, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 10.0 } }) { mut v =>
         v.row("top", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-            text(mut v, "label", label, sans_strong(13.0), t.text)
+            ink.label(mut v, "label", label, sans_strong(13.0), t.text)
             if differs {
                 text(mut v, "differs", "•", sans_strong(13.0), t.accent)
                 v.describe(0u8, "Differs from the default")

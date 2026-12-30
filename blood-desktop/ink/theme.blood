@@ -20,6 +20,16 @@ const AA_PANEL: f32 = 372.0
 const SIDE_PANEL: f32 = 360.0
 const NARROW_WINDOW: u64 = 900
 const MAIN_PAD: f32 = 36.0
+// The title bar over every library screen. The rail's brand shares its baseline.
+const TITLE_TOP: f32 = 18.0
+const TITLE_BAR: f32 = 44.0
+const TITLE_GAP: f32 = 10.0
+// Text columns stop here, so lines stay readable in a wide window.
+const TEXT_MAX: f32 = 680.0
+const TABLE_MAX: f32 = 1180.0
+// Dialogs: one column of fields, or two when there is something to preview.
+const DIALOG_W: f32 = 440.0
+const DIALOG_WIDE: f32 = 880.0
 // The space round the text inside a page image, in points. Two columns
 // stand two of these apart, near the prototype's gap.
 const PAGE_MARGIN: u64 = 30
@@ -55,12 +65,37 @@ struct Ink {
     focus: ui.Id = ui.Id.none(),
 }
 
+// WCAG relative luminance and contrast of two sRGB colours.
+fn luminance(c: u32) -> f64 {
+    let sum = 0.0
+    let share = [0.0722f64, 0.7152, 0.2126]
+    for k in 0..3 {
+        let x = ((c >> (k.to_u32() * 8)) & 255).to_f64() / 255.0
+        sum += share[k] * (if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+fn contrast(a: u32, b: u32) -> f64 {
+    let x = luminance(a)
+    let y = luminance(b)
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+// Secondary text: as light as the prototype's 36% mix, or darker where the
+// theme needs it to reach 4.5:1 on the paper and on a hovered row.
+fn muted_rgb(text: u32, paper: u32) -> u32 {
+    let hovered = mix_rgb(text, paper, 237)
+    let n = 92u32
+    while n > 0 && contrast(mix_rgb(text, paper, n), hovered) < 4.5 { n -= 2 }
+    mix_rgb(text, paper, n)
+}
+
 fn Ink.of(m: Model) -> Ink {
     let paper = color(m.palette[0])
     let text = color(m.palette[1])
     Ink {
         paper, text, accent: color(m.palette[2]),
-        muted: text.mix_srgb(paper, 0.36), line: text.mix_srgb(paper, 0.72),
+        muted: color(muted_rgb(m.palette[1], m.palette[0])), line: text.mix_srgb(paper, 0.72),
         soft: text.mix_srgb(paper, 0.93), press: text.mix_srgb(paper, 0.8),
         rule: if m.fine { 1.0 } else { 3.0 }, radius: if m.round { 6.0 } else { 0.0 },
         dark: palette_dark(m.palette),

@@ -24,7 +24,6 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool) {
                     if row[2] != "" { text(mut v, "detail", row[2], sans(12.0), t.muted) }
                 }
                 if big && clickable && !action {
-                    v.space()
                     v.col("go", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
                         v.icon("chevron", "chevron.right", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { weight: 2u8 })
                         v.decorative()
@@ -76,8 +75,8 @@ fn panel(mut v: ui.View<Msg>, t: Ink, m: Model, floating: bool) {
             }
             hair(mut v, t, "head-line")
             v.col("form", ui.Box { gap: 8.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 4.0 } }) { mut v =>
-                if m.hint != "" { caps(mut v, "hint", m.hint, t.muted); field(mut v, t, "first", m.hint, m.input, false) }
-                if m.hint2 != "" { caps(mut v, "hint2", m.hint2, t.muted); field(mut v, t, "second", m.hint2, m.extra, true) }
+                if m.hint != "" { caps(mut v, "hint", m.hint, t.muted); field(mut v, t, "first", m.hint, m.input, false, true) }
+                if m.hint2 != "" { caps(mut v, "hint2", m.hint2, t.muted); field(mut v, t, "second", m.hint2, m.extra, true, true) }
                 if m.controls.len() > 0 { controls(mut v, t, m, false, "") }
             }
             v.scroll(m.panel, ui.Box { h: .Fill, pad: ui.Insets { left: 2.0, right: 2.0, top: 6.0, bottom: 16.0 } }) { mut v =>
@@ -102,7 +101,7 @@ fn toast(mut v: ui.View<Msg>, t: Ink, m: Model, bottom: f32) {
             v.row("dismiss", ui.Box { w: .Hug, style: x }) { mut v =>
                 v.on_click(.Act("dismiss"))
                 v.describe(0u8, "Dismiss")
-                v.icon("x", "xmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 2u8 })
+                v.icon("x", "xmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 2u8, tint: .Color { color: t.paper } })
             }
         }
     }

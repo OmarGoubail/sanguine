@@ -12,31 +12,30 @@ fn Look.style(look: Look, t: Ink, on: bool) -> ui.Style {
     match look {
         .Primary => ui.Style {
             bg: .Some(t.accent), hover_bg: .Some(t.text), pressed_bg: .Some(t.text), color: .Some(t.paper),
-            font: sans_strong(13.0), pad: ui.Insets.xy(12.0, 6.0), radius: t.radius, animate: true,
+            font: sans_strong(13.0), pad: ui.Insets.xy(12.0, 6.0), text_trim: .Cap, radius: t.radius, animate: true,
         },
         .Ghost => ui.Style {
             bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
             pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
             border_w: 1.0, border: .Some(if on { t.text } else { t.line }), font: sans(13.0),
-            pad: ui.Insets.xy(10.0, 5.0), radius: t.radius,
+            pad: ui.Insets.xy(10.0, 5.0), text_trim: .Cap, radius: t.radius,
         },
         .Danger => ui.Style {
             bg: .Some(t.paper), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.accent),
-            border_w: 1.0, border: .Some(t.accent), font: sans_strong(13.0), pad: ui.Insets.xy(10.0, 5.0), radius: t.radius,
+            border_w: 1.0, border: .Some(t.accent), font: sans_strong(13.0), pad: ui.Insets.xy(10.0, 5.0), text_trim: .Cap, radius: t.radius,
         },
         .Nav => ui.Style {
             bg: .Some(if on { t.text } else { clear }), hover_bg: .Some(if on { t.text } else { t.soft }),
             pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
-            font: sans(13.0), pad: ui.Insets.xy(18.0, 6.0), text_align: .Some(.Left),
+            text_trim: .Cap, font: sans(13.0), pad: ui.Insets.xy(18.0, 6.0), text_align: .Some(.Left),
         },
         .Link => ui.Style {
             bg: .Some(clear), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.accent),
-            font: sans_strong(13.0), pad: ui.Insets.xy(2.0, 4.0), radius: t.radius,
+            font: sans_strong(13.0), pad: ui.Insets.xy(2.0, 4.0), text_trim: .Cap, radius: t.radius,
         },
         .Plain => ui.Style {
-            bg: .Some(if on { t.accent } else { clear }), hover_bg: .Some(if on { t.accent } else { t.soft }),
-            pressed_bg: .Some(if on { t.accent } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
-            font: sans(13.0), pad: ui.Insets.xy(10.0, 6.0), radius: t.radius,
+            bg: .Some(clear), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.text),
+            font: sans(13.0), pad: ui.Insets.xy(10.0, 6.0), text_trim: .Cap, radius: t.radius,
         },
     }
 }
@@ -61,7 +60,7 @@ fn plate(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, 
     let center = st.text_align is .Some(.Center)
     let frame = ui.Style { font: ui.Font {}, color: .None, text_align: .None, ..st }
     v.row(key, ui.Box { w, h, align: .Center, justify: if center { .Center } else { .Start }, style: v.style(frame) }) { mut v =>
-        v.text_box("text", label, .Hug, .Hug, v.style(ui.Style { font: st.font, color: st.color }))
+        v.text_box("text", label, .Hug, .Hug, v.style(ui.Style { font: st.font, color: st.color, text_trim: .Cap }))
     }
 }
 
@@ -93,20 +92,26 @@ fn icon_btn(mut v: ui.View<Msg>, t: Ink, key: str, symbol: str, label: str, name
         v.row("face", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: st.pad }) }) { mut v =>
             v.decorative()
             v.icon("icon", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 1u8 })
-            if label != "" { text(mut v, "label", label, sans(13.0), if on { t.paper } else { t.text }) }
+            if label != "" { ink.label(mut v, "label", label, sans(13.0), t.text) }
         }
     }
 }
 
+// Text that wraps at the font's own line box.
 fn text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
     v.text(key, value, v.style(ui.Style { font, color: .Some(ink) }))
+}
+
+// One line, centred on its capitals, so mixed faces in a row share an optical centre.
+fn label(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
+    v.text(key, value, v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
 }
 
 // One line that never wraps. The row clips anything that does not fit.
 fn line_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
     let w = std.f32.ceil(v.measure_text(value, font)) + 1.0
     v.row(key, ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        v.text_box("text", value, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+        v.text_box("text", value, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
     }
 }
 
@@ -123,40 +128,86 @@ fn ellipsize(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32) -> str 
     "${out.trim_end()}…"
 }
 
-// Text wrapped by measured words into at most `max` lines. Text that does
-// not fit ends the last line with an ellipsis.
-fn clamp_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color, width: f32, max: u64) {
-    let words = std.text.split_whitespace(value)
-    let lines: Vec<str> = []
-    let line = ""
-    let cut = false
-    for word in words {
-        let next = if line == "" { word.clone() } else { "$line $word" }
-        if line != "" && v.measure_text(next, font) > width {
-            if lines.len() + 1 == max { cut = true; break }
-            lines.push(move line)
-            line = word.clone()
-        } else { line = move next }
-    }
-    if cut {
-        // Drop words from the end until the line and its ellipsis fit.
-        let kept = std.text.split_whitespace(line)
-        let n = kept.len()
-        line = "${line}…"
-        while n > 1 && v.measure_text(line, font) > width {
-            n -= 1
-            line = ""
-            for k in 0..n { line = if k == 0 { kept[0].clone() } else { "$line ${kept[k]}" } }
-            if line.ends_with(",") || line.ends_with(";") || line.ends_with(":") { line = line[0..line.len() - 1].clone() }
-            line = "${line}…"
+// `value` broken by measured words into at most `max` lines. Text that does not
+// fit ends the last line with an ellipsis; a word wider than a line is split.
+fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u64) -> Vec<str> {
+    let words: Vec<str> = []
+    for word in std.text.split_whitespace(value) {
+        if v.measure_text(word, font) <= width { words.push(word.clone()); continue }
+        let chars: Vec<u32> = []
+        for c: u32 in word.chars() { chars.push(c) }
+        let at = 0u64
+        while at < chars.len() {
+            let piece = ""
+            let n = at
+            while n < chars.len() {
+                let next = piece.clone()
+                next.push_char(std.text.Char(chars[n]))
+                if n > at && v.measure_text(next, font) > width { break }
+                piece = move next
+                n += 1
+            }
+            // Never leave one or two letters alone on the next line.
+            let rest = chars.len() - n
+            if rest > 0 && rest < 4 && n > at + 5 {
+                n -= 4 - rest
+                piece = ""
+                for k in at..n { piece.push_char(std.text.Char(chars[k])) }
+            }
+            words.push(move piece)
+            at = n
         }
     }
-    if line != "" { lines.push(move line) }
-    // Whole text keeps its own name; cut lines are only drawn, and the caller names the whole.
-    if !cut { text(mut v, key, value, font, ink); return }
-    v.col(key, ui.Box {}) { mut v =>
-        for i in 0..lines.len() { line_text(mut v, "line$i", lines[i], font, ink); v.decorative() }
+    let lines: Vec<str> = []
+    let line = ""
+    for i in 0..words.len() {
+        let next = if line == "" { words[i].clone() } else { "$line ${words[i]}" }
+        if line == "" || v.measure_text(next, font) <= width { line = move next; continue }
+        if lines.len() + 1 == max {
+            // Drop words from the end until the line and its ellipsis fit.
+            let kept = std.text.split_whitespace(line)
+            let n = kept.len()
+            let short = "$line…"
+            while n > 1 && v.measure_text(short, font) > width {
+                n -= 1
+                let head = std.text.join(kept[0..n].to_vec(), " ")
+                if head.ends_with(",") || head.ends_with(";") || head.ends_with(":") { head = head[0..head.len() - 1].clone() }
+                short = "$head…"
+            }
+            lines.push(if v.measure_text(short, font) > width { ellipsize(mut v, line, font, width) } else { move short })
+            return lines
+        }
+        lines.push(move line)
+        line = words[i].clone()
     }
+    if line != "" { lines.push(move line) }
+    lines
+}
+
+// The whole-point pitch of a wrapped title. Arabic, Hebrew and other tall
+// scripts reach further from the baseline than Latin does.
+fn pitch(value: str, font: ui.Font, lead: f32) -> f32 {
+    let tall = false
+    for c: u32 in value.chars() { if c >= 0x590u32 && c < 0x2000u32 { tall = true; break } }
+    std.f32.round(font.size_pt * (if tall { std.num.max(lead, 1.6) } else { lead }))
+}
+
+// Text as lines of a fixed pitch. Blood UI draws wrapped text at the font's own
+// line box, about 1.57 em for Literata, which is too loose for titles.
+fn lines_text(mut v: ui.View<Msg>, key: str, value: str, lines: Vec<str>, font: ui.Font, ink: ui.Color, lead: f32) {
+    let h = pitch(value, font, lead)
+    v.col(key, ui.Box {}) { mut v =>
+        v.describe(0u8, value)
+        for i in 0..lines.len() {
+            v.text_box("line$i", lines[i], .Fill, .Fixed(h), v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
+            v.decorative()
+        }
+    }
+}
+
+fn clamp_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color, width: f32, max: u64) {
+    let lines = wrap_lines(mut v, value, font, width, max)
+    lines_text(mut v, key, value, lines, font, ink, 1.3)
 }
 
 // Words in two fonts, wrapped together by measure: `lead` in `a`, then
@@ -202,13 +253,19 @@ fn heading(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Col
     v.describe_heading()
 }
 
+// A heading that stays on one line, centred on its capitals.
+fn title(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
+    label(mut v, key, value, font, ink)
+    v.describe_heading()
+}
+
 // Monospace capitals, the label style of every Ink section.
 fn caps(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
-    text(mut v, key, value.upper(), mono(11.0), ink)
+    label(mut v, key, value.upper(), mono(11.0), ink)
 }
 
 fn small_caps(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
-    text(mut v, key, value.upper(), mono(10.0), ink)
+    label(mut v, key, value.upper(), mono(10.0), ink)
 }
 
 // The heavy Ink rule: 3 pt, or 1 pt with Fine rules.
@@ -245,6 +302,12 @@ fn section(mut v: ui.View<Msg>, t: Ink, key: str, title: str, count: str) {
     }
 }
 
+// The name of a shortcut on this platform: ⌘O on the Mac, Ctrl O elsewhere.
+fn shortcut(key: str, shift: bool) -> str {
+    if std.os.linux() { return "Ctrl ${if shift { "Shift " } else { "" }}$key" }
+    "${if shift { "⇧" } else { "" }}⌘$key"
+}
+
 // A keyboard hint such as ⌘O.
 fn kbd(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
     plate(mut v, key, label, .Hug, .Hug, ui.Style {
@@ -269,17 +332,17 @@ fn badge(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
     })
 }
 
-// A segmented control: 1.5 pt ink frame, the chosen option inverted.
+// A segmented control: a 1 pt ink frame, the chosen option inverted.
 fn seg(mut v: ui.View<Msg>, t: Ink, key: str, labels: Vec<str>, commands: Vec<str>, current: str, enabled: bool) {
-    let frame = v.style(ui.Style { border_w: 1.5, border: .Some(t.text), radius: t.radius, opacity: if enabled { 1.0 } else { 0.45 }, clip_children: true })
-    v.row(key, ui.Box { w: .Hug, style: frame, pad: ui.Insets.all(1.5) }) { mut v =>
+    let frame = v.style(ui.Style { border_w: 1.0, border: .Some(t.text), radius: t.radius, opacity: if enabled { 1.0 } else { 0.45 }, clip_children: true })
+    v.row(key, ui.Box { w: .Hug, style: frame, pad: ui.Insets.all(1.0) }) { mut v =>
         for i in 0..labels.len() {
             if i > 0 { v.rect("sep$i", ui.Box { w: .Fixed(1.0), h: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(t.text) }) }); v.decorative() }
             let on = labels[i] == current
             let on_style = ui.Style {
                 bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
                 pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
-                font: sans(13.0), pad: ui.Insets.xy(11.0, 4.0), text_align: .Some(.Center), animate: true,
+                font: sans(13.0), pad: ui.Insets.xy(11.0, 4.0), text_align: .Some(.Center), text_trim: .Cap, animate: true,
             }
             let st = v.style(on_style)
             if enabled && !on && commands[i] != "" {
@@ -299,7 +362,7 @@ fn chip(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, on: boo
         bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
         pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
         border_w: 1.0, border: .Some(if on { t.text } else { t.line }), font: sans(13.0),
-        pad: ui.Insets.xy(10.0, 3.0), radius: t.radius,
+        pad: ui.Insets.xy(10.0, 3.0), text_trim: .Cap, radius: t.radius,
     })
     v.button_box(key, label, .Hug, .Fixed(26.0), v.style(ring(t, v.scope_id().child(key), v.lookup_style(st))), .Act(command.clone()))
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
@@ -314,11 +377,13 @@ fn meter(mut v: ui.View<Msg>, t: Ink, key: str, fraction: f64, width: f32) {
     v.describe_u64(0u8, (f * 100.0 + 0.5).to_u64())
 }
 
-// A text field: hairline frame and a 2 pt ink underline, accent caret.
-fn field(mut v: ui.View<Msg>, t: Ink, key: str, hint: str, value: str, second: bool) {
+// A text field: hairline frame and a 2 pt ink underline, accent caret. The hint
+// is muted, or hidden when a visible label over the field already says it.
+fn field(mut v: ui.View<Msg>, t: Ink, key: str, hint: str, value: str, second: bool, labelled: bool) {
     v.col(key, ui.Box {}) { mut v =>
+        let ink = if value != "" { t.text } else if labelled { ui.Color.clear() } else { t.muted }
         let style = v.style(ui.Style {
-            bg: .Some(t.paper), color: .Some(t.text), border: .Some(t.line), border_w: 1.0, radius: t.radius,
+            bg: .Some(t.paper), color: .Some(ink), border: .Some(t.line), border_w: 1.0, radius: t.radius,
             pad: ui.Insets.xy(9.0, 3.0), caret_ink: .Some(t.accent), font: sans(13.0),
         })
         if second { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Extra(move x)) }

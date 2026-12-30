@@ -55,23 +55,24 @@ fn Shelved.command(b: Shelved) -> str { b.command.clone() }
 fn rail(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     v.col("rail", ui.Box { w: .Fixed(RAIL_W), h: .Fill }) { mut v =>
-        v.scroll("nav", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 18.0, bottom: 8.0 } }) { mut v =>
-            v.col("brand", ui.Box { pad: ui.Insets { left: 18.0, right: 18.0, top: 0.0, bottom: 14.0 } }) { mut v =>
-                heading(mut v, "name", "Sanguine", serif_bold(26.0, 1.0), t.accent)
+        v.scroll("nav", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: TITLE_TOP, bottom: 8.0 } }) { mut v =>
+            // 2 pt lower than the screen title's box, so 26 pt and 32 pt capitals stand on one baseline.
+            // The first row then starts level with the rule under the title.
+            v.row("brand", ui.Box { h: .Fixed(TITLE_BAR + TITLE_GAP), pad: ui.Insets { left: 18.0, right: 18.0, top: 2.0, bottom: TITLE_GAP - 2.0 }, align: .Center }) { mut v =>
+                title(mut v, "name", "Sanguine", serif_bold(26.0, 1.0), t.accent)
             }
-            let count = "${m.books.len()}"
-            for name in SHELVES { nav_row(mut v, t, name, if name == "Reading" || count == "0" { "" } else { count }, "view $name", m.screen == name) }
+            for name in SHELVES { nav_row(mut v, t, name, "", "view $name", m.screen == name) }
             nav_group(mut v, t, "journal", "Journal")
             for name in ["Journal", "Statistics"] { nav_row(mut v, t, name, "", "view $name", m.screen == name) }
             nav_group(mut v, t, "server", "Library server")
-            for name in ["Server", "Devices", "Agents"] { nav_row(mut v, t, name, if name == "Devices" { "⇧⌘D" } else { "" }, "view $name", m.screen == name) }
+            for name in ["Server", "Devices", "Agents"] { nav_row(mut v, t, name, if name == "Devices" { shortcut("D", true) } else { "" }, "view $name", m.screen == name) }
             nav_group(mut v, t, "review", "Review")
             for name in ["Jackets", "Paths"] { nav_row(mut v, t, name, "", "view $name", m.screen == name) }
         }
         v.col("tools", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 12.0 } }) { mut v =>
-            nav_row(mut v, t, "Add books…", "⌘O", "panel Import", m.panel == "Import")
+            nav_row(mut v, t, "Add books…", shortcut("O", false), "panel Import", m.panel == "Import")
             nav_row(mut v, t, "Appearance", "", "appearance", m.panel == "Appearance")
-            nav_row(mut v, t, "Sync now", "⌘R", "sync", false)
+            nav_row(mut v, t, "Sync now", shortcut("R", false), "sync", false)
         }
     }
 }
@@ -83,16 +84,15 @@ fn nav_group(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
     }
 }
 
-// A full-width rail row with a count or a key hint on the right.
+// A full-width rail row with a key hint on the right.
 fn nav_row(mut v: ui.View<Msg>, t: Ink, label: str, hint: str, command: str, on: bool) {
     let st = ring(t, v.scope_id().child(label), Look.Nav.style(t, on))
     v.row(label, ui.Box { h: .Fixed(31.0), align: .Center, gap: 8.0, style: v.style(st) }) { mut v =>
         v.on_click(.Act(command.clone()))
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
-        text(mut v, "label", label, sans(13.0), if on { t.paper } else { t.text })
+        ink.label(mut v, "label", label, sans(13.0), if on { t.paper } else { t.text })
         v.space()
-        if hint.starts_with("⌘") || hint.starts_with("⇧") { kbd(mut v, t, "hint", hint) }
-        else if hint != "" { text(mut v, "count", hint, mono(11.0), if on { t.paper } else { t.muted }); v.decorative() }
+        if hint != "" { kbd(mut v, t, "hint", hint) }
     }
 }
 
@@ -104,15 +104,15 @@ fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
         rail(mut v, t, s)
         vrule(mut v, t, "rail-edge")
         v.col("main", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            v.col("top", ui.Box { pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: 20.0, bottom: 0.0 } }) { mut v =>
-                v.row("bar", ui.Box { align: .Center, gap: 12.0, h: .Fixed(40.0) }) { mut v =>
-                    heading(mut v, "heading", if shelf(m) { "Library" } else { m.screen }, serif_bold(32.0, 1.0), t.accent)
+            v.col("top", ui.Box { pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: TITLE_TOP, bottom: 0.0 } }) { mut v =>
+                v.row("bar", ui.Box { align: .Center, gap: 12.0, h: .Fixed(TITLE_BAR) }) { mut v =>
+                    title(mut v, "heading", if shelf(m) { "Library" } else { m.screen }, serif_bold(32.0, 1.0), t.accent)
                     v.space()
                     if m.panel == "" && shelf(m) && (m.books.len() > 0 || s.filter != "") {
-                        v.col("filter", ui.Box { w: .Fixed(230.0) }) { mut v => field(mut v, t, "search", "Title or author", m.input, false) }
+                        v.col("filter", ui.Box { w: .Fixed(230.0) }) { mut v => field(mut v, t, "search", "Title or author", m.input, false, false) }
                     } else if m.panel == "" && !shelf(m) { controls(mut v, t, m, m.screen != "Statistics" && m.screen != "Journal", "actions") }
                 }
-                v.spacer("gap", .Fill, .Fixed(12.0))
+                v.spacer("gap", .Fill, .Fixed(TITLE_GAP))
                 rule(mut v, t, "rule")
                 // Choices such as the jacket filters sit under the rule, one row each.
                 let choices = m.panel == "" && !shelf(m) && has_choices(m)
@@ -130,7 +130,7 @@ fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
 fn shelves(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     let books = shelved(s)
-    v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: 26.0, bottom: 60.0 } }) { mut v =>
+    v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: 22.0, bottom: 60.0 } }) { mut v =>
         if books.is_empty() {
             if s.filter != "" { text(mut v, "none", "No books match “${s.filter}”.", sans(13.0), t.muted) } else { empty_library(mut v, t) }
             return
@@ -153,19 +153,15 @@ fn shelves(mut v: ui.View<Msg>, t: Ink, s: State) {
             if !remote.is_empty() { tiles(mut v, t, s, "remote", "On the server", remote, 118.0, width) }
             return
         }
-        v.col("all", ui.Box { gap: 14.0 }) { mut v =>
-            v.col("head", ui.Box { gap: 6.0 }) { mut v =>
-                v.row("line", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    caps(mut v, "title", "All books · ${books.len()}", t.text)
-                    v.describe_heading()
-                    v.space()
-                    seg(mut v, t, "view", ["Covers", "Index"], ["view Covers", "view Index"], m.screen, true)
-                }
-                hair(mut v, t, "rule")
-            }
-            v.row("sort", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        v.col("all", ui.Box { gap: 16.0, max_w: if m.screen == "Index" { TABLE_MAX } else { 0.0 } }) { mut v =>
+            v.row("head", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                caps(mut v, "title", "All books", t.text)
+                v.describe_heading()
+                v.spacer("n", .Fixed(4.0), .Fixed(1.0))
+                caps(mut v, "count", "${books.len()}", t.muted)
+                v.space()
                 caps(mut v, "label", "Sort", t.muted)
-                v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+                v.spacer("gap", .Fixed(4.0), .Fixed(1.0))
                 for sort in ["Recent","Title","Author","Progress"] { chip(mut v, t, sort, sort, "sort $sort", m.sort == sort) }
             }
             if m.screen == "Covers" { grid(mut v, t, s, books, width) } else { index(mut v, t, s, books) }
@@ -185,9 +181,9 @@ fn empty_library(mut v: ui.View<Msg>, t: Ink) {
         v.col("card", ui.Box { w: .Fixed(460.0), gap: 12.0, align: .Center }) { mut v =>
             heading(mut v, "title", "No books yet", serif_bold(30.0, 1.1), t.text)
             v.row("hint", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                text(mut v, "a", "Add an EPUB with", sans(13.0), t.muted)
-                kbd(mut v, t, "key", "⌘O")
-                text(mut v, "b", "or drop it on this window.", sans(13.0), t.muted)
+                label(mut v, "a", "Add an EPUB with", sans(13.0), t.muted)
+                kbd(mut v, t, "key", shortcut("O", false))
+                label(mut v, "b", "or drop it on this window.", sans(13.0), t.muted)
             }
             v.text_box("copy", "Sanguine keeps an unchanged copy and remembers your place.", .Fill, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted), text_align: .Some(.Center) }))
             v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
@@ -206,17 +202,19 @@ fn continue_card(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
                 v.describe(0u8, "Open ${b.title}")
                 cover(mut v, t, s, b, 150.0)
             }
-            v.col("about", ui.Box { gap: 6.0, max_w: 560.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 2.0, bottom: 0.0 } }) { mut v =>
+            v.col("about", ui.Box { gap: 6.0, max_w: 560.0 }) { mut v =>
                 caps(mut v, "author", b.author, t.muted)
-                heading(mut v, "title", b.title, serif_bold(if s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0 < 480.0 { 26.0 } else { 34.0 }, 1.08), t.text)
-                v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+                let room = std.num.min(560.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)
+                let font = serif_bold(if room < 480.0 { 26.0 } else { 34.0 }, 1.08)
+                let lines = wrap_lines(mut v, b.title, font, room, 3)
+                lines_text(mut v, "title", b.title, lines, font, t.text, 1.25)
                 // Where you are: the chapter and its first words, as the prototype shows them.
                 let pct = "${(100.0*b.fraction+0.5).to_u64()}% read"
                 if s.ui.place_digest == b.digest && s.ui.place_words != "" {
                     let width = std.num.min(560.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)
                     two_fonts(mut v, "where", "${s.ui.place_label} ·", serif(17.0, 1.5), "“${s.ui.place_words}”", serif_italic(17.0, 1.5), t.text, width)
                 } else { text(mut v, "where", pct, serif(17.0, 1.5), t.text) }
-                text(mut v, "from", "Your place · on this Mac · ${ago(b.opened, s.ui.today)}", sans(13.0), t.muted)
+                text(mut v, "from", "Your place · on this device · ${ago(b.opened, s.ui.today)}", sans(13.0), t.muted)
                 v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
                 meter(mut v, t, "meter", b.fraction, std.num.max(120.0, std.num.min(420.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)))
                 v.spacer("gap3", .Fixed(1.0), .Fixed(8.0))
@@ -249,14 +247,15 @@ fn ago(stamp: str, today: str) -> str {
 }
 
 fn tiles(mut v: ui.View<Msg>, t: Ink, s: State, key: str, title: str, books: Vec<Shelved>, tile: f32, width: f32) {
-    v.col(key, ui.Box { gap: 12.0 }) { mut v =>
+    v.col(key, ui.Box { gap: 14.0 }) { mut v =>
         section(mut v, t, "head", title, "${books.len()}")
         let per = std.num.max(1u64, ((width + 22.0) / (tile + 22.0)).to_u64())
         v.col("rows", ui.Box { gap: 22.0 }) { mut v =>
             let i = 0u64
             while i < books.len() {
+                let h = has_status(books, i, std.num.min(i + per, books.len()))
                 v.row_ix(i, ui.Box { gap: 22.0 }) { mut v =>
-                    for j in i..std.num.min(i + per, books.len()) { book_tile(mut v, t, s, books[j], tile, j) }
+                    for j in i..std.num.min(i + per, books.len()) { book_tile(mut v, t, s, books[j], tile, j, h) }
                 }
                 i += per
             }
@@ -267,63 +266,67 @@ fn tiles(mut v: ui.View<Msg>, t: Ink, s: State, key: str, title: str, books: Vec
 // Covers: a grid of 2:3 jackets that fills the width, at least 128 pt each.
 fn grid(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>, width: f32) {
     let per = std.num.max(1u64, ((width + 22.0) / (128.0 + 22.0)).to_u64())
-    let tile = std.num.min(190.0, (width - 22.0 * (per - 1).to_f32()) / per.to_f32())
+    let tile = std.f32.floor(std.num.min(190.0, (width - 22.0 * (per - 1).to_f32()) / per.to_f32()))
     v.col("covers", ui.Box { gap: 26.0 }) { mut v =>
         let i = 0u64
         while i < books.len() {
+            let h = has_status(books, i, std.num.min(i + per, books.len()))
             v.row_ix(i, ui.Box { gap: 22.0 }) { mut v =>
-                for j in i..std.num.min(i + per, books.len()) { book_tile(mut v, t, s, books[j], tile, j) }
+                for j in i..std.num.min(i + per, books.len()) { book_tile(mut v, t, s, books[j], tile, j, h) }
             }
             i += per
         }
     }
 }
 
-fn book_tile(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved, w: f32, i: u64) {
+// Whether any book in one row of tiles has a status, so the row keeps one line for all.
+fn has_status(books: Vec<Shelved>, from: u64, to: u64) -> bool {
+    for i in from..to { if books[i].state != "local" || books[i].started { return true } }
+    false
+}
+
+// A jacket, its status on one line level with its neighbours', then the title and author.
+fn book_tile(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved, w: f32, i: u64, status: bool) {
     let command = b.command()
-    v.col_ix(i, ui.Box { w: .Fixed(w), gap: 0.0, style: v.style(ring(t, v.scope_id().index(i), ui.Style {})) }) { mut v =>
+    v.col_ix(i, ui.Box { w: .Fixed(w), style: v.style(ring(t, v.scope_id().index(i), ui.Style {})) }) { mut v =>
         if command != "" { v.on_click(.Act(command.clone())) }
         v.describe(0u8, "${b.title}, ${b.author}. ${b.line()}")
         cover(mut v, t, s, b, w)
-        v.spacer("gap", .Fixed(1.0), .Fixed(9.0))
-        // Reserve three title lines and one author line across the row.
-        v.col("caption", ui.Box { h: .Fixed(86.0) }) { mut v =>
-            clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, w, 3)
-            clamp_text(mut v, "author", b.author, sans(12.0), t.muted, w, 1)
+        if status {
+            v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+            v.row("state", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => if b.state != "local" || b.started { status_line(mut v, t, b, w) } }
         }
-        v.spacer("gap2", .Fixed(1.0), .Fixed(5.0))
-        status_line(mut v, t, b, w)
+        v.spacer("gap2", .Fixed(1.0), .Fixed(if status { 4.0 } else { 9.0 }))
+        clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, w, 3)
+        clamp_text(mut v, "author", b.author, sans(12.0), t.muted, w, 1)
     }
 }
 
+// Where a book stands, on one line: a meter and its percentage, or a server state and its action.
 fn status_line(mut v: ui.View<Msg>, t: Ink, b: Shelved, w: f32) {
-    v.row("status", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+    v.row("status", ui.Box { w: .Fixed(w), gap: 6.0, align: .Center }) { mut v =>
         if b.state == "downloading" { ui.kit.spinner(mut v, "spin", 10.0, t.accent) }
         if b.state == "failed" { badge(mut v, t, "line", b.short()) }
         else if b.state == "remote" || b.state == "downloading" {
-            // The state and its action on one line. The action stays whole; a narrow
-            // tile cuts the state instead.
+            // The action stays whole; a narrow tile cuts the state instead.
             let font = sans(11.0)
-            let room = w - v.measure_text("· ${b.button}", sans_strong(11.0)) - 6.0 - (if b.state == "downloading" { 16.0 } else { 0.0 })
+            let strong = sans_strong(11.0)
+            let room = w - v.measure_text("· ${b.button}", strong) - 6.0 - (if b.state == "downloading" { 16.0 } else { 0.0 })
             // The longest whole phrase that fits; the spinner alone says a download runs.
             let state = ""
             for phrase in (if b.state == "remote" { [b.short(), "On server"] } else { [b.short(), ""] }) {
                 if v.measure_text(phrase, font) <= room { state = phrase.clone(); break }
             }
-            let action = if state == "" { b.button.clone() } else { "· ${b.button}" }
-            v.row("words", ui.Box { w: .Hug, gap: 4.0, align: .Baseline }) { mut v =>
-                if state != "" {
-                    let sw = std.f32.ceil(v.measure_text(state, font)) + 1.0
-                    v.text_box("line", state, .Fixed(sw), .Hug, v.style(ui.Style { font, color: .Some(if b.state == "remote" { t.accent } else { t.muted }) }))
-                }
-                let aw = std.f32.ceil(v.measure_text(action, sans_strong(11.0))) + 1.0
-                v.text_box("action", action, .Fixed(aw), .Hug, v.style(ui.Style { font: sans_strong(11.0), color: .Some(t.accent) }))
-            }
+            if state != "" { label(mut v, "line", "$state ·", font, t.muted) }
+            label(mut v, "action", b.button, strong, t.accent)
         }
-        else { line_text(mut v, "line", b.short().upper(), mono(10.0), t.muted) }
+        else if b.started {
+            meter(mut v, t, "meter", b.fraction, w - 34.0)
+            v.row("percent", ui.Box { w: .Fixed(28.0), justify: .End }) { mut v => label(mut v, "n", "${(100.0*b.fraction+0.5).to_u64()}%", mono(10.0), t.muted) }
+        }
+        else { label(mut v, "line", b.short().upper(), mono(10.0), t.muted) }
         v.decorative()
     }
-    if b.state == "local" && b.started { v.spacer("gap", .Fixed(1.0), .Fixed(4.0)); meter(mut v, t, "meter", b.fraction, std.num.min(w, 118.0)) }
 }
 
 // A jacket: the book's own cover, or an Ink typographic jacket when it has none.
@@ -359,17 +362,21 @@ fn type_jacket(mut v: ui.View<Msg>, t: Ink, b: Shelved, w: f32, h: f32) {
     }
 }
 
+// The first author's last name. Editors and translators follow a semicolon or a comma.
 fn last_name(author: str) -> str {
-    let parts = std.text.split_whitespace(author)
+    let first = author.clone()
+    for mark in [";", ","] { first = first[0..(first.find(mark) ?? first.len())].trim().clone() }
+    let parts = std.text.split_whitespace(first)
     if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
 }
 
 // Index: a table with the same columns as the prototype.
 fn index(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>) {
     let tracks = [ui.GridTrack.Fr { n: 3.0 }, ui.GridTrack.Fr { n: 2.0 }, ui.GridTrack.Fr { n: 1.6 }]
+    let column = (std.num.min(TABLE_MAX, main_width(s)) - 32.0) * 3.0 / 6.6
     v.col("index", ui.Box {}) { mut v =>
-        v.grid("head", ui.Box { gap: 8.0, pad: ui.Insets.xy(8.0, 6.0) }, tracks) { mut v =>
-            for h in ["Title", "Author", "Status"] { caps(mut v, h, h, t.text) }
+        v.grid("head", ui.Box { gap: 16.0, pad: ui.Insets.xy(0.0, 6.0) }, tracks) { mut v =>
+            for h in ["Title", "Author", "Status"] { caps(mut v, h, h, t.muted) }
         }
         rule(mut v, t, "rule")
         for i in 0..books.len() {
@@ -379,11 +386,10 @@ fn index(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>) {
             v.col_ix(i, ui.Box { style: st }) { mut v =>
                 if command != "" { v.on_click(.Act(command.clone())) }
                 v.describe(0u8, "${b.title}, ${b.author}. ${b.line()}")
-                v.grid("cells", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 9.0) }, tracks) { mut v =>
-                    text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text)
-                    // Literata's taller line box puts its baseline lower; drop the other cells to meet it.
-                    v.col("author", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 3.0, bottom: 0.0 } }) { mut v => text(mut v, "name", b.author, sans(13.0), t.muted) }
-                    v.col("state", ui.Box { gap: 4.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 5.0, bottom: 0.0 } }) { mut v => status_line(mut v, t, b, 96.0) }
+                v.grid("cells", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 9.0) }, tracks) { mut v =>
+                    clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, column, 3)
+                    clamp_text(mut v, "author", b.author, sans(13.0), t.muted, column * 2.0 / 3.0, 2)
+                    status_line(mut v, t, b, 168.0)
                 }
                 hair(mut v, t, "line")
             }
