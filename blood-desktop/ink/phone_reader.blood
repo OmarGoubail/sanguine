@@ -72,8 +72,24 @@ fn phone_foot(mut v: ui.View<Msg>, t: Ink, s: State) {
 // chapter's pages, or (0, 0) before the counts arrive or in Scroll.
 fn State.chapter_page(s: State) -> (u64, u64) {
     let r = s.r
+    if r.total == 0 || r.pages.is_empty() || r.layout.style.flow == "Scroll" { return (0u64, 0u64) }
     let of = r.chapter_pages()
-    if of == 0 || r.pages.is_empty() || r.layout.style.flow == "Scroll" { return (0u64, 0u64) }
+    // Before the first heading, such as on a cover, the pages up to it count
+    // as one section, as "pages left" counts them.
+    if of == 0 && r.current < 0 {
+        let here = r.page_index(r.pages[0].spine, offset(r.pages[0].progress))
+        let end = r.total
+        for h in r.toc {
+            if h.spine < 0 || h.position < 0 { continue }
+            let spine = h.spine.to_u64()
+            let at = r.page_index(spine, h.position)
+            // A heading part way down a page leaves that page to the section.
+            let starts_page = spine < r.starts.len() && r.starts[spine].contains(h.position.to_u64())
+            end = std.num.min(end, if starts_page || at == 0 { at } else { at + 1 })
+        }
+        return if end > here { (here + 1, end) } else { (0u64, 0u64) }
+    }
+    if of == 0 { return (0u64, 0u64) }
     let h = r.toc[r.current.to_u64()]
     let first = r.page_index(h.spine.to_u64(), h.position)
     let here = r.page_index(r.pages[0].spine, offset(r.pages[0].progress))
