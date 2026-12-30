@@ -24,6 +24,9 @@ struct IosApp {
 
 // The keyboard may grow a field to this many bytes.
 const IOS_FIELD_BYTES: u32 = 1024
+// The bit of an event's requests that asks the host for the Files picker.
+// The host clears it before the adapter reads the rest.
+const IOS_PICK: u32 = 2147483648u32
 // An event that runs an app command, such as "jump 4", for automation and
 // timing. "edit TEXT" types TEXT into the search or filter, and "state"
 // prints where the reader is.
@@ -153,6 +156,7 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
         let s = State { root: move root, db: move db }
         s.m.font = std.os.env("SANGUINE_FONT") ?? ""
         s.m.screen = s.db.settings.view.clone()
+        s.phone.files = true
         for path in std.text.split(std.os.env("SANGUINE_IMPORT") ?? "", "\n") { if path != "" { s.pending.push("import $path") } }
         if s.pending.is_empty() { s.pending.push("init") }
         let theme = if palette_dark(s.db.settings.palette()) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
@@ -242,6 +246,7 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         app.surf.frame_with(app.s, h, draw)
         let editing = app.surf.window.field_route(app.surf.window.focused()) is .Some(_)
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
+        if app.s.phone.pick { app.s.phone.pick = false; flags = flags | IOS_PICK }
         if mail_busy(app.mail) { flags = flags | ui.ios.REQ_WANTS_FRAME }
         std.hot.box_put(h, move app)
         flags

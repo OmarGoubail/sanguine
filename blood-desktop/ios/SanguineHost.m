@@ -3,12 +3,17 @@
 // adapter next to this file. It is included here so these calls can borrow the
 // surface that is running an event, as the adapter's own calls do.
 #import "BloodApp.h"
-// The adapter opens the app. Its call is renamed so the workers start with it.
+// The adapter opens the app and sends it events. Its calls are renamed so the
+// workers start with the app and the app can ask for the Files picker.
 static __typeof__(blood_ios_open) sanguine_open;
+static __typeof__(blood_ios_event) sanguine_event;
 #define blood_ios_open sanguine_open
+#define blood_ios_event sanguine_event
 #import "BloodViewController.m"
 #undef blood_ios_open
+#undef blood_ios_event
 #include <errno.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // Page counts, sync and downloads each run on their own thread until the app
 // closes; blood_ios_work returns then. Secondary threads get 512 KB of stack
@@ -167,6 +172,51 @@ static BloodSurface *findSurface(UIView *view) {
     return nil;
 }
 
+// The app asks for the Files picker with this bit of an event's requests. The
+// adapter reads the bits above 8 as the field size, so it never sees it.
+enum { PickFiles = 1u << 31 };
+
+static UIViewController *sanguine_root(void) {
+    UIWindowScene *scene = (UIWindowScene *)UIApplication.sharedApplication.connectedScenes.allObjects.firstObject;
+    return scene.windows.firstObject.rootViewController;
+}
+
+@interface SanguinePicker : NSObject <UIDocumentPickerDelegate>
+@end
+
+@implementation SanguinePicker
+// The picker hands over copies, which the library copies again. The app opens
+// the last book it adds.
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    (void)controller;
+    BloodSurface *surface = findSurface(sanguine_root().view);
+    for (NSURL *url in urls) {
+        NSString *command = [@"import " stringByAppendingString:url.path];
+        [surface send:Command mods:0 a:0 b:0 text:[command dataUsingEncoding:NSUTF8StringEncoding]];
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+}
+@end
+
+static void sanguine_pick(void) {
+    static SanguinePicker *delegate;
+    if (!delegate) delegate = [SanguinePicker new];
+    UIViewController *root = sanguine_root();
+    if (!root || root.presentedViewController) return;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeEPUB] asCopy:YES];
+    picker.allowsMultipleSelection = YES;
+    picker.delegate = delegate;
+    [root presentViewController:picker animated:YES completion:nil];
+}
+
+static uint32_t sanguine_event(uint64_t h, uint32_t kind, uint32_t mods, int32_t a, int32_t b, uint64_t now, bool reduce,
+                               const uint8_t *text, size_t len) {
+    uint32_t requests = blood_ios_event(h, kind, mods, a, b, now, reduce, text, len);
+    // Present after this event returns, outside the adapter's event call.
+    if (requests & PickFiles) dispatch_async(dispatch_get_main_queue(), ^{ sanguine_pick(); });
+    return requests & ~(uint32_t)PickFiles;
+}
+
 static double percentile(NSArray<NSNumber *> *values, double p) {
     if (!values.count) return 0;
     NSArray *sorted = [values sortedArrayUsingSelector:@selector(compare:)];
@@ -302,6 +352,17 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
     if (wait.doubleValue > 0) {
         _bench = [SanguineBench new];
         [_bench after:wait.doubleValue run:^{ [self.bench run]; }];
+    }
+    // SANGUINE_COMMANDS sends app commands, one per line, 3 s after launch, so
+    // a script can show a state such as "browse" for a screenshot.
+    NSString *commands = NSProcessInfo.processInfo.environment[@"SANGUINE_COMMANDS"];
+    if (commands.length) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            BloodSurface *surface = findSurface(window);
+            for (NSString *line in [commands componentsSeparatedByString:@"\n"]) {
+                if (line.length) [surface send:Command mods:0 a:0 b:0 text:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            }
+        });
     }
 }
 @end

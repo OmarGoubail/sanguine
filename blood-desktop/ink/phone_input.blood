@@ -25,6 +25,8 @@ struct Phone {
     anchor: i64 = -1, anchor_end: i64 = -1,
     // The library's title filter is open.
     search: bool = false,
+    // The host shows the Files picker, and "browse" asks it to.
+    files: bool = false, pick: bool = false,
 }
 
 fn State.phone_mode(s: State) -> bool { s.width < PHONE_WIDTH }
@@ -53,7 +55,7 @@ fn phone_touch(mut s: State, arg: str) -> bool needs { std.sys.Fs, std.sys.Env, 
     match a[0] {
         "start" => {
             if n.len() < 3 { return false }
-            s.phone = Phone { dpr: s.phone.dpr, text: s.phone.text, search: s.phone.search, touch: true,
+            s.phone = Phone { dpr: s.phone.dpr, text: s.phone.text, search: s.phone.search, files: s.phone.files, touch: true,
                 page: n[0].to_u64(), x: n[1], y: n[2], lx: n[1], ly: n[2], ns: now }
             false
         },

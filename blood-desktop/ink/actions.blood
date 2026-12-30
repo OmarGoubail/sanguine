@@ -96,6 +96,10 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
                 if dropped.digest == "" { return false }
                 if dropped.items > 1 { return true }
                 d = dropped.digest
+            } else if op == "browse" && s.phone.files {
+                // The host picks the file and sends it back as "import PATH".
+                s.phone.pick = true
+                return false
             } else if op == "browse" || op == "import" {
                 let typed = if op == "browse" { "" } else if arg == "" { s.m.input.trim().clone() } else { arg.clone() }
                 let path = if typed == "" { choose_file()? } else { move typed }
