@@ -137,6 +137,8 @@ fn jacket_view(mut m: Model,r: ReviewState,books: Vec<Book>,theme: str) {
         else { m.controls.push(["","Skip all","review skipAll"]) }
     }
     if !preview && shown.is_empty() && r.message == "" { m.rows.push(["No jackets here","","Agent drafts wait for your approval. The original stays with the book."]) }
-    m.controls.push([theme.clone(),"Blood","theme Blood","Ink","theme Ink","Linen","theme Linen"])
-    m.controls.push([theme.clone(),"Sage","theme Sage","Slate","theme Slate","Ember","theme Ember","Night","theme Night"])
+    // Jacket themes, as one row of options.
+    let themes: Vec<str> = [theme.clone()]
+    for name in THEMES { themes.push(name.clone()); themes.push("theme $name") }
+    m.controls.push(move themes)
 }
