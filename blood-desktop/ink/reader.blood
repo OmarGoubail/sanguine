@@ -387,6 +387,8 @@ fn back_strip(mut v: ui.View<Msg>, t: Ink, s: State) {
 
 // The least room between two chapter marks on the track, in points.
 const TICK_GAP: f32 = 6.0
+// The most chapter marks one track draws, under Blood UI's 256 strokes a canvas.
+const MAX_TICKS: u64 = 240
 
 // The footer: chapter, the book track with chapter ticks, and pages left.
 fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
@@ -399,10 +401,15 @@ fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
         line_text(mut v, "chapter", name, mono(11.0), t.text)
         let (fraction, ticks) = s.track()
         v.canvas_static("track", ui.Size { w: track, h: 16.0 }) { mut c =>
-            let line = ui.canvas.StrokeStyle { width: 2.0, ink: t.line }
-            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: track, y: 8.0 }, line)
+            // A canvas draws at most 256 strokes, so the track, the fill and the marker come first and the
+            // chapter marks after them stop at MAX_TICKS.
+            let at = fraction.to_f32() * track
+            let mark = std.num.max(1.5, at)
+            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: track, y: 8.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.line })
+            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: at, y: 8.0 }, ui.canvas.StrokeStyle { width: 4.0, ink: t.text })
+            c.line(ui.canvas.Pt { x: mark, y: 0.0 }, ui.canvas.Pt { x: mark, y: 16.0 }, ui.canvas.StrokeStyle { width: 3.0, ink: t.accent })
             // Chapters closer than TICK_GAP share one mark, so a long book does not turn
-            // the track into a barcode, and the marks stay under the canvas stroke limit.
+            // the track into a barcode.
             let xs: Vec<f32> = []
             for f in ticks {
                 let x = std.f32.round(f.to_f32() * track) + 0.5
@@ -412,10 +419,15 @@ fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
             let dense = xs.len().to_f32() > track / 14.0
             let tick = ui.canvas.StrokeStyle { width: if dense { 1.0 } else { 1.5 }, ink: if dense { t.muted } else { t.text } }
             let reach = if dense { 3.0 } else { 5.0 }
-            for x in xs { c.line(ui.canvas.Pt { x, y: 8.0 - reach }, ui.canvas.Pt { x, y: 8.0 + reach }, tick) }
-            let at = fraction.to_f32() * track
-            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: at, y: 8.0 }, ui.canvas.StrokeStyle { width: 4.0, ink: t.text })
-            c.line(ui.canvas.Pt { x: std.num.max(1.5, at), y: 0.0 }, ui.canvas.Pt { x: std.num.max(1.5, at), y: 16.0 }, ui.canvas.StrokeStyle { width: 3.0, ink: t.accent })
+            let n = xs.len()
+            let shown = std.num.min(n, MAX_TICKS)
+            for k in 0..shown {
+                // Past MAX_TICKS, keep evenly spaced marks.
+                let x = xs[if shown == n { k } else { k * n / shown }]
+                // A mark under the place marker would cover it.
+                if std.f32.abs(x - mark) < 3.0 { continue }
+                c.line(ui.canvas.Pt { x, y: 8.0 - reach }, ui.canvas.Pt { x, y: 8.0 + reach }, tick)
+            }
         }
         v.describe_u64(0u8, (fraction * 100.0 + 0.5).to_u64())
         v.row("left", ui.Box { justify: .End, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
