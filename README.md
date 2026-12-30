@@ -8,7 +8,7 @@ It is written in Blood and Blood UI, from the layout engine to the apps.
 
 ![Reading Moby Dick in the Sanguine desktop app](docs/images/desktop-chapter.jpg)
 
-Read [VISION.md](VISION.md) for where it is going.
+Read [VISION.md](VISION.md) for where it is going, and [BENCHMARKS.md](BENCHMARKS.md) for early speed comparisons with Kobalt and KOReader (initial findings, not facts yet).
 
 ## Screenshots
 
