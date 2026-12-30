@@ -72,6 +72,10 @@ priv fn settings(q: Request) -> sanguine.Settings fails { Refused } {
     sanguine.Settings { width: w.to_u32(), height: h.to_u32(), size: size.to_f32(), margin: margin.to_f32(), leading: leading.to_f32(), justify: q.justify ?? true }
 }
 
+/// Naskh letters fill less of their em than Latin ones. At this size a tall Arabic letter stands just over
+/// Literata's ascenders, so a word of either script looks level inside the other.
+const NASKH_SCALE: f32 = 1.2
+
 /// Only the launcher's prefix and its bundled sibling can supply reader faces. A request never gives a path.
 priv fn family(prefix: str, name: str) -> sanguine.Fonts needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, sanguine.BadBook } {
     let base = if name == "sans" { std.path.join(std.path.parent(prefix) ?? ".", "FiraSans") } else { prefix.clone() }
@@ -80,8 +84,12 @@ priv fn family(prefix: str, name: str) -> sanguine.Fonts needs { std.sys.Fs, std
     let fonts = sanguine.Fonts.load(move data)?
     fonts.publisher = (std.sys.Env.var("SANGUINE_PUBLISHER_FONTS") ?? "1") != "0"
     fonts.chapter_fonts = true
+    // The reader's own faces have no Arabic, so the face bundled beside them serves it on every platform.
     let more = std.sys.Env.var("SANGUINE_FALLBACK_FONTS") ?? ""
-    if !more.is_empty() {
+    if more.is_empty() {
+        let naskh = std.path.join(std.path.parent(prefix) ?? ".", "NotoNaskhArabic-Regular.ttf")
+        if std.sys.Fs.exists(naskh)? { fonts.add_fallback_sized(std.sys.Fs.read(naskh)?, NASKH_SCALE)? }
+    } else {
         for path in more.split(":") { if !path.is_empty() { fonts.add_fallback(std.sys.Fs.read(path)?)? } }
     }
     if std.sys.Env.var("SANGUINE_MATH_FONT") is .Some(math) { fonts.add_math_face(std.sys.Fs.read(math)?)? }

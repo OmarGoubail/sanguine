@@ -201,9 +201,15 @@ pub const MAX_FALLBACK_FACES: u64 = 4
 /// Adds a script fallback face after those already added. Characters that neither the run's face nor the reader's
 /// face of its style has come from the first fallback face that has every character of their grapheme. It serves
 /// every style, and nothing here slants or emboldens it. Sanguine never reads a file for it.
-pub fn Fonts.add_fallback(mut f: Fonts, move data: Vec<u8>) fails { BadBook } {
+pub fn Fonts.add_fallback(mut f: Fonts, move data: Vec<u8>) fails { BadBook } { f.add_fallback_sized(move data, 1.0)? }
+
+/// Adds a fallback face drawn `scale` times as large as the text around it, for a script whose letters are small
+/// in their em. A face with PostScript outlines keeps its own size.
+pub fn Fonts.add_fallback_sized(mut f: Fonts, move data: Vec<u8>, scale: f32) fails { BadBook } {
     if f.fallbacks >= MAX_FALLBACK_FACES { fail BadBook { reason: "too many fallback faces" } }
     let font = shape.Font.load(move data) catch { shape.BadFont {} => fail BadBook { reason: "bad fallback font" } }
+    // Layout and drawing both measure a glyph against upem, so this one number sizes the face for both.
+    if font.has_outlines() { font.upem = font.upem / scale }
     let place = f.faces.len()
     if f.fallbacks < f.fallback.len() { place = f.fallback[f.fallbacks].to_u64() }
     f.put_face(place, move font)
