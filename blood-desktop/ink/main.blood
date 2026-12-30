@@ -97,6 +97,8 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
     }
     // A dialog opens with the caret in its first field.
     if s.m.panel != before && dialog_open(s.m) && s.m.hint != "" { s.focus_field = true }
+    // After Appearance, keyboard focus goes back to the button that opens it.
+    if before == "Appearance" && s.m.panel == "" && !focus.is_none() { s.focus_aa = true }
     let now = std.time.wall_ns()
     if s.m.notice != s.ui.notice { s.ui.notice = s.m.notice.clone(); s.ui.notice_ns = now }
     else if s.m.notice != "" && !s.sync.busy && now - s.ui.notice_ns > NOTICE_NS { s.m.notice = ""; s.ui.notice = ""; w.invalidate() }
@@ -329,6 +331,10 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
             if s.focus_search {
                 s.focus_search = false
                 w.input_with(mut s, .Focus { id: search_input_id(s) }, draw, on)
+            }
+            if s.focus_aa {
+                s.focus_aa = false
+                w.input_with(mut s, .Focus { id: appearance_button_id(s) }, draw, on)
             }
             if s.focus_field {
                 s.focus_field = false

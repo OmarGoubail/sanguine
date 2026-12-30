@@ -99,6 +99,10 @@ fn nav_row(mut v: ui.View<Msg>, t: Ink, h: f32, label: str, hint: str, command: 
     }
 }
 
+fn appearance_button_id(s: State) -> ui.Id {
+    if s.m.reader { header_id("aa") } else { ui.key("root").child("library").child("page").child("rail").child("tools").child("Appearance") }
+}
+
 fn shelf(m: Model) -> bool { m.screen == "Reading" || m.screen == "Covers" || m.screen == "Index" }
 
 fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
