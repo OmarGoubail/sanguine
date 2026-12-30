@@ -117,7 +117,7 @@ fn empty_page(mut v: ui.View<Msg>, t: Ink, words: Vec<str>, width: f32) {
     let room = std.num.min(EMPTY_MAX, width)
     let font = serif_bold(EMPTY_TITLE, 1.15)
     let lines = wrap_lines(mut v, words[0], font, room, 4)
-    v.col("empty", ui.Box { align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: EMPTY_TOP, bottom: 0.0 } }) { mut v =>
+    v.col("empty", ui.Box { align: .Center, max_w: TEXT_MAX + 32.0, pad: ui.Insets { left: 0.0, right: 0.0, top: EMPTY_TOP, bottom: 0.0 } }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(room), gap: 12.0, align: .Center }) { mut v =>
             v.col("title", ui.Box { align: .Center }) { mut v =>
                 for i in 0..lines.len() { heading(mut v, "line$i", lines[i], font, t.text) }
@@ -148,7 +148,7 @@ fn empty_copy(name: str) -> Vec<str> {
 // The last seven days: one bar a day on a hairline, today in accent.
 fn statistics(mut v: ui.View<Msg>, t: Ink, m: Model, days: Vec<Vec<str>>, width: f32) {
     let column = std.f32.floor((width + 12.0) / days.len().to_f32()) - 12.0
-    v.col("week", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 12.0 } }) { mut v =>
+    v.col("week", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 22.0 } }) { mut v =>
         caps(mut v, "label", "Last 7 days", t.muted)
         v.spacer("gap", .Fixed(1.0), .Fixed(14.0))
         title(mut v, "total", m.summary ?? "", serif_bold(32.0, 1.0), t.text)

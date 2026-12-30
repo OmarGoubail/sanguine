@@ -96,7 +96,8 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
                 if dropped.items > 1 { return true }
                 d = dropped.digest
             } else if op == "browse" || op == "import" {
-                let path = if op == "browse" { choose_file()? } else if arg == "" { s.m.input.trim() } else { arg.clone() }
+                let typed = if op == "browse" { "" } else if arg == "" { s.m.input.trim().clone() } else { arg.clone() }
+                let path = if typed == "" { choose_file()? } else { move typed }
                 if path == "" { return false }
                 d = store_import(s.root,mut s.db,path)?
             }
@@ -146,10 +147,12 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
             }
             else if s.overlay { s.overlay = false }
             else if s.peek { s.peek = false }
+            // Search closes to the contents, and the page stays where the search left it.
+            else if s.r.digest != "" && s.m.tab == "Search" && s.sidebar() { return reader_action(mut s,"tab","Contents")? }
             else if s.r.back != "" { return navigate(mut s,"return","")? }
             else { return action(mut s,"library","")? }
         },
-        "appearance" | "done" | "cancel" | "theme" | "contrast" | "rules" | "corners" | "resetAppearance" | "quiet" | "sidebar" | "default" | "size" | "font" | "columns" | "flow" | "spacing" | "margins" | "align" | "reset" => return appearance(mut s,op,arg),
+        "appearance" | "aaTab" | "done" | "cancel" | "theme" | "contrast" | "rules" | "corners" | "resetAppearance" | "quiet" | "sidebar" | "default" | "size" | "font" | "columns" | "flow" | "spacing" | "margins" | "align" | "reset" => return appearance(mut s,op,arg),
         _ => if s.r.digest != "" { return reader_action(mut s,op,arg)? },
     }
     false

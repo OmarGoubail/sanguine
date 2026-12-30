@@ -100,6 +100,7 @@ fn refresh_model(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } 
         s.m.chapter = s.r.chapter()
         reader_rows(mut s.m,s.r,s.db)
     } else { s.m.books = library_rows(s.db,s.filter,s.sync.download,s.root) }
+    let notice = s.m.notice.clone()
     let panel = s.m.panel.clone()
     if !s.m.reader && panel != "" && !paged(panel) {
         s.m.panel = if s.m.screen == "Journal" && log_task(panel) { "Reading log" } else { "" }
@@ -108,6 +109,8 @@ fn refresh_model(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } 
             summary: s.m.summary.clone(), week: s.m.week.clone(), log: s.m.log.clone() })
         s.m.rows.clear(); s.m.controls.clear(); s.m.submit = ""
         s.m.summary = .None; s.m.week = .None; s.m.log = .None
+        // The page behind may take a message that it shows itself; the dialog still says it.
+        s.m.notice = notice
         s.m.panel = panel
     } else if dialog_open(s.m) { s.m.rows.clear(); s.m.active = .None; s.m.hint = ""; s.m.submit = "" }
     refresh_panel(mut s)
@@ -139,7 +142,8 @@ fn refresh_panel(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } 
         "Import" => {
             s.m.hint = "Path to an EPUB"; s.m.submit = "import"
             s.m.lead = "Choose an EPUB, or drop it on the window. Sanguine keeps an unchanged copy."
-            s.m.actions = [["Open this path","import"],["Choose a file…","browse"]]
+            // Return and the filled button do one thing: open the path, or choose a file while there is none.
+            s.m.actions = if s.m.input.trim() == "" { [["Choose a file…","import"]] } else { [["Choose a file…","browse"],["Open this path","import"]] }
         },
         "Position" => {
             s.m.lead = "Your place in this book is still saved, but this copy cannot open there."

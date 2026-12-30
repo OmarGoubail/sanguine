@@ -60,12 +60,18 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
         v.spacer("by", .Fixed(1.0), .Fixed(4.0))
         text(mut v, "author", log.author, sans(13.0), t.muted)
         v.spacer("gap", .Fixed(1.0), .Fixed(16.0))
-        v.row("state", ui.Box { gap: 20.0, align: .Center }) { mut v =>
-            let names = ["Reading", "Paused", "Finished", "Stopped"]
-            let commands: Vec<str> = []
-            for n in names { commands.push("status $n") }
+        let names = ["Reading", "Paused", "Finished", "Stopped"]
+        let commands: Vec<str> = []
+        for n in names { commands.push("status $n") }
+        if w < PAIR_MIN {
             seg(mut v, t, "status", names.to_vec(), commands, log.status, true)
-            stars(mut v, t, log.rating)
+            v.spacer("gap3", .Fixed(1.0), .Fixed(10.0))
+            stars(mut v, t, log.rating, true)
+        } else {
+            v.row("state", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+                seg(mut v, t, "status", names.to_vec(), commands, log.status, true)
+                stars(mut v, t, log.rating, false)
+            }
         }
         v.spacer("gap2", .Fixed(1.0), .Fixed(8.0))
         v.row("dates", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
@@ -141,13 +147,15 @@ fn log_entry(mut v: ui.View<Msg>, t: Ink, key: str, e: LogEntry, i: u64, count: 
 }
 
 // Five stars. The star you already gave takes the rating away.
-fn stars(mut v: ui.View<Msg>, t: Ink, rating: u64) {
+fn stars(mut v: ui.View<Msg>, t: Ink, rating: u64, flush: bool) {
     v.row("stars", ui.Box { w: .Hug, align: .Center }) { mut v =>
         v.describe(0u8, if rating == 0 { "Not rated" } else { "Rated $rating of 5" })
         for i in 1..6u64 {
             let on = i <= rating
             let st = ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius }
-            v.stack("star$i", ui.Box { w: .Fixed(28.0), h: .Fixed(30.0), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 6.0 }, style: v.style(ring(t, v.scope_id().child("star$i"), st)) }) { mut v =>
+            // On a line of their own the stars start on the text edge.
+            let lead: f32 = if flush && i == 1 { 0.0 } else { 5.0 }
+            v.stack("star$i", ui.Box { w: .Fixed(23.0 + lead), h: .Fixed(30.0), pad: ui.Insets { left: lead, right: 5.0, top: 6.0, bottom: 6.0 }, style: v.style(ring(t, v.scope_id().child("star$i"), st)) }) { mut v =>
                 v.on_click(.Act(if i == rating { "rate 0" } else { "rate $i" }))
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if i == 1 { "1 star" } else { "$i stars" })
                 v.canvas_static("shape", ui.Size { w: 18.0, h: 18.0 }) { mut c => star(mut c, t, on) }

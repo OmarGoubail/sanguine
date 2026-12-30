@@ -29,6 +29,8 @@ fn open_book(mut s: State, digest: str, at: str) needs { std.sys.Fs, std.sys.Env
 fn reflow(mut s: State) needs { std.sys.Fs, std.sys.Env } fails { InkError } {
     if s.r.digest == "" { return }
     let g = s.geometry()
+    if s.m.panel != "Appearance" || s.ui.aa_width != s.width { s.ui.aa_sheet = false; s.ui.aa_width = s.width }
+    if s.m.panel == "Appearance" && !s.fits_beside(g) { s.ui.aa_sheet = true }
     if g == s.r.layout { return }
     let old = s.r.layout.clone()
     let at = if s.r.scroll > 0 { s.db.books[book_index(s.db,s.r.digest)?].progress.clone() } else { s.r.pages[0].progress.clone() }

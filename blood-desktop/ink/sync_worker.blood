@@ -11,6 +11,8 @@ struct SyncState {
     grant: GrantDraft = GrantDraft {},
     pairing: Option<PairingCard> = .None,
     reopen: str = "", next_view: str = "",
+    // The address and name of a request to pair, until its answer comes.
+    tried: Vec<str> = [],
 }
 
 enum SyncJob { Library(str,SyncRequest), Review(str) }

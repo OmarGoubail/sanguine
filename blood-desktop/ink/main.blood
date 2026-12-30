@@ -22,8 +22,15 @@ struct Chrome {
     today: str = "", day: i64 = -1,
     // Interface size in thousandths: the one chosen, and the one the window has.
     zoom: u64 = 1000, zoomed: u64 = 1000,
+    // Draw once more: Blood UI cuts a line that grew in place short in the first frame.
+    again: bool = false,
+    // The window the reader chose, in points times its zoom, and the points the last zoom asked for.
+    frame_w: u64 = 0, frame_h: u64 = 0, asked_w: u64 = 0, asked_h: u64 = 0,
     // Pages in the current chapter when Appearance opened.
     pages_before: u64 = 0,
+    // The open tab of Appearance, and whether it stands along the bottom. It moves
+    // there when the page needs the room and stays until it closes or the window resizes.
+    aa_tab: str = "Text", aa_sheet: bool = false, aa_width: u64 = 0,
 }
 
 const NOTICE_NS: i64 = 6000000000
@@ -39,6 +46,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             // Search and the library filter follow the field as you type.
             if s.m.reader && s.m.sidebar && s.m.tab == "Search" && s.m.panel == "" && s.m.input.trim().len() >= 2 { s.pending.push("find") }
             else if !s.m.reader && s.m.panel == "" && shelf(s.m) { s.pending.push("filter") }
+            // Typing takes away the last error, and may change what the filled button does.
+            else if s.m.panel == "Import" { s.pending.push("dismiss") }
         }
         .Extra(value) => s.m.extra = move value
         .Down(i,x,y) => { s.x = x; s.y = y; s.ui.down_page = i }
@@ -91,7 +100,9 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
     let now = std.time.wall_ns()
     if s.m.notice != s.ui.notice { s.ui.notice = s.m.notice.clone(); s.ui.notice_ns = now }
     else if s.m.notice != "" && !s.sync.busy && now - s.ui.notice_ns > NOTICE_NS { s.m.notice = ""; s.ui.notice = ""; w.invalidate() }
+    if s.ui.again { s.ui.again = false; w.invalidate() }
     if changed {
+        s.ui.again = true
         if !window_chrome(mut s, mut sh) { return false }
         w.invalidate()
     }
@@ -106,13 +117,16 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
 // The window keeps its place on the screen and shows less at a larger size, as in a
 // browser. A Mac window does so itself. On Linux Blood UI would enlarge the window,
 // which a maximized or tiled one cannot follow, so it gets fewer points instead.
+// A small window still grows when the interface needs the room, and goes back to its size after.
 fn rescale(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
     let was = s.ui.zoomed
     s.ui.zoomed = s.ui.zoom
     if !sh.set_ui_scale(s.ui.zoom) || !std.os.linux() { return }
+    if s.width != s.ui.asked_w || s.height != s.ui.asked_h { s.ui.frame_w = s.width * was; s.ui.frame_h = s.height * was }
     let half = s.ui.zoom / 2
-    let width = std.num.max(MIN_WIDTH, (s.width * was + half) / s.ui.zoom)
-    let height = std.num.max(MIN_HEIGHT, (s.height * was + half) / s.ui.zoom)
+    let width = std.num.max(MIN_WIDTH, (s.ui.frame_w + half) / s.ui.zoom)
+    let height = std.num.max(MIN_HEIGHT, (s.ui.frame_h + half) / s.ui.zoom)
+    s.ui.asked_w = width; s.ui.asked_h = height
     sh.set_logical_size(width.to_u32(), height.to_u32())
     w.input_with(mut s, .Resize { width: width.to_f32(), height: height.to_f32() }, draw, on)
 }

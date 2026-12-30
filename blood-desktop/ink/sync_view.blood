@@ -74,9 +74,11 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
         fail InkError { message: "Cancel the download before changing access." }
     }
     if !SyncBus.submit(s.root,req) { fail InkError { message: "The library worker is busy. Try again." } }
+    let tried: Vec<str> = if req.op == "pair" { [req.value.clone(),req.extra.clone()] } else { [] }
     let rows = if s.m.screen == "Server" && op != "view" { s.sync.rows.clone() } else { Vec.new<SyncRow>() }
     s.sync = SyncState { download: s.sync.download.clone(), busy: true, message: if req.op == "devices" { "Checking device access…" } else { "Contacting library…" } }
     s.sync.rows = move rows
+    s.sync.tried = move tried
     if req.op == "resolve" && req.value == "server" && req.id.starts_with("progress:") { s.sync.reopen = req.digest.clone() }
     s.m.notice = s.sync.message.clone()
     if op != "sync" && op != "view" { s.m.panel = ""; s.m.input = ""; s.m.extra = "" }
@@ -123,6 +125,11 @@ fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs, std.sys.Clock } 
     if !reply.failed { s.sync.rows = move reply.rows }
     s.sync.pairing = move reply.pairing
     s.m.notice = s.sync.message.clone()
+    // A failed request to pair goes back to the form with what was typed.
+    if reply.failed && s.sync.tried.len() == 2 && s.r.digest == "" && s.m.screen == "Devices" && s.m.panel == "" {
+        s.m.panel = "Pair"; s.m.input = s.sync.tried[0].clone(); s.m.extra = s.sync.tried[1].clone()
+    }
+    s.sync.tried.clear()
     // A failed POST can still have a durable preflight checkpoint.
     s.db = store_load(s.root)?
     if !reply.failed && s.sync.reopen != "" && s.sync.reopen == s.r.digest && !s.sync.rows.is_empty() {
@@ -136,6 +143,9 @@ fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs, std.sys.Clock } 
     }
     true
 }
+
+// What each side of a conflict has.
+fn sync_side(row: SyncRow) -> str { if row.action.id.starts_with("progress:") { "place" } else { "highlight" } }
 
 fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let t = s.sync.target
@@ -175,7 +185,7 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
                 "revokeGrant" => if t.action.value == "discard" { ["Revoke this agent and discard its drafts?", "Revoke and discard"] } else { ["Revoke this agent?", "Revoke agent"] },
                 "disconnect" => ["Disconnect from the library?", "Revoke and disconnect"], "forget" => ["Forget the library on this device?", "Forget locally only"],
                 "trust" => ["Trust this library key?", "I checked the whole key. Trust it"],
-                "resolve" => if t.action.value == "local" { ["Keep this device’s version?", "Keep this device’s"] } else { ["Keep the library’s version?", "Keep the library’s"] },
+                "resolve" => if t.action.value == "local" { ["Keep this device’s ${sync_side(t)}?", "Keep this device’s ${sync_side(t)}"] } else { ["Keep the library’s ${sync_side(t)}?", "Keep the library’s ${sync_side(t)}"] },
                 "removeBook" => ["Remove this book from the collection?", "Remove"], _ => return,
             }
             s.m.head = words[0].clone(); s.m.lead = if t.detail == "" { t.title.clone() } else { "${t.title}. ${t.detail}" }
@@ -216,7 +226,7 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
                         let what = if row.action.id.starts_with("progress:") { "Two reading places" } else { "Two versions of a highlight" }
                         s.m.rows.push(["$what · ${row.title}","","","head"])
                     }
-                    s.m.rows.push([if row.action.value == "local" { "Keep this device’s" } else { "Keep the library’s" },"remoteRow $i",row.detail.clone()])
+                    s.m.rows.push(["Keep ${if row.action.value == "local" { "this device" } else { "the library" }}’s ${sync_side(row)}","remoteRow $i",row.detail.clone()])
                     group = op
                     continue
                 }

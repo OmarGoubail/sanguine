@@ -11,12 +11,21 @@ const SANS_BOOK: u8 = 19u8
 
 // Layout sizes shared by the views and State.geometry.
 const RAIL_W: f32 = 205.0
+// A rail row, and the least height it shrinks to so a low or enlarged window shows every row.
+const RAIL_ROW: f32 = 31.0
+const RAIL_ROW_MIN: f32 = 24.0
+// The rail's height at full spacing, and what is not rows once its groups close up.
+const RAIL_TALL: u64 = 612
+const RAIL_REST: f32 = 158.0
 const READER_HEADER: f32 = 44.0
 const READER_FOOTER: f32 = 36.0
 const READER_SIDEBAR: f32 = 279.0
 // The Back strip fits the page's bottom margin, PAGE_MARGIN.
 const BACK_STRIP: f32 = 30.0
 const AA_PANEL: f32 = 372.0
+// Appearance along the bottom: tall enough that no tab scrolls.
+const AA_SHEET: f32 = 284.0
+const AA_SHEET_MAX: f32 = 724.0
 const NARROW_WINDOW: u64 = 900
 const MAIN_PAD: f32 = 36.0
 // The title bar over every library screen. The rail's brand shares its baseline.
@@ -26,6 +35,8 @@ const TITLE_GAP: f32 = 10.0
 // Text columns stop here, so lines stay readable in a wide window.
 const TEXT_MAX: f32 = 680.0
 const TABLE_MAX: f32 = 1180.0
+// Below this a row of two controls stands as two rows.
+const PAIR_MIN: f32 = 520.0
 // An empty page: its words stand centred, this far under the rule.
 const EMPTY_TOP: f32 = 70.0
 const EMPTY_MAX: f32 = 460.0
@@ -129,6 +140,13 @@ fn serif_italic(pt: f32, lead: f32) -> ui.Font { ui.Font { size_pt: pt, face: SE
 fn sans(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_REGULAR, explicit_face: true, line_height: pt * 1.45 } }
 fn sans_strong(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_SEMIBOLD, explicit_face: true, line_height: pt * 1.45 } }
 fn mono(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_MONO, explicit_face: true, line_height: pt * 1.4 } }
+
+// The mono face for a label, or the sans face when its letters join: a fixed
+// width per letter pulls joined letters apart.
+fn mono_for(value: str, pt: f32) -> ui.Font {
+    for c: u32 in value.chars() { if (c >= 0x600u32 && c < 0x900u32) || (c >= 0xFB50u32 && c < 0xFF00u32) { return sans(pt) } }
+    mono(pt)
+}
 
 fn register_faces(mut sh: ui.Window, base: str) needs { ui.WindowHost } {
     let _ = sh.font(SERIF_BOLD, "$base-Bold.ttf", 3u8)

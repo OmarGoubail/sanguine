@@ -145,12 +145,22 @@ fn ellipsize(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32) -> str 
         if v.measure_text("${next.trim_end()}…", font) > width { break }
         out = move next
     }
-    "${out.trim_end()}…"
+    clipped(out)
+}
+
+// Text cut short: an ellipsis, with no comma, colon or dash left hanging before it.
+fn clipped(value: str) -> str {
+    let out = value.trim_end().clone()
+    loop {
+        let n = out.len()
+        for mark in [",", ";", ":", "-", "–", "—"] { if out.ends_with(mark) { out = out[0..out.len() - mark.len()].trim_end().clone() } }
+        if out.len() == n { return "$out…" }
+    }
 }
 
 // `value` broken by measured words into at most `max` lines. Text that does not
 // fit ends the last line with an ellipsis; a word wider than a line is split,
-// with a hyphen where the cut falls between two letters.
+// after its own hyphen when it has one, or else with a hyphen between two letters.
 fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u64) -> Vec<str> {
     let words: Vec<str> = []
     for word in std.text.split_whitespace(value) {
@@ -164,18 +174,26 @@ fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u
             while n < chars.len() {
                 let next = piece.clone()
                 next.push_char(std.text.Char(chars[n]))
-                if n > at && v.measure_text("$next-", font) > width { break }
+                // Leave room for a hyphen, unless the word has its own here.
+                if n > at && v.measure_text(if hyphen(chars[n]) { next.clone() } else { "$next-" }, font) > width { break }
                 piece = move next
                 n += 1
             }
-            // Never leave one or two letters alone on the next line.
-            let rest = chars.len() - n
-            if rest > 0 && rest < 4 && n > at + 5 {
+            let own = 0u64
+            if n < chars.len() { for k in at + 1..n { if hyphen(chars[k]) { own = k + 1 } } }
+            // Never leave one or two letters alone on the next line, or before the next hyphen.
+            let rest = 0u64
+            while n + rest < chars.len() { rest += 1; if hyphen(chars[n + rest - 1]) { break } }
+            if own > 0 {
+                n = own
+                piece = ""
+                for k in at..n { piece.push_char(std.text.Char(chars[k])) }
+            } else if rest > 0 && rest < 4 && n > at + 5 {
                 n -= 4 - rest
                 piece = ""
                 for k in at..n { piece.push_char(std.text.Char(chars[k])) }
             }
-            if n < chars.len() && latin(chars[n - 1]) && latin(chars[n]) { piece.push("-") }
+            if own == 0 && n < chars.len() && latin(chars[n - 1]) && latin(chars[n]) { piece.push("-") }
             words.push(move piece)
             at = n
         }
@@ -189,14 +207,14 @@ fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u
             // Drop words from the end until the line and its ellipsis fit.
             let kept = std.text.split_whitespace(line)
             let n = kept.len()
-            let short = "$line…"
+            let short = clipped(line)
             while n > 1 && v.measure_text(short, font) > width {
                 n -= 1
-                let head = std.text.join(kept[0..n].to_vec(), " ")
-                if head.ends_with(",") || head.ends_with(";") || head.ends_with(":") { head = head[0..head.len() - 1].clone() }
-                short = "$head…"
+                short = clipped(std.text.join(kept[0..n].to_vec(), " "))
             }
-            lines.push(if v.measure_text(short, font) > width { ellipsize(mut v, line, font, width) } else { move short })
+            // A lone short word says too little: fill the line with letters of the next word instead.
+            let w = v.measure_text(short, font)
+            lines.push(if w > width || w < width * 0.5 { ellipsize(mut v, next, font, width) } else { move short })
             return lines
         }
         lines.push(move line)
@@ -205,6 +223,8 @@ fn wrap_lines(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32, max: u
     if line != "" { lines.push(move line) }
     lines
 }
+
+fn hyphen(c: u32) -> bool { c == 45u32 || c == 0x2010u32 || c == 0x2013u32 }
 
 // A letter of a script that marks a broken word with a hyphen.
 fn latin(c: u32) -> bool { (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || (c >= 0xC0u32 && c < 0x590u32) }
@@ -217,16 +237,31 @@ fn pitch(value: str, font: ui.Font, lead: f32) -> f32 {
     std.f32.round(font.size_pt * (if tall { std.num.max(lead, 1.6) } else { lead }))
 }
 
+fn rtl(c: u32) -> bool { (c >= 0x590u32 && c < 0x900u32) || (c >= 0xFB1Du32 && c < 0xFE00u32) || (c >= 0xFE70u32 && c < 0xFEFDu32) }
+
+// The mark that gives every line of a title the direction of the title's first letter,
+// so a mixed title reads one way throughout. A title with no right-to-left letter needs none.
+fn direction(value: str) -> str {
+    let mixed = false
+    let first = ""
+    for c: u32 in value.chars() {
+        if rtl(c) { mixed = true; if first == "" { first = "\u{200F}" } }
+        else if first == "" && (latin(c) || (c >= 0x900u32 && c < 0x2000u32) || (c >= 0x3040u32 && c < 0xFB00u32)) { first = "\u{200E}" }
+    }
+    if mixed { first } else { "" }
+}
+
 // Text as lines of a fixed pitch. Blood UI draws wrapped text at the font's own
 // line box, about 1.57 em for Literata, which is too loose for titles.
 fn lines_text(mut v: ui.View<Msg>, key: str, value: str, lines: Vec<str>, font: ui.Font, ink: ui.Color, lead: f32) {
     let h = pitch(value, font, lead)
+    let mark = direction(value)
     v.stack(key, ui.Box {}) { mut v =>
         // Text of no size holds the whole title for assistive technology, once, under the lines.
         v.text_box("whole", value, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0u8) }))
         v.col("lines", ui.Box {}) { mut v =>
             for i in 0..lines.len() {
-                v.text_box("line$i", lines[i], .Fill, .Fixed(h), v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
+                v.text_box("line$i", "$mark${lines[i]}", .Fill, .Fixed(h), v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
                 v.decorative()
             }
         }
@@ -291,11 +326,11 @@ fn title(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color
 
 // Monospace capitals, the label style of every Ink section.
 fn caps(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
-    label(mut v, key, value.upper(), mono(11.0), ink)
+    label(mut v, key, value.upper(), mono_for(value, 11.0), ink)
 }
 
 fn small_caps(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
-    label(mut v, key, value.upper(), mono(10.0), ink)
+    label(mut v, key, value.upper(), mono_for(value, 10.0), ink)
 }
 
 // The heavy Ink rule: 3 pt, or 1 pt with Fine rules.

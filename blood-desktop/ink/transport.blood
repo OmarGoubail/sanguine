@@ -40,7 +40,7 @@ fn transport_call(origin: str, pin: str, req: http.ClientRequest) -> (http.Clien
                     peer: "sha256:${std.enc.base64_str(digest[0..32], .UrlNoPad)}",
                 }
             }
-            fail sync_error("Cannot reach the library. Your local changes are still here.")
+            fail sync_error("Cannot reach the library. Your reading stays on this device.")
         }
     }
     // The single-hop client returns 3xx to Sync for the same refusal as other non-2xx responses.

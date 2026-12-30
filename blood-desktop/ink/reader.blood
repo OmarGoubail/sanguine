@@ -53,7 +53,8 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
             }
             floats(mut v, t, s)
             if m.panel == "Appearance" {
-                v.row("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_panel(mut v, t, s) }
+                if s.sheet() { v.col("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_sheet(mut v, t, s) } }
+                else { v.row("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_panel(mut v, t, s) } }
             } else if m.panel != "" {
                 v.stack("panel", ui.Box { h: .Fill }) { mut v => dialog(mut v, t, s) }
             }
@@ -71,11 +72,14 @@ fn header(mut v: ui.View<Msg>, t: Ink, s: State) {
     let narrow = s.width < 820
     let author = author_of(s)
     let name = serif_bold(15.0, 1.2)
-    let by = if author == "" || narrow { "" } else { author.clone() }
     // The title is centred in the window when both sides leave it room, or else between them.
     let left = 130.0 + v.measure_text(if narrow { "" } else { "Library" }, sans(13.0))
     for each in ["Contents", "Highlights", "Search"] { left += std.f32.ceil(v.measure_text(each, sans(13.0))) }
     let centred = s.width.to_f32() - 2.0 * left >= 320.0
+    // The author gives way before the title is cut.
+    let right = 96.0 + v.measure_text("Thought", sans(13.0)) + v.measure_text("Aa", name) + v.measure_text("Quiet", sans(13.0))
+    let both = v.measure_text(m.title, name) + v.measure_text("·", sans(13.0)) + v.measure_text(author, sans(13.0)) + 12.0
+    let by = if author == "" || narrow || both > s.width.to_f32() - left - right { "" } else { author.clone() }
     v.row("header", ui.Box { h: .Fixed(READER_HEADER), pad: ui.Insets.xy(8.0, 0.0), gap: 2.0, align: .Center }) { mut v =>
         icon_btn(mut v, t, "library", "arrow.left", if narrow { "" } else { "Library" }, "Library", "library", false)
         vhair(mut v, t, "sep", 20.0)
@@ -294,11 +298,9 @@ fn tail(value: str, n: u64) -> str {
 fn stage(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        // Beside Appearance the page keeps its size and stands clear of the panel, or
-        // shows the start of its lines where both cannot fit.
-        let aside = if m.panel == "Appearance" { AA_PANEL } else { 0.0 }
-        let fits = m.texts.len().to_f32() * (m.pw.to_f32() / 2.0 - PAGE_MARGIN.to_f32()) <= s.width.to_f32() - aside
-        v.row("pages", ui.Box { h: .Fill, justify: if aside > 0.0 && !fits { .Start } else { .Center }, pad: ui.Insets { left: 0.0, right: aside, top: 0.0, bottom: 0.0 } }) { mut v =>
+        // Beside Appearance the page keeps its size and stands clear of the panel.
+        let aside = if m.panel == "Appearance" && !s.sheet() { AA_PANEL } else { 0.0 }
+        v.row("pages", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: aside, top: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..m.texts.len() {
                 v.image("page$i", ui.Size { w: m.pw.to_f32() / 2.0, h: m.ph.to_f32() / 2.0 }, if i < s.images.len() { s.images[i] } else { ui.ImageId.none() })
                 v.describe(0u8, m.texts[i])
@@ -308,6 +310,32 @@ fn stage(mut v: ui.View<Msg>, t: Ink, s: State) {
                     .Wheel { dy, .. } => .Send(.Act("wheel ${dy.to_i32()}")),
                     _ => .Pass,
                 })
+            }
+        }
+        if s.sheet() { sheet_edge(mut v, t, s) }
+    }
+}
+
+// Over the sheet a page ends at its last whole line, so paper covers the line the sheet would cut.
+fn sheet_edge(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let p = s.preferences()
+    let room = s.height.to_f32() - AA_SHEET - (if p.quiet { 0.0 } else { READER_HEADER + READER_FOOTER + 2.0 * t.rule }) - 12.0
+    let scroll = s.r.layout.style.flow == "Scroll"
+    v.row("edge", ui.Box { h: .Fill, justify: .Center, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        for i in 0..s.m.texts.len() {
+            let end = 0.0
+            let cut = false
+            for k in 0..s.r.pages.len() {
+                if !scroll && k != i { continue }
+                let down = if scroll { k.to_i64() * s.r.advance - s.r.scroll } else { 0i64 }
+                for c in s.r.pages[k].cells {
+                    let bottom = (c[3] + c[5] + down).to_f32() / 2.0
+                    if bottom <= room { end = std.num.max(end, bottom) } else { cut = true }
+                }
+            }
+            v.col_ix(i, ui.Box { w: .Fixed(s.m.pw.to_f32() / 2.0), h: .Fill }) { mut v =>
+                v.spacer("text", .Fixed(1.0), .Fixed(end))
+                if cut { v.rect("paper", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.paper) }) }); v.decorative() }
             }
         }
     }
@@ -427,8 +455,8 @@ fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
     let side = std.num.max(40.0, (room - track) / 2.0)
     v.row("footer", ui.Box { h: .Fixed(READER_FOOTER), gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
         v.row("chapter", ui.Box { w: .Fixed(side) }) { mut v =>
-            let name = ellipsize(mut v, m.chapter.upper(), mono(11.0), side)
-            label(mut v, "text", name, mono(11.0), t.text)
+            let name = ellipsize(mut v, m.chapter.upper(), mono_for(m.chapter, 11.0), side)
+            label(mut v, "text", name, mono_for(m.chapter, 11.0), t.text)
         }
         let (fraction, ticks) = s.track()
         v.canvas_static("track", ui.Size { w: track, h: 16.0 }) { mut c =>
