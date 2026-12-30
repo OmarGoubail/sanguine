@@ -141,37 +141,45 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let t = s.sync.target
     match s.m.panel {
         "Pair" => {
-            s.m.hint = "Library URL or pairing link"
+            s.m.hint = "Library address or pairing link"
             s.m.hint2 = "Device name"
             s.m.submit = "network pair"
-            s.m.rows = [["Request pairing code","network pair",""]]
+            s.m.lead = "Connect this device to your library server. The owner approves it once."
+            s.m.actions = [["Request pairing code","network pair"]]
         },
         "Approve" => {
             s.m.hint = "Eight-letter device code"
             s.m.submit = "network lookup"
-            s.m.rows = [["Look up device","network lookup",""],["Use first-owner setup code","network setup",""]]
+            s.m.lead = "Enter the code the new device shows."
+            s.m.actions = [["Use as owner setup code","network setup"],["Look up device","network lookup"]]
         },
         "New collection" => {
             s.m.hint = "Collection name"
             s.m.submit = "network collection"
-            s.m.rows = [["Create collection","network collection",""]]
+            s.m.actions = [["Create collection","network collection"]]
         },
         "Device" => {
             s.m.hint = "New device name"
             s.m.submit = "network rename"
-            s.m.rows = [[t.title.clone(),"",t.detail.clone()],["Rename","network rename",""],["Revoke access…","network revoke",""]]
+            s.m.head = t.title.clone(); s.m.lead = t.detail.clone()
+            s.m.actions = [["Revoke access…","network revoke"],["Rename","network rename"]]
         },
         "Agent" => {
-            s.m.rows = [[t.title.clone(),"",t.detail.clone()],["Revoke access…","network revokeGrant","Keep drafts"],["Revoke and discard drafts…","network discard",""]]
+            s.m.head = t.title.clone(); s.m.lead = "${t.detail}. Revoking access keeps its drafts unless you discard them."
+            s.m.actions = [["Discard drafts too…","network discard"],["Revoke access…","network revokeGrant"]]
         },
         "Confirm" => {
-            let label = match t.action.op {
-                "approve" => "I hold this device. Approve books and sync", "deny" => "Deny request", "revoke" => "Revoke device",
-                "revokeGrant" => if t.action.value == "discard" { "Revoke agent and discard drafts" } else { "Revoke agent" },
-                "disconnect" => "Revoke and disconnect", "forget" => "Forget locally only", "trust" => "I checked the entire key. Trust it",
-                "resolve" => "Save this choice", "removeBook" => "Remove from collection", _ => return,
+            let words = match t.action.op {
+                "approve" => ["Approve this device?", "I hold this device. Approve it"], "deny" => ["Deny this request?", "Deny request"],
+                "revoke" => ["Revoke this device?", "Revoke device"],
+                "revokeGrant" => if t.action.value == "discard" { ["Revoke this agent and discard its drafts?", "Revoke and discard"] } else { ["Revoke this agent?", "Revoke agent"] },
+                "disconnect" => ["Disconnect from the library?", "Revoke and disconnect"], "forget" => ["Forget the library on this device?", "Forget locally only"],
+                "trust" => ["Trust this library key?", "I checked the whole key. Trust it"],
+                "resolve" => if t.action.value == "local" { ["Keep this device’s version?", "Keep this device’s"] } else { ["Keep the library’s version?", "Keep the library’s"] },
+                "removeBook" => ["Remove this book from the collection?", "Remove"], _ => return,
             }
-            s.m.rows = [[t.title.clone(),"",t.detail.clone()],[label,"confirm",""],["Cancel","escape",""]]
+            s.m.head = words[0].clone(); s.m.lead = if t.detail == "" { t.title.clone() } else { "${t.title}. ${t.detail}" }
+            s.m.actions = [[words[1].clone(),"confirm"]]
         },
         "Grant access" => grant_view(mut s.m,s.sync.grant),
         "Collections" => {
@@ -183,25 +191,49 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
                 "Agents" => if (try sync_owner(s.root)) is .Ok(_) {
                     [["","Grant access","grantBook start","Refresh","network agents"]]
                 } else { [["","Refresh","network agents"]] },
-                _ => [["","Sync now","sync","Catalog","network status"],["","New collection","panel New collection","Edit membership","panel Collections"]],
+                _ => if (sync_credentials(s.root) ?? SyncAuth {}).token == "" { [["","Pair a device","view Devices"]] } else { [["","Sync now","sync","Refresh","network status"]] },
             }
+            let leave = false
             if s.m.screen == "Devices" {
                 // Pairing is local. The owner list can fail offline or be unavailable to readers.
                 if (sync_exists("${s.root}/blood-access/device.json") ?? false) && (try sync_credentials(s.root)) is .Ok(auth) && auth.device_id != "" {
-                    s.m.controls.push(["","Disconnect…","network disconnect","Forget locally…","network forget"])
+                    leave = true
                 }
-                if s.m.notice == s.sync.message { s.m.notice = "" }
             }
-            // The grant's settings screen already shows its intro sentence.
-            if s.m.screen == "Agents" && s.m.notice == s.sync.message && !s.sync.rows.is_empty() && s.sync.rows[0].action.op == "copy" { s.m.notice = "" }
+            // The page itself says it, so a message over the page would repeat it.
+            if s.m.notice == s.sync.message { s.m.notice = "" }
             if s.sync.message != "" { s.m.rows.push([s.sync.message.clone(),"",""]) }
+            let group = ""
             for i in 0..s.sync.rows.len() {
                 let row = s.sync.rows[i]
+                let op = row.action.op.clone()
+                // Two versions of one thing: name the book once, then each side of it.
+                if op == "resolve" {
+                    if row.action.value == "local" {
+                        let what = if row.action.id.starts_with("progress:") { "Two reading places" } else { "Two versions of a highlight" }
+                        s.m.rows.push(["$what · ${row.title}","","","head"])
+                    }
+                    s.m.rows.push([if row.action.value == "local" { "Keep this device’s" } else { "Keep the library’s" },"remoteRow $i",row.detail.clone()])
+                    group = op
+                    continue
+                }
+                let name = match op { "status" | "addBook" | "removeBook" => "Collections", "open" | "download" => "Books", _ => "" }
+                if name != "" && name != group { s.m.rows.push([name.clone(),"","","head"]); group = name }
                 if row.action.op == "download" && row.action.digest == s.sync.download.digest {
                     s.m.rows.push([row.title.clone(),"network cancelDownload","Downloading · Cancel"])
                     continue
                 }
                 s.m.rows.push([row.title.clone(),"remoteRow $i",row.detail.clone()])
+            }
+            if leave {
+                s.m.rows.push(["This device","","","head"])
+                s.m.rows.push(["Disconnect…","network disconnect","Give up access on the library, then forget it here."])
+                s.m.rows.push(["Forget locally…","network forget","Forget the library here only. It keeps this device on its list."])
+            }
+            if s.m.screen == "Server" && (try sync_owner(s.root)) is .Ok(_) {
+                s.m.rows.push(["Change collections","","","head"])
+                s.m.rows.push(["New collection…","panel New collection",""])
+                s.m.rows.push(["Add a book to a collection, or remove it…","panel Collections",""])
             }
         },
     }

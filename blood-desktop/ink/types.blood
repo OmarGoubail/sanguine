@@ -32,6 +32,12 @@ struct Library {
     journals: str = "{}", stats: str = "{}", sync: str = "{}", revision: u64 = 0, version: u64 = 2,
 }
 
+// The page behind an open dialog: what its screen shows without the dialog.
+struct Under {
+    panel: str = "", rows: Vec<Vec<str>> = [], controls: Vec<Vec<str>> = [],
+    summary: Option<str> = .None, week: Option<Vec<Vec<str>>> = .None, log: Option<LogPage> = .None,
+}
+
 struct Model {
     screen: str = "Reading", panel: str = "", input: str = "", extra: str = "", notice: str = "", clipboard: str = "",
     palette: Vec<u32> = [], fine: bool = false, round: bool = false, font: str = "", sort: str = "Recent",
@@ -41,6 +47,8 @@ struct Model {
     rows: Vec<Vec<str>> = [], books: Vec<Vec<str>> = [], controls: Vec<Vec<str>> = [],
     hint: str = "", hint2: str = "", submit: str = "", active: Option<str> = .None,
     page: Option<str> = .None, summary: Option<str> = .None, week: Option<Vec<Vec<str>>> = .None,
+    // A dialog's heading, its one sentence of context and its buttons; a reading log page.
+    head: str = "", lead: str = "", actions: Vec<Vec<str>> = [], log: Option<LogPage> = .None, under: Option<Under> = .None,
     coverRevision: u64 = 0, original: Option<str> = .None, jacket: Option<str> = .None,
 }
 
@@ -49,7 +57,7 @@ struct State {
     sync: SyncState = SyncState {}, review: ReviewState = ReviewState {}, journal: JournalState = JournalState {},
     openDigest: str = "", openProgress: str = "", r: Reader = Reader {}, visible: bool = true,
     filter: str = "", overlay: bool = false, peek: bool = false, preview: Option<Settings> = .None,
-    covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false,
+    covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false, focus_field: bool = false,
     qr: ui.ImageId = ui.ImageId.none(), qr_size: f32 = 0.0,
     images: Vec<ui.ImageId> = [], pending: Vec<str> = [],
     x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780, ui: Chrome = Chrome {},

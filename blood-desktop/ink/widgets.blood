@@ -64,17 +64,20 @@ fn plate(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, 
     }
 }
 
-fn btn_off(mut v: ui.View<Msg>, t: Ink, key: str, label: str, look: Look) {
-    plate(mut v, key, label, .Hug, .Fixed(30.0), ui.Style { opacity: 0.42, ..look.style(t, false) })
+// A button that cannot act yet: readable, but flat and without the accent.
+fn btn_off(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
+    plate(mut v, key, label, .Hug, .Fixed(30.0), off_style(t))
     v.describe(ui.DISABLED, label)
 }
+
+fn off_style(t: Ink) -> ui.Style { ui.Style { bg: .Some(t.soft), color: .Some(t.muted), ..Look.Ghost.style(t, false) } }
 
 // A wide button such as a Done or Cancel in a panel footer.
 fn btn_wide(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, look: Look, enabled: bool) {
     let st = look.style(t, false)
     st.text_align = .Some(.Center)
     if !enabled {
-        plate(mut v, key, label, .Fill, .Fixed(32.0), ui.Style { opacity: 0.42, ..st })
+        plate(mut v, key, label, .Fill, .Fixed(32.0), ui.Style { text_align: .Some(.Center), ..off_style(t) })
         v.describe(ui.DISABLED, label)
         return
     }
@@ -91,8 +94,25 @@ fn icon_btn(mut v: ui.View<Msg>, t: Ink, key: str, symbol: str, label: str, name
         if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
         v.row("face", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: st.pad }) }) { mut v =>
             v.decorative()
-            v.icon("icon", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 1u8 })
+            glyph(mut v, "icon", symbol, 15.0, t.text)
             if label != "" { ink.label(mut v, "label", label, sans(13.0), t.text) }
+        }
+    }
+}
+
+// The close and disclosure marks, drawn, because Linux has only small text glyphs for them.
+fn glyph(mut v: ui.View<Msg>, key: str, symbol: str, size: f32, ink: ui.Color) {
+    if symbol != "xmark" && symbol != "chevron.right" { v.icon(key, symbol, ui.Size { w: size, h: size }, ui.IconSpec { weight: 1u8 }); return }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        let st = ui.canvas.StrokeStyle { width: 1.4, ink }
+        let lo = size * 0.22
+        let hi = size * 0.78
+        if symbol == "xmark" {
+            c.line(ui.canvas.Pt { x: lo, y: lo }, ui.canvas.Pt { x: hi, y: hi }, st)
+            c.line(ui.canvas.Pt { x: hi, y: lo }, ui.canvas.Pt { x: lo, y: hi }, st)
+        } else {
+            c.line(ui.canvas.Pt { x: size * 0.36, y: size * 0.18 }, ui.canvas.Pt { x: size * 0.68, y: size * 0.5 }, st)
+            c.line(ui.canvas.Pt { x: size * 0.68, y: size * 0.5 }, ui.canvas.Pt { x: size * 0.36, y: size * 0.82 }, st)
         }
     }
 }
@@ -196,11 +216,14 @@ fn pitch(value: str, font: ui.Font, lead: f32) -> f32 {
 // line box, about 1.57 em for Literata, which is too loose for titles.
 fn lines_text(mut v: ui.View<Msg>, key: str, value: str, lines: Vec<str>, font: ui.Font, ink: ui.Color, lead: f32) {
     let h = pitch(value, font, lead)
-    v.col(key, ui.Box {}) { mut v =>
-        v.describe(0u8, value)
-        for i in 0..lines.len() {
-            v.text_box("line$i", lines[i], .Fill, .Fixed(h), v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
-            v.decorative()
+    v.stack(key, ui.Box {}) { mut v =>
+        // Text of no size holds the whole title for assistive technology, once, under the lines.
+        v.text_box("whole", value, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0u8) }))
+        v.col("lines", ui.Box {}) { mut v =>
+            for i in 0..lines.len() {
+                v.text_box("line$i", lines[i], .Fill, .Fixed(h), v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
+                v.decorative()
+            }
         }
     }
 }
@@ -231,17 +254,19 @@ fn two_fonts(mut v: ui.View<Msg>, key: str, lead: str, a: ui.Font, rest: str, b:
             used += w
         }
     }
-    v.col(key, ui.Box {}) { mut v =>
-        v.describe(0u8, "$lead $rest")
-        for l in 0..lines.len() {
-            v.row_ix(l, ui.Box { align: .Baseline }) { mut v =>
-                v.decorative()
-                for j in 0..lines[l].len() {
-                    let font = if fonts[l][j] == 0 { a } else { b }
-                    let words = if j + 1 == lines[l].len() { lines[l][j].trim_end().clone() } else { lines[l][j].clone() }
-                    if words == "" { continue }
-                    let w = std.f32.ceil(v.measure_text(words, font)) + 1.0
-                    v.text_box("run$j", words, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+    v.stack(key, ui.Box {}) { mut v =>
+        v.text_box("whole", "$lead $rest", .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0u8) }))
+        v.col("lines", ui.Box {}) { mut v =>
+            for l in 0..lines.len() {
+                v.row_ix(l, ui.Box { align: .Baseline }) { mut v =>
+                    v.decorative()
+                    for j in 0..lines[l].len() {
+                        let font = if fonts[l][j] == 0 { a } else { b }
+                        let words = if j + 1 == lines[l].len() { lines[l][j].trim_end().clone() } else { lines[l][j].clone() }
+                        if words == "" { continue }
+                        let w = std.f32.ceil(v.measure_text(words, font)) + 1.0
+                        v.text_box("run$j", words, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+                    }
                 }
             }
         }
@@ -380,17 +405,19 @@ fn meter(mut v: ui.View<Msg>, t: Ink, key: str, fraction: f64, width: f32) {
 // A text field: hairline frame and a 2 pt ink underline, accent caret. The hint
 // is muted, or hidden when a visible label over the field already says it.
 fn field(mut v: ui.View<Msg>, t: Ink, key: str, hint: str, value: str, second: bool, labelled: bool) {
-    v.col(key, ui.Box {}) { mut v =>
-        let ink = if value != "" { t.text } else if labelled { ui.Color.clear() } else { t.muted }
-        let style = v.style(ui.Style {
-            bg: .Some(t.paper), color: .Some(ink), border: .Some(t.line), border_w: 1.0, radius: t.radius,
-            pad: ui.Insets.xy(9.0, 3.0), caret_ink: .Some(t.accent), font: sans(13.0),
-        })
-        if second { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Extra(move x)) }
-        else { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Edit(move x)) }
-        v.rect("underline", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(t.text) }) })
-        v.decorative()
-    }
+    v.col(key, ui.Box {}) { mut v => field_box(mut v, t, hint, value, second, labelled) }
+}
+
+fn field_box(mut v: ui.View<Msg>, t: Ink, hint: str, value: str, second: bool, labelled: bool) {
+    let ink = if value != "" { t.text } else if labelled { ui.Color.clear() } else { t.muted }
+    let style = v.style(ui.Style {
+        bg: .Some(t.paper), color: .Some(ink), border: .Some(t.line), border_w: 1.0, radius: t.radius,
+        pad: ui.Insets.xy(9.0, 3.0), caret_ink: .Some(t.accent), font: sans(13.0),
+    })
+    if second { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Extra(move x)) }
+    else { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Edit(move x)) }
+    v.rect("underline", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(t.text) }) })
+    v.decorative()
 }
 
 // Floating surfaces: panels, cards and toasts lift off the page with a shadow.

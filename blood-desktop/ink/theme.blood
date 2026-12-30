@@ -17,7 +17,6 @@ const READER_SIDEBAR: f32 = 279.0
 // The Back strip fits the page's bottom margin, PAGE_MARGIN.
 const BACK_STRIP: f32 = 30.0
 const AA_PANEL: f32 = 372.0
-const SIDE_PANEL: f32 = 360.0
 const NARROW_WINDOW: u64 = 900
 const MAIN_PAD: f32 = 36.0
 // The title bar over every library screen. The rail's brand shares its baseline.

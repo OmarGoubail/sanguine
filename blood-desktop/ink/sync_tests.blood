@@ -21,7 +21,7 @@ test "sync skips unsupported remote locators without sending pending marks or bl
         let _ = log.heads.remove(key)
         log.conflicts.insert(key.clone(),true)
         let message = sync_rows(db,log,req,"")?.message
-        assert message.contains("choices waiting") && !message.contains("unavailable")
+        assert message.contains("1 choice waiting") && !message.contains("unavailable")
     }
 }
 
@@ -320,7 +320,7 @@ test "sync reports unavailable operations separately and keeps them for recovery
     let log = SyncLog { device: "here" }
     log.pending.insert("progress:x",SyncOperation { operationID: "id", deviceID: "here", entityID: "x", baseRevision: 0, kind: "progress", action: "upsert", edition: "gone" })
     let rows = sync_rows(Library {},log,SyncRequest {},"Offline")?
-    assert !rows.message.contains("changes waiting") && rows.message.contains("kept locally")
+    assert !rows.message.contains("to sync") && rows.message.contains("kept locally")
     assert log.pending.len() == 1
 }
 
@@ -420,11 +420,14 @@ test "sync reads previous paired credentials privately and never falls back to l
             assert (try sync_owner(root)) is .Err(_)
             let s = State { root: root.clone(), m: Model { screen: "Devices" } }
             sync_view(mut s)
-            assert s.m.controls[1].contains("network forget") && s.m.controls[1].contains("network disconnect")
+            let commands: Vec<str> = []
+            for row in s.m.rows { commands.push(row[1].clone()) }
+            assert commands.contains("network forget") && commands.contains("network disconnect")
+            s.m.rows.clear()
             let _ = sync_run(root,SyncRequest { op: "forget" })?
             assert sync_credentials(root)?.token == ""
             sync_view(mut s)
-            assert s.m.controls.len() == 1 && s.m.controls[0].contains("panel Pair")
+            assert s.m.rows.is_empty() && s.m.controls.len() == 1 && s.m.controls[0].contains("panel Pair")
             sync_write("$dir/device.json","{}")?
             assert (try sync_credentials(root)) is .Err(_)
             sync_view(mut s)
@@ -473,7 +476,7 @@ test "sync retries the saved operation, honors later turns and guards the open b
         sync_merge(mut db,mut log,SyncRequest { op: "sync", opened: digest.clone() })?
         assert db.books[0].progress == "later" && log.conflicts.contains(key) && log.pending.is_empty()
         let choices = sync_rows(db,log,req,"")?
-        assert choices.rows[1].detail == "77.0% · remote"
+        assert choices.rows[1].detail == "77.0% read"
         sync_merge(mut db,mut log,choices.rows[1].action)?
         assert db.books[0].progress == "remote" && log.conflicts.is_empty()
         assert (try sync_log(r#"{"heads":{},"base":{},"conflicts":{}}"#)) is .Err(_)

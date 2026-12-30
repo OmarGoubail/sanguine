@@ -118,12 +118,13 @@ fn sync_describe(key: str, patch: str) -> str fails { SyncError } {
         if patch == "null" { return "Start of book" }
         let p = std.json.decode<SyncPlace>(patch) ?? fail sync_bad()
         let pct = (p.percentage*1000.0+0.5).to_u64()
-        return "${pct/10}.${pct%10}% · ${sync_clean(p.progress)}"
+        return "${pct/10}.${pct%10}% read"
     }
-    if patch == "null" { return "Absent" }
+    if patch == "null" { return "No highlight" }
     let h = std.json.decode<SyncHighlight>(patch) ?? fail sync_bad()
     let note = h.note ?? ""
-    sync_clean(if note == "" { "${h.color} · ${h.quote}" } else { "${h.color} · $note · ${h.quote}" })
+    let name = "${h.color[0..1].upper()}${h.color[1..]} highlight"
+    sync_clean(if note == "" { "$name: “${h.quote}”" } else { "$name with the note “$note”: “${h.quote}”" })
 }
 
 fn sync_sendable(log: SyncLog, items: Map<str,SyncItem>, key: str) -> bool {
@@ -143,11 +144,11 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
         let h = log.heads.get(key) ?? SyncHead {}
         for side in ["local","server"] {
             let patch = if side == "local" { item.local.clone() } else { h.patch.clone() }
-            out.rows.push(SyncRow { title: "Keep $side · ${log.books[item.book].title}", detail: sync_describe(key,patch)?,
+            out.rows.push(SyncRow { title: log.books[item.book].title.clone(), detail: sync_describe(key,patch)?,
                 action: SyncRequest { op: "resolve", id: key.clone(), value: side.clone(), digest: log.books[item.book].digest.clone(), extra: sync_vote(item.local,h) } })
         }
     }
-    if !out.rows.is_empty() { out.message.push(" ${out.rows.len()/2} choices waiting.") }
+    if !out.rows.is_empty() { out.message.push(if out.rows.len() == 2 { " 1 choice waiting." } else { " ${out.rows.len()/2} choices waiting." }) }
     let waiting = 0u64
     let blocked = 0u64
     let skipped = 0u64
@@ -163,7 +164,7 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
         if e.local == "null" && key.starts_with("progress:") { continue }
         if !log.conflicts.contains(key) && !log.pending.contains(key) && e.local != (log.base.get(key) ?? SyncHead {}).patch { waiting += 1 }
     }
-    if waiting > 0 { out.message.push(" $waiting changes waiting.") }
+    if waiting > 0 { out.message.push(if waiting == 1 { " 1 change waits to sync." } else { " $waiting changes wait to sync." }) }
     if blocked > 0 { out.message.push(" $blocked changes kept locally. Book or device unavailable.") }
     if skipped > 0 { out.message.push(" $skipped local highlights skipped.") }
     if unsupported > 0 { out.message.push(" $unsupported server highlights skipped. Unsupported locator.") }

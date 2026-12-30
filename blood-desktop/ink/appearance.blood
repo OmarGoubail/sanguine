@@ -11,6 +11,8 @@ fn State.inline_sidebar(s: State) -> bool {
     let p = s.preferences()
     s.r.digest != "" && s.width >= NARROW_WINDOW && !p.hidden && !p.quiet
 }
+// The sidebar makes room while Appearance is open, so the page stays whole beside the panel.
+fn State.docked(s: State) -> bool { s.inline_sidebar() && s.m.panel != "Appearance" }
 fn State.sidebar(s: State) -> bool { s.inline_sidebar() || (s.r.digest != "" && s.overlay) }
 
 fn State.geometry(s: State) -> Layout {

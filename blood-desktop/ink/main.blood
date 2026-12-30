@@ -70,6 +70,7 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
         refresh_model(mut s)
         changed = true
     }
+    let before = s.m.panel.clone()
     let commands = move s.pending
     s.pending = []
     for c in commands {
@@ -81,6 +82,8 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
             s.m.notice = "Clipboard unavailable. Nothing was copied."
         }
     }
+    // A dialog opens with the caret in its first field.
+    if s.m.panel != before && dialog_open(s.m) && s.m.hint != "" { s.focus_field = true }
     let now = std.time.wall_ns()
     if s.m.notice != s.ui.notice { s.ui.notice = s.m.notice.clone(); s.ui.notice_ns = now }
     else if s.m.notice != "" && !s.sync.busy && now - s.ui.notice_ns > NOTICE_NS { s.m.notice = ""; s.ui.notice = ""; w.invalidate() }
@@ -292,6 +295,10 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
             if s.focus_search {
                 s.focus_search = false
                 w.input_with(mut s, .Focus { id: search_input_id(s) }, draw, on)
+            }
+            if s.focus_field {
+                s.focus_field = false
+                w.input_with(mut s, .Focus { id: dialog_input_id(s) }, draw, on)
             }
             if !(kind is .Idle) || sh.has_pending_submit() {
                 if headless { let _ = sh.present_offscreen(mut w, kind, w.wants_frame()) }

@@ -1,0 +1,121 @@
+namespace ink
+
+// One dialog for every task: a question, a form or a list of choices. It sits
+// over the page it belongs to, so the page keeps its layout at every width.
+//
+// The parts, in order: a heading, one sentence of context, the fields, any
+// error, the choices, then the buttons with the main one last.
+
+// Panels that are whole pages with a way back, not dialogs.
+fn paged(panel: str) -> bool { panel == "Reading log" || panel == "Jacket preview" || panel.starts_with("Path") }
+
+// Whether a dialog, and not a page or the Appearance panel, is open.
+fn dialog_open(m: Model) -> bool { m.panel != "" && m.panel != "Appearance" && !paged(m.panel) }
+
+fn dialog_input_id(s: State) -> ui.Id {
+    let root = if s.m.reader { ui.key("root").child("reader").child("body").child("panel") } else { ui.key("root").child("library") }
+    root.child("panel").child("content").child("form").child("first").child("input")
+}
+
+fn dialog_heading(m: Model) -> str {
+    if m.head != "" { return m.head.clone() }
+    match m.panel {
+        "Import" => "Add books", "Dates" => "Reading dates", "Impressions" => "Liked and disliked", "Thought" => "Add a thought",
+        "Export" => "Export journal", "Pair" => "Pair this device", "Approve" => "Approve a device",
+        "Position" => "Cannot open your place", "Collections" => "Choose a book",
+        _ => m.panel.clone(),
+    }
+}
+
+fn dialog(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let win_w = s.width.to_f32()
+    let win_h = s.height.to_f32() - (if m.reader { READER_HEADER + READER_FOOTER } else { 0.0 })
+    // A thought belongs to the page behind it, so its card leaves the page readable.
+    let beside = m.panel == "Thought" && m.reader
+    let wide = m.summary.is_some() && win_w >= 820.0
+    let w = std.num.min(if wide { DIALOG_WIDE } else { DIALOG_W }, win_w - 48.0)
+    let form_w = if wide { std.num.min(DIALOG_W, std.f32.round(w * 0.5)) } else { w }
+    let tall = m.rows.len() > 0
+    let h: ui.Sizing = if tall { .Fixed(std.num.min(660.0, win_h - 48.0)) } else { .Hug }
+    let scrim = v.style(if beside { ui.Style { overlay: true, blocks_input: false } }
+        else { ui.Style { bg: .Some((if t.dark { t.paper } else { t.text }).with_alpha(if t.dark { 0.62 } else { 0.3 })), overlay: true, blocks_input: true, fade_enter: true, fade_exit: true } })
+    v.col("panel", ui.Box { h: .Fill, align: if beside { .End } else { .Center }, justify: if beside { .End } else { .Center }, pad: ui.Insets.all(24.0), style: scrim }) { mut v =>
+        let card = ui.Style {
+            bg: .Some(t.paper), border_w: 1.0, border: .Some(t.text), radius: t.radius, clip_children: true,
+            shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: 0.24, overlay: true, blocks_input: true,
+            fade_enter: true, fade_exit: true, enter_dy: 8.0,
+        }
+        v.row("content", ui.Box { w: .Fixed(w), h, style: v.style(card) }) { mut v =>
+            v.describe_dialog()
+            v.key(.Escape, ui.Mods {}, .Act("escape"))
+            if m.submit != "" { v.key(.Enter, ui.Mods {}, .Act(m.submit.clone())) }
+            v.col("form", ui.Box { w: .Fixed(form_w - 2.0), h: if tall { .Fill } else { .Hug } }) { mut v =>
+                dialog_form(mut v, t, m, form_w - 48.0)
+            }
+            if wide {
+                v.rect("split", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) })
+                v.decorative()
+                v.scroll("preview", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), style: v.style(ui.Style { bg: .Some(t.soft) }) }) { mut v => preview(mut v, t, m) }
+            }
+        }
+    }
+}
+
+fn dialog_form(mut v: ui.View<Msg>, t: Ink, m: Model, inner: f32) {
+    let side = ui.Insets { left: 24.0, right: 24.0, top: 0.0, bottom: 0.0 }
+    v.row("head", ui.Box { pad: ui.Insets { left: 24.0, right: 12.0, top: 16.0, bottom: 6.0 }, gap: 8.0 }) { mut v =>
+        let font = serif_bold(22.0, 1.25)
+        let name = dialog_heading(m)
+        let lines = wrap_lines(mut v, name, font, inner - 26.0, 3)
+        v.col("name", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 1.0, bottom: 0.0 } }) { mut v => lines_text(mut v, "heading", name, lines, font, t.accent, 1.25) }
+        icon_btn(mut v, t, "close", "xmark", "", "Close", "escape", false)
+    }
+    if m.lead != "" { v.col("lead", ui.Box { pad: side }) { mut v => text(mut v, "words", m.lead, sans(13.0), t.text) } }
+    for k in 0..2 {
+        let hint = if k == 0 { m.hint.clone() } else { m.hint2.clone() }
+        if hint == "" { continue }
+        v.col("label$k", ui.Box { pad: ui.Insets { left: 24.0, right: 24.0, top: 14.0, bottom: 5.0 } }) { mut v => label(mut v, "words", hint, sans_strong(12.0), t.text) }
+        let key = if k == 0 { "first" } else { "second" }
+        // The key path of a field is part of the replay scripts.
+        v.col(key, ui.Box { pad: side }) { mut v => field_box(mut v, t, hint, if k == 0 { m.input.clone() } else { m.extra.clone() }, k == 1, true) }
+    }
+    if m.notice != "" {
+        v.col("error", ui.Box { pad: ui.Insets { left: 24.0, right: 24.0, top: 10.0, bottom: 0.0 } }) { mut v => text(mut v, "words", m.notice, sans_strong(12.5), t.accent) }
+    }
+    if m.controls.len() > 0 { v.col("choices", ui.Box { gap: 6.0, pad: ui.Insets { left: 24.0, right: 24.0, top: 14.0, bottom: 0.0 } }) { mut v => controls(mut v, t, m.controls, false, "") } }
+    if m.rows.len() > 0 {
+        v.spacer("list-gap", .Fixed(1.0), .Fixed(12.0))
+        v.col("list-line", ui.Box { pad: side }) { mut v => hair(mut v, t, "line") }
+        v.scroll(m.panel, ui.Box { h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 12.0 } }) { mut v => entries(mut v, t, m, false, inner) }
+    }
+    if m.actions.len() > 0 {
+        if m.rows.len() > 0 { hair(mut v, t, "foot-line") }
+        v.row("actions", ui.Box { gap: 8.0, justify: .End, align: .Center, pad: ui.Insets { left: 24.0, right: 24.0, top: if m.rows.len() > 0 { 12.0 } else { 20.0 }, bottom: if m.rows.len() > 0 { 12.0 } else { 20.0 } } }) { mut v =>
+            btn(mut v, t, "cancel", "Cancel", "escape", .Ghost, false)
+            for i in 0..m.actions.len() {
+                let a = m.actions[i]
+                let last = i + 1 == m.actions.len()
+                // The export button says what it will do with the path as it stands.
+                let name = if !a[1].starts_with("export ") { a[0].clone() } else if m.input == "" { "Copy ${a[0]}" } else { "Save ${a[0]}" }
+                if a[1] == "" { btn_off(mut v, t, "a$i", name) }
+                else { btn(mut v, t, "a$i", name, a[1], if last { .Primary } else if name.starts_with("Revoke") { .Danger } else { .Ghost }, false) }
+            }
+        }
+    } else { v.spacer("foot", .Fixed(1.0), .Fixed(16.0)) }
+}
+
+// What a dialog will produce: the exported file, or the access an agent gets.
+fn preview(mut v: ui.View<Msg>, t: Ink, m: Model) {
+    let lines = std.text.lines(m.summary ?? "")
+    let file = m.panel == "Export"
+    v.col("body", ui.Box { gap: if file { 2.0 } else { 6.0 } }) { mut v =>
+        caps(mut v, "label", if file { "Preview" } else { "This agent gets" }, t.muted)
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+        for i in 0..lines.len() {
+            if lines[i] == "" { v.spacer("sep$i", .Fixed(1.0), .Fixed(8.0)) }
+            else if file { text(mut v, "line$i", lines[i], mono(12.0), t.text) }
+            else { text(mut v, "line$i", lines[i], if i == 0 { sans_strong(14.0) } else { sans(13.0) }, t.text) }
+        }
+    }
+}

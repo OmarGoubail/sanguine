@@ -138,7 +138,11 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
             if s.r.selected.is_some() { s.r.selected = .None }
             else if s.m.note != "" { s.m.note = "" }
             else if s.preview.is_some() { return appearance(mut s,"done","") }
-            else if s.m.panel != "" { s.m.panel = "" }
+            else if s.m.panel != "" {
+                // A task opened from a reading log goes back to it.
+                s.m.panel = if s.m.screen == "Journal" && s.r.digest == "" && log_task(s.m.panel) { "Reading log" } else { "" }
+                s.m.input = if s.r.digest == "" && shelf(s.m) { s.filter.clone() } else { "" }
+            }
             else if s.overlay { s.overlay = false }
             else if s.peek { s.peek = false }
             else if s.r.back != "" { return navigate(mut s,"return","")? }

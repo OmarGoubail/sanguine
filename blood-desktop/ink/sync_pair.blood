@@ -185,7 +185,7 @@ fn sync_admin(a: SyncAuth, req: SyncRequest) -> SyncReply
                 if !sync_uuid(d.id) { fail sync_bad() }
                 let name = sync_clean(d.name)
                 if d.id == a.device_id { name.push(" (this device)") }
-                let detail = sync_clean("${d.model} · ${d.role} · ${std.text.join(d.scopes, ", ")} · ${d.last_seen_at}")
+                let detail = sync_clean(joined([if d.role == "owner" { "Owner" } else { "Reader" }, d.model.clone(), if d.scopes.contains("sync") { "" } else { "Books only" }, "Last seen ${journal_day(d.last_seen_at)}"]))
                 rows.push(SyncRow { title: name, detail, action: SyncRequest { op: "deviceDetail", id: d.id.clone() } })
             }
             SyncReply { message: if rows.is_empty() { "No devices paired." } else { "Paired devices" }, rows }
@@ -209,7 +209,7 @@ fn sync_admin(a: SyncAuth, req: SyncRequest) -> SyncReply
             for g in data.agents {
                 if !sync_uuid(g.id) { fail sync_bad() }
                 let status = if g.revoked { "Revoked" } else if g.connected { "Connected" } else { "Waiting" }
-                let detail = sync_clean("$status · ${g.editions} books · ${std.text.join(g.operations, ", ")} · ${g.expires}")
+                let detail = sync_clean(joined([status, counted(g.editions, "book"), "Until ${journal_day(g.expires)}"]))
                 rows.push(SyncRow { title: sync_clean(g.name), detail, action: SyncRequest { op: "agentDetail", id: g.id.clone() } })
             }
             SyncReply { message: if rows.is_empty() { "No agents have access." } else { "Agent access" }, rows }

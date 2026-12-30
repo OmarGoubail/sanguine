@@ -53,9 +53,9 @@ out=$(mktemp -d)
 
 ## Use the Blood reader
 
-Open local EPUBs from the command line, drop them on the window, or choose **Add EPUB**. Linux uses Zenity for the optional file picker. You can always enter a path. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
+Open local EPUBs from the command line, drop them on the window, or choose **Add books…**. Linux uses Zenity for the optional file picker. You can always enter a path. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
 
-Journal → Reading log → Export books starts with one book and excludes private entries. Select additional books to include them. A blank path copies the export. A new path saves it. The reader will not replace an existing file.
+In the Journal, open a book, then choose **Export books…**. The export starts with one book and excludes private entries. Select additional books to include them. A blank path copies the export. A new path saves it. The reader will not replace an existing file.
 
 In Devices, choose **Pair** and enter the library address or link. The desktop creates the QR code locally. It includes the library address, optional public key pin and eight-letter code. The owner can also enter the letters in **Devices → Approve**. Compare both codes before approval. Choose **Check approval** on the new device. For links of 300 bytes or more, use the letters alone.
 

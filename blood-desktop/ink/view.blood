@@ -1,47 +1,89 @@
 namespace ink
 
-// Rows from the screen builders: [title, command, detail]. Text wraps at its
-// measured width, so long titles grow the row instead of clipping.
-fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool) {
+// Rows from the screen builders: [title, command, detail], and a fourth value
+// for a checkbox ("on" or "off"), a subheading ("head"), an amount at the end of
+// the line ("amount") or a step number ("#1.2"). `inner` is the width
+// of the text column, so long titles wrap at a title's own pitch.
+fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
     for i in 0..m.rows.len() {
         let row = m.rows[i]
+        let mark = if row.len() > 3 { row[3].clone() } else { "" }
+        if mark == "head" {
+            v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 22.0, bottom: 0.0 } }) { mut v => section(mut v, t, "head", row[0], row[2]) }
+            continue
+        }
+        if mark == "on" || mark == "off" { v.col_ix(i, ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => check(mut v, t, row[0], row[2], row[1], mark == "on") }; continue }
+        if row[1] == "" && row[2] == "" {
+            v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 10.0 } }) { mut v => text(mut v, "words", row[0], sans(13.0), t.text) }
+            continue
+        }
         let current = m.active is .Some(id) && id == row[1]
-        let action = row[1] == "export md" || row[1] == "export text"
         let clickable = row[1] != ""
-        let caption = if !action { row[0] } else if m.input == "" { "Copy ${row[0]}" } else { "Save ${row[0]}" }
+        let titled = big && clickable
         let st = v.style(ring(t, v.scope_id().index(i), ui.Style {
             bg: .Some(if current { t.soft } else { ui.Color.clear() }),
             hover_bg: if clickable { .Some(t.soft) } else { .None }, pressed_bg: if clickable { .Some(t.press) } else { .None },
         }))
         v.col_ix(i, ui.Box { style: st }) { mut v =>
             if clickable { v.on_click(.Act(row[1].clone())) }
-            v.row("body", ui.Box {}) { mut v =>
-                if current { v.rect("here", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent) }) }); v.decorative() }
-                v.col("text", ui.Box { gap: 3.0, pad: ui.Insets { left: if current { 12.0 } else { 16.0 }, right: 16.0, top: if big { 12.0 } else { 9.0 }, bottom: if big { 12.0 } else { 9.0 } } }) { mut v =>
-                    let font = if big && clickable && !action { serif_bold(17.0, 1.2) } else if action { sans_strong(13.0) } else { sans(13.0) }
-                    let ink = if action { t.accent } else if clickable || current { t.text } else { t.muted }
-                    text(mut v, "title", caption, font, ink)
-                    if row[2] != "" { text(mut v, "detail", row[2], sans(12.0), t.muted) }
+            v.row("body", ui.Box { align: if mark == "amount" { .Baseline } else { .Center } }) { mut v =>
+                let number: f32 = if mark.starts_with("#") { 38.0 } else { 0.0 }
+                if number > 0.0 { v.col("number", ui.Box { w: .Fixed(number), h: .Fill, pad: ui.Insets { left: 16.0, right: 0.0, top: 17.0, bottom: 0.0 } }) { mut v => label(mut v, "n", mark[1..], mono(12.0), t.muted) } }
+                v.col("text", ui.Box { gap: 4.0, pad: ui.Insets.xy(16.0, if big { 12.0 } else { 9.0 }) }) { mut v =>
+                    if titled {
+                        let font = serif_bold(17.0, 1.25)
+                        let lines = wrap_lines(mut v, row[0], font, inner - 30.0 - number, 3)
+                        lines_text(mut v, "title", row[0], lines, font, t.text, 1.3)
+                    } else { text(mut v, "title", row[0], sans(13.0), t.text) }
+                    if row[2] != "" && mark != "amount" { text(mut v, "detail", row[2], sans(12.0), t.muted) }
                 }
-                if big && clickable && !action {
-                    v.col("go", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                        v.icon("chevron", "chevron.right", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { weight: 2u8 })
+                if mark == "amount" { v.row("amount", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v => text(mut v, "n", row[2], sans(13.0), t.muted) } }
+                if titled {
+                    v.col("go", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                        glyph(mut v, "chevron", "chevron.right", 13.0, t.muted)
                         v.decorative()
                     }
                 }
             }
             v.row("rule", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => hair(mut v, t, "line") }
         }
+        if current && paged(m.panel) && (m.lead != "" || m.actions.len() > 0) { v.col("detail$i", ui.Box { style: v.style(ui.Style { bg: .Some(t.soft) }) }) { mut v => step_detail(mut v, t, m) } }
+    }
+}
+
+// A checkbox and its label. A drawn box, so every platform shows the same mark.
+fn check(mut v: ui.View<Msg>, t: Ink, name: str, detail: str, command: str, on: bool) {
+    v.row("check", ui.Box { gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 5.0 }, style: v.style(ring(t, v.scope_id().child("check"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius })) }) { mut v =>
+        v.on_click(.Act(command.clone()))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "$name, on" } else { "$name, off" })
+        v.stack("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(if on { t.accent } else { t.paper }), border_w: 1.0, border: .Some(if on { t.accent } else { t.text }), radius: if t.radius > 0.0 { 4.0 } else { 0.0 } }) }) { mut v =>
+            v.canvas_static("mark", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
+                if on {
+                    let st = ui.canvas.StrokeStyle { width: 1.8, ink: t.paper }
+                    c.line(ui.canvas.Pt { x: 3.8, y: 8.4 }, ui.canvas.Pt { x: 6.8, y: 11.3 }, st)
+                    c.line(ui.canvas.Pt { x: 6.8, y: 11.3 }, ui.canvas.Pt { x: 12.2, y: 4.9 }, st)
+                }
+            }
+            v.decorative()
+        }
+        v.col("text", ui.Box { gap: 2.0 }) { mut v =>
+            text(mut v, "title", name, sans(13.0), t.text)
+            if detail != "" { text(mut v, "detail", detail, sans(12.0), t.muted) }
+        }
     }
 }
 
 // Choice rows become segmented controls; action rows become button bars.
 // `only` picks "choices", "actions" or "" for both.
-fn controls(mut v: ui.View<Msg>, t: Ink, m: Model, primary: bool, only: str) {
-    for i in 0..m.controls.len() {
-        let c = m.controls[i]
-        if c.len() == 1 { if only != "actions" { caps(mut v, "group$i", c[0], t.accent) }; continue }
+fn controls(mut v: ui.View<Msg>, t: Ink, list: Vec<Vec<str>>, primary: bool, only: str) {
+    for i in 0..list.len() {
+        let c = list[i]
+        if c.len() == 1 { if only != "actions" { label(mut v, "group$i", c[0], sans_strong(12.0), t.text) }; continue }
         if (only == "actions" && c[0] != "") || (only == "choices" && c[0] == "") { continue }
+        if c[0] == "check" {
+            v.col("control$i", ui.Box {}) { mut v => check(mut v, t, c[1], c[4], c[2], c[3] == "on") }
+            continue
+        }
         let labels: Vec<str> = []
         let commands: Vec<str> = []
         let j = 1u64
@@ -51,69 +93,42 @@ fn controls(mut v: ui.View<Msg>, t: Ink, m: Model, primary: bool, only: str) {
             continue
         }
         v.row("control$i", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            for k in 0..labels.len() {
-                // A panel's Enter command is its primary button.
-                let look = if primary && i == 0 && k == 0 || commands[k] == m.submit { Look.Primary } else if labels[k].ends_with("…") && labels[k].starts_with("Revoke") { Look.Danger } else { Look.Ghost }
-                btn(mut v, t, "action$k", labels[k], commands[k], look, false)
-            }
-        }
-    }
-}
-
-// The side panel for forms: journal entries, pairing, imports and confirmations.
-fn panel(mut v: ui.View<Msg>, t: Ink, m: Model, floating: bool) {
-    let st = if floating {
-        ui.Style { bg: .Some(t.paper), shadow_blur: 30.0, shadow_dy: 0.0, shadow_alpha: 0.13, overlay: true, blocks_input: false, fade_enter: true, fade_exit: true }
-    } else { ui.Style { bg: .Some(t.paper) } }
-    v.row("panel", ui.Box { w: .Fixed(SIDE_PANEL), h: .Fill, style: v.style(st) }) { mut v =>
-        vrule(mut v, t, "edge")
-        v.col("content", ui.Box { h: .Fill }) { mut v =>
-            v.row("head", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 14.0, bottom: 10.0 } }) { mut v =>
-                heading(mut v, "heading", m.panel, serif_bold(21.0, 1.1), t.accent)
-                v.space()
-                icon_btn(mut v, t, "close", "xmark", "", "Close", "escape", false)
-            }
-            hair(mut v, t, "head-line")
-            v.col("form", ui.Box { gap: 8.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 4.0 } }) { mut v =>
-                if m.hint != "" { caps(mut v, "hint", m.hint, t.muted); field(mut v, t, "first", m.hint, m.input, false, true) }
-                if m.hint2 != "" { caps(mut v, "hint2", m.hint2, t.muted); field(mut v, t, "second", m.hint2, m.extra, true, true) }
-                if m.controls.len() > 0 { controls(mut v, t, m, false, "") }
-            }
-            v.scroll(m.panel, ui.Box { h: .Fill, pad: ui.Insets { left: 2.0, right: 2.0, top: 6.0, bottom: 16.0 } }) { mut v =>
-                entries(mut v, t, m, false)
-            }
+            for k in 0..labels.len() { btn(mut v, t, "action$k", labels[k], commands[k], if primary && i == 0 && k == 0 { Look.Primary } else { Look.Ghost }, false) }
         }
     }
 }
 
 // A notice floats over the content, so it never moves the page or the footer.
 fn toast(mut v: ui.View<Msg>, t: Ink, m: Model, bottom: f32) {
-    if m.notice == "" { return }
+    // A dialog shows its own message beside the field it is about.
+    if m.notice == "" || dialog_open(m) { return }
     v.col("toasts", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom } }) { mut v =>
         let st = v.style(ui.Style {
             bg: .Some(t.text), radius: t.radius, shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.27,
             overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: 8.0,
         })
-        v.row("toast", ui.Box { w: .Hug, max_w: 640.0, gap: 10.0, align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 6.0, top: 6.0, bottom: 6.0 } }) { mut v =>
+        v.row("toast", ui.Box { w: .Hug, max_w: 640.0, gap: 10.0, align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 5.0, top: 5.0, bottom: 5.0 } }) { mut v =>
             v.describe(0u8, m.notice)
             text(mut v, "message", m.notice, sans(13.0), t.paper)
             let x = v.style(ring(t, v.scope_id().child("dismiss"), ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.paper.mix_srgb(t.text, 0.84)), color: .Some(t.paper), pad: ui.Insets.all(6.0), radius: t.radius }))
             v.row("dismiss", ui.Box { w: .Hug, style: x }) { mut v =>
                 v.on_click(.Act("dismiss"))
                 v.describe(0u8, "Dismiss")
-                v.icon("x", "xmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 2u8, tint: .Color { color: t.paper } })
+                glyph(mut v, "x", "xmark", 13.0, t.paper)
             }
         }
     }
 }
 
 fn keys(mut v: ui.View<Msg>, m: Model, focused: bool) {
-    v.key(.Escape, ui.Mods {}, .Act("escape"))
+    // An open dialog binds Escape and Return itself: its scrim stops keys bound out here.
+    let modal = dialog_open(m)
+    if !modal { v.key(.Escape, ui.Mods {}, .Act("escape")) }
     v.key(.Char(108), ui.Mods { cmd: true }, .Act("library"))
     v.key(.Char(111), ui.Mods { cmd: true }, .Act("panel Import"))
     v.key(.Char(114), ui.Mods { cmd: true }, .Act("sync"))
     v.key(.Char(100), ui.Mods { cmd: true, shift: true }, .Act("view Devices"))
-    if m.submit != "" { v.key(.Enter, ui.Mods {}, .Act(m.submit.clone())) }
+    if m.submit != "" && !modal { v.key(.Enter, ui.Mods {}, .Act(m.submit.clone())) }
     if m.panel == "Appearance" {
         v.key(.Char(43), ui.Mods { shift: true }, .Act("size +"))
         v.key(.Char(43), ui.Mods {}, .Act("size +"))
@@ -141,7 +156,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if m.reader { reader(mut v, t, s) } else { library(mut v, t, s) }
         let quiet = s.preferences().quiet
         let strip = if m.reader && s.r.back != "" { BACK_STRIP } else { 0.0 }
-        toast(mut v, t, m, if m.reader && !quiet { READER_FOOTER + t.rule + strip + 16.0 } else { strip + 20.0 })
+        // Over a page it covers the footer, never the text.
+        toast(mut v, t, m, if m.reader && !quiet && strip == 0.0 { 1.0 } else { strip + 16.0 })
         tooltip(mut v, t, s)
     }
 }

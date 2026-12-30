@@ -21,8 +21,7 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
         v.col("content", ui.Box { h: .Fill }) { mut v =>
             v.col("head", ui.Box { gap: 2.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 14.0, bottom: 10.0 } }) { mut v =>
                 v.row("caps", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                    caps(mut v, "label", "Appearance ·", t.muted)
-                    kbd(mut v, t, "key", "T")
+                    caps(mut v, "label", "Appearance", t.muted)
                     v.space()
                     icon_btn(mut v, t, "close", "xmark", "", "Close and keep changes", "done", false)
                 }
@@ -34,8 +33,8 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
             }
             hair(mut v, t, "head-line")
             v.scroll("aa-body", ui.Box { h: .Fill, pad: ui.Insets { left: 18.0, right: 18.0, top: 4.0, bottom: 12.0 } }) { mut v =>
-                group(mut v, t, "page", "Page")
-                aa_row(mut v, t, "flow", "Flow", scope_type, e.flow != p.defaults.flow && book,
+                group(mut v, t, "page", "Page", scope_type)
+                aa_row(mut v, t, "flow", "Flow", e.flow != p.defaults.flow && book,
                     if e.flow == "Flip" { "Flip: whole pages. ← → and Space turn them." } else { "Scroll: one long column through all chapters. Space moves one screen." }) { mut v =>
                     seg(mut v, t, "seg", ["Flip", "Scroll"], [if e.flow == "Flip" { "" } else { "flow" }, if e.flow == "Scroll" { "" } else { "flow" }], e.flow, true)
                 }
@@ -44,15 +43,15 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                     else if e.columns == "Auto" { "Two when the window fits about 45 letters per column. Now: ${if s.r.layout.cols == 2 { "two" } else { "one" }}." }
                     else if e.columns == "Two" && s.r.layout.cols < 2 { "Two needs a wider window, showing one. Your choice is kept." }
                     else if e.columns == "Two" { "Facing pages, like an open book." } else { "One column, centred." }
-                aa_row(mut v, t, "columns", "Columns", scope_type, e.columns != p.defaults.columns && book, cols) { mut v =>
+                aa_row(mut v, t, "columns", "Columns", e.columns != p.defaults.columns && book, cols) { mut v =>
                     seg(mut v, t, "seg", ["Auto", "One", "Two"], ["columns Auto", "columns One", "columns Two"], e.columns, !scroll)
                 }
-                group(mut v, t, "type", "Type")
-                aa_row(mut v, t, "size", "Text size", scope_type, e.size != p.defaults.size && book, "") { mut v =>
+                group(mut v, t, "type", "Type", scope_type)
+                aa_row(mut v, t, "size", "Text size", e.size != p.defaults.size && book, "") { mut v =>
                     stepper(mut v, t, e.size)
                     text(mut v, "default", if !book || e.size == p.defaults.size { "default" } else { "default ${p.defaults.size}" }, sans(13.0), t.muted)
                 }
-                aa_row(mut v, t, "font", "Font", scope_type, e.family != p.defaults.family && book, "") { mut v =>
+                aa_row(mut v, t, "font", "Font", e.family != p.defaults.family && book, "") { mut v =>
                     let faces = ["Literata", "Fira Sans"]
                     for i in 0..faces.len() {
                         let on = e.family == faces[i]
@@ -61,18 +60,24 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                     }
                     text(mut v, "name", e.family, sans(13.0), t.muted)
                 }
-                aa_row(mut v, t, "spacing", "Line spacing", scope_type, e.spacing != p.defaults.spacing && book, "") { mut v =>
+                aa_row(mut v, t, "spacing", "Line spacing", e.spacing != p.defaults.spacing && book, "") { mut v =>
                     seg(mut v, t, "seg", ["Tight", "Normal", "Loose"], ["spacing Tight", "spacing Normal", "spacing Loose"], e.spacing, true)
                 }
-                aa_row(mut v, t, "margins", "Margins", scope_type, e.margins != p.defaults.margins && book, "Wider margins give shorter lines.") { mut v =>
+                aa_row(mut v, t, "margins", "Margins", e.margins != p.defaults.margins && book, "Wider margins give shorter lines.") { mut v =>
                     seg(mut v, t, "seg", ["Small", "Normal", "Large"], ["margins Small", "margins Normal", "margins Large"], e.margins, true)
                 }
-                aa_row(mut v, t, "align", "Alignment", scope_type, e.align != p.defaults.align && book,
+                aa_row(mut v, t, "align", "Alignment", e.align != p.defaults.align && book,
                     if e.align == "Justified" { "Even right edge; words are hyphenated to avoid gaps." } else { "" }) { mut v =>
                     seg(mut v, t, "seg", ["Left", "Justified"], ["align Left", "align Justified"], e.align, true)
                 }
-                group(mut v, t, "look", "Look")
-                aa_row(mut v, t, "theme", "Theme", "All books", false, "") { mut v =>
+                if book {
+                    v.row("own", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 0.0 } }) { mut v =>
+                        btn_wide(mut v, t, "reset", "Reset this book", "reset", Look.Ghost, own > 0)
+                        btn_wide(mut v, t, "default", "Make default", "default", Look.Ghost, own > 0)
+                    }
+                }
+                group(mut v, t, "look", "Look", "All books")
+                aa_row(mut v, t, "theme", "Theme", false, "") { mut v =>
                     v.row("swatches", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         for i in 0..THEMES.len() {
                             let c = theme_colors(THEMES[i])
@@ -81,51 +86,48 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                     }
                 }
                 text(mut v, "theme-name", p.theme, sans(13.0), t.muted)
-                aa_row(mut v, t, "contrast", "Contrast", "All books", false, "Soft lightens the text a little.") { mut v =>
+                aa_row(mut v, t, "contrast", "Contrast", false, "Soft lightens the text a little.") { mut v =>
                     seg(mut v, t, "seg", ["Standard", "Soft"], ["contrast", "contrast"], if p.soft { "Soft" } else { "Standard" }, true)
                 }
-                aa_row(mut v, t, "rules", "Rules", "All books", false, "") { mut v =>
+                aa_row(mut v, t, "rules", "Rules", false, "") { mut v =>
                     seg(mut v, t, "seg", ["Heavy", "Fine"], ["rules", "rules"], if p.fine { "Fine" } else { "Heavy" }, true)
                 }
-                aa_row(mut v, t, "corners", "Corners", "All books", false, "") { mut v =>
+                aa_row(mut v, t, "corners", "Corners", false, "") { mut v =>
                     seg(mut v, t, "seg", ["Square", "Round"], ["corners", "corners"], if p.round { "Round" } else { "Square" }, true)
                 }
                 v.row("reset-look", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } }) { mut v =>
                     btn(mut v, t, "button", "Reset look", "resetAppearance", Look.Link, false)
                 }
-                group(mut v, t, "device", "This device")
-                aa_row(mut v, t, "quiet", "Quiet", "This device", false, "Hides the header and footer. Q shows them again.") { mut v =>
+                group(mut v, t, "device", "Window", "This device")
+                aa_row(mut v, t, "quiet", "Quiet", false, "Hides the header and footer. Q shows them again.") { mut v =>
                     seg(mut v, t, "seg", ["Off", "On"], ["quiet", "quiet"], if p.quiet { "On" } else { "Off" }, true)
                 }
-                aa_row(mut v, t, "sidebar", "Sidebar", "This device", false, "") { mut v =>
+                aa_row(mut v, t, "sidebar", "Sidebar", false, "") { mut v =>
                     seg(mut v, t, "seg", ["Shown", "Hidden"], ["sidebar", "sidebar"], if p.hidden { "Hidden" } else { "Shown" }, true)
                 }
             }
             outcome(mut v, t, saved, p, digest, s)
-            v.col("footer", ui.Box { gap: 6.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 10.0, bottom: 12.0 } }) { mut v =>
-                v.row("wide", ui.Box { gap: 6.0 }) { mut v =>
-                    if book { btn_wide(mut v, t, "reset", "Reset this book", "reset", Look.Ghost, own > 0) }
-                    btn_wide(mut v, t, "default", "Make default", "default", Look.Ghost, book)
-                }
-                v.row("end", ui.Box { gap: 6.0 }) { mut v =>
-                    btn_wide(mut v, t, "cancel", "Cancel", "cancel", Look.Ghost, true)
-                    btn_wide(mut v, t, "done", "Done", "done", Look.Primary, true)
-                }
+            v.row("footer", ui.Box { gap: 8.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 12.0 } }) { mut v =>
+                btn_wide(mut v, t, "cancel", "Cancel", "cancel", Look.Ghost, true)
+                btn_wide(mut v, t, "done", "Done", "done", Look.Primary, true)
             }
         }
     }
 }
 
-// A group label such as PAGE or TYPE.
-fn group(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
-    v.row(key, ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 14.0, bottom: 2.0 } }) { mut v =>
+// A group label such as PAGE or TYPE, and what its settings apply to.
+fn group(mut v: ui.View<Msg>, t: Ink, key: str, label: str, scope: str) {
+    v.row(key, ui.Box { align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 20.0, bottom: 6.0 } }) { mut v =>
         caps(mut v, "label", label, t.text)
         v.describe_heading()
+        v.space()
+        caps(mut v, "scope", scope, if scope == "This book" { t.accent } else { t.muted })
     }
+    hair(mut v, t, "$key-line")
 }
 
-// One setting: its label and scope chip, the control, and an optional help line.
-fn aa_row(mut v: ui.View<Msg>, t: Ink, key: str, label: str, where: str, differs: bool, help: str, body: |mut ui.View<Msg>| -> ()) {
+// One setting: its label, the control, and an optional help line.
+fn aa_row(mut v: ui.View<Msg>, t: Ink, key: str, label: str, differs: bool, help: str, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 10.0 } }) { mut v =>
         v.row("top", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
             ink.label(mut v, "label", label, sans_strong(13.0), t.text)
@@ -133,8 +135,6 @@ fn aa_row(mut v: ui.View<Msg>, t: Ink, key: str, label: str, where: str, differs
                 text(mut v, "differs", "•", sans_strong(13.0), t.accent)
                 v.describe(0u8, "Differs from the default")
             }
-            v.space()
-            scope_chip(mut v, t, "scope", where, where == "This book")
         }
         v.row("control", ui.Box { gap: 10.0, align: .Center }) { mut v => body(mut v) }
         if help != "" { text(mut v, "help", help, sans(11.5), t.muted) }
@@ -171,29 +171,21 @@ fn swatch(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, name:
 }
 
 // What changed since the panel opened, so the reader can judge before Done.
+// With nothing changed there is nothing to say, and the settings get the room.
 fn outcome(mut v: ui.View<Msg>, t: Ink, saved: Settings, now: Settings, digest: str, s: State) {
     let changes = differences(saved.style(digest), now.style(digest))
     if saved.theme != now.theme { changes.push("Theme ${saved.theme} → ${now.theme}") }
     if saved.soft != now.soft { changes.push("Contrast ${if now.soft { "Soft" } else { "Standard" }}") }
     if saved.fine != now.fine { changes.push("Rules ${if now.fine { "Fine" } else { "Heavy" }}") }
     if saved.round != now.round { changes.push("Corners ${if now.round { "Round" } else { "Square" }}") }
-    hair(mut v, t, "outcome-line")
-    v.col("outcome", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(t.soft) }), pad: ui.Insets.xy(18.0, 10.0) }) { mut v =>
-        if changes.len() == 0 { text(mut v, "changes", "Changes show on the page as you make them.", sans(12.5), t.muted) }
-        else {
-            let joined = ""
-            for c in changes { joined = if joined == "" { c.clone() } else { "$joined · $c" } }
-            two_fonts(mut v, "changes", "Changed:", sans_strong(12.5), joined, sans(12.5), t.text, AA_PANEL - 36.0)
-        }
-        if now.style(digest).flow == "Scroll" { text(mut v, "pages", "Scroll shows all chapters in one column.", sans(12.5), t.text) }
-        else if s.ui.pages_before > 0 {
-            let after = s.r.chapter_pages()
-            let two = s.r.layout.cols == 2
-            two_fonts(mut v, "pages", "This chapter: ${s.ui.pages_before} →", sans(12.5), "${if after > 0 { "$after" } else { "…" }} pages${if two { " (two per spread)" } else { "" }}.", sans_strong(12.5), t.text, AA_PANEL - 36.0)
-        }
-        text(mut v, "keys", "The passage you were reading stays on screen. Esc keeps · Cancel reverts.", sans(11.5), t.muted)
-    }
+    let after = s.r.chapter_pages()
+    if now.style(digest).flow != "Scroll" && s.ui.pages_before > 0 && after > 0 && after != s.ui.pages_before { changes.push("Pages in this chapter ${s.ui.pages_before} → $after") }
     rule(mut v, t, "footer-rule")
+    if changes.is_empty() { return }
+    v.col("outcome", ui.Box { style: v.style(ui.Style { bg: .Some(t.soft) }), pad: ui.Insets.xy(18.0, 10.0) }) { mut v =>
+        text(mut v, "changes", std.text.join(changes, " · "), sans(12.5), t.text)
+    }
+    hair(mut v, t, "outcome-line")
 }
 
 fn differences(a: Typography, b: Typography) -> Vec<str> {

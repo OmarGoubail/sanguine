@@ -114,7 +114,7 @@ test "journal: reader thoughts keep their place and a highlight keeps its own ch
         s.m.input = "Final draft"
         assert journal_action(mut s, "write", "")?
         journal_view(mut s)
-        assert s.m.rows.contains(["Read here", "place where", ""])
+        assert (s.m.log.clone() ?? LogPage { title: "", author: "", status: "" }).thoughts[0].place == "place where"
         let _ = journal_action(mut s, "edit", "Export")?
         let _ = journal_action(mut s, "export", "md")?
         assert !s.m.clipboard.contains("draft") && s.m.clipboard.contains("> Quoted\n\nChapter 2 · 1 Jan 1970")
@@ -148,10 +148,10 @@ test "journal: split at the actual local date boundary and chart seven calendar 
         journal_view(mut s)
         let bars = s.m.week ?? []
         assert bars.len() == 7 && bars[0][0] == "Sat" && bars[6][0] == "Fri"
-        assert bars[0][1] == "30s" && bars[1][1] == "0s" && bars[5][1] == "12s" && bars[6][1] == "9s"
-        assert s.m.summary == .Some("51s in the last 7 days")
-        assert s.m.rows[0][0] == "1m36s total  ·  4 active days"
-        assert s.m.rows[1][2] == "21s" && s.m.rows[2][2] == "1m15s"
+        assert bars[0][1] == "<1m" && bars[1][1] == "0m" && bars[5][1] == "<1m" && bars[6][1] == "<1m"
+        assert s.m.summary == .Some("<1 min")
+        assert s.m.rows[0] == ["All time", "", "1 min", "head"]
+        assert s.m.rows[1][2] == "<1 min" && s.m.rows[2][2] == "1 min" && s.m.rows[3][2] == "4"
     }
 }
 

@@ -1,0 +1,174 @@
+namespace ink
+
+// One reading of a book, as a page: where it stands, what you thought, and
+// the passages you kept. Every line of it opens the dialog that edits it.
+
+struct LogEntry { text: str, command: str, place: str = "", about: str = "", note: str = "", color: str = "" }
+struct LogRead { name: str, about: str, command: str, on: bool }
+struct LogPage {
+    title: str, author: str, status: str, rating: u64 = 0, dates: str = "",
+    review: str = "", private: bool = false, liked: str = "", disliked: str = "",
+    thoughts: Vec<LogEntry> = [], highlights: Vec<LogEntry> = [], reads: Vec<LogRead> = [],
+}
+
+fn log_page(db: Library, j: Journal, digest: str, i: u64) -> Option<LogPage> needs { std.sys.Clock } {
+    let .Some(r) = j.reads.get_view(i) else { return .None }
+    let page = LogPage { title: "", author: "", status: r.status.clone(), rating: r.rating, review: r.review.clone(),
+        private: r.private, liked: r.liked.clone(), disliked: r.disliked.clone() }
+    for b in db.books { if b.digest == digest { page.title = b.title.clone(); page.author = b.author.clone() } }
+    page.dates = log_dates(r)
+    for at in 0..j.thoughts.len() {
+        let t = j.thoughts[at]
+        if t.read != i { continue }
+        page.thoughts.push(LogEntry { text: t.text.clone(), command: "thought $at", place: if t.position == "" { "" } else { "place ${t.position}" },
+            about: joined([t.chapter.clone(), journal_day(t.date), if t.private { "Private" } else { "" }]) })
+    }
+    for h in db.highlights {
+        if h.digest != digest { continue }
+        let n = j.read_of(h)
+        if n != 0 && n != i + 1 { continue }
+        page.highlights.push(LogEntry { text: h.quote.clone(), command: "note ${h.id}", place: "place ${h.start}", color: h.color.clone(), note: j.note(h),
+            about: joined([j.locations.get(h.id) ?? "", journal_day(h.created), if j.private.get(h.id) ?? false { "Private" } else { "" }]) })
+    }
+    if j.reads.len() > 1 {
+        for at in 0..j.reads.len() {
+            let read = j.reads[at]
+            page.reads.push(LogRead { name: "Read ${at + 1}", about: "${read.status} · ${log_dates(read)}", command: "read $at", on: at == i })
+        }
+    }
+    .Some(move page)
+}
+
+fn log_dates(r: JournalRead) -> str needs { std.sys.Clock } {
+    let start = if r.started == "" { "No start date" } else { "Started ${journal_day(r.started)}" }
+    if r.ended == "" { return start }
+    "$start · ${if r.status == "Stopped" { "stopped" } else { "finished" }} ${journal_day(r.ended)}"
+}
+
+// The parts that say something, with a dot between them.
+fn joined(parts: Vec<str>) -> str {
+    let kept: Vec<str> = []
+    for p in parts { if p != "" { kept.push(p.clone()) } }
+    std.text.join(kept, " · ")
+}
+
+fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
+    v.col("log", ui.Box { w: .Fixed(w) }) { mut v =>
+        let font = serif_bold(if w < 480.0 { 26.0 } else { 32.0 }, 1.25)
+        let lines = wrap_lines(mut v, log.title, font, w, 4)
+        lines_text(mut v, "title", log.title, lines, font, t.text, 1.25)
+        text(mut v, "author", log.author, sans(13.0), t.muted)
+        v.spacer("gap", .Fixed(1.0), .Fixed(16.0))
+        v.row("state", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+            let names = ["Reading", "Paused", "Finished", "Stopped"]
+            let commands: Vec<str> = []
+            for n in names { commands.push("status $n") }
+            seg(mut v, t, "status", names.to_vec(), commands, log.status, true)
+            stars(mut v, t, log.rating)
+        }
+        v.spacer("gap2", .Fixed(1.0), .Fixed(8.0))
+        v.row("dates", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            label(mut v, "words", log.dates, sans(13.0), t.muted)
+            btn(mut v, t, "edit", "Edit dates", "edit Dates", .Link, false)
+        }
+        log_section(mut v, t, "review", "Review", if log.private && log.review != "" { "Private" } else { "" }, if log.review == "" { "Write a review" } else { "Edit" }, "edit Review")
+        if log.review != "" { text(mut v, "review-text", log.review, serif(16.0, 1.6), t.text) }
+        else { text(mut v, "review-none", "Say what you made of it.", sans(13.0), t.muted) }
+        log_section(mut v, t, "impressions", "Liked and disliked", "", if log.liked == "" && log.disliked == "" { "Add" } else { "Edit" }, "edit Impressions")
+        if log.liked == "" && log.disliked == "" { text(mut v, "impressions-none", "Nothing noted yet.", sans(13.0), t.muted) }
+        for pair in [["Liked", log.liked.clone()], ["Disliked", log.disliked.clone()]] {
+            if pair[1] == "" { continue }
+            v.row(pair[0], ui.Box { gap: 12.0, align: .Baseline }) { mut v =>
+                v.text_box("name", pair[0], .Fixed(64.0), .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted) }))
+                text(mut v, "words", pair[1], serif(16.0, 1.6), t.text)
+            }
+        }
+        log_section(mut v, t, "thoughts", "Thoughts", if log.thoughts.is_empty() { "" } else { "${log.thoughts.len()}" }, "Add a thought", "panel Thought")
+        if log.thoughts.is_empty() { text(mut v, "thoughts-none", "Press J while you read to keep a thought with its place.", sans(13.0), t.muted) }
+        for i in 0..log.thoughts.len() { log_entry(mut v, t, "thought$i", log.thoughts[i], i > 0) }
+        log_section(mut v, t, "highlights", "Highlights", if log.highlights.is_empty() { "" } else { "${log.highlights.len()}" }, "", "")
+        if log.highlights.is_empty() { text(mut v, "highlights-none", "Drag across words on a page to highlight them.", sans(13.0), t.muted) }
+        for i in 0..log.highlights.len() { log_entry(mut v, t, "highlight$i", log.highlights[i], i > 0) }
+        log_section(mut v, t, "reads", "Reads", if log.reads.is_empty() { "" } else { "${log.reads.len()}" }, "Start a new read", "read new")
+        if log.reads.is_empty() { text(mut v, "reads-one", "This is your first read. A new one keeps everything above.", sans(13.0), t.muted) }
+        for i in 0..log.reads.len() {
+            let r = log.reads[i]
+            let st = ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) }
+            v.row("read$i", ui.Box { h: .Fixed(32.0), gap: 12.0, align: .Center, style: v.style(ring(t, v.scope_id().child("read$i"), st)) }) { mut v =>
+                v.on_click(.Act(r.command.clone()))
+                v.describe(if r.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${r.name}, ${r.about}")
+                v.rect("here", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if r.on { t.accent } else { ui.Color.clear() }) }) })
+                v.decorative()
+                label(mut v, "name", r.name, if r.on { sans_strong(13.0) } else { sans(13.0) }, t.text)
+                label(mut v, "about", r.about, sans(13.0), t.muted)
+            }
+        }
+    }
+}
+
+// A section with its one action on the same line, level with the heading.
+fn log_section(mut v: ui.View<Msg>, t: Ink, key: str, name: str, count: str, action: str, command: str) {
+    v.col(key, ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 24.0, bottom: 10.0 } }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(30.0), gap: 10.0, align: .Center }) { mut v =>
+            caps(mut v, "title", name, t.text)
+            v.describe_heading()
+            if count != "" { caps(mut v, "count", count, t.muted) }
+            v.space()
+            if action != "" { btn(mut v, t, "action", action, command, .Link, false) }
+        }
+        hair(mut v, t, "line")
+    }
+}
+
+// A thought, or a highlight beside its colour. The words are the content; the
+// two actions under them stay quiet.
+fn log_entry(mut v: ui.View<Msg>, t: Ink, key: str, e: LogEntry, divided: bool) {
+    if divided { hair(mut v, t, "$key-line") }
+    v.row(key, ui.Box { gap: 14.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+        if e.color != "" { v.rect("swatch", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(e.color))) }) }) }
+        v.col("text", ui.Box { gap: 4.0 }) { mut v =>
+            text(mut v, "words", e.text, serif(16.0, 1.6), t.text)
+            if e.note != "" { text(mut v, "note", e.note, sans(13.0), t.text) }
+            v.row("foot", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+                if e.about != "" { label(mut v, "about", e.about, sans(12.0), t.muted) }
+                v.space()
+                btn(mut v, t, "edit", if e.color == "" { "Edit" } else if e.note == "" { "Add a note" } else { "Edit note" }, e.command, .Link, false)
+                if e.place != "" { btn(mut v, t, "go", "Read here", e.place, .Link, false) }
+            }
+        }
+    }
+}
+
+// Five stars. The star you already gave takes the rating away.
+fn stars(mut v: ui.View<Msg>, t: Ink, rating: u64) {
+    v.row("stars", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        v.describe(0u8, if rating == 0 { "Not rated" } else { "Rated $rating of 5" })
+        for i in 1..6u64 {
+            let on = i <= rating
+            let st = ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius }
+            v.stack("star$i", ui.Box { w: .Fixed(28.0), h: .Fixed(30.0), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 6.0 }, style: v.style(ring(t, v.scope_id().child("star$i"), st)) }) { mut v =>
+                v.on_click(.Act(if i == rating { "rate 0" } else { "rate $i" }))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if i == 1 { "1 star" } else { "$i stars" })
+                v.canvas_static("shape", ui.Size { w: 18.0, h: 18.0 }) { mut c => star(mut c, t, on) }
+                v.decorative()
+            }
+        }
+    }
+}
+
+// Drawn, so every platform shows the same star at the same optical size.
+fn star(mut c: ui.canvas.Ctx, t: Ink, on: bool) {
+    let xs = [9.0f32, 11.3, 17.1, 12.8, 14.3, 9.0, 3.7, 5.2, 0.9, 6.7]
+    let ys = [0.6f32, 6.1, 6.6, 10.4, 16.2, 13.1, 16.2, 10.4, 6.6, 6.1]
+    if on {
+        let mid = ui.canvas.Pt { x: 9.0, y: 9.4 }
+        for k in 0..10u64 {
+            let n = (k + 1) % 10
+            c.tri_solid(mid, ui.canvas.Pt { x: xs[k], y: ys[k] }, ui.canvas.Pt { x: xs[n], y: ys[n] }, t.accent, 0u32)
+        }
+    }
+    for k in 0..10u64 {
+        let n = (k + 1) % 10
+        c.line(ui.canvas.Pt { x: xs[k], y: ys[k] }, ui.canvas.Pt { x: xs[n], y: ys[n] }, ui.canvas.StrokeStyle { width: 1.0, ink: if on { t.accent } else { t.muted } })
+    }
+}

@@ -2,78 +2,33 @@ namespace ink
 
 // Journal, Statistics, Server, Devices, Agents, Jackets and Paths share one
 // frame: actions in the top bar, then a column of rows under section labels.
-fn screen(mut v: ui.View<Msg>, t: Ink, s: State) {
-    let m = s.m
-    v.scroll(m.screen, ui.Box { h: .Fill, pad: ui.Insets { left: MAIN_PAD - 16.0, right: MAIN_PAD - 16.0, top: 18.0, bottom: 48.0 } }) { mut v =>
-        if m.panel == "" {
-            if m.week is .Some(days) { statistics(mut v, t, m, days) }
-            if (m.screen == "Devices" || m.screen == "Server") && s.sync.pairing is .Some(card) {
-                pairing_view(mut v, t, s, card)
-                return
-            }
-            if m.screen == "Agents" && agent_settings(mut v, t, s) { return }
-            if m.rows.is_empty() {
-                v.col("empty", ui.Box { pad: ui.Insets.xy(16.0, 8.0) }) { mut v => text(mut v, "none", empty_copy(m.screen), sans(13.0), t.muted) }
-                return
-            }
-            v.col("intro", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 6.0 } }) { mut v =>
-                caps(mut v, "label", screen_label(m.screen, m.rows.len()), t.muted)
-            }
-            v.col("rows", ui.Box {}) { mut v =>
-                v.row("top", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => hair(mut v, t, "line") }
-                entries(mut v, t, m, m.screen == "Journal" || m.screen == "Paths" || m.screen == "Jackets")
-            }
+// `m` is the page to draw, which stays the same under an open dialog.
+fn screen(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
+    let w = std.num.min(TEXT_MAX, width)
+    // Rows stand 16 pt out on both sides, so their hover fill frames text on the page's edge.
+    v.scroll("${m.screen}${m.panel}", ui.Box { h: .Fill, pad: ui.Insets { left: MAIN_PAD - 16.0, right: MAIN_PAD - 16.0, top: 22.0, bottom: 60.0 } }) { mut v =>
+        if m.log is .Some(log) { v.col("page", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => reading_log(mut v, t, log, w) }; return }
+        if m.panel == "Jacket preview" { v.col("page", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => jacket_page(mut v, t, s, m, width) }; return }
+        if m.week is .Some(days) { statistics(mut v, t, m, days, w) }
+        if (m.screen == "Devices" || m.screen == "Server") && s.sync.pairing is .Some(card) { pairing_view(mut v, t, s, card, width); return }
+        if m.screen == "Agents" && !s.sync.rows.is_empty() && s.sync.rows[0].action.op == "copy" { agent_settings(mut v, t, s, w); return }
+        if m.rows.is_empty() {
+            v.col("empty", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => text(mut v, "none", empty_copy(m.screen), sans(13.0), t.muted) }
             return
         }
-        v.col("detail", ui.Box { gap: 10.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-            if m.panel == "Jacket preview" {
-                heading(mut v, "book", m.title, serif_bold(20.0, 1.25), t.text)
-                v.row("art", ui.Box { gap: 22.0 }) { mut v =>
-                    for i in 0..2 {
-                        v.col_ix(i, ui.Box { w: .Fixed(180.0), gap: 8.0 }) { mut v =>
-                            caps(mut v, "role", if i == 0 { "Original" } else { "New jacket" }, if i == 0 { t.muted } else { t.accent })
-                            if i < s.covers.len() && !s.covers[i].is_none() {
-                                v.stack("frame", ui.Box { w: .Fixed(180.0), h: .Fixed(std.f32.round(180.0 * COVER_RATIO)), pad: ui.Insets.all(1.0), style: v.style(ui.Style { border_w: 1.0, border: .Some(t.text), clip_children: true }) }) { mut v =>
-                                    v.image("cover", ui.Size { w: 178.0, h: std.f32.round(180.0 * COVER_RATIO) - 2.0 }, s.covers[i])
-                                }
-                            } else { text(mut v, "empty", "Unavailable", sans(13.0), t.muted) }
-                        }
-                    }
-                }
-            } else if m.summary is .Some(body) {
-                let lines = std.text.lines(body)
-                if m.panel == "Export" {
-                    caps(mut v, "label", "Preview", t.muted)
-                    v.col("file", ui.Box { gap: 2.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(t.soft), border_w: 1.0, border: .Some(t.line), radius: t.radius }) }) { mut v =>
-                        for i in 0..lines.len() {
-                            if lines[i] == "" { v.spacer("sep$i", .Fixed(1.0), .Fixed(8.0)) }
-                            else { text(mut v, "line$i", lines[i], mono(12.5), t.text) }
-                        }
-                    }
-                } else {
-                    // Plain-text exports underline headings with = and -; draw those as rules.
-                    for i in 0..lines.len() {
-                        let next = if i + 1 < lines.len() { lines[i + 1] } else { "" }
-                        if underline(lines[i], "=") { rule(mut v, t, "rule$i") }
-                        else if underline(lines[i], "-") { hair(mut v, t, "rule$i") }
-                        else if i == 0 { heading(mut v, "edition", lines[i], serif_bold(24.0, 1.15), t.accent) }
-                        else if lines[i] == "" { v.spacer("sep$i", .Fixed(1.0), .Fixed(10.0)) }
-                        else if underline(next, "-") { caps(mut v, "line$i", lines[i], t.text) }
-                        else { text(mut v, "line$i", lines[i], serif(16.0, 1.6), t.text) }
-                    }
-                }
-            } else { heading(mut v, "editing", m.panel, serif_bold(22.0, 1.15), t.text) }
+        v.col("column", ui.Box { w: .Fixed(w + 32.0) }) { mut v =>
+            if m.panel.starts_with("Path") { path_head(mut v, t, m, w) }
+            entries(mut v, t, m, m.panel != "" || m.screen == "Journal" || m.screen == "Paths" || m.screen == "Jackets", w)
         }
     }
 }
 
 // After a grant: each setting the agent needs, in monospace, with a Copy button.
 // The token is a field so it can be selected; edits never reach the token.
-fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State) -> bool {
+fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
     let rows = s.sync.rows
-    if rows.is_empty() || rows[0].action.op != "copy" { return false }
-    v.col("settings", ui.Box { gap: 18.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 6.0 } }) { mut v =>
-        text(mut v, "intro", s.sync.message, sans(14.0), t.text)
+    v.col("settings", ui.Box { w: .Fixed(width + 32.0), gap: 22.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        text(mut v, "intro", s.sync.message, sans(13.0), t.text)
         let code = v.style(ui.Style { bg: .Some(t.soft), border_w: 1.0, border: .Some(t.line), radius: t.radius, pad: ui.Insets.xy(12.0, 9.0) })
         for i in 0..rows.len() {
             let row = rows[i]
@@ -87,7 +42,7 @@ fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State) -> bool {
                 }
                 if row.action.extra == "agent token" {
                     // One line at any window width: shrink the face until the whole token fits.
-                    let room = s.width.to_f32() - RAIL_W - 2.0 * MAIN_PAD - 30.0
+                    let room = width - 26.0
                     let size: f32 = 13.0
                     while size > 9.0 && v.measure_text(row.action.value, mono(size)) > room { size -= 0.5 }
                     let st = v.style(ui.Style { bg: .Some(t.soft), color: .Some(t.text), border: .Some(t.line), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(12.0, 3.0) })
@@ -108,14 +63,52 @@ fn agent_settings(mut v: ui.View<Msg>, t: Ink, s: State) -> bool {
             }
         }
     }
-    true
 }
 
-fn screen_label(name: str, n: u64) -> str {
-    match name {
-        "Journal" => "Books · $n", "Statistics" => "Totals", "Devices" => "Devices and requests",
-        "Agents" => "Agents", "Server" => "Library server", "Jackets" => "Jacket drafts", "Paths" => "Reading paths",
-        _ => name.clone(),
+// A path's title and where it stands, over its steps.
+fn path_head(mut v: ui.View<Msg>, t: Ink, m: Model, w: f32) {
+    let lines = std.text.lines(m.summary ?? "")
+    v.col("path", ui.Box { gap: 5.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 18.0 } }) { mut v =>
+        for i in 0..lines.len() {
+            if i > 0 { text(mut v, "line$i", lines[i], sans(13.0), if i == 1 { t.muted } else { t.text }); continue }
+            let font = serif_bold(if w < 480.0 { 26.0 } else { 32.0 }, 1.25)
+            let parts = wrap_lines(mut v, lines[0], font, w, 4)
+            lines_text(mut v, "title", lines[0], parts, font, t.text, 1.25)
+        }
+    }
+}
+
+// What the chosen step asks for, open under its own row.
+fn step_detail(mut v: ui.View<Msg>, t: Ink, m: Model) {
+    v.col("step", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 12.0, bottom: 14.0 } }) { mut v =>
+        let lines = std.text.lines(m.lead)
+        for i in 0..lines.len() { text(mut v, "line$i", lines[i], sans(13.0), t.text) }
+        if lines.len() > 0 && m.actions.len() > 0 { v.spacer("gap", .Fixed(1.0), .Fixed(4.0)) }
+        controls(mut v, t, m.actions, false, "")
+    }
+    hair(mut v, t, "end")
+}
+
+// The two covers side by side, at one size, on one line.
+fn jacket_page(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
+    let w = std.f32.floor(std.num.min(290.0, (width - 28.0) / 2.0))
+    let h = std.f32.round(w * COVER_RATIO)
+    let room = std.num.min(TEXT_MAX, width)
+    let font = serif_bold(if width < 480.0 { 26.0 } else { 32.0 }, 1.25)
+    let lines = wrap_lines(mut v, m.title, font, room, 4)
+    lines_text(mut v, "book", m.title, lines, font, t.text, 1.25)
+    if m.rows.len() > 0 { text(mut v, "source", "${m.rows[0][0]} · ${m.rows[0][2]}", sans(13.0), t.muted) }
+    v.spacer("gap", .Fixed(1.0), .Fixed(22.0))
+    v.row("art", ui.Box { w: .Hug, gap: 28.0 }) { mut v =>
+        for i in 0..2 {
+            v.col_ix(i, ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
+                v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(1.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.soft), border_w: 1.0, border: .Some(t.text), radius: t.radius, clip_children: true }) }) { mut v =>
+                    if i < s.covers.len() && !s.covers[i].is_none() { v.image("cover", ui.Size { w: w - 2.0, h: h - 2.0 }, s.covers[i]) }
+                    else { v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => label(mut v, "words", if i == 0 { "No cover in the book" } else { "Cannot draw this jacket" }, sans(13.0), t.muted) } }
+                }
+                caps(mut v, "role", if i == 0 { "Original" } else { "New jacket" }, if i == 0 { t.muted } else { t.accent })
+            }
+        }
     }
 }
 
@@ -128,79 +121,82 @@ fn empty_copy(name: str) -> str {
     }
 }
 
-// The last seven days: ink bars, today in accent, a hairline baseline.
-fn statistics(mut v: ui.View<Msg>, t: Ink, m: Model, days: Vec<Vec<str>>) {
-    v.col("week", ui.Box { gap: 14.0, pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 26.0 } }) { mut v =>
+// The last seven days: one bar a day on a hairline, today in accent.
+fn statistics(mut v: ui.View<Msg>, t: Ink, m: Model, days: Vec<Vec<str>>, width: f32) {
+    let column = std.f32.floor((width + 12.0) / days.len().to_f32()) - 12.0
+    v.col("week", ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 12.0 } }) { mut v =>
         caps(mut v, "label", "Last 7 days", t.muted)
-        heading(mut v, "total", m.summary ?? "", serif_bold(30.0, 1.1), t.text)
-        v.row("chart", ui.Box { w: .Hug, h: .Fixed(150.0), gap: 14.0, align: .End }) { mut v =>
+        v.spacer("gap", .Fixed(1.0), .Fixed(14.0))
+        title(mut v, "total", m.summary ?? "", serif_bold(32.0, 1.0), t.text)
+        v.spacer("gap2", .Fixed(1.0), .Fixed(20.0))
+        v.row("chart", ui.Box { w: .Hug, h: .Fixed(130.0), gap: 12.0, align: .End }) { mut v =>
             for i in 0..days.len() {
                 let d = days[i]
-                let today = i + 1 == days.len()
-                v.col_ix(i, ui.Box { w: .Fixed(44.0), gap: 6.0, align: .Center }) { mut v =>
+                let none = d[1] == "0m"
+                v.col_ix(i, ui.Box { w: .Fixed(column), gap: 7.0 }) { mut v =>
                     v.describe(0u8, "${d[0]}: ${d[1]}")
-                    text(mut v, "value", d[1], mono(10.0), if d[1] == "0s" { t.muted } else { t.text })
-                    v.decorative()
-                    let empty = d[1] == "0s"
-                    v.rect("bar", ui.Box { h: .Fixed((std.num.parse_f64(d[2]) ?? 2.0).to_f32()), w: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(if empty { t.line } else if today { t.accent } else { t.text }), animate: true }) })
-                    v.decorative()
-                }
-            }
-        }
-        v.row("days", ui.Box { w: .Hug, gap: 14.0 }) { mut v =>
-            for i in 0..days.len() {
-                v.col_ix(i, ui.Box { w: .Fixed(44.0), align: .Center }) { mut v => small_caps(mut v, "day", days[i][0], if i + 1 == days.len() { t.accent } else { t.muted }); v.decorative() }
-            }
-        }
-    }
-}
-
-fn pairing_view(mut v: ui.View<Msg>, t: Ink, s: State, card: PairingCard) {
-    let scan = !s.qr.is_none()
-    let size = ui.Size { w: s.qr_size, h: s.qr_size }
-    v.col("pairing", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-        v.row("card", ui.Box { gap: 28.0, pad: ui.Insets.all(22.0), style: v.style(ui.Style { bg: .Some(t.paper), border_w: t.rule, border: .Some(t.text), radius: t.radius }) }) { mut v =>
-            if scan {
-                v.col("code", ui.Box { w: .Hug, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(color(0xffffff)), border_w: 1.0, border: .Some(t.line) }) }) { mut v =>
-                    v.image("qr", size, s.qr)
-                    v.describe(0u8, "Pairing QR code")
-                }
-            }
-            v.col("instructions", ui.Box { gap: 10.0 }) { mut v =>
-                caps(mut v, "label", "Pair this device", t.accent)
-                heading(mut v, "pair-title", if scan { "Scan to pair" } else { "Pair with a code" }, serif_bold(24.0, 1.15), t.text)
-                text(mut v, "manual", if scan { "Or ask the library owner to enter this code." } else { "Ask the library owner to enter this code." }, sans(13.0), t.text)
-                text(mut v, "pair-code", card.code, ui.Font { size_pt: 32.0, face: ui.FACE_MONO, explicit_face: true }, t.accent)
-                // CoreText breaks after https:// where Blood measures one word. Give
-                // each line its own row so the server suffix always stays visible.
-                v.col("origin", ui.Box {}) { mut v =>
-                    let font = mono(12.0)
-                    let style = v.style(ui.Style { color: .Some(t.muted), font })
-                    let available = s.width.to_f32() - RAIL_W - 2.0 * MAIN_PAD - 80.0 - (if scan { s.qr_size + 44.0 } else { 0.0 })
-                    let limit = std.num.max(16u64, (std.num.max(available, 0.0) / std.num.max(7.0, v.measure_text("m", font))).to_u64())
-                    let line = ""
-                    for c: u32 in card.origin.chars() {
-                        if line.len() >= limit {
-                            let cut = (line.rfind(".") ?? 0) + 1
-                            if cut < limit / 2 { cut = line.len() }
-                            v.label_styled(line[0..cut], style)
-                            line = line[cut..].clone()
-                        }
-                        line.push_char(std.text.Char(c))
+                    if !none {
+                        label(mut v, "value", d[1], mono(11.0), t.text)
+                        v.decorative()
+                        v.rect("bar", ui.Box { h: .Fixed((std.num.parse_f64(d[2]) ?? 2.0).to_f32()), style: v.style(ui.Style { bg: .Some(if i + 1 == days.len() { t.accent } else { t.text }), animate: true }) })
+                        v.decorative()
                     }
-                    v.label_styled(line, style)
                 }
-                text(mut v, "verify", "Check that the codes match before approval.", sans(13.0), t.text)
-                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                    for i in 0..s.m.rows.len() { btn(mut v, t, "a$i", s.m.rows[i][0], s.m.rows[i][1], if i == 0 { Look.Primary } else { Look.Ghost }, false) }
+            }
+        }
+        v.col("base", ui.Box { w: .Fixed((column + 12.0) * days.len().to_f32() - 12.0) }) { mut v => hair(mut v, t, "line") }
+        v.spacer("gap3", .Fixed(1.0), .Fixed(9.0))
+        v.row("days", ui.Box { w: .Hug, gap: 12.0 }) { mut v =>
+            for i in 0..days.len() {
+                v.col_ix(i, ui.Box { w: .Fixed(column) }) { mut v => caps(mut v, "day", days[i][0], if i + 1 == days.len() { t.accent } else { t.muted }); v.decorative() }
+            }
+        }
+        v.spacer("gap4", .Fixed(1.0), .Fixed(16.0))
+        text(mut v, "how", "Estimated from page turns. Gaps over two minutes do not count.", sans(12.0), t.muted)
+    }
+}
+
+// This device's pairing code. The QR code stands over the words in a narrow window.
+fn pairing_view(mut v: ui.View<Msg>, t: Ink, s: State, card: PairingCard, width: f32) {
+    let scan = !s.qr.is_none()
+    let beside = scan && width - s.qr_size - 50.0 >= 300.0
+    let room = std.num.min(420.0, if beside { width - s.qr_size - 50.0 } else { width })
+    v.row("pairing", ui.Box { gap: 32.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        if beside { pairing_code(mut v, t, s) }
+        v.col("instructions", ui.Box { w: .Fixed(room), gap: 10.0 }) { mut v =>
+            if scan && !beside { pairing_code(mut v, t, s); v.spacer("gap", .Fixed(1.0), .Fixed(8.0)) }
+            heading(mut v, "pair-title", if scan { "Scan to pair this device" } else { "Pair this device with a code" }, serif_bold(24.0, 1.15), t.text)
+            text(mut v, "manual", if scan { "Or ask the library owner to enter this code." } else { "Ask the library owner to enter this code." }, sans(13.0), t.text)
+            v.row("pair-code-line", ui.Box { h: .Fixed(44.0), align: .Center }) { mut v => label(mut v, "pair-code", card.code, mono(32.0), t.accent) }
+            text(mut v, "verify", "Check that the codes match before approval.", sans(13.0), t.text)
+            // The whole address stays visible: it breaks at its dots.
+            let font = mono(12.0)
+            let limit = std.num.max(16u64, (room / std.num.max(7.0, v.measure_text("m", font))).to_u64())
+            v.col("origin", ui.Box {}) { mut v =>
+                let line = ""
+                let n = 0u64
+                for c: u32 in card.origin.chars() {
+                    if line.len() >= limit {
+                        let cut = (line.rfind(".") ?? 0) + 1
+                        if cut < limit / 2 { cut = line.len() }
+                        text(mut v, "line$n", line[0..cut], font, t.muted)
+                        line = line[cut..].clone(); n += 1
+                    }
+                    line.push_char(std.text.Char(c))
                 }
+                text(mut v, "line$n", line, font, t.muted)
+            }
+            v.spacer("gap2", .Fixed(1.0), .Fixed(6.0))
+            v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                for i in 0..s.sync.rows.len() { btn(mut v, t, "a$i", s.sync.rows[i].title, "remoteRow $i", if i == 0 { Look.Primary } else { Look.Ghost }, false) }
             }
         }
     }
 }
 
-fn underline(line: str, mark: str) -> bool {
-    if line.len() < 3 { return false }
-    for i in 0..line.len() { if line.byte(i) != mark.byte(0) { return false } }
-    true
+fn pairing_code(mut v: ui.View<Msg>, t: Ink, s: State) {
+    v.col("code", ui.Box { w: .Hug, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(color(0xffffff)), border_w: 1.0, border: .Some(t.line) }) }) { mut v =>
+        v.image("qr", ui.Size { w: s.qr_size, h: s.qr_size }, s.qr)
+        v.describe(0u8, "Pairing QR code")
+    }
 }

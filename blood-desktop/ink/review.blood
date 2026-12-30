@@ -149,9 +149,9 @@ fn review_action(mut s: State,arg: str) needs { std.sys.Fs, std.sys.Clock, std.s
 
 fn review_view(mut s: State) {
     if !s.review.loaded { return }
-    if s.review.expires != 0 && s.review.request == "" { s.m.controls.push(["","Undo","review undo"]) }
     if s.m.screen == "Paths" { path_view(mut s.m,s.review,s.db.books) }
     else { jacket_view(mut s.m,s.review,s.db.books,s.db.settings.theme) }
+    if s.review.expires != 0 && s.review.request == "" { s.m.controls.push(["","Undo","review undo"]) }
     if s.m.panel != "" { return }
     if s.review.message != "" { s.m.rows.push([s.review.message.clone(),"",""]) }
     let n = 0u64

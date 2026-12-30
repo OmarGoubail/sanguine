@@ -99,7 +99,7 @@ tap Moby Dick; Or, The Whale
 panel Reading log
 tap Export books…
 panel Export
-tap Add to export
+tap War and Peace
 capture $out/$scale-export.png
 tap Copy Markdown
 notice Copied journal

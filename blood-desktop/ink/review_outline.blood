@@ -147,38 +147,35 @@ fn path_view(mut m: Model,r: ReviewState,books: Vec<Book>) {
     if r.node < nodes.len() {
         let n = nodes[r.node]
         let c = r.checks.get(n.id) ?? PlaceCheck {}
-        lines.push(""); lines.push(n.title.clone())
+        let about: Vec<str> = []
         if n.kind == "reading" {
-            lines.push("${c.state} · ${c.reason}")
-            if review_book(books,n.edition) is .Some(b) { lines.push(b.title.clone()) }
-            for p in n.contents { lines.push(p.label.clone()) }
-            if n.candidate is .Some(book) { lines.push(std.text.join(book.authors,", ")) }
+            about.push("${c.state} · ${c.reason}")
+            if review_book(books,n.edition) is .Some(b) { about.push(b.title.clone()) }
+            for p in n.contents { about.push(p.label.clone()) }
+            if n.candidate is .Some(book) { about.push(std.text.join(book.authors,", ")) }
         }
-        if n.startQuote != "" { lines.push("Starts near: “${n.startQuote}”") }
-        if n.note != "" { lines.push("AI says: ${n.note}") }
+        if n.startQuote != "" { about.push("Starts near: “${n.startQuote}”") }
+        if n.note != "" { about.push("AI says: ${n.note}") }
         for req in prerequisites(nodes,r.node) {
             let j = node_index(nodes,req.id)
-            if j < nodes.len() { lines.push("After “${nodes[j].title}”: ${req.reason}") }
+            if j < nodes.len() { about.push("After “${nodes[j].title}”: ${req.reason}") }
         }
         if r.draft && r.node >= f.path.nodes.len() && (n.edition == "" || c.range.is_some()) {
             let label = if left.contains(n.id) { "Include" } else { "Leave out" }
-            m.controls.push(["",label,"review toggle"])
+            m.actions.push(["",label,"review toggle"])
         }
         if !r.draft && (n.kind == "reading" || n.kind == "step") {
             let mark = mark_label(f,n.id)
-            m.controls.push([mark.clone(),"Not started","review mark none","Learning","review mark learning"])
-            m.controls.push([mark,"Understood","review mark understood","Skipped","review mark skipped"])
-            if c.range.is_some() { m.controls.push(["","Open at this step","review open"]) }
+            m.actions.push([mark,"Not started","review mark none","Learning","review mark learning","Understood","review mark understood","Skipped","review mark skipped"])
+            if c.range.is_some() { m.actions.push(["","Open at this step","review open"]) }
         }
+        m.lead = std.text.join(about,"\n")
         m.active = .Some("review node ${r.node}")
     }
-    lines.push(""); lines.push(mode)
-    let last = std.u64.MAX
     for row in path_outline(nodes,r.layered) {
         let n = nodes[row.index]
         let c = r.checks.get(n.id) ?? PlaceCheck {}
-        let status = if n.kind == "choice" { "Read one of these" } else { n.kind.clone() }
-        if r.layered && last != row.layer { last = row.layer; lines.push("Layer ${last+1}") }
+        let status = match n.kind { "choice" => "Read one of these", "branch" => "Part", "reading" => "Reading", _ => "Step" }
         if r.draft && row.index >= f.path.nodes.len() {
             if n.edition != "" && c.range.is_none() { status = c.state.clone() }
             else if left.contains(n.id) { status = "Left out" }
@@ -188,16 +185,14 @@ fn path_view(mut m: Model,r: ReviewState,books: Vec<Book>) {
             if n.kind == "reading" && !r.draft && c.range.is_none() { status = c.state.clone() }
         }
         if row.index == next { status = "Next up · $status" }
-        let title = "${row.number}  ${n.title}"
-        lines.push("$title · $status")
-        m.rows.push([title,"review node ${row.index}",status])
         if r.layered {
-            if n.kind == "choice" { for child in nodes { if child.parent == n.id { lines.push("    ${child.title}") } } }
+            status = "Layer ${row.layer + 1} · $status"
             for req in n.deps {
                 let j = node_index(nodes,req.id)
-                if j < nodes.len() { lines.push("After “${nodes[j].title}”: ${req.reason}") }
+                if j < nodes.len() { status.push(" · after “${nodes[j].title}”") }
             }
         }
+        m.rows.push([n.title.clone(),"review node ${row.index}",status,"#${row.number}"])
     }
     m.summary = .Some(std.text.join(lines,"\n"))
 }

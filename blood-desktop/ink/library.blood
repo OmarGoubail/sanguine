@@ -99,35 +99,53 @@ fn nav_row(mut v: ui.View<Msg>, t: Ink, label: str, hint: str, command: str, on:
 fn shelf(m: Model) -> bool { m.screen == "Reading" || m.screen == "Covers" || m.screen == "Index" }
 
 fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
-    let m = s.m
-    v.row("library", ui.Box { h: .Fill }) { mut v =>
-        rail(mut v, t, s)
-        vrule(mut v, t, "rail-edge")
-        v.col("main", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            v.col("top", ui.Box { pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: TITLE_TOP, bottom: 0.0 } }) { mut v =>
-                v.row("bar", ui.Box { align: .Center, gap: 12.0, h: .Fixed(TITLE_BAR) }) { mut v =>
-                    title(mut v, "heading", if shelf(m) { "Library" } else { m.screen }, serif_bold(32.0, 1.0), t.accent)
-                    v.space()
-                    if m.panel == "" && shelf(m) && (m.books.len() > 0 || s.filter != "") {
-                        v.col("filter", ui.Box { w: .Fixed(230.0) }) { mut v => field(mut v, t, "search", "Title or author", m.input, false, false) }
-                    } else if m.panel == "" && !shelf(m) { controls(mut v, t, m, m.screen != "Statistics" && m.screen != "Journal", "actions") }
-                }
-                v.spacer("gap", .Fill, .Fixed(TITLE_GAP))
-                rule(mut v, t, "rule")
-                // Choices such as the jacket filters sit under the rule, one row each.
-                let choices = m.panel == "" && !shelf(m) && has_choices(m)
-                if choices {
-                    v.col("choices", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 14.0, bottom: 0.0 } }) { mut v => controls(mut v, t, m, false, "choices") }
-                }
+    // Under a dialog the page keeps what it showed before the dialog opened.
+    let m = s.m.page()
+    let modal = dialog_open(s.m) || s.m.panel == "Appearance"
+    let width = main_width(s)
+    v.stack("library", ui.Box { h: .Fill }) { mut v =>
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            rail(mut v, t, s)
+            vrule(mut v, t, "rail-edge")
+            v.col("main", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                top_bar(mut v, t, s, m, modal)
+                if shelf(m) { shelves(mut v, t, s, width) } else { screen(mut v, t, s, m, width) }
             }
-            if shelf(m) { shelves(mut v, t, s) } else { screen(mut v, t, s) }
         }
-        if m.panel != "" && m.panel != "Appearance" { panel(mut v, t, m, false) }
-        if m.panel == "Appearance" { appearance_panel(mut v, t, s) }
+        // Appearance floats, so the page behind it shows each change at its real size.
+        if s.m.panel == "Appearance" { v.row("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_panel(mut v, t, s) } }
+        if dialog_open(s.m) { dialog(mut v, t, s) }
     }
 }
 
-fn shelves(mut v: ui.View<Msg>, t: Ink, s: State) {
+// The screen's name, or the way back from a page inside it, with its actions.
+fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
+    let inside = paged(m.panel)
+    v.col("top", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: TITLE_TOP, bottom: 0.0 } }) { mut v =>
+        // The back button's own padding stands outside the text edge.
+        v.row("bar", ui.Box { align: .Center, gap: 8.0, h: .Fixed(TITLE_BAR), pad: ui.Insets { left: if inside { MAIN_PAD - 10.0 } else { MAIN_PAD }, right: MAIN_PAD, top: 0.0, bottom: 0.0 } }) { mut v =>
+            if inside { icon_btn(mut v, t, "up", "arrow.left", m.screen, "Back to ${m.screen}", "escape", false) }
+            else { title(mut v, "heading", if shelf(m) { "Library" } else { m.screen }, serif_bold(32.0, 1.0), t.accent) }
+            v.space()
+            if shelf(m) {
+                if m.books.len() > 0 || s.filter != "" {
+                    v.col("filter", ui.Box { w: .Fixed(230.0) }) { mut v => field(mut v, t, "search", "Title or author", if modal { s.filter.clone() } else { m.input.clone() }, false, false) }
+                }
+            } else if m.log.is_some() { btn(mut v, t, "export", "Export books…", "edit Export", .Ghost, false) }
+            else { controls(mut v, t, m.controls, m.screen != "Statistics" && m.screen != "Journal", "actions") }
+        }
+        v.spacer("gap", .Fill, .Fixed(TITLE_GAP))
+        v.col("under", ui.Box { pad: ui.Insets.xy(MAIN_PAD, 0.0) }) { mut v =>
+            rule(mut v, t, "rule")
+            // Choices such as the jacket filters sit under the rule, one row each.
+            if !shelf(m) && has_choices(m) {
+                v.col("choices", ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 16.0, bottom: 0.0 } }) { mut v => controls(mut v, t, m.controls, false, "choices") }
+            }
+        }
+    }
+}
+
+fn shelves(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
     let m = s.m
     let books = shelved(s)
     v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: 22.0, bottom: 60.0 } }) { mut v =>
@@ -135,7 +153,6 @@ fn shelves(mut v: ui.View<Msg>, t: Ink, s: State) {
             if s.filter != "" { text(mut v, "none", "No books match “${s.filter}”.", sans(13.0), t.muted) } else { empty_library(mut v, t) }
             return
         }
-        let width = main_width(s)
         if m.screen == "Reading" {
             let hero = std.u64.MAX
             for i in 0..books.len() { if hero == std.u64.MAX && books[i].started && books[i].state == "local" { hero = i } }
@@ -171,9 +188,7 @@ fn shelves(mut v: ui.View<Msg>, t: Ink, s: State) {
 
 // The usable width of the main column for shelf layout.
 fn main_width(s: State) -> f32 {
-    let w = s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD
-    if s.m.panel != "" { w -= SIDE_PANEL }
-    std.num.max(w, 140.0)
+    std.num.max(s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD, 140.0)
 }
 
 fn empty_library(mut v: ui.View<Msg>, t: Ink) {
@@ -354,7 +369,10 @@ fn type_jacket(mut v: ui.View<Msg>, t: Ink, b: Shelved, w: f32, h: f32) {
         if variant == 0 { v.rect("band", ui.Box { h: .Fixed(if small { 7.0 } else { 10.0 }), style: v.style(ui.Style { bg: .Some(t.accent) }) }) }
         v.col("type", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(if small { 10.0 } else { 14.0 }) }) { mut v =>
             v.spacer("top", .Fixed(1.0), .Fixed(if small { 10.0 } else { 18.0 }))
-            text(mut v, "title", b.title, jacket_font(mut v, b.title, w - if small { 22.0 } else { 30.0 }, if small { 15.0 } else { std.num.min(26.0, w * 0.13) }), ink)
+            let inner = w - if small { 22.0 } else { 30.0 }
+            let font = jacket_font(mut v, b.title, inner, if small { 15.0 } else { std.num.min(26.0, w * 0.13) })
+            let lines = wrap_lines(mut v, b.title, font, inner, 7)
+            lines_text(mut v, "title", b.title, lines, font, ink, 1.35)
             v.space()
             v.rect("rule", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(if variant == 2 { t.accent } else { ink }) }) })
             text(mut v, "author", last_name(b.author).upper(), mono(if small { 8.5 } else { 10.0 }), if variant == 0 { t.text } else { t.paper })

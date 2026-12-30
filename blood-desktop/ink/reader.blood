@@ -27,7 +27,7 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
         if m.header && !quiet { header(mut v, t, s); rule(mut v, t, "top") }
         v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.row("main", ui.Box { h: .Fill }) { mut v =>
-                if s.inline_sidebar() { v.row("side", ui.Box { w: .Hug, h: .Fill }) { mut v => sidebar(mut v, t, s) }; vrule(mut v, t, "spine") }
+                if s.docked() { v.row("side", ui.Box { w: .Hug, h: .Fill }) { mut v => sidebar(mut v, t, s) }; vrule(mut v, t, "spine") }
                 stage(mut v, t, s)
             }
             if m.sidebar && !s.inline_sidebar() {
@@ -55,7 +55,7 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
             if m.panel == "Appearance" {
                 v.row("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_panel(mut v, t, s) }
             } else if m.panel != "" {
-                v.row("panel", ui.Box { h: .Fill, justify: .End }) { mut v => panel(mut v, t, m, true) }
+                v.stack("panel", ui.Box { h: .Fill }) { mut v => dialog(mut v, t, s) }
             }
         }
         if scroll_back { back_strip(mut v, t, s) }
@@ -67,7 +67,7 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
 // the middle, and the page tools. An accent bar on the rule marks what is on.
 fn header(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
-    let tab = if m.sidebar { m.tab.clone() } else { "" }
+    let tab = if s.docked() || s.overlay { m.tab.clone() } else { "" }
     let narrow = s.width < 820
     let author = author_of(s)
     let name = serif_bold(15.0, 1.2)
@@ -281,7 +281,11 @@ fn tail(value: str, n: u64) -> str {
 fn stage(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        v.row("pages", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+        // Beside Appearance the page keeps its size and stands clear of the panel, or
+        // shows the start of its lines where both cannot fit.
+        let aside = if m.panel == "Appearance" { AA_PANEL } else { 0.0 }
+        let fits = m.texts.len().to_f32() * (m.pw.to_f32() / 2.0 - PAGE_MARGIN.to_f32()) <= s.width.to_f32() - aside
+        v.row("pages", ui.Box { h: .Fill, justify: if aside > 0.0 && !fits { .Start } else { .Center }, pad: ui.Insets { left: 0.0, right: aside, top: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..m.texts.len() {
                 v.image("page$i", ui.Size { w: m.pw.to_f32() / 2.0, h: m.ph.to_f32() / 2.0 }, if i < s.images.len() { s.images[i] } else { ui.ImageId.none() })
                 v.describe(0u8, m.texts[i])
@@ -344,7 +348,7 @@ fn floats(mut v: ui.View<Msg>, t: Ink, s: State) {
 
 // Where the selection or the tapped note sits, in window points.
 fn State.float_anchor(s: State) -> (f32, f32) {
-    let left = if s.inline_sidebar() { READER_SIDEBAR + 3.0 } else { 0.0 }
+    let left = if s.docked() { READER_SIDEBAR + 3.0 } else { 0.0 }
     // Floats sit in the body under the header, so y counts from the body's top.
     let top = 0.0
     let pages = s.m.texts.len().to_f32() * s.m.pw.to_f32() / 2.0

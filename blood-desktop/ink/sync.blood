@@ -56,7 +56,7 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
     }
     let can_sync = a.scopes.contains("sync")
     if req.op == "status" {
-        let label = "${a.name} · ${a.role}"
+        let label = "Connected as ${a.name}${if a.role == "owner" { ", an owner" } else { "" }}."
         if device != log.device {
             return SyncReply { message: label, rows: [SyncRow { title: "Refresh library", detail: a.origin.clone(), action: SyncRequest { op: "sync" } }] }
         }
