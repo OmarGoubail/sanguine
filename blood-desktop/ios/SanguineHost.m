@@ -2,8 +2,29 @@
 // adapter leaves to the app, and the scene that shows it. build.sh copies the
 // adapter next to this file. It is included here so these calls can borrow the
 // surface that is running an event, as the adapter's own calls do.
+#import "BloodApp.h"
+// The adapter opens the app. Its call is renamed so the workers start with it.
+static __typeof__(blood_ios_open) sanguine_open;
+#define blood_ios_open sanguine_open
 #import "BloodViewController.m"
+#undef blood_ios_open
 #include <errno.h>
+
+// Page counts, sync and downloads each run on their own thread until the app
+// closes; blood_ios_work returns then. Secondary threads get 512 KB of stack
+// by default, so the workers get the 8 MB of the main thread.
+static uint64_t sanguine_open(const uint8_t *snapshot, size_t len) {
+    uint64_t h = blood_ios_open(snapshot, len);
+    uint64_t mail = h ? blood_ios_mail(h) : 0;
+    for (uint32_t kind = 0; mail && kind < 3; kind++) {
+        NSThread *worker = [[NSThread alloc] initWithBlock:^{ blood_ios_work(mail, kind); }];
+        worker.name = @[@"Sanguine page counts", @"Sanguine sync", @"Sanguine downloads"][kind];
+        worker.stackSize = 8u << 20;
+        worker.qualityOfService = kind == 0 ? NSQualityOfServiceUtility : NSQualityOfServiceUserInitiated;
+        [worker start];
+    }
+    return h;
+}
 
 // Triangles, SF Symbols and haptics. The adapter reports accessibility and
 // the keyboard itself, so A11Y and IME stay off.

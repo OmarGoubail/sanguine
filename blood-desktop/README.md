@@ -67,7 +67,9 @@ xcrun simctl install booted "$out/Sanguine.app"
 SIMCTL_CHILD_SANGUINE_BENCH=15 xcrun simctl launch booted dev.sanguine.blood
 ```
 
-`SANGUINE_BENCH=SECONDS` waits that long, then drives the app with the events UIKit sends and times each one: 40 page turns by tap, 180 frames of scrolling in Scroll mode, and three searches in War and Peace. It writes the results to `Documents/bench.txt` in the app's data container. The library, sync and page-count workers do not run on iPhone yet, so sync is off and the footer shows the percentage read.
+`SANGUINE_BENCH=SECONDS` waits that long, then drives the app with the events UIKit sends and times each one: 40 page turns by tap, 180 frames of scrolling in Scroll mode, and three searches in War and Peace. It writes the results to `Documents/bench.txt` in the app's data container.
+
+The desktop runs its page-count, sync and download workers as tasks that talk to the window over channels. UIKit owns the iPhone's run loop, so no Blood scope lasts between events. There the queues live in a shared `std.hot` box, and `SanguineHost.m` starts one thread per worker. Each thread calls `blood_ios_work`, which runs the desktop's worker function until the app closes.
 
 ## Use the Blood reader
 

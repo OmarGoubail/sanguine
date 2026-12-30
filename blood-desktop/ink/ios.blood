@@ -7,14 +7,18 @@ namespace ink
 // presents the scene, with VoiceOver labels and the keyboard; a second window
 // on the same host uploads pages and covers and registers fonts.
 //
-// The library, sync and page-count workers run on threads in main's scope on
-// the desktop. Here they are not started yet, so sync is off and the footer
-// shows the book-wide page until page counts arrive.
+// On the desktop the sync, download and page-count workers run as tasks in
+// main's scope and talk to the window over channels. Here no Blood scope lasts
+// between events, so the queues live in a mail box that the app and the
+// workers share, and the host runs each worker on its own thread through
+// blood_ios_work. The workers are the desktop's own functions.
 
 struct IosApp {
     s: State,
     surf: ui.ios.Surface<Msg>,
     sh: ui.Window,
+    // The std.hot handle of the shared Mail.
+    mail: u64,
     ready: bool = false,
 }
 
@@ -25,28 +29,86 @@ const IOS_FIELD_BYTES: u32 = 1024
 // prints where the reader is.
 const IOS_COMMAND: u32 = 4096u32
 
-layer IosSync: SyncBus {
-    fn transfer(move event: Transfer) -> bool { false }
-    fn next_transfer() -> Option<Transfer> { .None }
-    fn downloaded(move reply: SyncReply) {}
-    fn take_download() -> Option<SyncReply> { .None }
-    fn submit(root: str, req: SyncRequest) -> bool { false }
-    fn take() -> Option<SyncReply> { .None }
-    fn submit_review(job: str) -> bool { false }
-    fn take_review() -> Option<str> { .None }
-    fn next() -> Option<SyncJob> { .None }
-    fn finish(move reply: SyncReply) {}
-    fn finish_review(move reply: str) {}
-    fn stop() {}
+// The queues the desktop keeps in SyncChannels and CountChannels.
+struct Mail {
+    transfers: Vec<Transfer> = [],
+    downloads: Vec<SyncReply> = [],
+    jobs: Vec<SyncJob> = [],
+    replies: Vec<SyncReply> = [],
+    reviews: Vec<str> = [],
+    count: Option<CountJob> = .None,
+    counted: Option<CountResult> = .None,
+    closed: bool = false,
 }
 
-layer IosCounts: PageCounts {
-    fn submit(move job: CountJob) -> bool { true }
-    fn next() -> Option<CountJob> { .None }
-    fn stale() -> bool { true }
-    fn publish(move result: CountResult) {}
-    fn take() -> Option<CountResult> { .None }
-    fn stop() {}
+
+// How long a worker with nothing to do waits before it looks again.
+const MAIL_POLL_NS: u64 = 20000000
+
+fn mail_release(move mail: std.sync.Shared<std.sync.Mutex<Mail>>) { std.sync.Shared.release_mutex(move mail) }
+
+fn mail_share(h: u64) -> Option<std.sync.Shared<std.sync.Mutex<Mail>>> { std.hot.try_with_box(h, |mail: std.sync.Shared<std.sync.Mutex<Mail>>| mail.share()) }
+
+fn mail_pause() {
+    let flag = std.sync.WaitFlag.new()
+    let _ = flag.wait_timeout(MAIL_POLL_NS)
+    std.sync.WaitFlag.close(move flag)
+}
+
+layer MailSync(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): SyncBus {
+    defer mail_release(move mail)
+    fn transfer(move event: Transfer) -> bool {
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.transfers.len() >= 3 { false } else { m.transfers.push(event.clone()); true } })
+    }
+    fn next_transfer() -> Option<Transfer> {
+        while true {
+            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<Transfer>, bool) { (m.transfers.try_remove(0), m.closed) })
+            if next is .Some(_) || closed { return next }
+            mail_pause()
+        }
+        .None
+    }
+    fn downloaded(move reply: SyncReply) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.downloads.push(reply.clone()) }) }
+    fn take_download() -> Option<SyncReply> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<SyncReply> { m.downloads.try_remove(0) }) }
+    fn submit(root: str, req: SyncRequest) -> bool {
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.jobs.len() >= 2 { false } else { m.jobs.push(.Library(root.clone(), req.clone())); true } })
+    }
+    fn take() -> Option<SyncReply> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<SyncReply> { m.replies.try_remove(0) }) }
+    fn submit_review(job: str) -> bool {
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.jobs.len() >= 2 { false } else { m.jobs.push(.Review(job.clone())); true } })
+    }
+    fn take_review() -> Option<str> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<str> { m.reviews.try_remove(0) }) }
+    fn next() -> Option<SyncJob> {
+        while true {
+            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<SyncJob>, bool) { (m.jobs.try_remove(0), m.closed) })
+            if next is .Some(_) || closed { return next }
+            mail_pause()
+        }
+        .None
+    }
+    fn finish(move reply: SyncReply) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.replies.push(reply.clone()) }) }
+    fn finish_review(move reply: str) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.reviews.push(reply.clone()) }) }
+    fn stop() { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.closed = true }) }
+}
+
+layer MailCounts(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): PageCounts {
+    defer mail_release(move mail)
+    fn submit(move job: CountJob) -> bool {
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.count is .Some(_) { false } else { m.count = .Some(job.clone()); true } })
+    }
+    fn next() -> Option<CountJob> {
+        while true {
+            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<CountJob>, bool) { (m.count.take(), m.closed) })
+            if next is .Some(_) || closed { return next }
+            mail_pause()
+        }
+        .None
+    }
+    // A newer job waits, so the one being counted is out of date.
+    fn stale() -> bool { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { m.closed || m.count is .Some(_) }) }
+    fn publish(move result: CountResult) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.counted = .Some(result.clone()) }) }
+    fn take() -> Option<CountResult> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<CountResult> { m.counted.take() }) }
+    fn stop() { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.closed = true }) }
 }
 
 // The library lives in the app's Application Support folder. The host sets
@@ -69,17 +131,50 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
         for path in std.text.split(std.os.env("SANGUINE_IMPORT") ?? "", "\n") { if path != "" { s.pending.push("import $path") } }
         if s.pending.is_empty() { s.pending.push("init") }
         let theme = if palette_dark(s.db.settings.palette()) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
-        std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme) })
+        let mail = match std.hot.try_box_new_shared(std.sync.Shared.new_mutex(Mail {})) {
+            .Ok(m) => m,
+            .Err(unboxed) => { mail_release(move unboxed); return 0 },
+        }
+        std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme), mail })
+    }
+}
+
+// The host calls this once after blood_ios_open, then starts a thread for
+// each worker with the handle it returns.
+@export("blood_ios_mail")
+pub fn ios_mail(h: u64) -> u64 { std.hot.try_with_box(h, |app: IosApp| app.mail) ?? 0 }
+
+// Runs one worker on the calling thread until the app closes: 0 counts pages,
+// 1 runs sync jobs and 2 downloads books.
+@export("blood_ios_work")
+pub fn ios_work(mail: u64, kind: u32) -> bool {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = mail_share(mail) ?? return false
+        let b = mail_share(mail) ?? { mail_release(move a); return false }
+        provide { std.sys.Env.Snapshot, MailSync(move a), MailCounts(move b) } {
+            if kind == 0u32 { count_worker() } else if kind == 1u32 { sync_worker() } else { download_worker() }
+        }
+        true
     }
 }
 
 @export("blood_ios_close")
 pub fn ios_close(h: u64) -> bool {
-    provide { std.sys.Host, IosSync, IosCounts } {
+    provide { std.sys.Host } {
         let app = std.hot.try_box_take<IosApp>(h) ?? return false
-        let _ = dispatch(mut app.s, "close")
+        let mail = app.mail
+        if mail_share(mail) is .Some(a) {
+            let b = mail_share(mail) ?? { mail_release(move a); std.hot.box_put(h, move app); return false }
+            provide { MailSync(move a), MailCounts(move b) } {
+                let _ = dispatch(mut app.s, "close")
+                // The workers see the mail closed and return.
+                SyncBus.stop()
+                PageCounts.stop()
+            }
+        }
         std.hot.box_put(h, move app)
         std.hot.box_drop<IosApp>(h)
+        if std.hot.try_box_into_inner<std.sync.Shared<std.sync.Mutex<Mail>>>(mail) is .Some(m) { mail_release(move m) }
         true
     }
 }
@@ -90,8 +185,11 @@ pub fn ios_snapshot(h: u64, mut out: [u8]) -> u64 { 0 }
 
 @export("blood_ios_event")
 pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce: bool, text: [u8]) -> u32 {
-    provide { std.sys.Host, ui.WindowHost, Native, IosSync, IosCounts } {
-        let app = std.hot.try_box_take<IosApp>(h) ?? return 0
+    provide { std.sys.Host } {
+      let app = std.hot.try_box_take<IosApp>(h) ?? return 0
+      let sync = mail_share(app.mail) ?? { std.hot.box_put(h, move app); return 0 }
+      let counts = mail_share(app.mail) ?? { mail_release(move sync); std.hot.box_put(h, move app); return 0 }
+      provide { ui.WindowHost, Native, MailSync(move sync), MailCounts(move counts) } {
         if !app.ready {
             // The surface and its renderer exist from the first event on.
             let theme = if palette_dark(app.s.db.settings.palette()) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
@@ -121,6 +219,7 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
         std.hot.box_put(h, move app)
         flags
+      }
     }
 }
 
@@ -134,5 +233,5 @@ fn type_into(mut app: IosApp, value: str, now: u64) {
 
 fn ios_state(s: State) -> str {
     let at = if s.r.pages.is_empty() { "" } else { s.r.pages[0].progress.clone() }
-    "STATE screen=${s.m.screen} reader=${s.m.reader} chapter=${s.m.chapter} at=$at scroll=${s.r.scroll} hits=${s.r.hits.len()} flow=${s.r.layout.style.flow}"
+    "STATE screen=${s.m.screen} reader=${s.m.reader} chapter=${s.m.chapter} at=$at scroll=${s.r.scroll} hits=${s.r.hits.len()} flow=${s.r.layout.style.flow} pages=${s.r.total}"
 }
