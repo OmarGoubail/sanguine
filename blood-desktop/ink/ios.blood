@@ -332,8 +332,8 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         let editing = app.surf.window.field_route(app.surf.window.focused()) is .Some(_)
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
         if app.s.phone.pick { app.s.phone.pick = false; flags = flags | IOS_PICK }
-        // Frames also carry the save that page turns put off.
-        if mail_busy(app.mail) || app.s.unsaved.is_some() { flags = flags | ui.ios.REQ_WANTS_FRAME }
+        // Frames also carry the save that page turns put off, and the second draw after a change.
+        if mail_busy(app.mail) || app.s.unsaved.is_some() || app.s.ui.again { flags = flags | ui.ios.REQ_WANTS_FRAME }
         std.hot.box_put(h, move app)
         flags
       }

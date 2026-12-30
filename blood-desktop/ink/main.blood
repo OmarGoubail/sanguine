@@ -25,7 +25,8 @@ struct Chrome {
     // Interface size in thousandths: the one chosen, and the one the window has.
     zoom: u64 = 1000, zoomed: u64 = 1000,
     // Draw once more: Blood UI cuts a line that grew in place short in the first frame.
-    again: bool = false,
+    // The iPhone waits until input pauses, from again_ns, the time of the last change.
+    again: bool = false, again_ns: i64 = 0,
     // The window the reader chose, in points times its zoom, and the points the last zoom asked for.
     frame_w: u64 = 0, frame_h: u64 = 0, asked_w: u64 = 0, asked_h: u64 = 0,
     // Pages in the current chapter when Appearance opened.
@@ -50,6 +51,10 @@ const NOTICE_NS: i64 = 6000000000
 const MIN_WIDTH: u64 = 680
 const MIN_HEIGHT: u64 = 480
 const SAVE_DELAY_NS: i64 = 1500000000
+// A scroll or a run of turns changes the page every frame, and drawing each
+// change twice would present two frames a display interval, so the iPhone
+// draws once more only after the page has been still this long.
+const AGAIN_NS: i64 = 100000000
 const TIP_NS: i64 = 600000000
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -125,9 +130,10 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
     let now = std.time.wall_ns()
     if s.m.notice != s.ui.notice { s.ui.notice = s.m.notice.clone(); s.ui.notice_ns = now }
     else if s.m.notice != "" && !s.sync.busy && now - s.ui.notice_ns > NOTICE_NS { s.m.notice = ""; s.ui.notice = ""; w.invalidate() }
-    if s.ui.again { s.ui.again = false; w.invalidate() }
+    if s.ui.again && (!s.phone.iphone || now - s.ui.again_ns >= AGAIN_NS) { s.ui.again = false; w.invalidate() }
     if changed {
         s.ui.again = true
+        s.ui.again_ns = now
         if !window_chrome(mut s, mut sh) { return false }
         w.invalidate()
     }
