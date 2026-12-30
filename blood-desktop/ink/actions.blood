@@ -96,7 +96,7 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
                 if dropped.digest == "" { return false }
                 if dropped.items > 1 { return true }
                 d = dropped.digest
-            } else if op == "browse" && s.phone.files {
+            } else if op == "browse" && s.phone.iphone {
                 // The host picks the file and sends it back as "import PATH".
                 s.phone.pick = true
                 return false

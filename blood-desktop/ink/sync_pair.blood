@@ -4,7 +4,11 @@ namespace ink
 struct SyncPair {
     auth: SyncAuth, from_link: bool, device_code: str = "", user_code: str = "",
     expires: i64 = 0, next: i64 = 0, interval: i64 = 5,
+    // The server pairs a phone and a desktop as different clients.
+    phone: bool = false,
 }
+
+fn SyncPair.client(p: SyncPair) -> str { if p.phone { "sanguine-phone" } else { "sanguine-desktop" } }
 
 @derive(std.Json)
 struct SyncCode { device_code: str, user_code: str, expires_in: i64, interval: i64 }
@@ -60,7 +64,7 @@ fn sync_pair(root: str, req: SyncRequest) -> SyncReply
     let p = if req.op == "pair" {
         let auth = sync_address(req.value)?
         auth.name = sync_clean(req.extra)
-        SyncPair { from_link: auth.pin != "", auth }
+        SyncPair { from_link: auth.pin != "", auth, phone: req.phone }
     } else {
         let saved = std.json.decode<SyncPair>(sync_read(file)?) ?? fail sync_error("Start pairing first.")
         if req.op == "cancelPair" || saved.expires <= seconds {
@@ -72,7 +76,8 @@ fn sync_pair(root: str, req: SyncRequest) -> SyncReply
         saved
     }
     if req.op == "pair" || req.op == "trust" {
-        let body = "{\"client_id\":\"sanguine-desktop\",\"device_name\":${std.json.encode(p.auth.name)},\"device_model\":\"Desktop\"}"
+        let model = if p.phone { "iPhone" } else { "Desktop" }
+        let body = "{\"client_id\":\"${p.client()}\",\"device_name\":${std.json.encode(p.auth.name)},\"device_model\":\"$model\"}"
         let response = try { sync_call(p.auth, "POST", "/oauth/device_authorization", body)? } catch {
             e => {
                 if e.peer == "" || p.auth.pin != "" || !sync_private_origin(p.auth.origin) { fail e }
@@ -101,7 +106,7 @@ fn sync_pair(root: str, req: SyncRequest) -> SyncReply
     if seconds < p.next { return sync_waiting(p) }
     p.next = seconds + p.interval
     sync_write(file, std.json.encode(p))?
-    let body = "{\"client_id\":\"sanguine-desktop\",\"device_code\":${std.json.encode(p.device_code)},\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
+    let body = "{\"client_id\":\"${p.client()}\",\"device_code\":${std.json.encode(p.device_code)},\"grant_type\":\"urn:ietf:params:oauth:grant-type:device_code\"}"
     let r = try { sync_response(p.auth, "POST", "/oauth/token", body, 1048576)? } catch {
         e => match e.code {
             "authorization_pending" => return sync_waiting(p),

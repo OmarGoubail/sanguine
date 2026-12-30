@@ -19,6 +19,8 @@ pub struct SyncAuth {
 struct SyncRequest {
     op: str = "", id: str = "", value: str = "", digest: str = "", extra: str = "",
     held: bool = false, opened: str = "",
+    // Pair as a phone instead of the desktop.
+    phone: bool = false,
 }
 
 struct SyncRow { title: str, detail: str = "", action: SyncRequest = SyncRequest {} }

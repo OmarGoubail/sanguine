@@ -12,7 +12,7 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
         if op == "view" { s.sync.next_view = arg.clone(); return }
         fail InkError { message: "Wait for the current request to finish." }
     }
-    let req = SyncRequest { op: arg.clone(), value: s.m.input.clone(), extra: s.m.extra.clone() }
+    let req = SyncRequest { op: arg.clone(), value: s.m.input.clone(), extra: s.m.extra.clone(), phone: s.phone.iphone }
     let stale = InkError { message: "Refresh this list first." }
     if op == "network" && arg.starts_with("fetch:") {
         let log = sync_log(s.db.sync) ?? fail stale.clone()

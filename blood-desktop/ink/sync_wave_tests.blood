@@ -361,3 +361,41 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
         assert store_load(owner)?.books[0].progress != "private page"
     }
 }
+
+@timeout(ms: 45000)
+test "a phone pairs and takes its token as the phone client" {
+    provide { std.sys.Host } {
+        let bin = std.sys.Env.var("SANGUINE_TEST_SERVER") ?? return
+        assert bin.starts_with("/") && (std.sys.Env.var("SANGUINE_SERVER_CONFIG") ?? "") == ""
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let port = {
+            let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {})?
+            defer { std.sys.Net.close(move socket) ?? () }
+            std.sys.Net.local_port(socket)?
+        }
+        let url = "http://127.0.0.1:$port"
+        let token = sync_new_id()?
+        let owner = "$root/owner"
+        let phone = "$root/phone"
+        store_private_dir(owner)?
+        store_private_dir(phone)?
+        store_private_dir("$owner/blood-access")?
+        sync_write("$owner/token",token)?
+        sync_write("$owner/blood-access/server.json","{\"url\":\"$url\",\"tokenFile\":${std.json.encode("$owner/token")}}")?
+        let cmd = std.sys.command(bin)
+        cmd.timeout_ns = 30000000000
+        cmd.env = .Some(["SANGUINE_DATA=$owner/data","SANGUINE_TOKEN=$token","SANGUINE_ADDR=127.0.0.1","SANGUINE_PORT=$port"])
+        cmd.args = ["serve"]
+        let child = sync_test_start(cmd,port)?
+        defer child.abort()
+        let p = sync_run(phone,SyncRequest { op: "pair", value: url.clone(), phone: true })?
+        let card = p.pairing ?? fail sync_bad()
+        let lookup = sync_run(owner,SyncRequest { op: "lookup", value: card.code.clone() })?
+        assert lookup.rows[0].detail.starts_with("sanguine-phone · iPhone · sanguine-phone")
+        let _ = sync_run(owner,lookup.rows[0].action)?
+        let _ = sync_run(phone,p.rows[0].action)?
+        assert sync_credentials(phone)?.device_id != ""
+    }
+}

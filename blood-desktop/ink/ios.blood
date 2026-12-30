@@ -158,7 +158,7 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
         let s = State { root: move root, db: move db }
         s.m.font = std.os.env("SANGUINE_FONT") ?? ""
         s.m.screen = s.db.settings.view.clone()
-        s.phone.files = true
+        s.phone.iphone = true
         for path in std.text.split(std.os.env("SANGUINE_IMPORT") ?? "", "\n") { if path != "" { s.pending.push("import $path") } }
         if s.pending.is_empty() { s.pending.push("init") }
         let theme = if palette_dark(s.db.settings.palette()) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
