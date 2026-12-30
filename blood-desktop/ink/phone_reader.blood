@@ -44,9 +44,11 @@ fn phone_foot(mut v: ui.View<Msg>, t: Ink, s: State) {
     let font = mono(pk(s, 11.0))
     let tracks = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fixed { pt: 100.0 }, ui.GridTrack.Fr { n: 1.0 }]
     v.grid("foot", ui.Box { h: .Fixed(PHONE_FOOT.to_f32()), gap: 12.0, align: .Center, pad: ui.Insets.xy(24.0, 0.0) }, tracks) { mut v =>
-        let page = if m.page is .Some(p) { "p. ${std.text.replace(p, " / ", " of ")}" } else { "${m.progress}%" }
+        let (at, of) = s.chapter_page()
+        let page = if of > 0 { "p. $at of $of" } else if m.page is .Some(p) { "p. ${std.text.replace(p, " / ", " of ")}" } else { "${m.progress}%" }
         line_text(mut v, "page", page, font, t.muted)
-        let (fraction, _) = s.track()
+        let (book, _) = s.track()
+        let fraction = if of > 0 { at.to_f64() / of.to_f64() } else { book }
         v.canvas_static("track", ui.Size { w: 100.0, h: 8.0 }) { mut c =>
             let at = fraction.to_f32() * 100.0
             c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: 100.0, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.soft.mix_srgb(t.text, 0.1) })
@@ -58,6 +60,19 @@ fn phone_foot(mut v: ui.View<Msg>, t: Ink, s: State) {
             line_text(mut v, "text", left, font, t.muted)
         }
     }
+}
+
+// The page within the chapter you are reading, counted from 1, and the
+// chapter's pages, or (0, 0) before the counts arrive or in Scroll.
+fn State.chapter_page(s: State) -> (u64, u64) {
+    let r = s.r
+    let of = r.chapter_pages()
+    if of == 0 || r.pages.is_empty() || r.layout.style.flow == "Scroll" { return (0u64, 0u64) }
+    let h = r.toc[r.current.to_u64()]
+    let first = r.page_index(h.spine.to_u64(), h.position)
+    let here = r.page_index(r.pages[0].spine, offset(r.pages[0].progress))
+    let at = if here >= first { here - first + 1 } else { 1u64 }
+    (std.num.min(at, of), of)
 }
 
 // The page images. A drag on a page is a turn, a hold selects, a tap is a tap.

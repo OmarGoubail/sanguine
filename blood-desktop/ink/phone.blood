@@ -306,7 +306,7 @@ fn phone_continue(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
                 heading(mut v, "title", b.title, serif_bold(pk(s, 25.0), 1.05), t.text)
                 text(mut v, "author", b.author, sans(pk(s, 14.0)), t.muted)
                 v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
-                let place = if s.ui.place_digest == b.digest && s.ui.place_label != "" { s.ui.place_label.clone() } else { "${(100.0*b.fraction+0.5).to_u64()}% read" }
+                let place = if s.ui.place_digest == b.digest && s.ui.place_label != "" { place_name(s.ui.place_part, s.ui.place_label) } else { "${(100.0*b.fraction+0.5).to_u64()}% read" }
                 text(mut v, "where", place, sans(pk(s, 14.0)), t.text)
                 text(mut v, "from", "On this phone · ${ago(b.opened, s.ui.today)}", mono(pk(s, 12.0)), t.muted)
                 v.spacer("gap2", .Fixed(1.0), .Fixed(6.0))
@@ -488,4 +488,46 @@ fn phone_toast(mut v: ui.View<Msg>, t: Ink, s: State) {
             }
         }
     }
+}
+
+// The part of the book that holds a place, from a flat or nested contents
+// list ("BOOK ONE: 1805"), or "" when the book has no parts.
+fn Reader.part_at(r: Reader, spine: u64, pos: i64) -> str {
+    let name = ""
+    let best_spine = 0i64
+    let best = -1i64
+    for h in r.toc {
+        if h.position < 0 || !division(h.label) { continue }
+        if h.spine > spine.to_i64() || h.spine == spine.to_i64() && h.position > pos { continue }
+        if h.spine < best_spine || h.spine == best_spine && h.position < best { continue }
+        best_spine = h.spine; best = h.position; name = h.label.clone()
+    }
+    move name
+}
+
+// "Book One · Chapter II" from "BOOK ONE: 1805" and "CHAPTER II".
+fn place_name(part: str, label: str) -> str {
+    let chapter = title_words(label)
+    let pair = std.text.split_once(part, ":") ?? std.text.Pair { before: part.clone(), after: "" }
+    let head = title_words(pair.before)
+    if head == "" || std.text.starts_with(chapter, head) { move chapter } else { "$head · $chapter" }
+}
+
+// Title case for a heading set in capitals, keeping roman numerals.
+fn title_words(s: str) -> str {
+    let out = ""
+    for w in std.text.split(s.trim(), " ") {
+        if w == "" { continue }
+        if out != "" { out.push(" ") }
+        let roman = true
+        for c: u32 in w.chars() { if !"IVXLCDM".contains(std.text.from_scalar(c)) { roman = false } }
+        if roman && w.len() > 0 { out.push(w); continue }
+        let first = true
+        for c: u32 in w.chars() {
+            let one = std.text.from_scalar(c)
+            out.push(if first { std.text.upper(one) } else { std.text.lower(one) })
+            first = false
+        }
+    }
+    move out
 }

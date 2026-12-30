@@ -17,7 +17,7 @@ struct Chrome {
     focus: ui.Id = ui.Id.none(),
     // The last place read in this session, for the Continue card: the book,
     // its chapter and the first words of the left page.
-    place_digest: str = "", place_label: str = "", place_words: str = "",
+    place_digest: str = "", place_label: str = "", place_part: str = "", place_words: str = "",
     // Today's date as YYYY-MM-DD, kept by the event loop for drawing.
     today: str = "", day: i64 = -1,
     // Interface size in thousandths: the one chosen, and the one the window has.
