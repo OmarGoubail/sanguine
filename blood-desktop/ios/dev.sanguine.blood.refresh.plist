@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+Reinstalls the iPhone app before its free profile expires. It runs
+install-device.sh with scheduling at login and every 4 hours, which rebuilds
+only within 48 hours of expiry. To use it, replace ROOT with the checkout,
+OUT with a build folder, TEAM with the team ID and PATH_DIRS with the folders
+that hold blood and python3, then:
+  cp dev.sanguine.blood.refresh.plist ~/Library/LaunchAgents/
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.sanguine.blood.refresh.plist
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.sanguine.blood.refresh</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>ROOT/blood-desktop/ios/install-device.sh</string>
+		<string>--scheduled</string>
+		<string>OUT</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>TEAM</key>
+		<string>TEAM</string>
+		<key>PATH</key>
+		<string>PATH_DIRS:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StartInterval</key>
+	<integer>14400</integer>
+	<key>StandardOutPath</key>
+	<string>OUT/refresh.log</string>
+	<key>StandardErrorPath</key>
+	<string>OUT/refresh.log</string>
+</dict>
+</plist>

@@ -59,10 +59,10 @@ A window narrower than 600 points draws the phone screens from `prototypes/studi
 
 ## iPhone app
 
-The iPhone app runs the same Blood code inside Blood UI's UIKit adapter, `BloodViewController`. `ink/ios.blood` exports the four calls the adapter makes and runs the desktop loop once per event. `ios/SanguineHost.m` adds the host calls the adapter leaves to the app and the scene delegate. On a Mac with Xcode and Blood 0.0.23, `blood-desktop/ios/build.sh OUT_DIR` builds `OUT_DIR/Sanguine.app` for the Simulator with bundle ID `dev.sanguine.blood`. Add `fixtures` to bundle the fixture books, which the app adds at launch.
+The iPhone app runs the same Blood code inside Blood UI's UIKit adapter, `BloodViewController`. `ink/ios.blood` exports the four calls the adapter makes and runs the desktop loop once per event. `ios/SanguineHost.m` adds the host calls the adapter leaves to the app and the scene delegate. On a Mac with Xcode and Blood 0.0.23, `blood-desktop/ios/build.sh OUT_DIR` builds `OUT_DIR/Sanguine.app` for the Simulator with bundle ID `dev.sanguine.blood`. Add `fixtures` to bundle the fixture books, which the app adds at launch. `DEBUG=1` builds in the automation below, `SANGUINE_BENCH`, `SANGUINE_COMMANDS` and `SANGUINE_TRACE`; release builds take only the `import PATH` commands the Files picker sends.
 
 ```sh
-blood-desktop/ios/build.sh "$out" fixtures
+DEBUG=1 blood-desktop/ios/build.sh "$out" fixtures
 xcrun simctl install booted "$out/Sanguine.app"
 SIMCTL_CHILD_SANGUINE_BENCH=15 xcrun simctl launch booted dev.sanguine.blood
 ```
@@ -72,6 +72,10 @@ SIMCTL_CHILD_SANGUINE_BENCH=15 xcrun simctl launch booted dev.sanguine.blood
 The desktop runs its page-count, sync and download workers as tasks that talk to the window over channels. UIKit owns the iPhone's run loop, so no Blood scope lasts between events. There the queues live in a shared `std.hot` box, and `SanguineHost.m` starts a thread that calls `blood_ios_work`. It runs the desktop's worker functions until the app closes, as desktop `main` does. While a worker has work or a reply waits, the app asks UIKit for frames, so replies arrive without input, as the desktop loop polls.
 
 Add books opens the Files picker. The app sets a request bit that `SanguineHost.m` clears before the adapter reads the rest, presents `UIDocumentPickerViewController` for EPUBs, and sends each copy back as `import PATH`. `SANGUINE_COMMANDS` sends app commands, one per line, from 3 s after launch, so a script can show a state such as `browse` without touching the screen. A `sleep SECONDS` line waits before the next command, and `state` prints where the app is, including the pairing code, to standard error.
+
+### On an iPhone
+
+`TEAM=TEAM_ID blood-desktop/ios/install-device.sh OUT_DIR` installs the app on the paired iPhone, or on `DEVICE=UDID`. Xcode must be signed in to the team's Apple account. A free Personal Team gets a profile only from Xcode's automatic signing, so `ios/profile.sh` signs an empty app with bundle ID `dev.sanguine.blood` and takes the profile Xcode embeds in it. `build.sh` then builds for the device with `PROFILE` set: it refuses a profile for another app ID or one that has expired, embeds it, and signs with its entitlements and its certificate. A free profile lasts 7 days. With `--scheduled`, the script does nothing while the installed profile has more than 48 hours left, so the LaunchAgent template `ios/dev.sanguine.blood.refresh.plist` can run it every 4 hours.
 
 ## Use the Blood reader
 
