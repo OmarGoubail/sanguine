@@ -38,7 +38,20 @@ struct Mail {
     reviews: Vec<str> = [],
     count: Option<CountJob> = .None,
     counted: Option<CountResult> = .None,
+    // A worker took a job and has not asked for the next one.
+    syncing: bool = false, downloading: bool = false, counting: bool = false,
     closed: bool = false,
+}
+
+// UIKit calls the app only for input and for frames it asks for, so the app
+// asks for frames while a worker has work or a reply waits.
+fn Mail.busy(m: Mail) -> bool {
+    m.syncing || m.downloading || m.counting || m.count is .Some(_) || m.counted is .Some(_)
+        || !m.transfers.is_empty() || !m.downloads.is_empty() || !m.jobs.is_empty() || !m.replies.is_empty() || !m.reviews.is_empty()
+}
+
+fn mail_busy(h: u64) -> bool {
+    std.hot.try_with_box(h, |mail: std.sync.Shared<std.sync.Mutex<Mail>>| std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { m.busy() })) ?? false
 }
 
 
@@ -62,7 +75,11 @@ layer MailSync(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): SyncBus {
     }
     fn next_transfer() -> Option<Transfer> {
         while true {
-            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<Transfer>, bool) { (m.transfers.try_remove(0), m.closed) })
+            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<Transfer>, bool) {
+                let next = m.transfers.try_remove(0)
+                m.downloading = next is .Some(.Start(_, _))
+                (next, m.closed)
+            })
             if next is .Some(_) || closed { return next }
             mail_pause()
         }
@@ -80,7 +97,11 @@ layer MailSync(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): SyncBus {
     fn take_review() -> Option<str> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<str> { m.reviews.try_remove(0) }) }
     fn next() -> Option<SyncJob> {
         while true {
-            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<SyncJob>, bool) { (m.jobs.try_remove(0), m.closed) })
+            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<SyncJob>, bool) {
+                let next = m.jobs.try_remove(0)
+                m.syncing = next is .Some(_)
+                (next, m.closed)
+            })
             if next is .Some(_) || closed { return next }
             mail_pause()
         }
@@ -98,7 +119,11 @@ layer MailCounts(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): PageCounts {
     }
     fn next() -> Option<CountJob> {
         while true {
-            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<CountJob>, bool) { (m.count.take(), m.closed) })
+            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<CountJob>, bool) {
+                let next = m.count.take()
+                m.counting = next is .Some(_)
+                (next, m.closed)
+            })
             if next is .Some(_) || closed { return next }
             mail_pause()
         }
@@ -217,6 +242,7 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
         app.surf.frame_with(app.s, h, draw)
         let editing = app.surf.window.field_route(app.surf.window.focused()) is .Some(_)
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
+        if mail_busy(app.mail) { flags = flags | ui.ios.REQ_WANTS_FRAME }
         std.hot.box_put(h, move app)
         flags
       }
