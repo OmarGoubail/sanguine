@@ -44,7 +44,8 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
                     header(mut v, t, s); rule(mut v, t, "top")
                 }
             }
-            // Flip has a bottom margin. Scroll reserves this space in geometry.
+            // Flip uses its bottom margin. Scroll clips the viewport above
+            // a separate row so showing Back never changes pagination.
             if s.r.back != "" && !scroll_back {
                 v.col("back-float", ui.Box { h: .Fill, justify: .End }) { mut v =>
                     v.col("strip", ui.Box { style: v.style(ui.Style { overlay: true, bg: .Some(t.paper), fade_enter: true, fade_exit: true }) }) { mut v => back_strip(mut v, t, s) }
