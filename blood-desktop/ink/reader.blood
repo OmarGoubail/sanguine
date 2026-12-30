@@ -64,9 +64,12 @@ fn header(mut v: ui.View<Msg>, t: Ink, s: State) {
         vhair(mut v, t, "sep", 20.0)
         for name in ["Contents", "Highlights", "Search"] { btn(mut v, t, name, name, "tab $name", .Plain, tab == name) }
         v.row("title", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            v.text_box("book", m.title, .Hug, .Hug, v.style(ui.Style { font: serif_bold(15.0, 1.2), color: .Some(t.text) }))
-            let author = author_of(s)
-            if author != "" && !narrow { v.text_box("author", "· $author", .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted) })) }
+            // Serif title and sans author share one baseline.
+            v.row("names", ui.Box { w: .Hug, align: .Baseline, gap: 6.0 }) { mut v =>
+                v.text_box("book", m.title, .Hug, .Hug, v.style(ui.Style { font: serif_bold(15.0, 1.2), color: .Some(t.text) }))
+                let author = author_of(s)
+                if author != "" && !narrow { v.text_box("author", "· $author", .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted) })) }
+            }
         }
         btn(mut v, t, "thought", "Thought", "panel Thought", .Plain, m.panel == "Thought")
         v.button_box("aa", "Aa", .Hug, .Fixed(30.0), v.style(ui.Style { font: serif_bold(15.0, 1.2), ..Look.Plain.style(t, m.panel == "Appearance") }), .Act("appearance"))
