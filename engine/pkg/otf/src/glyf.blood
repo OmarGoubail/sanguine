@@ -59,21 +59,6 @@ pub fn Loca.glyph_range(l: Loca, gid: u16) -> Option<(u32, u32)> {
     .Some((start, end))
 }
 
-/// Reads the bounding box stored in the `glyf` glyph header.
-pub fn glyph_bbox(glyf: [u8], loca: Loca, gid: u16) -> Option<Rect> {
-    let (start, end) = loca.glyph_range(gid)?
-    let len = (end - start).to_u64()
-    let data = slice_at(glyf, start.to_u64(), len)?
-    if data.len() < 10u64 {
-        return .None
-    }
-    let x_min = read_i16_at(data, 2u64)?
-    let y_min = read_i16_at(data, 4u64)?
-    let x_max = read_i16_at(data, 6u64)?
-    let y_max = read_i16_at(data, 8u64)?
-    .Some(Rect.new(x_min, y_min, x_max, y_max))
-}
-
 @derive(Copy)
 priv struct Affine {
     a: f32

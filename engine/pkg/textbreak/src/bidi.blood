@@ -28,15 +28,6 @@ pub enum BidiClass {
     PDI
 }
 
-/// A run of text sharing a resolved embedding level.
-@derive(Copy, Eq, Show)
-pub struct BidiRun {
-    pub start: u64
-    pub end: u64
-    pub level: u8
-    pub rtl: bool
-}
-
 priv const BIDI_ASCII_CLASS: [u8; 128] = [
     9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 11u8, 10u8, 11u8, 12u8, 10u8, 9u8, 9u8,
     9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 10u8, 10u8, 10u8, 11u8,
@@ -182,10 +173,6 @@ priv struct BidiInfo {
     ends: Vec<u64>
     levels: Vec<u8>
     para_level: u8
-}
-
-priv fn compute_info(text: str) -> BidiInfo {
-    compute_info_dir(text, .None)
 }
 
 @derive(Copy, Eq, Show)
@@ -765,10 +752,6 @@ priv fn resolve_neutral(
     }
 }
 
-priv fn compute_info_dir(text: str, forced: Option<u8>) -> BidiInfo {
-    compute_info_range(text, 0u64, text.len(), forced)
-}
-
 priv fn compute_info_range(text: str, rstart: u64, rend: u64, forced: Option<u8>) -> BidiInfo {
     let rlen = rend - rstart
     let starts: Vec<u64> = Vec.with_capacity(rlen)
@@ -1042,115 +1025,6 @@ priv fn compute_info_range(text: str, rstart: u64, rend: u64, forced: Option<u8>
     BidiInfo { starts, ends, levels, para_level: para }
 }
 
-/// Resolve per-character bidi embedding levels for `text`.
-pub fn resolve_char_levels(text: str) -> Vec<u8> {
-    if bidi_is_all_ascii(text) {
-        let n = text.len()
-        let levels: Vec<u8> = Vec.with_capacity(n)
-        let i: u64 = 0u64
-        while i < n {
-            levels.push(0u8)
-            i += 1u64
-        }
-        return levels
-    }
-    let info = compute_info(text)
-    info.levels
-}
-
-/// Split `text` into contiguous visual bidi runs.
-pub fn bidi_runs(text: str) -> Vec<BidiRun> {
-    let n_bytes = text.len()
-    if n_bytes == 0u64 {
-        return []
-    }
-    if bidi_is_all_ascii(text) {
-        return [BidiRun { start: 0u64, end: n_bytes, level: 0u8, rtl: false }]
-    }
-    let runs: Vec<BidiRun> = []
-    let info = compute_info(text)
-    let n = info.levels.len()
-    if n == 0 {
-        return runs
-    }
-    let i: u64 = 0
-    while i < n {
-        let lv = info.levels[i]
-        let start = info.starts[i]
-        let j = i + 1
-        while j < n && info.levels[j] == lv {
-            j += 1
-        }
-        let end = info.ends[j - 1]
-        runs.push(BidiRun { start, end, level: lv, rtl: (lv % 2) == 1 })
-        i = j
-    }
-    runs
-}
-
-/// Reorder a logical sequence of embedding levels into visual order (UAX #9 L2).
-pub fn reorder_visual(levels: [u8]) -> Vec<u64> {
-    let n = levels.len()
-    let order: Vec<u64> = []
-    let i: u64 = 0
-    while i < n {
-        order.push(i)
-        i += 1
-    }
-    if n == 0 {
-        return order
-    }
-    let max_level: u8 = 0
-    let min_odd: u8 = 255
-    let has_odd = false
-    let k: u64 = 0
-    while k < n {
-        let lv = levels[k]
-        if lv > max_level { max_level = lv }
-        if (lv % 2) == 1 && (!has_odd || lv < min_odd) {
-            min_odd = lv
-            has_odd = true
-        }
-        k += 1
-    }
-    if !has_odd {
-        return order
-    }
-    let lv = max_level
-    loop {
-        if lv < min_odd {
-            break
-        }
-        let a: u64 = 0
-        while a < n {
-            if levels[a] >= lv {
-                let b = a + 1
-                while b < n && levels[b] >= lv {
-                    b += 1
-                }
-                // Reverse order[a..b].
-                let lo = a
-                let hi = b
-                while lo + 1 < hi {
-                    hi -= 1
-                    let tmp = order[lo]
-                    order[lo] = order[hi]
-                    order[hi] = tmp
-                    lo += 1
-                }
-                a = b
-            } else {
-                a += 1
-            }
-        }
-        if lv == 0 {
-            break
-        }
-        lv -= 1
-    }
-    order
-}
-
 test "bidi paragraph level and classification" {
     assert paragraph_level("hello") == 0
     assert paragraph_level("\u{05E9}\u{05DC}\u{05D5}\u{05DD}") == 1
@@ -1162,54 +1036,14 @@ test "bidi paragraph level and classification" {
     assert bidi_classify(0x0661u32) == .AN
 }
 
-test "bidi mixed LTR and Hebrew runs" {
-    let text = "abc \u{05D0}\u{05D1} def"
-    let runs = bidi_runs(text)
-    assert runs.len() == 3
-    assert runs[0].level == 0 && !runs[0].rtl
-    assert runs[0].start == 0 && runs[0].end == 4
-    assert runs[1].level == 1 && runs[1].rtl
-    assert runs[1].start == 4 && runs[1].end == 8
-    assert runs[2].level == 0 && !runs[2].rtl
-    assert runs[2].start == 8 && runs[2].end == 12
-
-    let levels = resolve_char_levels("ab \u{05D0}\u{05D1} cd")
-    assert levels.len() == 8
-    assert levels[0] == 0
-    assert levels[3] == 1
-    assert levels[4] == 1
-    assert levels[5] == 0
+test "bidi mixed scripts and explicit overrides resolve per byte" {
+    for word in ["אב", "مر"] {
+        let info = bidi_info_dir("abc $word def", 0)
+        assert info.levels == [0u8, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0]
+    }
+    let levels = bidi_info_dir("a\u{202E}bc\u{202C}d", 0).levels
+    assert levels[0] == 0 && levels[4] == 1 && levels[5] == 1 && levels[9] == 0
 }
-
-test "bidi mixed LTR and Arabic runs" {
-    let text = "abc \u{0645}\u{0631} def"
-    let runs = bidi_runs(text)
-    assert runs.len() == 3
-    assert runs[1].rtl && runs[1].level == 1
-    assert runs[1].start == 4 && runs[1].end == 8
-    assert runs[2].level == 0 && runs[2].start == 8 && runs[2].end == 12
-}
-
-test "bidi reorder_visual L2" {
-    assert reorder_visual([0u8, 0u8, 0u8]) == [0u64, 1u64, 2u64]
-    assert reorder_visual([0u8, 1u8, 1u8, 0u8]) == [0u64, 2u64, 1u64, 3u64]
-    assert reorder_visual([1u8, 1u8, 1u8]) == [2u64, 1u64, 0u64]
-    // Nested levels: [0, 1, 2, 2, 1, 0] -> at level 2 reverse indices 2,3;
-    // at level 1 reverse [1..5] -> 4,3,2,1.
-    assert reorder_visual([0u8, 1u8, 2u8, 2u8, 1u8, 0u8]) == [0u64, 4u64, 2u64, 3u64, 1u64, 5u64]
-}
-
-test "bidi explicit overrides and isolates" {
-    // RLO forces subsequent text to R.
-    let levels = resolve_char_levels("a\u{202E}bc\u{202C}d")
-    // a: L -> 0, RLO/PDF are controls, b/c under RLO -> level 1, d back to 0.
-    assert levels[0] == 0
-    assert levels[1] == 0
-    assert levels[2] == 1
-    assert levels[3] == 1
-    assert levels[5] == 0
-}
-
 
 /// A bidi paragraph range and its resolved embedding level.
 @derive(Copy, Eq, Show)

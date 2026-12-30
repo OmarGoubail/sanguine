@@ -56,10 +56,6 @@ pub fn CffIndex.len(idx: CffIndex) -> u64 {
     idx.count.to_u64()
 }
 
-pub fn CffIndex.is_empty(idx: CffIndex) -> bool {
-    idx.count == 0u32
-}
-
 pub struct CffFdPrivate {
     pub local_subrs: CffIndex
 }
@@ -305,11 +301,6 @@ priv fn cff_parse_dict(data: [u8]) -> Option<Vec<(u16, Vec<f64>)>> {
     .Some(entries)
 }
 
-priv fn cff_dict_operand(operands: Vec<f64>, idx: u64) -> Option<f64> {
-    let v = operands[idx]
-    .Some(v)
-}
-
 priv fn cff_f64_to_u64(v: f64) -> Option<u64> {
     if v.is_nan() || v.is_infinite() || v < 0.0f64 || v > 9007199254740991.0f64 {
         return .None
@@ -547,11 +538,6 @@ priv fn cff_parse_encoding(data: [u8], offset: u64) -> Option<CffEncodingInfo> {
     .Some(info)
 }
 
-priv struct CffCidInfo {
-    fd_privates: Vec<CffFdPrivate>
-    fd_select: Vec<u8>
-}
-
 priv fn cff_parse_private_range(data: [u8], off: u64, size: u64) -> Option<CffPrivateInfo> {
     let raw = slice_at(data, off, size)?
     cff_parse_private_dict(raw)
@@ -771,45 +757,9 @@ pub fn parse_cff_unowned(data: [u8]) -> Option<Cff> {
     .Some(cff)
 }
 
-pub fn Cff.number_of_glyphs(c: Cff) -> u16 {
-    c.number_of_glyphs
-}
-
-pub fn Cff.matrix(c: Cff) -> CffMatrix {
-    c.matrix
-}
-
 pub fn parse_cff_opt(f: Face) -> Option<Cff> {
     let data = f.table(TAG_CFF)?
     parse_cff(data)
-}
-
-priv fn cff_charset_gid_to_sid(c: Cff, gid: u16) -> Option<u16> {
-    if c.charset_kind == 0u8 {
-        if gid <= 228u16 {
-            return .Some(gid)
-        }
-        return .None
-    }
-    if c.charset_kind == 1u8 {
-        let idx = gid.to_u64()
-        if idx < CFF_EXPERT_ENCODING.len() {
-            return .Some(CFF_EXPERT_ENCODING[idx])
-        }
-        return .None
-    }
-    if c.charset_kind == 2u8 {
-        let idx = gid.to_u64()
-        if idx < CFF_EXPERT_SUBSET_ENCODING.len() {
-            return .Some(CFF_EXPERT_SUBSET_ENCODING[idx])
-        }
-        return .None
-    }
-    let idx = gid.to_u64()
-    if idx >= c.charset_sids.len() {
-        return .None
-    }
-    .Some(c.charset_sids[idx])
 }
 
 priv fn cff_charset_sid_to_gid(c: Cff, sid: u16) -> Option<u16> {
@@ -829,86 +779,6 @@ priv fn cff_charset_sid_to_gid(c: Cff, sid: u16) -> Option<u16> {
     .None
 }
 
-priv fn cff_encoding_code_to_gid(c: Cff, code: u8) -> Option<u16> {
-    if c.encoding_kind == 0u8 {
-        let sid = CFF_STANDARD_ENCODING[code.to_u64()].to_u16()
-        return cff_charset_sid_to_gid(c, sid)
-    }
-    let slen = c.encoding_supplements.len()
-    let si: u64 = 0u64
-    while si < slen {
-        let sup = c.encoding_supplements[si]
-        if sup.code == code {
-            return cff_charset_sid_to_gid(c, sup.sid)
-        }
-        si += 1u64
-    }
-    if c.encoding_kind == 1u8 {
-        let i: u64 = 0u64
-        while i < c.encoding_codes.len() {
-            if c.encoding_codes[i] == code {
-                return .Some((i + 1u64).to_u16())
-            }
-            i += 1u64
-        }
-        return .None
-    }
-    if c.encoding_kind == 2u8 {
-        let gid: u16 = 1u16
-        for r in c.encoding_ranges {
-            let end_raw = r.first.to_u16() + r.left.to_u16()
-            let end = if end_raw > 255u16 { 255u16 } else { end_raw }
-            let code16 = code.to_u16()
-            if code16 >= r.first.to_u16() && code16 <= end {
-                gid = gid + (code16 - r.first.to_u16())
-                return .Some(gid)
-            }
-            gid = gid + r.left.to_u16() + 1u16
-        }
-        return .None
-    }
-    .None
-}
-
-pub fn Cff.glyph_index(c: Cff, code: u8) -> Option<u16> {
-    if c.is_cid {
-        return .None
-    }
-    let first = cff_encoding_code_to_gid(c, code)
-    if first is .Some(v) {
-        return .Some(v)
-    }
-    let sid = CFF_STANDARD_ENCODING[code.to_u64()].to_u16()
-    cff_charset_sid_to_gid(c, sid)
-}
-
-pub fn Cff.glyph_cid(c: Cff, gid: u16) -> Option<u16> {
-    if !c.is_cid {
-        return .None
-    }
-    cff_charset_gid_to_sid(c, gid)
-}
-
-pub fn Cff.glyph_name(c: Cff, gid: u16) -> Option<str> {
-    if c.is_cid {
-        return .None
-    }
-    let sid = cff_charset_gid_to_sid(c, gid)?
-    let std_len = CFF_STANDARD_NAMES.len()
-    let sid64 = sid.to_u64()
-    if sid64 < std_len {
-        return .Some(CFF_STANDARD_NAMES[sid64].clone())
-    }
-    let idx = sid64 - std_len
-    let raw: [u8] = cff_index_slice(c.data.view_of(), c.strings, idx)?
-    let res = try std.text.from_utf8_slice(raw)
-    let text: str = match res {
-        .Ok(v) => v,
-        .Err(_) => return .None,
-    }
-    .Some(text)
-}
-
 priv struct CffState {
     x: f32
     y: f32
@@ -921,8 +791,6 @@ priv struct CffState {
     width: Option<f32>
     has_move_to: bool
     is_first_move_to: bool
-    width_only: bool
-    bbox_only: bool
     stems_len: u32
     has_endchar: bool
     has_seac: bool
@@ -931,7 +799,7 @@ priv struct CffState {
     local_resolved: bool
 }
 
-priv fn cff_state_new(c: Cff, gid: u16, width_only: bool, bbox_only: bool) -> CffState {
+priv fn cff_state_new(c: Cff, gid: u16) -> CffState {
     let local: CffIndex = if c.is_cid {
         CffIndex.empty()
     } else {
@@ -950,8 +818,6 @@ priv fn cff_state_new(c: Cff, gid: u16, width_only: bool, bbox_only: bool) -> Cf
         width: .None,
         has_move_to: false,
         is_first_move_to: true,
-        width_only,
-        bbox_only,
         stems_len: 0u32,
         has_endchar: false,
         has_seac: false,
@@ -977,16 +843,12 @@ priv fn cff_bbox_extend(mut st: CffState, x: f32, y: f32) {
 
 priv fn cff_emit_move(mut st: CffState, x: f32, y: f32) {
     cff_bbox_extend(mut st, x, y)
-    if !st.bbox_only {
-        st.path.push(.MoveTo { x, y })
-    }
+    st.path.push(.MoveTo { x, y })
 }
 
 priv fn cff_emit_line(mut st: CffState, x: f32, y: f32) {
     cff_bbox_extend(mut st, x, y)
-    if !st.bbox_only {
-        st.path.push(.LineTo { x, y })
-    }
+    st.path.push(.LineTo { x, y })
 }
 
 priv fn cff_emit_curve(
@@ -1001,15 +863,11 @@ priv fn cff_emit_curve(
     cff_bbox_extend(mut st, x1, y1)
     cff_bbox_extend(mut st, x2, y2)
     cff_bbox_extend(mut st, x, y)
-    if !st.bbox_only {
-        st.path.push(.CurveTo { x1, y1, x2, y2, x, y })
-    }
+    st.path.push(.CurveTo { x1, y1, x2, y2, x, y })
 }
 
 priv fn cff_close(mut st: CffState) {
-    if !st.bbox_only {
-        st.path.push(.Close)
-    }
+    st.path.push(.Close)
 }
 
 priv fn cff_push(mut st: CffState, v: f32) -> bool {
@@ -1785,9 +1643,6 @@ priv fn cff_exec(c: Cff, cff_data: [u8], data: [u8], depth: u8, mut st: CffState
         } else {
             return false
         }
-        if st.width_only && st.width is .Some(_) {
-            break
-        }
     }
     true
 }
@@ -1798,7 +1653,7 @@ pub fn Cff.outline_glyph(c: Cff, gid: u16) -> Option<GlyphOutline> { c.outline_g
 pub fn Cff.outline_glyph_from(c: Cff, cff_data: [u8], gid: u16) -> Option<GlyphOutline> {
     let idx = gid.to_u64()
     let data: [u8] = cff_index_slice(cff_data, c.char_strings, idx)?
-    let st = cff_state_new(c, gid, false, false)
+    let st = cff_state_new(c, gid)
     if !cff_exec(c, cff_data, data, 0u8, mut st) {
         return .None
     }
@@ -1814,49 +1669,6 @@ pub fn Cff.outline_glyph_from(c: Cff, cff_data: [u8], gid: u16) -> Option<GlyphO
     let y1 = f32_to_i16(st.bbox_max_y)?
     let bbox = Rect.new(x0, y0, x1, y1)
     .Some(GlyphOutline { bbox, path: st.path })
-}
-
-pub fn Cff.glyph_bbox(c: Cff, gid: u16) -> Option<Rect> {
-    let idx = gid.to_u64()
-    let cff_data: [u8] = c.data.view_of()
-    let data: [u8] = cff_index_slice(cff_data, c.char_strings, idx)?
-    let st = cff_state_new(c, gid, false, true)
-    if !cff_exec(c, cff_data, data, 0u8, mut st) {
-        return .None
-    }
-    if !st.has_endchar {
-        return .None
-    }
-    if cff_state_bbox_default(st) {
-        return .None
-    }
-    let x0 = f32_to_i16(st.bbox_min_x)?
-    let y0 = f32_to_i16(st.bbox_min_y)?
-    let x1 = f32_to_i16(st.bbox_max_x)?
-    let y1 = f32_to_i16(st.bbox_max_y)?
-    .Some(Rect.new(x0, y0, x1, y1))
-}
-
-pub fn Cff.glyph_width(c: Cff, gid: u16) -> Option<u16> {
-    if c.is_cid {
-        return .None
-    }
-    let idx = gid.to_u64()
-    let cff_data: [u8] = c.data.view_of()
-    let data: [u8] = cff_index_slice(cff_data, c.char_strings, idx)?
-    let st = cff_state_new(c, gid, true, true)
-    if !cff_exec(c, cff_data, data, 0u8, mut st) {
-        return .None
-    }
-    let width_f: f32 = match st.width {
-        .Some(w) => c.nominal_width + w,
-        .None => c.default_width,
-    }
-    let iv = width_f.to_i32()
-    if iv < 0i32 || iv > 65535i32 {
-        return .None
-    }
-    .Some(iv.to_u16())
 }
 
 /// Face-level CFF helpers.
@@ -1881,72 +1693,6 @@ pub fn Face.outline_glyph(f: Face, gid: u16) -> Option<GlyphOutline> {
     .None
 }
 
-pub fn Face.normalized_var_coords(f: Face, variations: [(u32, f32)]) -> Vec<i16> {
-    let coords: Vec<i16> = []
-    if variations.is_empty() {
-        return coords
-    }
-    if f.variation_axes() is .Some(axes) {
-        for ax in axes {
-            let norm: i16 = 0i16
-            for fv in variations {
-                if fv.0 == ax.tag {
-                    norm = ax.normalized_value(fv.1)
-                }
-            }
-            coords.push(norm)
-        }
-        f.map_var_coords(mut coords)
-    }
-    coords
-}
-
-pub fn Face.outline_glyph_var(f: Face, gid: u16, variations: [(u32, f32)]) -> Option<GlyphOutline> {
-    if variations.is_empty() {
-        return f.outline_glyph(gid)
-    }
-    let coords = f.normalized_var_coords(variations)
-    if coords.is_empty() {
-        return f.outline_glyph(gid)
-    }
-    if f.table(TAG_GLYF) is .Some(glyf) {
-        let head = f.head()?
-        let loca_data = f.table(TAG_LOCA)?
-        let maxp = f.maxp()?
-        let loca = parse_loca(loca_data, maxp.num_glyphs, head.index_to_loc_format)?
-        if f.gvar() is .Some(gv) {
-            return gv.outline_glyph(glyf, loca, gid, coords.view_of())
-        }
-        return outline_tt_glyph(glyf, loca, gid)
-    }
-    if f.cff() is .Some(cff) {
-        return cff.outline_glyph(gid)
-    }
-    if f.cff2() is .Some(cff2) {
-        return cff2.outline_glyph(coords.view_of(), gid)
-    }
-    .None
-}
-
-pub fn Face.glyph_bbox_var(f: Face, gid: u16, variations: [(u32, f32)]) -> Option<Rect> {
-    match f.outline_glyph_var(gid, variations) {
-        .Some(o) => .Some(o.bbox),
-        .None => .None,
-    }
-}
-
-pub fn Face.glyph_bbox(f: Face, gid: u16) -> Option<Rect> {
-    if f.has_table(TAG_CFF) && !f.has_table(TAG_GLYF) {
-        if f.cff() is .Some(cff) {
-            return cff.glyph_bbox(gid)
-        }
-    }
-    match f.outline_glyph(gid) {
-        .Some(o) => .Some(o.bbox),
-        .None => .None,
-    }
-}
-
 priv fn cff_state_new_dummy(gid: u16) -> CffState {
     CffState {
         x: 0.0f32,
@@ -1960,8 +1706,6 @@ priv fn cff_state_new_dummy(gid: u16) -> CffState {
         width: .None,
         has_move_to: false,
         is_first_move_to: true,
-        width_only: false,
-        bbox_only: false,
         stems_len: 0u32,
         has_endchar: false,
         has_seac: false,

@@ -131,21 +131,6 @@ priv fn pg_builder_close(mut b: PgOutlineBuilder) {
     }
 }
 
-priv fn pg_builder_outline_var(face: otf.Face, gid: u16, variations: [(u32, f32)]) -> Option<(otf.Rect, Vec<PgSegment>, u16)> {
-    let outline = if variations.is_empty() {
-        match face.outline_glyph(gid) {
-            .Some(o) => o
-            .None => return .None
-        }
-    } else {
-        match face.outline_glyph_var(gid, variations) {
-            .Some(o) => o
-            .None => return .None
-        }
-    }
-    Option.Some((outline.bbox, pg_segments(outline), face.units_per_em()))
-}
-
 priv fn pg_segments(outline: otf.GlyphOutline) -> Vec<PgSegment> {
     let b = pg_builder_new()
     for cmd in outline.path {
@@ -397,19 +382,7 @@ pub fn pg_rasterize(
     y: f32,
     size: f32,
 ) -> Option<PgBitmap> {
-    pg_rasterize_var(face, gid, x, y, size, [])
-}
-
-pub fn pg_rasterize_var(
-    face: otf.Face,
-    gid: u16,
-    x: f32,
-    y: f32,
-    size: f32,
-    variations: [(u32, f32)],
-) -> Option<PgBitmap> {
-    let loaded = pg_builder_outline_var(face.clone(), gid, variations)?
-    pg_fill(loaded.0, loaded.1, loaded.2, x, y, size)
+    pg_rasterize_outline(face.outline_glyph(gid)?, face.units_per_em(), x, y, size)
 }
 
 /// Draws an outline already read from its font, such as one from an `otf.Cff` parsed once, with the same result as

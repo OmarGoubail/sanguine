@@ -170,51 +170,21 @@ pub fn grapheme_end(s: str, start: u64) -> u64 {
     pos
 }
 
-/// Byte length of the first extended grapheme cluster starting at `start` in `s`.
-pub fn next_grapheme_len(s: str, start: u64) -> u64 {
-    if start >= s.len() {
-        return 0
-    }
-    grapheme_end(s, start) - start
-}
-
-/// Whether `s` consists of at most one extended grapheme cluster.
-pub fn is_single_grapheme(s: str) -> bool {
-    if s.is_empty() {
-        return true
-    }
-    grapheme_end(s, 0) == s.len()
-}
-
-/// Byte start offset of the last extended grapheme cluster in `s` (0 if empty).
-pub fn last_grapheme_start(s: str) -> u64 {
-    let n = s.len()
-    let prev: u64 = 0
-    let i: u64 = 0
-    while i < n {
-        prev = i
-        i = grapheme_end(s, i)
-    }
-    prev
-}
-
 test "grapheme clusters UAX29" {
     // Combining mark stays with base
     let e_acute = "e\u{0301}"
-    assert is_single_grapheme(e_acute)
-    assert next_grapheme_len(e_acute, 0) == e_acute.len()
+    assert grapheme_end(e_acute, 0) == e_acute.len()
     // CRLF is one grapheme
-    assert is_single_grapheme("\r\n")
+    assert grapheme_end("\r\n", 0) == 2
     // Flag emoji (2 Regional Indicators) is one grapheme
     let flag = "\u{1F1FA}\u{1F1F8}"
-    assert is_single_grapheme(flag)
+    assert grapheme_end(flag, 0) == flag.len()
     // Two flags = 2 graphemes
     let two_flags = "\u{1F1FA}\u{1F1F8}\u{1F1EC}\u{1F1E7}"
-    assert next_grapheme_len(two_flags, 0) == flag.len()
+    assert grapheme_end(two_flags, 0) == flag.len()
     // ZWJ family emoji is one grapheme
     let zwj = "\u{1F469}\u{200D}\u{1F52C}"
-    assert is_single_grapheme(zwj)
+    assert grapheme_end(zwj, 0) == zwj.len()
     // ASCII pair is 2 graphemes
-    assert !is_single_grapheme("ab")
-    assert next_grapheme_len("ab", 0) == 1
+    assert grapheme_end("ab", 0) == 1
 }

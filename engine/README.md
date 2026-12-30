@@ -33,7 +33,7 @@ Ruby (`<ruby>` with `<rt>`, `<rb>` and `<rp>`) sets each reading at half size, c
 | `pkg/svg` | Draws SVG illustrations and reports unsupported features |
 | `pkg/mathml` | Parses and lays out equations as glyphs and filled shapes |
 | `pkg/otf`, `pkg/raster` | Font files, WOFF and WOFF2 unpacking with Blood's `brotli`, glyph shapes |
-| `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | Hyphenation and Unicode data |
+| `pkg/textbreak`, `pkg/unicode` | English hyphenation, bidirectional text and Unicode data. `pkg/sanguine/prepare.blood` and `cjk.blood` choose line breaks. |
 
 The file reader rejects ZIP64. It checks local headers and checksums only when it reads the entry. It reopens the file for each record and rejects changes to the file metadata.
 
@@ -44,7 +44,7 @@ The reader still parses the selected chapter in full. It splits paragraphs above
 `svg.render` draws paths, shapes, fills, strokes, linear gradients and horizontal text in the reader faces. It applies `style` rules whose selectors name one element by type, class or id, with CSS specificity and `!important`. `Picture.labels` records the labels. Unsupported features include text on a path, rotated labels, right-to-left or Indic labels, other selectors and at-rules, radial gradients, patterns, clipping and filters. `Picture.issues` identifies omissions. The reader marks incomplete images with a cross. An SVG document read as a chapter fills the text area on each side that its root leaves without a size, as a browser window does.
 
 ```sh
-blood check && blood test pkg/shape pkg/sanguine pkg/bookfile pkg/svg pkg/mathml tools/countcheck
+blood check && blood test
 SVGDRAW_FONT=assets/fonts/Literata SCALE=2 tools/svgdraw/compare.sh build/svg tools/svgdraw/cases/*.svg
 # Blood's verify package is a test-only dependency. The parser tape runs in the VM.
 blood test tools/countcheck && tools/countcheck/mutate.sh

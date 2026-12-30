@@ -15,10 +15,6 @@ pub fn Reader.at(data: [u8], pos: u64) -> Reader {
     Reader { data, pos }
 }
 
-pub fn Reader.len(r: Reader) -> u64 {
-    r.data.len()
-}
-
 pub fn Reader.remaining(r: Reader) -> u64 {
     let len = r.data.len()
     if r.pos >= len {
@@ -30,15 +26,6 @@ pub fn Reader.remaining(r: Reader) -> u64 {
 
 pub fn Reader.is_empty(r: Reader) -> bool {
     r.remaining() == 0u64
-}
-
-pub fn Reader.seek(mut r: Reader, pos: u64) -> bool {
-    if pos > r.data.len() {
-        false
-    } else {
-        r.pos = pos
-        true
-    }
 }
 
 pub fn Reader.skip(mut r: Reader, n: u64) -> bool {
@@ -83,19 +70,6 @@ pub fn Reader.i16(mut r: Reader) -> Option<i16> {
     .Some(v.to_i16())
 }
 
-pub fn Reader.u24(mut r: Reader) -> Option<u32> {
-    let len = r.data.len()
-    if r.pos > len || len - r.pos < 3u64 {
-        return .None
-    }
-    let p = r.pos
-    let a = r.data[p].to_u32()
-    let b = r.data[p + 1u64].to_u32()
-    let c = r.data[p + 2u64].to_u32()
-    r.pos = p + 3u64
-    .Some((a << 16u32) | (b << 8u32) | c)
-}
-
 pub fn Reader.u32(mut r: Reader) -> Option<u32> {
     let len = r.data.len()
     if r.pos > len || len - r.pos < 4u64 {
@@ -115,49 +89,10 @@ pub fn Reader.i32(mut r: Reader) -> Option<i32> {
     .Some(v.to_i32())
 }
 
-pub fn Reader.u64(mut r: Reader) -> Option<u64> {
-    let hi = r.u32()?
-    let lo = r.u32()?
-    .Some((hi.to_u64() << 32u64) | lo.to_u64())
-}
-
-/// Reads a four-byte OpenType tag as a big-endian `u32`.
-pub fn Reader.tag4(mut r: Reader) -> Option<u32> {
-    r.u32()
-}
-
 /// Reads an F2DOT14 fixed-point number as `f32`.
 pub fn Reader.f2dot14(mut r: Reader) -> Option<f32> {
     let v = r.i16()?
     .Some(v.to_f32() / 16384.0f32)
-}
-
-/// Reads a 16.16 signed fixed-point number as `f32`.
-pub fn Reader.fixed16_16(mut r: Reader) -> Option<f32> {
-    let v = r.i32()?
-    .Some(v.to_f32() / 65536.0f32)
-}
-
-/// Reads and advances over `len` bytes, returning a bounds-checked subslice.
-pub fn Reader.subslice(mut r: Reader, len: u64) -> Option<[u8]> {
-    let total = r.data.len()
-    if r.pos > total || len > total - r.pos {
-        return .None
-    }
-    let start = r.pos
-    let end = start + len
-    r.pos = end
-    let out = r.data[start..end]
-    .Some(out)
-}
-
-pub fn Reader.peek_u8(r: Reader) -> Option<u8> {
-    let len = r.data.len()
-    if r.pos >= len {
-        .None
-    } else {
-        .Some(r.data[r.pos])
-    }
 }
 
 pub fn slice_at(data: [u8], offset: u64, len: u64) -> Option<[u8]> {
@@ -239,33 +174,4 @@ pub fn read_i32_at(data: [u8], pos: u64) -> Option<i32> {
     let c = data[pos + 2u64].to_u32()
     let d = data[pos + 3u64].to_u32()
     .Some(((a << 24u32) | (b << 16u32) | (c << 8u32) | d).to_i32())
-}
-
-/// Formats a big-endian four-byte tag as a string.
-pub fn tag_string(tag: u32) -> str {
-    let out = std.text.Builder.new()
-    let i: u64 = 0u64
-    while i < 4u64 {
-        let sh: u32 = ((3u64 - i) * 8u64).to_u32()
-        let b = ((tag >> sh) & 0xffu32).to_u8()
-        if b < 128u8 {
-            out.push_byte(b)
-        } else {
-            out.push_scalar(b.to_u32())
-        }
-        i += 1u64
-    }
-    out.finish()
-}
-
-/// Converts an ASCII string of length four into a tag.
-pub fn tag_from_str(s: str) -> Option<u32> {
-    if s.len() != 4u64 {
-        return .None
-    }
-    let a = s.byte(0u64).to_u32()
-    let b = s.byte(1u64).to_u32()
-    let c = s.byte(2u64).to_u32()
-    let d = s.byte(3u64).to_u32()
-    .Some((a << 24u32) | (b << 16u32) | (c << 8u32) | d)
 }

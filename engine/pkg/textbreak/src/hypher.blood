@@ -44,40 +44,6 @@ pub fn Hypher.english() -> Hypher {
     Hypher { data: decode_base64_trie(HYPH_EN_B64), left_min: 2i32, right_min: 3i32 }
 }
 
-pub fn Hypher.from_lang(lang: str) -> Option<Hypher> {
-    if lang == "en" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_EN_B64), left_min: 2i32, right_min: 3i32 })
-    } else if lang == "de" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_DE_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "fr" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_FR_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "pt" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_PT_B64), left_min: 2i32, right_min: 3i32 })
-    } else if lang == "es" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_ES_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "el" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_EL_B64), left_min: 1i32, right_min: 1i32 })
-    } else if lang == "ru" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_RU_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "nl" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_NL_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "cs" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_CS_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "fi" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_FI_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "gl" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_GL_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "uk" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_UK_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "it" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_IT_B64), left_min: 2i32, right_min: 2i32 })
-    } else if lang == "la" {
-        .Some(Hypher { data: decode_base64_trie(HYPH_LA_B64), left_min: 2i32, right_min: 2i32 })
-    } else {
-        .None
-    }
-}
-
 priv fn transition_addr(data: [u8], addr: i32, b: i32) -> i32 {
     let head = data[addr.to_u64()].to_i32()
     let stride = (head >> 5i32) & 3i32
@@ -257,8 +223,6 @@ priv fn lower_bytes_range_into(mut out: Vec<u8>, word: str, start: u64, end: u64
     is_ascii
 }
 
-pub fn Hypher_placeholder() -> u32 { 0u32 }
-
 /// Runs the hypher trie over `word[start..end)`. Returns `(is_ascii, any_odd)`.
 /// Only populates `levels` (length `len - 1`) when an odd level is actually found
 /// (or a positive level is written within `[min_idx, max_idx]`).
@@ -398,134 +362,6 @@ priv fn hypher_fill_levels_range(
         return (is_ascii, confirmed)
     }
     (is_ascii, false)
-}
-
-priv fn hypher_push_bp_range(
-    h: Hypher,
-    text: str,
-    start: u64,
-    end: u64,
-    mut out: Vec<TypstBP>,
-) {
-    let len = end - start
-    if len <= 1u64 {
-        return
-    }
-    if h.left_min >= 0i32 && h.right_min >= 0i32 && len < (h.left_min + h.right_min).to_u64() {
-        return
-    }
-    let levels: Vec<u8> = []
-    let (is_ascii, has_odd) = hypher_fill_levels_range(
-        h.data.view_of(),
-        h.left_min,
-        h.right_min,
-        text,
-        start,
-        end,
-        mut levels,
-    )
-    if !has_odd {
-        return
-    }
-    if is_ascii {
-        let count = len
-        let i: u64 = 0u64
-        while i + 1u64 < len {
-            if (levels[i] % 2u8) == 1u8 {
-                let chars = i + 1u64
-                let l: u8 = if chars > 255u64 { 255u8 } else { chars.to_u8() }
-                let rv = count - chars
-                let r: u8 = if rv > 255u64 { 255u8 } else { rv.to_u8() }
-                out.push(TypstBP { offset: start + chars, kind: 2u8, l, r })
-            }
-            i += 1u64
-        }
-        return
-    }
-    let count: u64 = 0u64
-    let p = start
-    while p < end {
-        let d = std.text.decode_char(text, p)
-        count += 1u64
-        p += d.len
-    }
-    let chars: u64 = 0u64
-    let pos = start
-    while pos < end {
-        let d = std.text.decode_char(text, pos)
-        let cp: u32 = d.c
-        let next = pos + d.len
-        chars += 1u64
-        let rel_end = next - start
-        if rel_end < len && (levels[rel_end - 1u64] % 2u8) == 1u8 {
-            if !lb_is_no_hyphen_cp(cp) {
-                let l: u8 = if chars > 255u64 { 255u8 } else { chars.to_u8() }
-                let rv = count - chars
-                let r: u8 = if rv > 255u64 { 255u8 } else { rv.to_u8() }
-                out.push(TypstBP { offset: next, kind: 2u8, l, r })
-            }
-        }
-        pos = next
-    }
-}
-
-/// Hyphenate an English word into syllables.
-pub fn Hypher.hyphenate(h: Hypher, word: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let len = word.len()
-    if len == 0u64 {
-        out.push("")
-        return out
-    }
-    if h.left_min >= 0i32 && h.right_min >= 0i32 && len < (h.left_min + h.right_min).to_u64() {
-        out.push(word.clone())
-        return out
-    }
-    let levels: Vec<u8> = []
-    let (is_ascii, has_odd) = hypher_fill_levels_range(
-        h.data.view_of(),
-        h.left_min,
-        h.right_min,
-        word,
-        0u64,
-        len,
-        mut levels,
-    )
-    if !has_odd {
-        out.push(word.clone())
-        return out
-    }
-    // Split at odd levels.
-    let seg_start: u64 = 0u64
-    if is_ascii {
-        let i: u64 = 0u64
-        while i + 1u64 < len {
-            if (levels[i] % 2u8) == 1u8 {
-                let v: view str = word[seg_start..i + 1u64]
-                out.push(v.to_owned())
-                seg_start = i + 1u64
-            }
-            i += 1u64
-        }
-    } else {
-        let byte: u64 = 0u64
-        let i: u64 = 0u64
-        while i < len {
-            let d = std.text.decode_char(word, i)
-            byte += d.len
-            if byte < len && (levels[byte - 1u64] % 2u8) == 1u8 {
-                let v: view str = word[seg_start..i + d.len]
-                out.push(v.to_owned())
-                seg_start = i + d.len
-            }
-            i += d.len
-        }
-    }
-    if seg_start < len {
-        let v: view str = word[seg_start..len]
-        out.push(v.to_owned())
-    }
-    out
 }
 
 /// Appends the byte offsets where `text[start..end)` may be hyphenated. `levels` is scratch space.

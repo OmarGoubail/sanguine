@@ -3,7 +3,7 @@
 | Package | Origin | Commit | License |
 | --- | --- | --- | --- |
 | `pkg/sanguine/search.blood` | [bgrep 0.1.9 in Blood v0.0.23, `next_fold_byte_hit256`](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/apps/bgrep/prefilter/fold.blood#L5-L49), adapted 32-byte loop only | f3fc22c | MIT, `bgrep-MIT.txt` |
-| `pkg/otf`, `pkg/textbreak`, `pkg/unicode`, `pkg/utils` | jmorrell/typst-blood | 60c2e16 | Apache-2.0, see its NOTICE |
+| `pkg/otf`, `pkg/textbreak`, `pkg/unicode` | jmorrell/typst-blood | 60c2e16 | Apache-2.0, see its NOTICE |
 | `pkg/raster` | jmorrell/typst-blood, `pkg/render/src/pixglyph.blood` | 60c2e16 | Apache-2.0, see its NOTICE |
 | `assets/fonts/Literata-*` | The Literata Project | | SIL Open Font License 1.1 |
 | `assets/fonts/FiraSans-*` | Fira Sans 4.203, unmodified [Google Fonts files](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/firasans) | d50d12f | SIL Open Font License 1.1, see `OFL-FiraSans.txt` |
@@ -24,4 +24,4 @@
 | `NotoSansDevanagari-Regular.ttf` | `4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313` |
 | `NotoSerifJPSubset-Regular.ttf` | `2f0d8791aa66d057767675bad92f9c1f7c2fd693444ae36cf88bb19aae6e9d96` |
 
-`pkg/otf` and `pkg/raster` have one local change each: a `CFF ` table can be parsed without copying it and drawn from an outline read once (`parse_cff_unowned`, `Cff.outline_glyph_from`, `pg_rasterize_outline`).
+Sanguine retains the font and text routines and tables the reader uses. The upstream NOTICE remains intact. `pkg/otf` and `pkg/raster` can parse a `CFF ` table without copying it and draw from an outline read once (`parse_cff_unowned`, `Cff.outline_glyph_from`, `pg_rasterize_outline`).
