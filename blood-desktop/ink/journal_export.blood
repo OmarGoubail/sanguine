@@ -47,10 +47,12 @@ fn JournalExport.fact(mut e: JournalExport, label: str, value: str) {
 }
 
 fn Journal.note(j: Journal, h: Mark) -> str {
-    if j.notes.get_view(h.id) is .Some(note) { return note.to_owned() }
-    let extra = std.json.Cursor.new(h.extra)
-    let field = extra.field("note") ?? return ""
-    field.as_str() ?? ""
+    let local = j.notes.get(h.id) ?? ""
+    let extra = std.json.decode<SyncNote>(h.extra) ?? return local
+    let note = extra.note ?? ""
+    if local == "" || local == note { return note }
+    if note == "" { return local }
+    "$note\n\n$local"
 }
 
 priv fn JournalExport.marks(mut e: JournalExport, db: Library, j: Journal, indices: Vec<u64>, level: u64, other: bool, notes: bool) needs { std.sys.Clock } {

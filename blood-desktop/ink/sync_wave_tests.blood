@@ -111,7 +111,12 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
         {
             let child = sync_test_start(cmd,port)?
             defer child.abort()
-            note.highlights[0].extra = r#"{"note":"after backup"}"#
+            let editor = State { db: note.clone() }
+            let _ = journal_action(mut editor,"journal",note.books[0].digest)?
+            let _ = journal_action(mut editor,"note",note.highlights[0].id)?
+            editor.m.input = "after backup"
+            assert journal_action(mut editor,"annotate","")?
+            note = move editor.db
             store_save(owner,mut note)?
             let _ = sync_run(owner,refresh)?
             note = store_load(owner)?
@@ -164,15 +169,32 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
         let _ = sync_run(other,refresh)?
         let latest = store_load(owner)?
         let original = latest.highlights[0].id.clone()
-        for copy in [unchanged,note,latest] {
+        let legacy = unchanged.clone()
+        let digest = legacy.books[0].digest.clone()
+        legacy.journals = "{\"$digest\":{\"Notes\":{\"$original\":\"legacy\"}}}"
+        for copy in [unchanged,legacy,note,latest] {
             let db = copy.clone()
             db.revision = store_load(owner)?.revision
             let book = db.books[0].digest.clone()
-            db.journals = "{\"$book\":{\"Private\":{\"$original\":true},\"Notes\":{\"$original\":\"journal only\"}}}"
+            if copy.highlights[0].extra != "{}" {
+                db.journals = "{\"$book\":{\"Private\":{\"$original\":true},\"Notes\":{\"$original\":\"journal only\"}}}"
+            }
             store_save(owner,mut db)?
             let rows = sync_run(owner,refresh)?.rows
             db = store_load(owner)?
-            if copy.highlights[0].extra == "{}" { assert db.highlights.is_empty() }
+            if copy.journals.contains("legacy") {
+                // The legacy note stays local until the deletion is resolved.
+                assert db.highlights.len() == 1 && journals(db.journals)?.get(book)?.note(db.highlights[0]) == "legacy"
+                assert sync_log(db.sync)?.conflicts.contains("annotation:$original")
+                for row in rows {
+                    if row.action.id == "annotation:$original" && row.action.value == "server" {
+                        let _ = sync_run(owner,row.action)?
+                    }
+                }
+                let kept = store_load(owner)?
+                let thought = journals(kept.journals)?.get(book)?.thoughts[0].clone()
+                assert kept.highlights.is_empty() && thought.private && thought.text == "legacy"
+            } else if copy.highlights[0].extra == "{}" { assert db.highlights.is_empty() }
             else {
                 assert db.highlights.len() == copy.highlights.len()
                 for row in rows {
@@ -190,7 +212,51 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
         }
         let _ = sync_run(owner,refresh)?
         let _ = sync_run(other,refresh)?
-        assert store_load(other)?.highlights[0].color == "green"
+        // Both readers saved different notes before either could sync them.
+        let fresh = sync_new_id()?
+        let first = store_load(owner)?
+        first.highlights.push(Mark { id: fresh.clone(), extra: "{}", ..first.highlights[0].clone() })
+        store_save(owner,mut first)?
+        let _ = sync_run(owner,refresh)?
+        let _ = sync_run(other,refresh)?
+        for root in [owner.clone(),other.clone()] {
+            let copy = store_load(root)?
+            let logs = journals(copy.journals)?
+            let j = logs.take_or(digest,Journal {})
+            j.notes.insert(fresh.clone(),if root == owner { "first note" } else { "second note" })
+            logs.insert(digest.clone(),move j)
+            copy.journals = std.json.encode(logs)
+            store_save(root,mut copy)?
+        }
+        let _ = sync_run(owner,refresh)?
+        let _ = sync_run(other,refresh)?
+        let reader = State { db: store_load(other)? }
+        let _ = journal_action(mut reader,"journal",digest)?
+        let _ = journal_action(mut reader,"note",fresh)?
+        assert reader.m.input.contains("first note") && reader.m.input.contains("second note")
+        assert !sync_log(reader.db.sync)?.conflicts.contains("annotation:$fresh")
+        assert !journals(store_load(owner)?.journals)?.get(digest)?.notes.contains(fresh)
+        assert reader.db.highlights[0].color == "green"
+        let mark = reader.db.highlights[0].clone()
+        let _ = journal_action(mut reader,"journal",mark.digest)?
+        let _ = journal_action(mut reader,"note",mark.id)?
+        assert reader.m.input == "after backup"
+        reader.m.input = ""
+        assert journal_action(mut reader,"annotate","")?
+        store_save(other,mut reader.db)?
+        let _ = sync_run(other,refresh)?
+        let _ = sync_run(owner,refresh)?
+        let cleared = store_load(owner)?
+        let at = sync_mark_index(cleared,mark.id) ?? fail sync_bad()
+        assert std.json.decode<SyncNote>(cleared.highlights[at].extra)?.note == .Some("")
+        assert journals(cleared.journals)?.get(mark.digest)?.note(cleared.highlights[at]) == "journal only"
+        let removed = store_load(other)?
+        let _ = removed.highlights.remove(sync_mark_index(removed,mark.id) ?? fail sync_bad())?
+        store_save(other,mut removed)?
+        let _ = sync_run(other,refresh)?
+        let _ = sync_run(owner,refresh)?
+        let protected = store_load(owner)?
+        assert sync_mark_index(protected,mark.id).is_some() && sync_log(protected.sync)?.conflicts.contains("annotation:${mark.id}")
         let _ = sync_run(other,SyncRequest { op: "disconnect" })?
         assert sync_credentials(other)?.token == ""
     }

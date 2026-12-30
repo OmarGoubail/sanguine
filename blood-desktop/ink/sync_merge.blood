@@ -86,7 +86,21 @@ fn sync_adopt(mut db: Library, item: SyncItem, kind: str, id: str, patch: str) n
     }
     let index = sync_mark_index(db,id)
     if patch == "null" {
-        if index is .Some(i) { let _ = db.highlights.remove(i) ?? fail sync_bad() }
+        if index is .Some(i) {
+            // Keep server can remove the anchor, never the reader's local text.
+            let mark = db.highlights.remove(i) ?? fail sync_bad()
+            let logs = journals(db.journals) ?? fail sync_bad()
+            if logs.remove(mark.digest) is .Some(j) {
+                if j.notes.remove(mark.id) is .Some(text) && text != "" {
+                    ensure_journal(mut j,db,mark.digest)
+                    let read = j.read_of(mark)
+                    j.thoughts.push(Thought { text, read: if read == 0 { j.reads.len() - 1 } else { read - 1 },
+                        position: mark.start.clone(), chapter: j.locations.get(mark.id) ?? "", date: today(), private: true })
+                    logs.insert(mark.digest.clone(), move j)
+                    db.journals = std.json.encode(logs)
+                }
+            }
+        }
         return
     }
     let h = std.json.decode<SyncHighlight>(patch) ?? fail sync_bad()
@@ -97,6 +111,13 @@ fn sync_adopt(mut db: Library, item: SyncItem, kind: str, id: str, patch: str) n
     if index is .Some(i) {
         m.created = db.highlights[i].created.clone()
         m.id = db.highlights[i].id.clone()
+        let fields = std.json.decode<Map<str,std.json.Value>>(db.highlights[i].extra) ?? fail sync_bad()
+        for key in ["note","before","after"] { let _ = fields.remove(key) }
+        if !fields.is_empty() {
+            let known = std.json.decode<Map<str,std.json.Value>>(m.extra) ?? fail sync_bad()
+            known.for_each { key, value => fields.insert(key.clone(),value.clone()) }
+            m.extra = std.json.encode(fields)
+        }
         db.highlights[i] = move m
     } else { db.highlights.push(move m) }
 }
@@ -105,6 +126,13 @@ fn sync_vote(local: str, remote: SyncHead) -> str { sync_hash("$local:${std.json
 
 fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.sys.Clock, std.sys.Random } fails { SyncError } {
     let items = sync_items(db,log)?
+    let legacy: Map<str,str> = Map.new()
+    let logs = journals(db.journals) ?? fail sync_bad()
+    for h in db.highlights {
+        let .Some(j) = logs.get_view(h.digest) else { continue }
+        let text = j.notes.get(h.id) ?? continue
+        if text != "" { legacy.insert(std.text.ascii_lower_str(h.id),move text) }
+    }
     if req.op == "resolve" && !items.contains(req.id) { fail sync_error("This book is unavailable. Refresh the library.") }
     for key in items.keys_view() {
         if req.op == "resolve" && req.id != key { continue }
@@ -131,6 +159,20 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
         let same = remote.patch == item.local
         let opened = kind == "progress" && req.opened == b.digest
         let deleted = remote.revision != 0 && remote.patch == "null"
+        // Removing the highlight would also hide any unresolved legacy note.
+        if deleted && kind == "annotation" && legacy.contains(id) { local_changed = true }
+        // Another reader can publish between pull and POST. If promotion was
+        // our only edit, adopt its head and compare the two notes again.
+        if kind == "annotation" && changed && local_changed && !same && remote.patch != "null" && legacy.get_view(id) is .Some(text) {
+            let local = std.json.decode<SyncHighlight>(item.local) ?? fail sync_bad()
+            if local.note == .Some(text.to_owned()) {
+                local.note = .None
+                if std.json.encode(local) == base.patch {
+                    local_changed = false
+                    let _ = log.conflicts.remove(key)
+                }
+            }
+        }
         let rollback = base.revision > 0 && changed && !deleted && (base.generation != remote.generation || remote.revision < base.revision)
         if req.op == "resolve" {
             if req.extra != sync_vote(item.local,remote) { fail sync_error("This choice changed. Check the latest versions first.") }
@@ -141,8 +183,29 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
         }
         let _ = log.conflicts.remove(key)
         if remote.revision == 0 { let _ = log.base.remove(key) } else { log.base.insert(key.clone(),remote.clone()) }
-        if same { continue }
-        if !local_changed { sync_adopt(mut db,item,kind,id,remote.patch)?; continue }
+        if !same && !local_changed {
+            sync_adopt(mut db,item,kind,id,remote.patch)?
+            item.local = remote.patch.clone()
+        }
+        // Compare the original annotation first. A journal-only note must not
+        // turn an incoming recolor into a conflict. Retain it until confirmed.
+        if kind == "annotation" && item.local != "null" && legacy.get_view(id) is .Some(text) {
+            let h = std.json.decode<SyncHighlight>(item.local) ?? fail sync_bad()
+            let index = sync_mark_index(db,id) ?? fail sync_bad()
+            if h.note.is_none() && text.len() <= 4096 && !deleted {
+                let extra = journal_note_extra(db.highlights[index].extra,text) ?? fail sync_bad()
+                db.highlights[index].extra = move extra
+                h.note = .Some(text.to_owned())
+                item.local = std.json.encode(h)
+            } else if item.local == remote.patch && h.note == .Some(text.to_owned()) {
+                let current = journals(db.journals) ?? fail sync_bad()
+                let j = current.take_or(b.digest,Journal {})
+                let _ = j.notes.remove(db.highlights[index].id)
+                current.insert(b.digest.clone(),move j)
+                db.journals = std.json.encode(current)
+            }
+        }
+        if item.local == remote.patch { continue }
         if kind == "progress" && item.local == "null" { continue }
         // Tombstoned IDs cannot be reused. Only an explicit Keep local
         // choice can make a new mark from the surviving copy.

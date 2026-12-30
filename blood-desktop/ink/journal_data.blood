@@ -5,6 +5,7 @@ namespace ink
 @std.Json(rename_all: "PascalCase", deny_unknown_fields)
 struct JournalRead {
     status: str = "Reading", started: str = "", ended: str = "", rating: u64 = 0,
+    @std.Json(omit_empty) edited_end: Option<bool> = .None,
     liked: str = "", disliked: str = "", review: str = "", private: bool = false,
 }
 
@@ -40,6 +41,13 @@ fn journals(raw: str) -> Map<str, Journal> fails { InkError } {
         }
     }
     std.json.decode<Map<str, Journal>>(std.json.encode(legacy)) ?? fail bad
+}
+
+fn journal_note_extra(raw: str, note: str) -> str fails { InkError } {
+    let extra = std.json.decode<Map<str,std.json.Value>>(raw) ?? fail InkError { message: "Cannot read saved note" }
+    // The server merges fields. An omitted note would keep the old text.
+    extra.insert("note", .Str { value: note.clone() })
+    std.json.encode(extra)
 }
 
 fn journal_validate(journals: str, stats: str) fails { InkError } {

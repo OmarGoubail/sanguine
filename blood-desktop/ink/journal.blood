@@ -2,6 +2,7 @@ namespace ink
 
 struct JournalState {
     read: u64 = 0, thought: Option<u64> = .None, mark: str = "", private: bool = false,
+    original_note: str = "",
     selected: Set<str> = Set.new(), plain: bool = false, omit: Set<str> = Set.new(),
     counting: str = "", since: u64 = 0, pause_unsaved: bool = false,
 }
@@ -36,6 +37,7 @@ fn journal_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Clock
         } else {
             if s.m.panel != "Clear history" { fail InkError { message: "Confirm before clearing reading history" } }
             stats.days.clear()
+            s.journal.counting = ""
             if s.journal.pause_unsaved { stats.paused = true }
             s.m.panel = ""
         }
@@ -117,6 +119,7 @@ fn journal_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Clock
             s.journal.mark = arg.clone()
             s.m.panel = "Highlight note"
             s.m.input = entry.note(h)
+            s.journal.original_note = s.m.input.clone()
             s.journal.private = entry.private.get(arg) ?? false
             return false
         }
@@ -154,8 +157,12 @@ fn journal_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Clock
         }
         "status" => {
             if arg != "Reading" && arg != "Paused" && arg != "Stopped" && arg != "Finished" { fail InkError { message: "Choose a status" } }
-            let end = if arg == "Reading" { "" } else { today() }
+            let previous = j.reads[i].status.clone()
+            let relabel = (previous == "Finished" || previous == "Stopped") && (arg == "Finished" || arg == "Stopped")
+            let keep = (j.reads[i].edited_end ?? false) || relabel || previous == arg
+            let end = if arg == "Reading" { "" } else if keep && j.reads[i].ended != "" { j.reads[i].ended.clone() } else { today() }
             if end != "" && end < j.reads[i].started { fail InkError { message: "Check the start date" } }
+            if arg == "Reading" { j.reads[i].edited_end = .None }
             j.reads[i].status = arg.clone()
             j.reads[i].ended = end
         }
@@ -172,6 +179,7 @@ fn journal_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Clock
             }
             j.reads[i].started = s.m.input.clone()
             j.reads[i].ended = s.m.extra.clone()
+            j.reads[i].edited_end = if s.m.extra == "" { .None } else { .Some(true) }
         }
         "saveReview" => { j.reads[i].review = s.m.input.clone(); j.reads[i].private = s.journal.private }
         "details" => { j.reads[i].liked = s.m.input.clone(); j.reads[i].disliked = s.m.extra.clone() }
@@ -188,7 +196,17 @@ fn journal_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Clock
             }
         }
         "annotate" => {
-            j.notes.insert(s.journal.mark.clone(), s.m.input.clone())
+            let changed = InkError { message: "Highlight changed. Reopen the note before saving." }
+            let at = sync_mark_index(s.db,std.text.ascii_lower_str(s.journal.mark)) ?? fail changed.clone()
+            let h = s.db.highlights[at]
+            if h.digest != s.chosen || h.id != s.journal.mark || j.note(h) != s.journal.original_note { fail changed }
+            if s.m.input != s.journal.original_note {
+                if s.m.input.len() > 4096 { fail InkError { message: "Shorten the note to 4096 bytes before saving." } }
+                let extra = journal_note_extra(h.extra,s.m.input)?
+                s.db.highlights[at].extra = move extra
+                s.db.highlights[at].updated = now()
+                let _ = j.notes.remove(s.journal.mark)
+            }
             j.private.insert(s.journal.mark.clone(), s.journal.private)
         }
         _ => fail InkError { message: "Choose a journal action" }

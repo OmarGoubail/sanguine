@@ -72,6 +72,9 @@ test "journal: dates and rereads preserve locations, notes, and the original rea
         assert (try journal_action(mut s, "dates", "")) is .Err(_)
         s.m.extra = "1969-12-15"
         assert journal_action(mut s, "dates", "")?
+        assert journal_action(mut s, "status", "Stopped")?
+        let _ = journal_action(mut s, "edit", "Dates")?
+        assert s.m.extra == "1969-12-15"
         assert journal_action(mut s, "read", "new")?
         let _ = journal_action(mut s, "edit", "Export")?
         let _ = journal_action(mut s, "export", "md")?
@@ -190,6 +193,120 @@ test "journal: stopped, idle and jumping intervals never contribute to the next 
         assert journal_action(mut s, "clearStats", "")?
         let cleared = std.json.decode<ReadingStats>(s.db.stats)?
         assert cleared.paused && cleared.days.is_empty() && s.db.journals.contains("book")
+    }
+}
+
+test "journal: clear resets the interval even without the dispatch panel stop" {
+    provide { std.sys.Clock.Test, std.sys.MemFs } {
+        let s = State {}
+        s.r.digest = "book"
+        s.r.pages.push(Page { ok: true, progress: "where" })
+        journal_open(mut s)
+        std.sys.Clock.Test.advance(std.time.seconds(19))
+        s.m.panel = "Clear history"
+        assert journal_action(mut s, "clearStats", "")?
+        assert !journal_credit(mut s, "visibility")
+        std.sys.Clock.Test.advance(std.time.seconds(3))
+        assert journal_credit(mut s, "next")
+        assert std.json.decode<ReadingStats>(s.db.stats)?.days.get("1970-01-01")?.get("book")? == 3.0
+    }
+}
+
+test "journal: finishing after a pause uses the finish day unless the date was edited" {
+    provide { std.sys.Clock.Test, std.sys.MemFs } {
+        let s = State {}
+        s.db.books = [Book { digest: "a" }]
+        let _ = journal_action(mut s,"journal","a")?
+        assert journal_action(mut s,"status","Paused")?
+        std.sys.Clock.Test.advance(std.time.seconds(864000))
+        assert journal_action(mut s,"status","Finished")?
+        let _ = journal_action(mut s,"edit","Dates")?
+        assert s.m.extra == "1970-01-11"
+        std.sys.Clock.Test.advance(std.time.seconds(86400))
+        assert journal_action(mut s,"status","Stopped")?
+        let _ = journal_action(mut s,"edit","Dates")?
+        assert s.m.extra == "1970-01-11"
+        s.m.extra = "1970-01-04"
+        assert journal_action(mut s,"dates","")?
+        assert journal_action(mut s,"status","Paused")?
+        assert journal_action(mut s,"status","Finished")?
+        let _ = journal_action(mut s,"edit","Dates")?
+        assert s.m.extra == "1970-01-04"
+    }
+}
+
+test "journal: incoming recolor and competing legacy notes survive sync" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let d = sync_hash("legacy edition")
+        let id = sync_new_id()?
+        let key = "annotation:$id"
+        let log = SyncLog { device: sync_new_id()?, generation: sync_new_id()?, books: [SyncBook {
+            id: 1, title: "Fixture", authors: [], size: 1, uuid: sync_new_id()?, progressID: sync_new_id()?,
+            digest: d.clone(), edition: "sample", trashed: false }] }
+        let db = Library { books: [Book { digest: d.clone() }], highlights: [Mark { digest: d.clone(), id: id.clone(),
+            quote: "abc", spine: 1, start: "sanguine:1:1:7:$d", end: "sanguine:1:1:10:$d", extra: r#"{"keep":1}"# }] }
+        db.journals = "{\"$d\":{\"Notes\":{\"$id\":\"mine\"}}}"
+        let patch = sync_items(db,log)?.get(key)?.local.clone()
+        let base = SyncHead { generation: log.generation.clone(), edition: "sample", revision: 1, patch: patch.clone() }
+        log.base.insert(key.clone(),base.clone())
+        store_save(tmp.path(),mut db)?
+        for competing in [false,true] {
+            let copy = store_load(tmp.path())?
+            let sync = log.clone()
+            let remote = std.json.decode<SyncHighlight>(patch)?
+            remote.color = "green"
+            if competing { remote.note = .Some("theirs") }
+            sync.heads.insert(key.clone(),SyncHead { revision: 2, patch: std.json.encode(remote), ..base.clone() })
+            sync_merge(mut copy,mut sync,SyncRequest { op: "sync" })?
+            assert sync.conflicts.is_empty() && copy.highlights[0].color == "green"
+            let shown = journals(copy.journals)?.get(d)?.note(copy.highlights[0])
+            assert shown.contains("mine") && copy.highlights[0].extra.contains("keep")
+            if competing { assert shown.contains("theirs") && sync.pending.is_empty() }
+            else {
+                let sent = sync.pending.get(key)?
+                assert sent.baseRevision == 2 && std.json.decode<SyncHighlight>(sent.patch)?.note == .Some("mine")
+                // The other reader published its legacy note before our POST.
+                remote.note = .Some("theirs")
+                sync.heads.insert(key.clone(),SyncHead { revision: 3, patch: std.json.encode(remote), ..base.clone() })
+                sync_merge(mut copy,mut sync,SyncRequest { op: "sync" })?
+                assert sync.conflicts.is_empty() && sync.pending.is_empty()
+                let both = journals(copy.journals)?.get(d)?.note(copy.highlights[0])
+                assert both.contains("theirs") && both.contains("mine")
+            }
+        }
+    }
+}
+
+test "journal: privacy alone does not publish competing notes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let d = sync_hash("journal")
+        let db = Library { books: [Book { digest: d.clone() }], highlights: [
+            Mark { digest: d.clone(), id: "a", extra: r#"{"before":"context"}"# },
+            Mark { digest: d.clone(), id: "b", extra: r#"{"note":"remote","after":"context","keep":1}"# }] }
+        db.journals = "{\"$d\":{\"Notes\":{\"a\":\"legacy\",\"b\":\"local\"},\"Private\":{\"b\":true}}}"
+        store_save(tmp.path(),mut db)?
+        let s = State { db: store_load(tmp.path())? }
+        let _ = journal_action(mut s,"journal",d)?
+        let _ = journal_action(mut s,"note","b")?
+        assert s.m.input.contains("remote") && s.m.input.contains("local") && s.journal.private
+        let _ = journal_action(mut s,"privacy","")?
+        assert journal_action(mut s,"annotate","")?
+        assert std.json.decode<SyncNote>(s.db.highlights[1].extra)?.note == .Some("remote")
+        let _ = journal_action(mut s,"edit","Export")?
+        let _ = journal_action(mut s,"export","text")?
+        assert s.m.clipboard.contains("remote") && s.m.clipboard.contains("local") && !s.m.clipboard.contains("On this device:")
+        let _ = journal_action(mut s,"note","b")?
+        let _ = journal_action(mut s,"privacy","")?
+        s.m.input = "resolved"
+        assert journal_action(mut s,"annotate","")?
+        let _ = journal_action(mut s,"note","b")?
+        assert s.m.input == "resolved" && s.journal.private
+        assert s.db.highlights[1].extra.contains("keep")
+        assert std.json.decode<SyncNote>(s.db.highlights[1].extra)?.after == .Some("context")
     }
 }
 
