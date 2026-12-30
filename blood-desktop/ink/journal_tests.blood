@@ -276,6 +276,16 @@ test "journal: incoming recolor and competing legacy notes survive sync" {
                 assert both.contains("theirs") && both.contains("mine")
             }
         }
+        // With an unchanged server head, only promotion invalidates the selection.
+        let s = State { db: move db }
+        s.r.selected = .Some(s.db.highlights[0].clone())
+        log.heads.insert(key.clone(),base.clone())
+        sync_merge(mut s.db,mut log,SyncRequest { op: "sync" })?
+        assert std.json.decode<SyncNote>(s.db.highlights[0].extra)?.note == .Some("mine")
+        assert (try highlight(mut s,"green")) is .Err(_)
+        s.r.selected = .Some(s.db.highlights[0].clone())
+        assert highlight(mut s,"green")?
+        assert s.db.highlights[0].color == "green" && std.json.decode<SyncNote>(s.db.highlights[0].extra)?.note == .Some("mine")
     }
 }
 

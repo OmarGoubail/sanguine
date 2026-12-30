@@ -195,6 +195,7 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
             if h.note.is_none() && text.len() <= 4096 && !deleted {
                 let extra = journal_note_extra(db.highlights[index].extra,text) ?? fail sync_bad()
                 db.highlights[index].extra = move extra
+                db.highlights[index].updated = now()
                 h.note = .Some(text.to_owned())
                 item.local = std.json.encode(h)
             } else if item.local == remote.patch && h.note == .Some(text.to_owned()) {
