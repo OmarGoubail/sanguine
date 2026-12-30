@@ -27,6 +27,8 @@ python3 blood-desktop/pairing_test.py "$bin" "$out/pairing"
 env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" prototypes/assets/books/moby.epub
 ```
 
+`SANGUINE_SCRIPT` names a replay script; the app then runs headless in the window size from `SANGUINE_WIDTH` and `SANGUINE_HEIGHT` (default 1120 × 780) and exits at the end. Each line is one step. `tap LABEL` clicks the first control with that accessible label, `press PATH` clicks a node by its key path such as `root/reader/header/aa` (a `#3` segment names the fourth row of a list), and `drag PATH X1 Y1 X2 Y2` drags inside that node. `key`, `cmd`, `text`, `wheel`, `do COMMAND` and `capture FILE` drive the window; `labels` prints every label on screen. Checks such as `screen`, `panel`, `chapter`, `notice`, `field`, `copied`, `size`, `theme`, `sidebar`, `quiet`, `sees` and `lacks` stop the script on a mismatch and print what they found. `SANGUINE_DEMO=1` adds placeholder server-only, downloading and failed rows to the shelves for captures.
+
 The [engine checks](../engine/README.md) run in `engine` and cover `tools/*` without desktop dependencies. Check the desktop in a fresh build directory. `stage.sh` copies the desktop into `ui/tools/ink` with its private Blood UI and TLS dependencies. On Linux, set `WGPU_ZIP` first. The tests use a temporary loopback server. The optional HTTPS fixtures need Python 3 and OpenSSL 3.
 
 ```sh

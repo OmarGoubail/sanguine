@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import time
 
@@ -23,9 +22,8 @@ def check(scale, name, origin, pin, expected):
         pending.write_text(json.dumps(request))
         pending.chmod(0o600)
         script = home / 'script'
-        devices = 287 if sys.platform == 'darwin' else 297
         image = args.out / f'{scale}-{name}.png'
-        script.write_text(f'click 56 {devices}\nscreen Devices\nwait sync\ncapture {image}\n')
+        script.write_text(f'tap Devices\nscreen Devices\nwait sync\ncapture {image}\n')
         env = dict(os.environ, SANGUINE_HOME=temp, SANGUINE_SCRIPT=str(script), SANGUINE_SCALE=str(scale))
         env.pop('SANGUINE_SERVER_CONFIG', None)
         subprocess.run([args.app], env=env, check=True, timeout=15)

@@ -6,41 +6,36 @@ out=${2:?Supply a capture directory without spaces}
 mkdir -p "$out"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-unset SANGUINE_SERVER_CONFIG
-# Native type metrics change the spacing of the library rail. Click each
-# button near its center in logical points on both display scales.
-if [[ $(uname) == Darwin ]]; then
-  covers=130 journal=193 statistics=224 devices=287
-else
-  covers=135 journal=202 statistics=239 devices=297
-fi
+unset SANGUINE_SERVER_CONFIG SANGUINE_DEMO SANGUINE_WIDTH SANGUINE_HEIGHT
+# Scripts find controls by their accessible labels ("tap") or key paths
+# ("press", "drag"), so a change of layout or type metrics does not move them.
+page=root/reader/body/main/stage/pages/page0
+hit=root/reader/body/main/side/sidebar/Search/#0
+note=root/reader/body/panel/panel/content/form/first/input
+path=root/library/panel/content/form/first/input
 for scale in 1 2; do
   export SANGUINE_SCALE=$scale SANGUINE_HOME="$work/$scale" SANGUINE_SCRIPT="$work/script"
   cat > "$work/script" <<EOF
-click 74 352
+tap CHAPTER 1. Loomings.
 chapter CHAPTER 1. Loomings.
 capture $out/$scale-chapter.png
 key /
 text Ishmael
 field Ishmael
 key Return
-click 56 216
+press $hit
 capture $out/$scale-hit.png
 key Backspace
 key c
-click 1050 460
+key Right
 capture $out/$scale-turn.png
-down 416 168
-move 555 169
-up 555 169
+drag $page 120 100 260 101
 capture $out/$scale-selection.png
-click 818 62
-copied ed like silent se
+tap Copy
+copied sted like silent s
 capture $out/$scale-copied.png
-down 416 168
-move 555 169
-up 555 169
-click 620 64
+drag $page 120 100 260 101
+press root/reader/body/selection/bar/green
 key t
 panel Appearance
 capture $out/$scale-options.png
@@ -56,7 +51,7 @@ size 20
 key Escape
 key j
 panel Thought
-click 900 160
+press $note
 text The narrator has a name.
 field The narrator has a name.
 key Return
@@ -64,30 +59,30 @@ notice Saved to Journal
 cmd l
 screen Reading
 capture $out/$scale-library.png
-click 50 $covers
+tap Covers
 screen Covers
 capture $out/$scale-covers.png
-click 50 $journal
+tap Journal
 screen Journal
-click 305 111
+tap Moby Dick; Or, The Whale
 panel Reading log
 capture $out/$scale-journal.png
-click 57 $statistics
+tap Statistics
 screen Statistics
 capture $out/$scale-stats.png
-click 56 $devices
+tap Devices
 screen Devices
-click 257 108
+tap Pair
 panel Pair
 capture $out/$scale-pair.png
 EOF
   "$app" "$root/prototypes/assets/books/moby.epub"
-  grep -q '"quote":"ed like silent se"' "$SANGUINE_HOME/desktop.json"
+  grep -q '"quote":"sted like silent s"' "$SANGUINE_HOME/desktop.json"
   grep -q '"color":"green"' "$SANGUINE_HOME/desktop.json"
   grep -q 'The narrator has a name.' "$SANGUINE_HOME/desktop.json"
   cat > "$work/script" <<EOF
 screen Covers
-click 285 219
+tap Moby Dick; Or, The Whale
 chapter CHAPTER 1. Loomings.
 key h
 capture $out/$scale-resume.png
@@ -98,26 +93,25 @@ EOF
   "$app"
   cat > "$work/script" <<EOF
 cmd l
-click 50 $journal
+tap Journal
 screen Journal
-click 305 111
+tap Moby Dick; Or, The Whale
 panel Reading log
-click 822 358
+tap Export books…
 panel Export
-click 817 362
+tap Add to export
 capture $out/$scale-export.png
-click 807 250
+tap Copy Markdown
 notice Copied journal
-click 810 190
-click 850 106
+press $path
 text $work/$scale.md
 capture $out/$scale-save.png
-click 807 250
+tap Save Markdown
 notice Exported journal
 key Escape
-click 305 111
+tap Moby Dick; Or, The Whale
 panel Reading log
-click 822 358
+tap Export books…
 panel Export
 capture $out/$scale-reset.png
 EOF
@@ -135,7 +129,7 @@ capture $out/drop-library.png
 drop file://$root/prototypes/assets/books/warpeace.epub
 title War and Peace
 capture $out/drop-cover.png
-click 62 226
+tap CHAPTER I
 chapter CHAPTER I
 capture $out/drop-before.png
 drop file://$root/README.md|file://$root/prototypes/assets/books/moby.epub
