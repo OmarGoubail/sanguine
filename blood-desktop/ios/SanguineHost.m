@@ -349,6 +349,20 @@ static double percentile(NSArray<NSNumber *> *values, double p) {
     }
     NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
                                                  appropriateForURL:nil create:YES error:nil];
+    // The pairing token lives in blood-access. Files there cannot be read
+    // while the phone is locked and stay out of backups. Blood requires both
+    // folders to be private (mode 700), as the app would create them.
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *root = [support URLByAppendingPathComponent:@"Sanguine Blood"];
+    NSURL *access = [root URLByAppendingPathComponent:@"blood-access"];
+    [files createDirectoryAtURL:root withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700} error:nil];
+    [files createDirectoryAtURL:access withIntermediateDirectories:YES
+                     attributes:@{NSFilePosixPermissions: @0700, NSFileProtectionKey: NSFileProtectionComplete} error:nil];
+    for (NSString *name in [files contentsOfDirectoryAtPath:access.path error:nil] ?: @[]) {
+        [files setAttributes:@{NSFileProtectionKey: NSFileProtectionComplete} ofItemAtPath:[access.path stringByAppendingPathComponent:name] error:nil];
+    }
+    [files setAttributes:@{NSFileProtectionKey: NSFileProtectionComplete} ofItemAtPath:access.path error:nil];
+    [access setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     UIWindow *window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     window.rootViewController = [[BloodViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"Sanguine.snapshot"]];
     self.window = window;
