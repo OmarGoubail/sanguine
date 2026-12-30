@@ -16,7 +16,9 @@ Keep the engine and server builds independent. No shared memory layout, native b
 
 Read `GET /v1/books/{id}`. Store `edition`, `digest` and `progressID` with the cached file. Verify its SHA-256 against `digest` before admitting it to the cache. Never pair a position with another edition, even if the titles match.
 
-Send `POST /v1/operations` with `kind: progress`, `action: upsert`, the exact `edition`, and `entityID` set to `progressID`. Use the current confirmed progress revision as `baseRevision`, or zero if none exists. The book's metadata revision is unrelated. Include `deviceID` and a fresh UUID `operationID`.
+Pull `GET /v1/changes` and verify the library ID. Use the generation before the colon in the verified cursor. On `412 generation_mismatch`, keep the edit, verify the library again and reconcile the new state. Never retry through legacy `POST /v1/operations`.
+
+Send `POST /v1/libraries/{generation}/operations` with `kind: progress`, `action: upsert`, the exact `edition`, and `entityID` set to `progressID`. Use the current confirmed progress revision as `baseRevision`, or zero if none exists. The book's metadata revision is unrelated. Include `deviceID` and a fresh UUID `operationID`.
 
 Example `patch` from the controlled Hiawatha trial. The percentage is illustrative.
 
@@ -86,11 +88,11 @@ Give each user action a callable operation with structured inputs, results and e
 
 | Task | Available today | Future boundary |
 | --- | --- | --- |
-| Sort books | Search `/v1/books`, create `/v1/collections`, then `PUT /v1/collections/{id}/books/{book}` | Preview additions and removals. Grant collection access without permission to change reading history. |
-| Create Ink jackets | Ink draws sample SVGs with theme colors. `/cover` serves original bytes. | Store separate, reversible artwork. Accept bounded geometry with theme colors. Ink supplies titles and authors. Reject scripts, external resources and arbitrary markup. |
+| Sort books | Search `/v1/books`, create with `POST /v1/libraries/{generation}/collections`, then `PUT /v1/libraries/{generation}/collections/{id}/books/{book}` | Preview additions and removals. Grant collection access without permission to change reading history. |
+| Create Ink jackets | The server stores bounded drawings separately from original covers. Owners review and undo jacket decisions in Blood. | A general CLI for jacket commands. |
 | Inspect a passage | Local engine and render tool | Allow read-only preview without writing progress. Require a separate explicit command to move the chosen position. |
 
-The current app token has broad access. Do not give it to an unattended agent. Scoped credentials, jacket storage and a general CLI are future work.
+Never share owner or legacy tokens with an agent. Use [scoped grants on loopback](agent-access.md). A general CLI and MCP adapter remain proposals.
 
 ## Trial and remaining checks
 

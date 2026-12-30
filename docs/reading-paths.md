@@ -1,6 +1,8 @@
 # Reading paths
 
-A reading path turns a goal, such as "understand why some nations grow rich", into books, chapters and parts of chapters. It is optional. Sanguine works the same without it. This is a design proposal. Nothing here is implemented yet.
+A reading path turns a goal, such as "understand why some nations grow rich", into books, chapters and parts of chapters. It is optional. Sanguine works the same without it.
+
+**Blood desktop checks drafts, saves accepted paths and tracks learning marks locally.** It uses [layout-free `locate`](../engine/tools/desk/README.md) to find chapter starts and checks saved ranges against the local edition. The [server](../server/README.md#grant-an-agent-access-on-loopback) validates agent proposals at `POST /v1/agent/paths/drafts`. Owners fetch them at `GET /v1/paths/drafts`. Local decisions leave the server draft pending. Accepted paths and marks do not sync.
 
 **Lead with one next step, keep the tree behind it.** Show the reader the next item to read. Show the whole tree as an outline the reader can open. An assistant may propose a tree, but only the reader accepts it. Every chapter it names must match the reader's own edition before the reader can start it.
 
@@ -108,15 +110,14 @@ Rules:
 - Open Library can confirm that a candidate book exists ([Search API](https://openlibrary.org/dev/docs/api/search), [ISBN API](https://openlibrary.org/dev/docs/api/books)). That is optional, needs the network, and does not verify a chapter.
 - An agent names an edition only inside its grant. An edition outside the grant fails at intake as unknown, so the agent sends a candidate instead. Only the owner's client may show that the reader owns that candidate.
 
-## Records and HTTP contract
+## Proposed sync contract
 
-The local copy is primary. The server holds a copy to sync devices, as the [local-first ideals](https://www.inkandswitch.com/essay/local-first) recommend. Paths use the existing `POST /v1/operations` envelope and `GET /v1/changes` feed from [reading-position.md](reading-position.md) and `server/README.md`.
+The server rejects `path` and `pathMark` today. If added, they would use `GET /v1/changes` and `POST /v1/libraries/{generation}/operations`. Use the generation from the verified cursor. On `412 generation_mismatch`, retain the edit and verify the library again. Never retry on the legacy route. See [reading positions](reading-position.md).
 
 | Kind | Entity | Written by | `edition` | Patch |
 | --- | --- | --- | --- | --- |
 | `path` | One tree | Owner only | empty | The whole tree below |
 | `pathMark` | One mark for one node | Owner only | empty | `{pathID, nodeID, mark, on, note?}` |
-| `pathDraft` | One assistant proposal | Agent grant with `paths.draft` | empty | Defined in [agent-access.md](agent-access.md), "Learning path proposals" |
 
 The server already accepts `vocabulary` and `review` without an edition. It needs `path` and `pathMark` in its kind list and field checks. Marks are separate from the tree so that marking an item never conflicts with editing the tree.
 
@@ -158,9 +159,8 @@ A `path` patch:
 
 Revisions follow the existing rules. Send the confirmed `path` revision as `baseRevision`. A stale `path` write becomes `needsReview` and the reader chooses, as for a stale progress choice. A stale `pathMark` write merges when no field changed since its base, as for annotations. The same operation ID with the same body returns the first receipt.
 
-Accepting a draft is one `path` write by the owner. The client also records which draft steps it accepted. The agent reads only the outcome: pending, accepted, declined or partly accepted, with the accepted step IDs. The agent never sees check states, ranges, coverage or marks.
 
-## Offline and editing behaviour
+## Proposed offline and editing behaviour
 
 - Store each path, its marks and pending operations in one local file per path, saved together, like `sync.json`. Edits, marks and "Next up" work offline.
 - Coalesce unsent edits to one path before assigning an operation ID. After sending, retry the exact request.
@@ -171,8 +171,7 @@ Accepting a draft is one `path` write by the owner. The client also records whic
 
 ## Open work and limits
 
-1. **Exact chapter starts need one engine call.** `jump` puts a fragment at the top of a page. It does not return the fragment's byte offset in the chapter text. Add a layout-free `locate {spine, fragment}` to `desk` that returns that offset. Until then, use whole spine entries or a unique quote. This document did not test fragment entries.
-2. **Coverage across spine entries needs chapter lengths.** The client can cache each entry's text length when it parses it. Without lengths, show reached chapters out of total chapters.
-3. **The server needs `path` and `pathMark`** in `server/sync.blood`, with field checks and model tests for stale edits and replays.
-4. **The example uses one fixture.** The Hiawatha anchors above came from the local `desk` build on 29 December 2026. The economics anchors are placeholders until a Wealth of Nations edition is in a test library.
-5. **No user testing.** The interaction choice comes from product documentation and published studies, not from Sanguine readers.
+1. **Coverage across spine entries needs chapter lengths.** The client can cache each entry's text length when it parses it. Without lengths, show reached chapters out of total chapters.
+1. **The server needs `path` and `pathMark`** in `server/sync.blood`, with field checks and model tests for stale edits and replays.
+1. **The example uses one fixture.** The Hiawatha anchors above came from the local `desk` build on 29 December 2026. The economics anchors are placeholders until a Wealth of Nations edition is in a test library.
+1. **No user testing.** The interaction choice comes from product documentation and published studies, not from Sanguine readers.

@@ -1,6 +1,6 @@
 # Private reading journal
 
-The journal keeps one reader's private record of each book: reads, status, dates, an optional rating, liked and disliked, a review, chapter thoughts, highlights and notes. **Nothing in it is posted anywhere.** The reader can export it as Markdown or plain text, for one book or many.
+**Blood desktop keeps journal entries and export preferences locally.** The journal shows reads, dates, ratings, reviews, chapter thoughts, highlights and notes. Highlights and their attached notes can sync separately as annotations. The reader can export selected books offline.
 
 The working prototype is [journal.html](../prototypes/studio/journal.html). It runs offline in one file, at 390 px and on desktop, in the Ink theme with square corners and bold rules. It keeps its data in memory, so a reload restores the sample.
 
@@ -124,11 +124,11 @@ A batch starts with `# Reading journal` and a line such as `5 books, exported fr
 
 | Thing | Owner | Notes |
 | --- | --- | --- |
-| Reads, status, dates, rating, liked, disliked, review, chapter thoughts | The reader's journal (proposed `journal` records) | Private to one library user |
+| Reads, status, dates, rating, liked, disliked, review, chapter thoughts | The local journal | No server `journal` operation |
 | Highlights and their notes | Existing `annotation` records | The journal reads them. A `private` flag is new. |
 | Where the chapter-end line appears, and the composer label | The reader (phone, desktop, e-reader) | Sends `{goal, book, chapter}` |
 | Export text | The client, from its local copy | No server call. Works offline. |
-| This prototype and this document | `prototypes/studio/journal.html`, `docs/reading-journal.md` | `build.py` bundles every `*.html`. `index.template` has no Journal tab yet. |
+| This prototype and this document | `prototypes/studio/journal.html`, `docs/reading-journal.md` | Open the Journal tab in Studio. |
 
 ## Sync and reliability (proposal)
 
@@ -140,7 +140,7 @@ The server accepts `annotation`, `progress`, `vocabulary` and `review` operation
 4. Store a chapter thought's place as a version 1 Sanguine position at the chapter's end, plus the reader's chapter label. Use the label in exports. Use the position to open the chapter. See [reading position](reading-position.md).
 5. Add an optional boolean `private` to the annotation patch. Old clients keep the field unchanged.
 6. Keep journal data out of KOSync and Calibre imports. Calibre ratings can become a read later, as an explicit import.
-7. The current app token has broad access. A journal is personal, so per-user scoping must exist before a shared library stores it.
+7. Keep journal entries local until the server can isolate each reader's records. Device roles and scoped agent grants do not provide that isolation.
 
 Exports are one-way snapshots in v1. Import from them is not planned.
 

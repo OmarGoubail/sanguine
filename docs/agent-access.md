@@ -2,12 +2,12 @@
 
 **An agent gets a named grant that can only read book details and send drafts. Only the owner applies a draft.** Each grant lists its operations, its books and its end time. The owner can revoke it at any time. Jackets are typed drawings that Sanguine compiles to safe SVG. Ink always draws the title and author. The original cover never changes.
 
-This is a design. It changes no route and no credential today. The [server](../server/README.md) has one broad app token. Never give that token to an agent. The interactive study is [`prototypes/studio/agents.html`](../prototypes/studio/agents.html). It simulates every request. Open it at `#jackets` or `#paths`, or send it `{goal: 'jackets'}` with `postMessage`.
+Use [agent grants on loopback](../server/README.md#grant-an-agent-access-on-loopback). Private HTTPS refuses agent access and grant administration. Never share a device token or `SANGUINE_TOKEN` with an agent. The [interactive study](../prototypes/studio/agents.html) simulates requests.
 
 ```
- Owner (app token)                 Server                          Agent (grant token)
+ Owner (device token)              Server                          Agent (grant token)
  ┌─────────────────┐  create  ┌───────────────────────┐ connect  ┌──────────────────┐
- │ Name, can-do,   │────────▶│ Grant: ops, editions,  │◀─────────│ CLI, HTTP or MCP │
+ │ Name, can-do,   │────────▶│ Grant: ops, editions,  │◀─────────│ HTTP client      │
  │ books, end time │  code    │ expiry, token hash     │  token   │ adapter          │
  └─────────────────┘          └───────────────────────┘          └──────────────────┘
           ▲                         │  /v1/agent/* only                  │
@@ -20,17 +20,14 @@ This is a design. It changes no route and no credential today. The [server](../s
 
 ## Current and future
 
-| Area | Today | Future (this design) |
+| Area | Available now | Limit |
 | --- | --- | --- |
-| Credentials | One `SANGUINE_TOKEN` with full access | Grants with operations, editions and expiry. Hash stored, token shown once. |
-| Agent routes | None | `/v1/agent/*`. Agent tokens fail on every other route. |
-| Jackets | Ink draws sample SVGs in the prototype. `/cover` serves the original. | Stored jacket specs, compiled per theme. Original cover stays. |
-| Review | None | Accept, skip, bulk accept, undo, choose original |
-| Learning paths | None | Path proposals that the owner's client checks and accepts ([reading paths](reading-paths.md)) |
-| CLI | Server admin commands only | `sanguine agent …` and `sanguine jacket …` |
-| Adapters | None | Optional MCP adapter that maps one tool to one HTTP operation |
-| Device pairing | None | RFC 8628 device grant approved on the owner's phone; shares code format, token hashing and the principal table. See [device pairing](device-pairing.md). |
-| Collection proposals | None | Deferred. No agent operation proposes collections or membership in this version. |
+| Credentials | Owners issue, edit and revoke scoped grants. | Grants expire after at most 30 days. |
+| HTTP | Agents use `/v1/agent/*` on loopback. | No general CLI or MCP adapter. |
+| Jackets | Blood owners review, accept, skip and undo. The server stores drawings separately. | Agents cannot apply drafts. |
+| [Reading paths](reading-paths.md) | Agents submit drafts. Blood checks ranges and records decisions locally. | The server does not sync accepted paths or marks. |
+| [Pairing](device-pairing.md) | Owners approve reader devices. | Device tokens cannot act as agent tokens. |
+| Collections | Owners can select a collection for a grant. | Agents cannot propose membership changes. |
 
 ## Operations
 
@@ -38,7 +35,7 @@ Grant the smallest set. A new grant starts with `books.details` and `jackets.dra
 
 | Operation | The agent gets | Route |
 | --- | --- | --- |
-| `books.details` | Title, authors, series, language, description and collection names of books in scope | `GET /v1/agent/books` |
+| `books.details` | Title, authors, series, language and collection names of books in scope | `GET /v1/agent/books` |
 | `books.contents` | Contents labels, spine indexes and fragments. No chapter text. | `GET /v1/agent/books/{id}/contents` |
 | `jackets.draft` | Permission to send jacket drafts and read their status | `POST /v1/agent/jackets/drafts` |
 | `paths.draft` | Permission to send learning path proposals | `POST /v1/agent/paths/drafts` |
@@ -66,19 +63,8 @@ The UI tells the owner that the agent can send book details to its model provide
 ## Connect
 
 1. The owner creates the grant in Ink. The server returns a one-time code, for example `KQMV-TZPB`. Ink shows it once, next to the grant.
-2. The owner enters the code at the CLI’s hidden prompt. Never put the code or token in a model conversation.
-3. The agent exchanges the code once for a token. Ink shows "Connected" with the last four characters of the token.
-
-The code never appears in a command line. The CLI reads it from a hidden prompt or from standard input, so it is not in shell history or the process list.
-
-```sh
-sanguine agent connect --server https://books.home.arpa
-# Connect code: ········· (hidden)
-# Connected as "Jacket helper". Can: books.details, jackets.draft. 3 books. Ends 30 Dec 16:31.
-# Token saved to ~/.config/sanguine/agent.json (mode 600). It is not printed.
-```
-
-A script that cannot prompt pipes the code in: `sanguine agent connect --server … --code-stdin`.
+2. Transfer the code privately to the HTTP client. Keep codes and tokens out of command arguments, logs and model conversations.
+3. Exchange the code once on loopback. Save the returned token securely.
 
 ```http
 POST /v1/agent/connect
@@ -96,22 +82,22 @@ Content-Type: application/json
 | Format | 8 characters shown as `XXXX-XXXX`. Case and hyphen are ignored. |
 | Alphabet | `BCDFGHJKLMNPQRSTVWXZ`: no digits and no vowels, the same as device pairing |
 | Life | 10 minutes, one use. An unused code ends with no grant connected. |
-| Wrong codes | After 5 wrong codes from one client address, block exchanges from that address for 10 minutes. An unknown code identifies no grant. |
-| Rate | 10 exchange attempts a minute for each client address, 30 a minute for the server. More gives `429 rate_limited`. |
+| Wrong codes | Five failed exchanges in 10 minutes block all exchanges for 10 minutes. |
+| Rate | 10 exchanges per minute across the loopback server. More gives `429 rate_limited`. |
 | Logs | The server logs the grant ID and the result. It never logs the code or the token. |
 
 The token has the form `sga_<grant>_<secret>`. The secret has 32 random bytes. The server stores only its SHA-256 and compares in constant time. It returns the token once.
 
 ### Agents and devices are separate principals
 
-Device pairing is the reverse flow. A reader without a keyboard asks, and the owner approves on a phone with the [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) device grant. Both kinds share one principal table, the code format and token hashing. They share no route.
+Device pairing reverses the flow. The reader asks and an owner approves. Both kinds share one principal table, the code format and token hashing. For device writes, use the generation from the verified changes cursor. On `412 generation_mismatch`, retain edits and verify the library again. Never retry through the legacy route.
 
 | | Agent | Device |
 | --- | --- | --- |
 | Starts with | Owner creates a grant | Reader asks at `POST /oauth/device_authorization` |
 | Code | Owner gives it to the agent | Reader shows it, owner approves `POST /v1/pairings/{id}/approve` |
 | Token | `sga_<grant>_<secret>`, ends with the grant | `sgd_<device>_<secret>`, until revoked |
-| Routes | `/v1/agent/*` only | Reader role: books, files, `/v1/changes`, `/v1/operations`. Owner role: all owner routes. |
+| Routes | `/v1/agent/*` only | Reader role: books, files, `/v1/changes`, `/v1/libraries/{generation}/operations`. Owner role: all owner routes. |
 | Never | `/oauth/*`, `/v1/pairings*`, `/v1/devices*`, owner routes | `/v1/agent/*` |
 
 The owner is a paired device with the owner role. The legacy `SANGUINE_TOKEN` counts as the owner only during migration.
@@ -124,16 +110,15 @@ Every request sends `Authorization: Bearer sga_…`. The server checks the grant
 GET /v1/agent/books
 
 200
-{"books": [{"id": "b12", "edition": "9c1e…", "revision": 4, "title": "War and Peace",
- "authors": ["Leo Tolstoy"], "language": "en", "collections": ["Russians"],
- "description": "…"}]}
+{"books": [{"id": 12, "edition": "9c1e…", "revision": 4, "title": "War and Peace",
+ "authors": ["Leo Tolstoy"], "language": "en", "collections": ["Russians"], "series": ""}]}
 ```
 
 ```http
 POST /v1/agent/jackets/drafts
 Content-Type: application/json
 
-{"draftID": "6f0b…", "book": "b12", "spec": {
+{"draftID": "6f0b…", "book": 12, "spec": {
   "format": "sanguine-jacket/1", "edition": "9c1e…", "seenRevision": 4,
   "ground": "paper", "title": "accent",
   "shapes": [
@@ -151,7 +136,7 @@ The agent polls `GET /v1/agent/jackets/drafts/{draftID}` for `pending`, `accepte
 
 ## Owner requests
 
-These routes take an owner credential. They reject an agent token and a reader device with `403 owner_only`.
+These routes take an owner credential. They reject an agent token and a reader device with `403 owner_only`. For jacket decisions, use each server row's `id` as `draft`. The agent's `draftID` is separate. The examples abbreviate UUIDs and digests.
 
 | Route | Does |
 | --- | --- |
@@ -160,6 +145,7 @@ These routes take an owner credential. They reject an agent token and a reader d
 | `PATCH /v1/agents/{id}` | Changes operations, editions or end time. The token stays. |
 | `DELETE /v1/agents/{id}?discardDrafts=1` | Revokes at once. Optionally discards its pending drafts. |
 | `GET /v1/jackets/drafts?status=pending` | Drafts to review |
+| `GET /v1/paths/drafts?status=pending` | Path proposals to review locally |
 | `POST /v1/jackets/decisions` | Accepts or skips one or more drafts as one batch |
 | `POST /v1/jackets/decisions/{id}/undo` | Restores every jacket that the batch changed |
 | `PUT /v1/books/{id}/jacket` | `{"draft": null}` uses the original cover again |
@@ -171,7 +157,7 @@ POST /v1/jackets/decisions
                                   {"draft": "77aa…", "action": "skip"}]}
 
 200
-{"decisionID": "d41c…", "changed": [{"book": "b12", "from": null, "to": "6f0b…"}]}
+{"decisionID": "d41c…", "changed": [{"book": 12, "from": null, "to": "6f0b…"}], "untouched": []}
 ```
 
 ## Jackets are typed drawings
@@ -262,7 +248,7 @@ POST /v1/agent/paths/drafts
 | Resolution | The owner's client resolves places to `sanguine:1` ranges with its local engine. The agent cannot do this, because it never gets the text. |
 | Check states | Verified, not in library, unresolved, changed. Only verified steps can start. Only the owner sees them. |
 | Candidates | The agent never learns whether the owner has a candidate. Only the owner sees "You own this". |
-| Agent status | `pending`, `accepted`, `declined` or `partlyAccepted` with the accepted step IDs. No check states, ranges, coverage or marks. |
+| Agent status | Local decisions leave the server draft pending. The agent cannot read check states, ranges, coverage or marks. |
 | Limits | 20 steps in each draft. Title 80, label 120, note 280, quote 200 characters. Plain text only. A larger tree arrives as more drafts against the new revision. |
 | Effect | Accepting creates a new tree revision. It never sets a learning mark or moves a reading position. |
 
@@ -277,26 +263,20 @@ Learning peers will share accepted paths through their own grants later. An agen
 | Same `draftID`, same body | `200` with the first receipt. Nothing new is stored. |
 | Same `draftID`, other body | `409 draft_id_reused` |
 | Response lost | The agent sends the same request again. The first rule applies. |
-| Code used twice | `409 code_used`. Five wrong codes end the code. |
+| Code used twice | `409 code_used`. The exchange limits above also apply. |
 | Grant revoked during a request | The commit checks the grant in the same transaction. A revoked grant gives `401 grant_revoked` and stores nothing. |
 | Grant expired | `401 grant_expired`. Pending drafts stay for review. |
 | Operation not granted | `403 operation_not_granted` |
 | Book outside scope or trashed | `404 not_in_scope` |
 | Book edited after the agent read it | The draft stays valid. Review shows "Details changed". |
-| Too many requests | `429 rate_limited`: 60 requests a minute, 200 drafts a day for each grant |
+| Too many requests | `429 rate_limited`: 60 requests a minute, 200 new drafts per 24 hours and 200 pending drafts per grant |
 | Undo after a later change | The undo restores only books whose jacket is still the one that the batch set. It reports the others. |
 
 Revoke stops new requests at once. Pending drafts from a revoked agent stay labeled until the owner discards them. The activity log keeps the grant name, the operation, the book ID, the status and the time. It never keeps tokens or request bodies.
 
-## Adapters
+## Proposed adapters
 
-The CLI and the optional MCP adapter call the HTTP routes above. They keep no rules of their own. `sanguine jacket check` and `render` run the same compiler offline, with no token.
-
-```sh
-sanguine jacket check spec.json                       # prints errors with pointers
-sanguine jacket render spec.json --book b12 --theme Ink -o war-and-peace.svg
-sanguine jacket draft spec.json --book b12            # needs jackets.draft
-```
+These names describe a possible MCP adapter. Use the HTTP routes directly today.
 
 | MCP tool | HTTP |
 | --- | --- |
@@ -305,7 +285,7 @@ sanguine jacket draft spec.json --book b12            # needs jackets.draft
 | `draft_jacket` | `POST /v1/agent/jackets/drafts` |
 | `draft_path` | `POST /v1/agent/paths/drafts` |
 
-## Tests
+## Test plan
 
 | Area | Test |
 | --- | --- |
@@ -314,15 +294,12 @@ sanguine jacket draft spec.json --book b12            # needs jackets.draft
 | Compiler fuzz | Random JSON fails with a pointer or gives SVG that an allowlist parser accepts |
 | Permission matrix | Each route × operation granted or not × book in or out of scope × live, expired or revoked |
 | Boundary | An agent token on every owner, `/oauth/*`, pairing and device route gives 403. A device or app token on `/v1/agent/*` gives 401. |
-| Connect | A used, expired or locked code gives the same answer. The code and token never reach a log line. Exchange limits give 429. |
+| Connect | Used and expired codes give `409`. The code and token never reach a log line. Exchange limits and lockouts give `429`. |
 | Replay | The server model tests add lost responses and repeated draft IDs |
 | Revoke race | A revoke between validation and commit stores nothing |
 | Review | Bulk accept, then undo, restores every earlier jacket. A later manual change survives the undo. |
-| End to end | `test/e2e.sh` connects a grant with the CLI, drafts, accepts and revokes against a disposable server |
+| End to end | `server/test/access.py` connects a grant over HTTP, drafts, accepts and revokes against a disposable server |
 
-## Not decided
+## Limits
 
-- Collection proposals are deferred. The reading-position note lists "Sort books" as a future task. It needs its own operation and review screen.
-
-- Whether `books.details` includes the description. It helps the art. It also sends more private text to a model.
-- Whether a grant can follow a collection as it changes. This design says no.
+Collection proposals require a new operation and review screen. Grants use a fixed selection of editions. `books.details` excludes descriptions.

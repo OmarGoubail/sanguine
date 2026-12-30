@@ -1,10 +1,25 @@
 # Pair devices
 
-**A new reader shows a QR code. An owner's phone scans it, and the owner allows or denies the reader. The reader then holds its own token, which the owner can revoke at any time.** Nobody types a URL, a password or a key. The server sends no traffic through a public service.
+**The server issues a separate, revocable token to each paired device.** Start pairing in the Blood desktop app with a trusted library address or link. Compare the eight letters before approving the request. The app can display a QR code. The server does not generate QR codes. Discovery, scanning on an owner phone and handoff remain [prototype flows](../prototypes/studio/devices.html).
 
-This is a design. It changes no route and no credential today. The [server](../server/README.md) has one broad `SANGUINE_TOKEN`, a KOReader user and key, and no TLS. The interactive study is [`prototypes/studio/devices.html`](../prototypes/studio/devices.html). It simulates every scan and request, and it logs each message. Open it at `#pair`, or send it `{goal: 'pair'}` with `postMessage`, to start a pairing.
+## Set up an owner on loopback
 
-Agent access is a separate design: [agent access](agent-access.md). The two designs share a code format, token storage and one principal table (see [Agents stay separate](#agents-stay-separate)).
+1. Run `sanguine-server serve` without a legacy token or existing owner. The terminal prints a single-use setup code valid for 15 minutes. Five wrong attempts lock setup until restart.
+2. Request a device code with `POST /oauth/device_authorization` and `client_id=sanguine-desktop` or `sanguine-phone`.
+3. Send the terminal's `setup_code` and the returned `user_code` to `POST /v1/setup`.
+4. Poll `POST /oauth/token` with the client ID, device code and device grant type. Store the token and device ID together.
+
+For recovery on loopback, use `serve --add-owner`. Never forward the direct listener. See [server setup](../server/README.md#pair-directly-on-loopback).
+
+## Pair through private HTTPS
+
+Use the [private HTTPS configuration](../server/README.md#pair-through-a-private-https-front-end). The TLS front end must strip untrusted forwarding and `X-Sanguine-*` headers. It sets `X-Sanguine-Proxy` and `X-Sanguine-Client-IP` for the isolated backend. This mode refuses `/v1/setup`, agent grants, agent access and KOSync.
+
+1. Run `sanguine-server library-link` in the service. Transfer the link through a trusted channel. Check its key pin from the first request.
+2. Start pairing on the new owner device. Run `sanguine-server approve-owner` in the service terminal. Enter the displayed code and verify the device details before confirming.
+3. Collect the token on the device. Repeat terminal approval for owner recovery.
+
+For other readers, an owner checks the code and approves or denies the request. The server reports `via: public` through the proxy and requires `held: true` for approval. The default reader scopes are `books` and `sync`.
 
 ## Established standards only
 
@@ -13,8 +28,8 @@ Agent access is a separate design: [agent access](agent-access.md). The two desi
 | A device without a keyboard asks. A person approves on another device. | OAuth 2.0 Device Authorization Grant, [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) | The reader starts the request. The code names a waiting request. The code is never a credential. |
 | Code alphabet | RFC 8628 §6.1 | 8 letters from `BCDFGHJKLMNPQRSTVWXZ`, shown as `WDJB-MJHT`. Case and the hyphen do not matter. |
 | Encrypted transport | TLS 1.3, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) | Pairing refuses plain HTTP except on loopback. |
-| Trust a self-signed server | SHA-256 of the certificate's SubjectPublicKeyInfo, the pin format of [RFC 7469](https://www.rfc-editor.org/rfc/rfc7469) | The pin travels in a QR code: an optical channel that an attacker on the network cannot change. A server behind a proxy with a public certificate uses normal certificate checks. The pin is then optional. |
-| Find a library on the local network | mDNS [RFC 6762](https://www.rfc-editor.org/rfc/rfc6762) and DNS-SD [RFC 6763](https://www.rfc-editor.org/rfc/rfc6763), service `_sanguine._tcp` | Only a hint. The phone checks the pin. |
+| Trust a private server | SHA-256 of the certificate's SubjectPublicKeyInfo | The trusted library link carries the required pin for private HTTPS. |
+| Proposed local discovery | mDNS [RFC 6762](https://www.rfc-editor.org/rfc/rfc6762) and DNS-SD [RFC 6763](https://www.rfc-editor.org/rfc/rfc6763), service `_sanguine._tcp` | Discovery alone cannot establish trust. |
 | A device revokes its own token | OAuth 2.0 Token Revocation, [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009) | |
 | Store tokens | SHA-256 of the token, compared in constant time | The server already has `same_secret`. |
 
@@ -31,20 +46,7 @@ There is no new cryptography: no password-authenticated key exchange, no custom 
 | Legacy token | `SANGUINE_TOKEN` | Counts as owner during migration. Remove it once each app is paired. |
 | Agent | An `sga_` grant token | Only `/v1/agent/*`. See [agent access](agent-access.md). |
 
-## Start a new server
-
-1. `sanguine-server serve` starts with no owner. It prints a QR code and a setup code such as `KCVB-TQZM` on its terminal. It never writes them to the log file. The code works once, for 15 minutes. Five wrong codes lock it.
-2. The phone scans the terminal. The QR holds the server's addresses, its pin and the setup code: `sanguine://setup?v=1&o=https://192.168.1.20:8443&o=https://books.example.org&pin=sha256:<43 chars>&code=KCVBTQZM`.
-3. The phone sends `POST /oauth/device_authorization` with `client_id=sanguine-phone`. It sends `POST /v1/setup {setup_code, user_code}`. The server approves that request as owner and spends the setup code. The phone polls `POST /oauth/token` and gets its token.
-4. The terminal prints `owner "Omar's iPhone" added`. The operator sees every owner that the code created.
-
-**A phone without a camera** finds the library with mDNS. Discovery alone cannot prove its identity. Show the full TLS public key fingerprint in groups on the phone and server terminal. Require the owner to confirm the match before sending the setup code. Pin that key for the exchange and future connections. Stop on a mismatch. The demo uses a shortened example fingerprint.
-
-**A lost owner phone:** another owner removes it. If no other owner exists, restart with `sanguine-server serve --add-owner`. The server prints a new setup code. The server refuses to remove the last owner (`409 last_owner`).
-
-The setup code lives only in the server process. A restart replaces it.
-
-## Find the library
+## Proposed discovery and handoff
 
 The reader tries these steps in order. It stops at the first that works.
 
@@ -69,7 +71,7 @@ The reader tries these steps in order. It stops at the first that works.
                                                  └──────────────┘
 ```
 
-## QR codes
+## Proposed QR formats
 
 | Mode | Payload | Secret? |
 | --- | --- | --- |
@@ -81,7 +83,7 @@ Both reader QR codes carry the handoff fields. So the phone can redirect a reade
 
 The reader makes a new self-signed key for each handoff listener. It opens the listener only while it shows the QR code. The phone pins `rpin` from the QR code, so a network attacker cannot read or change the handoff.
 
-## Message sequence
+## Proposed message sequence
 
 ### Direct mode
 
@@ -116,38 +118,32 @@ If the pin does not match its saved pin, the phone shows **Don't pair with this 
 
 | Route | Caller | Does |
 | --- | --- | --- |
-| `POST /oauth/device_authorization` | Anyone, rate limited | RFC 8628 request. `client_id` is `sanguine-reader`, `sanguine-phone` or `sanguine-desktop`. `device_name` and `device_model` are at most 64 bytes. `verification_uri` is `https://<host>/pair`, a static page that says "Open Sanguine on your phone". `403 setup_required` while no owner exists. |
-| `POST /oauth/token` | The device | `grant_type=urn:ietf:params:oauth:grant-type:device_code`. RFC 8628 errors. Success returns `access_token`, `token_type: Bearer` and `sanguine: {device_id, name, scopes, library: {name, origins, pin}}`. No `expires_in`. No refresh token. |
+| `POST /oauth/device_authorization` | Anyone, rate limited | RFC 8628 request. `client_id` is `sanguine-reader`, `sanguine-phone` or `sanguine-desktop`. `device_name` and `device_model` are at most 64 bytes. `verification_uri` points to `/pair` on the configured origin. First-owner setup requires the desktop or phone client. |
+| `POST /oauth/token` | The device | `grant_type=urn:ietf:params:oauth:grant-type:device_code`. RFC 8628 errors. Success returns `access_token`, `token_type: Bearer` and `sanguine: {device_id, name, role, scopes, library: {name, origins, pin}}`. No `expires_in`. No refresh token. |
 | `GET /v1/pairings?code=` | Owner | The waiting request: id, user code, name, model, client, IP, `via` (`lan` or `public`), age, end time. `404` if none waits. `410` if it ended. |
 | `POST /v1/pairings/{id}/approve` | Owner | `{name, scopes, held}`. A request with `via: public` needs `held: true`, otherwise `422`. |
 | `POST /v1/pairings/{id}/deny` | Owner | Ends the request. The next poll gets `access_denied`. |
-| `POST /v1/setup` | Anyone with the setup code | `{setup_code, user_code}`. Approves that request as owner. |
+| `POST /v1/setup` | Loopback only, with setup code | `{setup_code, user_code}`. Approves that request as owner. |
 | `GET /v1/devices` | Owner | Devices with role, scopes, approver, last seen time and network |
 | `PATCH /v1/devices/{id}` | Owner | `{name}` |
 | `DELETE /v1/devices/{id}` | Owner | Revoke. Deletes the token hash in the same transaction. `409 last_owner` for the only owner. |
 | `POST /oauth/revoke` | The device | RFC 7009 with its own token. Removes itself. |
-| `POST /pair/handoff` | Phone, on the reader's listener | See handoff mode |
 
-The server decides `via`: `lan` for a private source address that reached the server directly, `public` for anything that came through the proxy. The proxy must set the forwarded address. The server trusts that header only from the configured proxy address.
 
 The token is `sgd_<device id>_<secret>`, with 32 random bytes of secret. The server keeps only its SHA-256. Every request looks up the hash and the device's `revoked_at`. So a revoke takes effect on the next request, with no token expiry to wait for.
 
 ## Data
 
-| Table | Columns |
-| --- | --- |
-| `principals` (shared with agents) | `id`, `kind` (`device` or `agent`), `name`, `token_hash`, `created_at`, `revoked_at`, `revoked_by` |
-| `devices` | `principal_id`, `client_id`, `model`, `role` (`owner` or `reader`), `scopes` (JSON), `approved_by`, `last_seen_at`, `last_seen_via` |
-| `pairings` | `id`, `device_code_hash` (unique), `user_code`, `client_id`, `name`, `model`, `ip`, `via`, `created_at`, `expires_at`, `state` (`pending`, `approved`, `denied`, `issued`, `expired`), `decided_by`, `grant` (JSON), `issued_at` |
-
-The server creates the device row when the reader collects its token. An approved request that nobody collects expires and leaves no device. A user code is unique among open requests. The server deletes ended pairings after 24 hours.
+The [server schema](../server/store.blood) defines `principals`, `devices` and `pairings`. The server derives `via` from the listener mode. It records approved scopes in `pairings.scopes` and creates the device when it issues the token. Restore invalidates credentials. Pair again after a restore.
 
 ## Access boundaries
+
+This matrix describes direct loopback access. Private HTTPS has the additional restrictions above. Use the generation from the verified changes cursor. On `412 generation_mismatch`, keep the edit and verify the library again. Never fall back to legacy `POST /v1/operations`.
 
 | Routes | Owner | Reader | Agent | KOReader key | Legacy token |
 | --- | --- | --- | --- | --- | --- |
 | `GET /v1/books*`, EPUB, cover | Yes | Yes | No | No | Yes |
-| `GET /v1/changes`, `POST /v1/operations` | Yes | With `sync`. `deviceID` must be its own ID. | No | No | Yes |
+| `GET /v1/changes`, `POST /v1/libraries/{generation}/operations` | Yes | With `sync`. `deviceID` must be its own ID. | No | No | Yes |
 | `POST /v1/imports` | Yes | With `import` | No | No | Yes |
 | Edit, trash and restore books, collections, history, unmatched | Yes | No | No | No | Yes |
 | `/v1/pairings*`, `/v1/devices*`, `/v1/agents*` | Yes | No (`403 owner_only`) | No | No | Yes |
@@ -157,7 +153,7 @@ The server creates the device row when the reader collects its token. An approve
 
 Readers can never approve or remove devices or manage agents. That holds even if a reader is granted every scope. An `sga_` token fails on `/oauth/*`, `/v1/pairings*` and `/v1/devices*`. An `sgd_` token fails on `/v1/agent/*`.
 
-## Threats
+## Threat model for the proposed flows
 
 | Threat | Defence | What remains |
 | --- | --- | --- |
@@ -170,7 +166,7 @@ Readers can never approve or remove devices or manage agents. That holds even if
 | A stolen reader | The owner removes it. The next request gets `401`. | Books already downloaded stay readable. The server cannot wipe an offline device. |
 | A token copied from a reader | Revoke it. `last_seen` shows its network. | No automatic theft detection, because there is no refresh rotation. That is a trade for a simpler server and an always-offline e-reader. |
 | A reader writes as another device | The server rejects `deviceID` that is not the token's device (`403 device_mismatch`) | None |
-| The setup code leaks | Terminal only, single use, 15 minutes. The terminal prints every new owner. | Someone who reads the terminal within 15 minutes |
+| The setup code leaks | Terminal only, single use, 15 minutes. | Someone who reads the terminal within 15 minutes |
 | Typed setup without a camera | Compare the TLS fingerprint with the terminal before sending the code | The owner can overlook a mismatch. Prefer the scan. |
 | An agent pretends to be a reader | The review shows the client and the network. A person must hold the device. Agent work uses its own grant path. | An owner who approves a device they do not hold |
 | Lost owner phone | Another owner removes it, or `serve --add-owner` | None |
@@ -183,13 +179,11 @@ Readers can never approve or remove devices or manage agents. That holds even if
 | The token response is lost | Poll again with the same `device_code` within 120 seconds of issue. The server makes a new secret for the same device and replaces the hash. Only one secret is ever valid. After 120 seconds, `invalid_grant`: pair again. |
 | The reader cancels | It stops polling. RFC 8628 has no cancel call. The request expires on the server. |
 | Approve or deny twice | The same decision returns the same result. The other decision gets `409`. After the end time, `410`. |
-| The handoff repeats | The first valid nonce wins. The same body gets the stored reply. Another body gets `409`. |
 | A revoke repeats | `DELETE` returns `204` again |
 | The reader is offline during pairing | Pairing needs a network. The reader explains this. A request approved while the reader is offline waits until it ends. |
 | The reader is offline when revoked | Revocation applies at its next request. The phone says so. |
-| Writes after a revoke | The reader keeps its outbox and shows how many changes did not reach the library. After a new pairing, it first resends unacknowledged operations unchanged. A known operation ID returns its receipt. On `403 device_mismatch`, the operation never committed. Only then does the reader ask the person, and send it again with the new device ID and a new operation ID. |
 
-## Tests
+## Pairing test plan (includes proposed flows)
 
 Add these tests to `server_tests.blood` and `test/e2e.sh` when the routes exist.
 
@@ -202,7 +196,7 @@ Add these tests to `server_tests.blood` and `test/e2e.sh` when the routes exist.
 7. Limits: the sixth open request gets `429`. The sixth failed code lookup by one owner gets `429`. The sixth wrong setup code locks setup.
 8. Setup: no owner gives `403 setup_required`. One setup code makes exactly one owner. A restart with `--add-owner` makes a new code.
 9. `via`: a proxied request is `public` and needs `held: true`. A spoofed forwarded header from a non-proxy address is ignored.
-10. Storage: the database holds no token, device code or setup code in plain text. A backup and restore keeps devices and drops open pairings.
+10. Storage: the database holds no token, device code or setup code in plain text. Restore invalidates device and agent credentials and drops open pairings.
 11. Client tests, in the app repository: the phone refuses a pin mismatch. Handoff rejects a wrong `rpin` and a reused nonce. Discovery gives up after 3 seconds.
 12. Prototype check: every flow in `devices.html` at 390 px and at desktop width.
 
@@ -219,6 +213,4 @@ The Ink Devices screen links to Agents. It never lists agent grants. Embedded, i
 
 ## Open decisions
 
-- **Built-in TLS or a proxy only.** Pairing needs TLS on the local network too. The server package already grants `tls`. A self-signed key made at first run, plus the pin in the QR code, avoids a public certificate at home.
-- **Default reader scopes.** The study gives `books` and `sync`. It leaves `import` off.
 - **Per-device KOReader keys.** This design leaves the one KOSync key unchanged.
