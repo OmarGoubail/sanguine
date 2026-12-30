@@ -25,8 +25,8 @@ priv fn budget_settings() -> Settings { Settings { width: 1236, height: 1648, ma
 priv const TURN: u64 = 5
 
 /// A layout again with a breaker that has seen this chapter: only the three result vectors and two regrowths of
-/// `pages` allocate. It passes at 4828358 steps.
-@budget(max_heap_allocs: 5, max_buffer_copies: 0, max_steps: 5300000)
+/// `pages` allocate. It passes at 5381557 steps.
+@budget(max_heap_allocs: 5, max_buffer_copies: 0, max_steps: 5920000)
 priv fn warm_lay_out(p: Prepared, s: Settings, fonts: Fonts, mut b: Breaker) -> Layout { p.lay_out(s, fonts, mut b) }
 
 /// A page turn with a cache that holds every glyph of the page and a buffer of the page's size: nothing allocates.

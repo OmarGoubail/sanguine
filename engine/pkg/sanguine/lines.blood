@@ -46,6 +46,10 @@ priv const MAX_GAP: f32 = 4.0
 /// breaker counts this much room per character as a normal stretch.
 priv const WIDE_MOST: f32 = 0.25
 priv const WIDE_GROW: f32 = 0.05
+/// A ragged line counts this much room, in ems, as its normal stretch at the end. Measured by its spaces, as a
+/// justified line is, nearly every ragged line of a narrow column costs the same, so the breaker would put all
+/// the slack in one very short line next to a full one.
+priv const RAGGED_ROOM: f32 = 3.0
 
 /// How the slack of a line is shared: added to each space and before each letter but the first, in ems.
 @derive(Copy)
@@ -135,6 +139,7 @@ priv fn Prepared.break_lines(p: Prepared, para: Para, index: u64, width: f32, in
                 // The letters stop moving apart at their limit, and then the spaces take the rest.
                 r = slack / (room + between * LETTER_GROW)
                 if r * LETTER_GROW > LETTER_MOST { r = (slack - between * LETTER_MOST) / room }
+                if !justify { r = slack / RAGGED_ROOM }
             }
             // Past 10 the cost grows slowly: a hopeless line must still lose to a less hopeless one, but win over `NO_FIT`.
             let c: f32 = if r <= 10.0 { 1.0 + 100.0 * r * r * r } else if r < 1000.0 { 99001.0 + 100.0 * r } else { 199001.0 }

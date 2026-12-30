@@ -32,7 +32,7 @@ capture $out/$scale-turn.png
 drag $page 120 100 260 101
 capture $out/$scale-selection.png
 tap Copy
-copied ht and left, the s
+copied Right and left, t
 capture $out/$scale-copied.png
 drag $page 120 100 260 101
 press root/reader/body/selection/bar/green
@@ -77,7 +77,7 @@ panel Pair
 capture $out/$scale-pair.png
 EOF
   "$app" "$root/blood-desktop/Fixtures/books/moby.epub"
-  grep -q '"quote":"ht and left, the s"' "$SANGUINE_HOME/desktop.json"
+  grep -q '"quote":"Right and left, t"' "$SANGUINE_HOME/desktop.json"
   grep -q '"color":"green"' "$SANGUINE_HOME/desktop.json"
   grep -q 'The narrator has a name.' "$SANGUINE_HOME/desktop.json"
   cat > "$work/script" <<EOF

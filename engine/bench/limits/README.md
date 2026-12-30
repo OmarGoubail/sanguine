@@ -26,7 +26,7 @@ The fixture is a 40-paragraph chapter in Literata at 1236×1648, size 44, margin
 
 | Wrapper | Allocations | Bytes | Copies | Steps: lowest pass → budget |
 | --- | --- | --- | --- | --- |
-| `warm_lay_out`, a layout with a breaker kept from the last one | 5 | 17232 | 0 | 4828358 → 5300000 |
+| `warm_lay_out`, a layout with a breaker kept from the last one | 5 | 17232 | 0 | 5381557 → 5920000 |
 | `warm_turn`, one page with a kept glyph cache and page buffer | 0 | 0 | 0 | 38712550 → 42600000 |
 | a layout with a fresh breaker | 25 | | | |
 | `lay_out_all` on 3 chapters, on one thread | 76 | | 0 | |
