@@ -129,7 +129,6 @@ If the pin does not match its saved pin, the phone shows **Don't pair with this 
 | `DELETE /v1/devices/{id}` | Owner | Revoke. Deletes the token hash in the same transaction. `409 last_owner` for the only owner. |
 | `POST /oauth/revoke` | The device | RFC 7009 with its own token. Removes itself. |
 
-
 The token is `sgd_<device id>_<secret>`, with 32 random bytes of secret. The server keeps only its SHA-256. Every request looks up the hash and the device's `revoked_at`. So a revoke takes effect on the next request, with no token expiry to wait for.
 
 ## Data

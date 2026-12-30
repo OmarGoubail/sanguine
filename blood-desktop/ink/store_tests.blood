@@ -8,7 +8,7 @@ test "Scroll keeps pagination through a jump, Stay and Return" {
         defer tmp.close_quiet()
         let s = State { root: tmp.path().clone(), m: Model { font: "assets/fonts/Literata" } }
         s.db.settings.defaults.flow = "Scroll"
-        let digest = store_import(s.root,mut s.db,"../prototypes/assets/books/moby.epub")?
+        let digest = store_import(s.root,mut s.db,"../blood-desktop/Fixtures/books/moby.epub")?
         open_book(mut s,digest,"")?
         let layout = s.r.layout.clone()
         s.r.starts = [[0,100],[0]]; s.r.total = 3; s.r.counting = false

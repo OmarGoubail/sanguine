@@ -31,6 +31,8 @@ env -u SANGUINE_SERVER_CONFIG SANGUINE_HOME="$out/reader" "$bin" blood-desktop/F
 
 The [engine checks](../engine/README.md) run in `engine` and cover `tools/*` without desktop dependencies. Check the desktop in a fresh build directory. `stage.sh` copies the desktop into `ui/tools/ink` with its private Blood UI and TLS dependencies. On Linux, set `WGPU_ZIP` first. The tests use a temporary loopback server. The optional HTTPS fixtures need Python 3 and OpenSSL 3.
 
+Linux needs both settings below. Put the absolute path to `ui/tools/ink/lib` in `LD_LIBRARY_PATH` so native tests can load `libwgpu_native.so`. Keep `BLOOD_TEST_VM=1` to run pure tests in the VM. With Blood 0.0.23, three pure tests fail to load that library in the native runner even with the path set.
+
 ```sh
 root=$PWD
 out=$(mktemp -d)

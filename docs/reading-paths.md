@@ -159,7 +159,6 @@ A `path` patch:
 
 Revisions follow the existing rules. Send the confirmed `path` revision as `baseRevision`. A stale `path` write becomes `needsReview` and the reader chooses, as for a stale progress choice. A stale `pathMark` write merges when no field changed since its base, as for annotations. The same operation ID with the same body returns the first receipt.
 
-
 ## Proposed offline and editing behaviour
 
 - Store each path, its marks and pending operations in one local file per path, saved together, like `sync.json`. Edits, marks and "Next up" work offline.

@@ -11,7 +11,7 @@ priv struct JacketCases { cases: Vec<JacketCase> }
 
 test "review: Studio jacket hashes, SVG, refusal details and native pixels" {
     provide { std.sys.Host } {
-        let list = std.json.decode<JacketCases>(std.sys.Fs.read_text("../desktop/Fixtures/jackets.json")?)?
+        let list = std.json.decode<JacketCases>(std.sys.Fs.read_text("../blood-desktop/Fixtures/jackets.json")?)?
         assert list.cases.len() == 51
         for c in list.cases {
             let ed = c.bookEdition.clone()

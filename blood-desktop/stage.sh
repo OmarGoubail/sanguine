@@ -27,10 +27,8 @@ cp -R "$root/engine/tools/desk" ui/tools/
 cp "$root"/blood-desktop/ink/*.blood ui/tools/ink/
 awk '/LockedDep \{/ {block=$0; next} block {block=block "\n" $0; if (/^    }/) {if (block ~ /name: "(image|zip|xml|brotli)"/) print block; block=""}; next} {print}' "$root/engine/package.lock" > ui/package.lock
 ln -s "$root/engine/assets" ui/assets
-# Preserve the test paths in the private workspace without staging either app.
-mkdir -p prototypes/assets desktop
-ln -s "$root/blood-desktop/Fixtures/books" prototypes/assets/books
-ln -s "$root/blood-desktop/Fixtures" desktop/Fixtures
+mkdir -p blood-desktop
+ln -s "$root/blood-desktop/Fixtures" blood-desktop/Fixtures
 (cd ui && patch -p1 < "$root/blood-desktop/tls.patch")
 if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/

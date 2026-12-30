@@ -126,7 +126,7 @@ test "review: real EPUB quotes, partial acceptance, mark and open without moving
         let tmp = std.test.TempDir.new()?
         defer tmp.close_quiet()
         let s = review_fixture(tmp.path(),"Paths")?
-        let bytes = std.sys.Fs.read("../prototypes/assets/books/moby.epub")?
+        let bytes = std.sys.Fs.read("../blood-desktop/Fixtures/books/moby.epub")?
         let digest = review_hash(bytes.view_of())
         std.sys.Fs.make_dir_all("${s.root}/books/$digest")?
         let path = store_path(s.root,digest)

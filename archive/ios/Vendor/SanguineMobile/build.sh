@@ -2,7 +2,7 @@
 set -euo pipefail
 
 package=$(cd "$(dirname "$0")" && pwd)
-cd "$package/../../../engine"
+cd "$package/../../../../engine"
 blood pkg fetch
 out="$PWD/build/mobile"
 args=()
