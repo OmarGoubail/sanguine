@@ -247,6 +247,15 @@ fn continue_card(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
     }
 }
 
+// A page's text without the chapter heading it opens with, which the label already gives.
+fn after_heading(value: str, label: str) -> str {
+    let words = std.text.split_whitespace(value)
+    let head = std.text.split_whitespace(label)
+    if words.len() <= head.len() { return value.clone() }
+    for i in 0..head.len() { if words[i] != head[i] { return value.clone() } }
+    std.text.join(words[head.len()..words.len()].to_vec(), " ")
+}
+
 // The first words of a passage, ending with an ellipsis when cut.
 fn first_words(value: str, n: u64) -> str {
     let words = std.text.split_whitespace(value)
