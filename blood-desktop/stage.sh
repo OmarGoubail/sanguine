@@ -34,7 +34,7 @@ if [[ $(uname) == Linux ]]; then
   cp -R wgpu/include/webgpu ui/pkg/ui/linux/
   cp wgpu/lib/libwgpu_native.so ui/tools/ink/lib/
   cd ui/pkg/ui/linux
-  cp "$root"/blood-desktop/host/{drop_x11,drop_wayland,drop_host,runs_linux,shape_linux,measure_linux}.h .
+  cp "$root"/blood-desktop/host/{drop_x11,drop_wayland,drop_host,rtl,runs_linux,shape_linux,measure_linux}.h .
   echo '#include "drop_host.h"' >> shell_linux.c
   awk '
     /^static void x11_set_identity/ {print "#include \"drop_x11.h\""; hooks++}
@@ -105,7 +105,7 @@ if [[ $(uname) == Linux ]]; then
   mv wgpu.new wgpu_linux.c
 else
   cd ui/pkg/ui/mac
-  cp "$root"/blood-desktop/host/drop_{mac,host}.h .
+  cp "$root"/blood-desktop/host/{drop_mac,drop_host,rtl}.h .
   echo '#include "drop_host.h"' >> shell_mac.m
   # The reader has controls at the top left. Put the native traffic lights
   # above the content instead of drawing them over the Library button.
@@ -121,16 +121,18 @@ else
   mv shell.new shell_mac.m
   # CoreText leaves out a last line that is taller than its share of the box, as Arabic from
   # a fallback face is. Half a line more under the box keeps it and never admits another line.
+  # Text with no right-to-left letters keeps the box Blood UI gives it.
   awk '
+    /^static CTFrameRef txb_frame_cache_lookup\(/ {print "#include \"rtl.h\""; hooks++}
     /CTFrameRef frame = txb_frame_cache_lookup\(/ {
         print "            double ink_line = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font);"
-        print "            float ink_room = ink_line > 0.0 && isfinite(ink_line) ? (float)((floor((double)tr->rect[3] / ink_line + 0.01) + 0.5) * ink_line) : tr->rect[3];"
+        print "            float ink_room = ink_line > 0.0 && isfinite(ink_line) && ink_has_rtl(run_text, run_len) ? (float)((floor((double)tr->rect[3] / ink_line + 0.01) + 0.5) * ink_line) : tr->rect[3];"
         hooks++
     }
     /CGPathAddRect\(path, NULL, CGRectMake\(0, 0, tr->rect\[2\], tr->rect\[3\]\)\)/ {sub(/tr->rect\[3\]/, "ink_room"); hooks++}
     /float by = tr->rect\[1\] \+ tr->rect\[3\] - \(float\)origins\[li\]\.y;/ {sub(/tr->rect\[3\]/, "ink_room"); hooks++}
     {print}
-    END {if (hooks != 3) exit 1}
+    END {if (hooks != 4) exit 1}
   ' metal_mac.m > metal.new
   mv metal.new metal_mac.m
 fi
