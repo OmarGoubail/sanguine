@@ -22,12 +22,18 @@ static __typeof__(blood_ios_event) sanguine_event;
 static uint64_t sanguine_open(const uint8_t *snapshot, size_t len) {
     uint64_t h = blood_ios_open(snapshot, len);
     // Page turns put off their save. Leaving the foreground saves them,
-    // before iOS can end the app.
+    // before iOS can end the app. A memory warning frees what the reader can
+    // rebuild. Neither runs inside an event the app is handling.
     if (h) {
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil
                                                          queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             (void)note;
             if ([activeSurfaces() objectForKey:@(h)] == nil) blood_ios_save(h);
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil
+                                                         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            (void)note;
+            if ([activeSurfaces() objectForKey:@(h)] == nil) blood_ios_trim(h);
         }];
     }
     uint64_t mail = h ? blood_ios_mail(h) : 0;

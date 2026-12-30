@@ -241,6 +241,15 @@ pub fn ios_work(mail: u64) -> bool {
 
 // The host calls this when the app leaves the foreground, so page turns
 // that put off their save reach the disk before iOS can end the app.
+// iOS is short of memory: free what the reader can rebuild.
+@export("blood_ios_trim")
+pub fn ios_trim(h: u64) -> bool {
+    let app = std.hot.try_box_take<IosApp>(h) ?? return false
+    trim(mut app.s)
+    std.hot.box_put(h, move app)
+    true
+}
+
 @export("blood_ios_save")
 pub fn ios_save(h: u64) -> bool {
     provide { std.sys.Host } {

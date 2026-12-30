@@ -106,6 +106,13 @@ test "turning ahead keeps the reader's session on the shown page" {
         let ready = if s.r.ahead is .Some(p) { p.progress.clone() } else { "" }
         // Notes, links and quotes ask the reader's session about the page under its cursor.
         assert ready != s.r.pages[0].progress && ask(mut s.r.handle,"next","")?.progress == ready
+        // A memory warning frees the spare, which stays closed until the reader turns.
+        trim(mut s)
+        turn_ahead(mut s)
+        assert s.r.spare_path == "" && s.r.ahead.is_none()
+        assert dispatch(mut s,"next")
+        turn_ahead(mut s)
+        assert s.r.spare_path != "" && s.r.ahead.is_some()
     }
 }
 

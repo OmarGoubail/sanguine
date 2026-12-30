@@ -86,6 +86,15 @@ fn turn_ahead(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let _ = s.span("ahead", t0)
 }
 
+// Frees what the reader can rebuild, for the iPhone's memory warnings: the
+// spare session, the page turned ahead and the pages' paint buffer. The spare
+// opens again after the next turn.
+fn trim(mut s: State) {
+    s.r.spare = desk.Desktop.open("", ""); s.r.spare_path = ""; s.r.spare_at = ""; s.r.spare_next = ""
+    s.r.ahead = .None
+    s.ui.canvas = []
+}
+
 fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
     if s.m.note != "" && op != "follow" { s.m.note = ""; return false }
     let old = s.r.pages[0].progress.clone()
