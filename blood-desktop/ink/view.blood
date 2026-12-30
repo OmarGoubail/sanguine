@@ -12,7 +12,7 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
             v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: if i > 0 { 22.0 } else if dialog_open(m) { 12.0 } else { 0.0 }, bottom: 0.0 } }) { mut v => section(mut v, t, "head", row[0], row[2]) }
             continue
         }
-        if mark == "on" || mark == "off" { v.col_ix(i, ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => check(mut v, t, row[0], row[2], row[1], mark == "on") }; continue }
+        if mark == "on" || mark == "off" { v.col_ix(i, ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => check(mut v, t, row[0], row[2], row[1], mark == "on", inner) }; continue }
         if row[1] == "" && row[2] == "" {
             v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 10.0 } }) { mut v => text(mut v, "words", row[0], sans(13.0), t.text) }
             continue
@@ -34,7 +34,7 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
                         let font = serif_bold(17.0, 1.25)
                         let lines = wrap_lines(mut v, row[0], font, inner - 30.0 - number, 3)
                         lines_text(mut v, "title", row[0], lines, font, t.text, 1.3)
-                    } else { text(mut v, "title", row[0], sans(13.0), t.text) }
+                    } else { name_text(mut v, "title", row[0], sans(13.0), t.text, inner - number) }
                     if row[2] != "" && mark != "amount" { text(mut v, "detail", row[2], sans(12.0), t.muted) }
                 }
                 if mark == "amount" { v.row("amount", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v => text(mut v, "n", row[2], sans(13.0), t.muted) } }
@@ -52,7 +52,7 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
 }
 
 // A checkbox and its label. A drawn box, so every platform shows the same mark.
-fn check(mut v: ui.View<Msg>, t: Ink, name: str, detail: str, command: str, on: bool) {
+fn check(mut v: ui.View<Msg>, t: Ink, name: str, detail: str, command: str, on: bool, width: f32) {
     v.row("check", ui.Box { gap: 11.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 5.0 }, style: v.style(ring(t, v.scope_id().child("check"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius })) }) { mut v =>
         v.on_click(.Act(command.clone()))
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "$name, on" } else { "$name, off" })
@@ -70,7 +70,7 @@ fn check(mut v: ui.View<Msg>, t: Ink, name: str, detail: str, command: str, on: 
             }
         }
         v.col("text", ui.Box { gap: 2.0 }) { mut v =>
-            text(mut v, "title", name, sans(13.0), t.text)
+            name_text(mut v, "title", name, sans(13.0), t.text, width - 26.0)
             if detail != "" { text(mut v, "detail", detail, sans(12.0), t.muted) }
         }
     }
@@ -84,7 +84,7 @@ fn controls(mut v: ui.View<Msg>, t: Ink, list: Vec<Vec<str>>, primary: bool, onl
         if c.len() == 1 { if only != "actions" { label(mut v, "group$i", c[0], sans_strong(12.0), t.text) }; continue }
         if (only == "actions" && c[0] != "") || (only == "choices" && c[0] == "") { continue }
         if c[0] == "check" {
-            v.col("control$i", ui.Box {}) { mut v => check(mut v, t, c[1], c[4], c[2], c[3] == "on") }
+            v.col("control$i", ui.Box {}) { mut v => check(mut v, t, c[1], c[4], c[2], c[3] == "on", TEXT_MAX) }
             continue
         }
         let labels: Vec<str> = []

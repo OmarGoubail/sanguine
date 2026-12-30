@@ -140,7 +140,7 @@ fn contents_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
                 if current { v.rect("here", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent) }) }); v.decorative() }
                 let indent = 12.0 * std.num.min(h.depth, 4u64).to_f32()
                 v.col("label", ui.Box { gap: 1.0, pad: ui.Insets { left: (if current { 14.0 } else { 18.0 }) + indent, right: 16.0, top: 7.0, bottom: 7.0 } }) { mut v =>
-                    text(mut v, "name", h.label, if current { sans_strong(13.0) } else { sans(13.0) }, if jumpable { t.text } else { t.muted })
+                    name_text(mut v, "name", h.label, if current { sans_strong(13.0) } else { sans(13.0) }, if jumpable { t.text } else { t.muted }, READER_SIDEBAR - 34.0 - indent)
                     if current { small_caps(mut v, "here", "You are here", t.accent) }
                 }
                 if current { v.describe(ui.SELECTED, h.label) }
@@ -160,8 +160,8 @@ fn highlights_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
                 v.describe(0u8, "${h.color} highlight: ${h.quote}")
                 v.row("card", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 9.0) }) { mut v =>
                     v.rect("swatch", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(h.color))) }) })
-                    v.col("text", ui.Box { gap: 3.0, max_h: 70.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                        text(mut v, "quote", h.quote, serif(14.0, 1.5), t.text)
+                    v.col("text", ui.Box { gap: 3.0, max_h: 66.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        words(mut v, "quote", h.quote, serif(14.0, 1.5), t.text)
                     }
                 }
                 hair(mut v, t, "line")
@@ -378,7 +378,7 @@ fn floats(mut v: ui.View<Msg>, t: Ink, s: State) {
     v.col("note", ui.Box { pad: ui.Insets { left: std.num.max(8.0, std.num.min(x - w / 2.0, s.width.to_f32() - w - 8.0)), right: 0.0, top: std.num.max(8.0, y + 18.0), bottom: 0.0 } }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.xy(14.0, 12.0), style: v.style(float_style(t, 1.5)) }) { mut v =>
             caps(mut v, "label", "Note", t.accent)
-            v.col("text", ui.Box { max_h: 220.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => text(mut v, "body", m.note, serif(15.0, 1.5), t.text) }
+            v.col("text", ui.Box { max_h: 220.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => words(mut v, "body", m.note, serif(15.0, 1.5), t.text) }
             v.row("actions", ui.Box { gap: 6.0, justify: .End }) { mut v =>
                 btn(mut v, t, "follow", "Go to note", "follow", .Ghost, false)
                 btn(mut v, t, "close", "Close", "escape", .Primary, false)

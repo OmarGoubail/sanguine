@@ -122,6 +122,17 @@ fn text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color)
     v.text(key, value, v.style(ui.Style { font, color: .Some(ink) }))
 }
 
+// Running text that stands on the side its first letter starts from. Text that
+// wraps does so itself; the column moves a single line there too.
+fn words(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
+    v.col(key, ui.Box { align: if right_first(value) { .End } else { .Start } }) { mut v => text(mut v, "text", value, font, ink) }
+}
+
+// A name in a list. Names start on the list's left edge in every script, also when they wrap.
+fn name_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color, width: f32) {
+    if right_first(value) { clamp_text(mut v, key, value, font, ink, width, 4) } else { text(mut v, key, value, font, ink) }
+}
+
 // One line, centred on its capitals, so mixed faces in a row share an optical centre.
 fn label(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
     v.text(key, value, v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap }))
@@ -250,6 +261,8 @@ fn direction(value: str) -> str {
     }
     if mixed { first } else { "" }
 }
+
+fn right_first(value: str) -> bool { direction(value) == "\u{200F}" }
 
 // Text as lines of a fixed pitch. Blood UI draws wrapped text at the font's own
 // line box, about 1.57 em for Literata, which is too loose for titles.

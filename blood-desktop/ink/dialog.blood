@@ -114,7 +114,7 @@ fn preview(mut v: ui.View<Msg>, t: Ink, m: Model) {
         v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
         for i in 0..lines.len() {
             if lines[i] == "" { v.spacer("sep$i", .Fixed(1.0), .Fixed(8.0)) }
-            else if file { text(mut v, "line$i", lines[i], mono(12.0), t.text) }
+            else if file { words(mut v, "line$i", lines[i], mono(12.0), t.text) }
             else { text(mut v, "line$i", lines[i], if i == 0 { sans_strong(14.0) } else { sans(13.0) }, t.text) }
         }
     }

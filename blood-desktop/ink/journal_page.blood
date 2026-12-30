@@ -115,7 +115,9 @@ fn reading_log(mut v: ui.View<Msg>, t: Ink, log: LogPage, w: f32) {
 
 // The reader's own words and the book's, no wider than a page of text.
 fn prose(mut v: ui.View<Msg>, t: Ink, key: str, value: str) {
-    v.col(key, ui.Box { max_w: TEXT_MAX }) { mut v => text(mut v, "text", value, serif(16.0, 1.6), t.text) }
+    v.col(key, ui.Box { align: if right_first(value) { .End } else { .Start } }) { mut v =>
+        v.col("measure", ui.Box { max_w: TEXT_MAX }) { mut v => words(mut v, "text", value, serif(16.0, 1.6), t.text) }
+    }
 }
 
 // A section with its one action on the same line, level with the heading.
@@ -140,7 +142,7 @@ fn log_entry(mut v: ui.View<Msg>, t: Ink, key: str, e: LogEntry, i: u64, count: 
         if e.color != "" { v.rect("swatch", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(e.color))) }) }) }
         v.col("text", ui.Box { gap: 4.0 }) { mut v =>
             prose(mut v, t, "words", e.text)
-            if e.note != "" { text(mut v, "note", e.note, sans(13.0), t.text) }
+            if e.note != "" { words(mut v, "note", e.note, sans(13.0), t.text) }
             v.row("foot", ui.Box { gap: 14.0, align: .Center }) { mut v =>
                 if e.about != "" { label(mut v, "about", e.about, sans(12.0), t.muted) }
                 v.space()
