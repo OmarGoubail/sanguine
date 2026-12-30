@@ -6,7 +6,7 @@ fn jacket(mut v: ui.View<Msg>, t: Ink, s: State, i: u64) {
         v.image("cover", ui.Size { w: 145.0, h: 204.0 }, s.covers[i])
     } else {
         v.col("cover",ui.Box { w: .Fixed(145.0), h: .Fixed(204.0), gap: 12.0, pad: ui.Insets.all(14.0), style: v.style(ui.Style { bg: .Some(if i % 2 == 0 { t.accent } else { t.text }) }) }) { mut v =>
-            v.text_box("jacket",b[0],.Fill,.Fixed(110.0),v.style(ui.Style { font: ui.Font.sized(20.0,ui.FACE_USER), color: .Some(t.paper) }))
+            v.text_box("jacket",b[0],.Fill,.Fixed(110.0),v.style(ui.Style { font: ui.Font.sized(16.0,ui.FACE_USER), color: .Some(t.paper) }))
             v.text_box("by",b[1],.Fill,.Fixed(48.0),v.style(ui.Style { color: .Some(t.paper) }))
         }
     }
@@ -144,27 +144,30 @@ fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
                     v.grid("covers",ui.Box { gap: 14.0 },tracks.view_of()) { mut v =>
                         for i in 0..m.books.len() {
                             let b = m.books[i]
-                            v.col_ix(i,ui.Box { gap: 6.0, h: .Fixed(294.0), style: v.style(ui.Style { hover_bg: .Some(t.soft), clip_children: true }) }) { mut v =>
+                            v.col_ix(i,ui.Box { gap: 6.0, h: .Fixed(318.0), style: v.style(ui.Style { hover_bg: .Some(t.soft), clip_children: true }) }) { mut v =>
                                 jacket(mut v,t,s,i)
                                 v.text_box("name",b[0],.Fill,.Fixed(46.0),v.style(ui.Style { font: ui.Font.sized(14.0,ui.FACE_USER), color: .Some(t.text) }))
                                 label(mut v,"by",b[1],t.muted)
+                                label(mut v,"state",if b[4] == "local" { b[3] } else if b[4] == "remote" { b[5] } else { "${b[3]} · ${b[5]}" },t.accent)
                             }
-                            v.on_click(.Act("open ${b[2]}"))
+                            v.on_click(.Act(b[6].clone()))
                         }
                     }
                 } else { for i in 0..m.books.len() {
                     let b = m.books[i]
-                    if m.screen == "Reading" && i < 2 { label(mut v,"group$i",if i == 0 { "CONTINUE READING" } else { "OTHER BOOKS" },t.muted) }
+                    if m.screen == "Reading" && i < 2 && m.books[0][5] == "Resume" {
+                        label(mut v,"group$i",if i == 0 { "CONTINUE READING" } else { "OTHER BOOKS" },t.muted)
+                    }
                     v.row_ix(i, ui.Box { gap: 22.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.soft) }) }) { mut v =>
                         if m.screen != "Index" { jacket(mut v,t,s,i) }
                         v.col("meta",ui.Box { gap: 8.0 }) { mut v =>
                             title(mut v,"title",b[0],if i == 0 { 28.0 } else { 21.0 },t.text)
                             label(mut v,"author",b[1],t.muted)
                             label(mut v,"status",b[3],t.accent)
-                            button(mut v,t,if b[3].contains("%") { "Resume" } else { "Open" },"open ${b[2]}",true)
+                            button(mut v,t,b[5],b[6],true)
                         }
                     }
-                    v.on_click(.Act("open ${b[2]}"))
+                    v.on_click(.Act(b[6].clone()))
                 } }
             }
             }

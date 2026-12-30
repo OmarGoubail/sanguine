@@ -1,5 +1,41 @@
 namespace ink
 
+test "sync library joins cached editions by digest and retries without admitting failed downloads" {
+    provide { std.sys.Host, SyncChannels } {
+        defer SyncBus.stop()
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let remote = SyncBook { id: 9, uuid: "remote", digest: sync_hash("remote"), title: "Remote", authors: ["Writer"], size: 4, trashed: false, progressID: sync_new_id()?, edition: "edition" }
+        let both = SyncBook { id: 8, digest: sync_hash("both"), title: "Other metadata", ..remote.clone() }
+        let log = SyncLog { books: [remote.clone(),both.clone()] }
+        let db = Library { settings: Settings { sort: "Title" }, books: [Book { title: "Local", digest: sync_hash("here") },
+            Book { title: "Both", digest: both.digest.clone(), progress: "here", percentage: 0.42 }] }
+        sync_save(root,mut db,log)?
+        let s = State { root: root.clone(), db: store_load(root)? }
+        for screen in ["Reading","Covers","Index"] {
+            s.m.screen = screen.clone()
+            refresh_model(mut s)
+            assert s.m.books.len() == 3 && s.m.books[0][0] == "Both" && s.m.books[0][3].contains("42%")
+            assert s.m.books[1][0] == "Local" && s.m.books[1][4] == "local"
+            assert s.m.books[2][2] == remote.digest && s.m.books[2][4] == "remote"
+        }
+        s.filter = "writer"
+        refresh_model(mut s)
+        assert s.m.books.len() == 1
+        let _ = dispatch(mut s,s.m.books[0][6].clone())
+        refresh_model(mut s)
+        assert s.m.books[0][4] == "downloading"
+        SyncBus.downloaded(SyncReply { failed: true, message: "Offline" })
+        assert sync_poll(mut s)?
+        refresh_model(mut s)
+        assert s.m.books[0][4] == "failed" && s.m.books[0][5] == "Retry"
+        let _ = dispatch(mut s,s.m.books[0][6].clone())
+        assert s.sync.download.digest == remote.digest && s.sync.download.open
+        assert store_load(root)?.books.len() == 2
+    }
+}
+
 @timeout(ms: 8000)
 test "sync can refresh and cancel while a download is outstanding" {
     provide { std.sys.Host, std.tasks.PoolTasks, SyncChannels } {

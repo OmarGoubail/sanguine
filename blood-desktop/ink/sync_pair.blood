@@ -52,8 +52,9 @@ fn sync_unlink(path: str) needs { std.sys.Fs } fails { SyncError } {
     std.sys.Fs.remove(path) ?? fail sync_error("Could not remove the private access file.")
 }
 
-fn sync_pair(dir: str, req: SyncRequest) -> SyncReply
+fn sync_pair(root: str, req: SyncRequest) -> SyncReply
     needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SyncError } {
+    let dir = "$root/blood-access"
     let file = "$dir/pairing.json"
     let seconds = std.sys.Clock.wall().ns / 1000000000
     let p = if req.op == "pair" {
@@ -132,7 +133,12 @@ fn sync_pair(dir: str, req: SyncRequest) -> SyncReply
     sync_write("$dir/paired-before", "true")?
     sync_write("$dir/device.json", std.json.encode(auth))?
     sync_unlink(file)?
-    SyncReply { message: "Paired as ${auth.name} (${auth.role}).", rows: [SyncRow { title: "Sync now", detail: auth.origin.clone(), action: SyncRequest { op: "sync" } }] }
+    let message = "Paired as ${auth.name} (${auth.role})."
+    try {
+        let _ = sync_library(root,auth,SyncRequest { op: "connect", opened: req.opened.clone() })?
+        message.push(" Library refreshed.")
+    } catch { e => message.push(" ${e.message}") }
+    SyncReply { message, rows: [SyncRow { title: "Sync now", detail: auth.origin.clone(), action: SyncRequest { op: "sync" } }] }
 }
 
 @derive(std.Json)

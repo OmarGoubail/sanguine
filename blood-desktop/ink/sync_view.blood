@@ -14,6 +14,15 @@ fn sync_action(mut s: State, op: str, arg: str) needs { SyncBus } fails { InkErr
     }
     let req = SyncRequest { op: arg.clone(), value: s.m.input.clone(), extra: s.m.extra.clone() }
     let stale = InkError { message: "Refresh this list first." }
+    if op == "network" && arg.starts_with("fetch:") {
+        let log = sync_log(s.db.sync) ?? fail stale.clone()
+        for b in log.books {
+            if b.digest != arg[6..] { continue }
+            start_download(mut s,SyncRequest { op: "download", id: "${b.id}", digest: b.digest.clone() },true)?
+            return
+        }
+        fail stale.clone()
+    }
     match op {
         "view" => {
             req = SyncRequest { op: match arg { "Agents" => "agents", "Devices" => "devices", _ => "status" } }
@@ -94,7 +103,8 @@ fn sync_poll(mut s: State) -> bool needs { SyncBus, std.sys.Fs, std.sys.Clock } 
         } else {
             s.db = store_load(s.root)?
             s.m.coverRevision += 1
-            if !cancelled && s.sync.download.open && s.r.digest == "" && s.m.panel == "" {
+            let shelf = s.m.screen == "Reading" || s.m.screen == "Covers" || s.m.screen == "Index"
+            if !cancelled && s.sync.download.open && shelf && s.r.digest == "" && s.m.panel == "" {
                 s.openProgress = s.db.books[book_index(s.db,d)?].progress.clone()
                 s.openDigest = d.clone()
             }

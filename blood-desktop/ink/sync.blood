@@ -22,9 +22,9 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
         }
         return sync_rows(db,log,req,label)?
     }
-    if req.op != "sync" && device != log.device { fail sync_error("Refresh the library with this device first.") }
+    if req.op != "sync" && req.op != "connect" && device != log.device { fail sync_error("Refresh the library with this device first.") }
     let message = match req.op {
-        "sync" => {
+        "sync" | "connect" => {
             // Only a new paired identity can switch libraries. A restore of
             // the same library still needs its old bases for conflict checks.
             let switched = false
@@ -112,8 +112,8 @@ fn sync_run(root: str, req: SyncRequest) -> SyncReply
     let dir = "$root/blood-access"
     store_private_dir(dir) ?? fail sync_error("The access folder must be private.")
     match req.op {
-        "pair" | "trust" | "poll" | "setup" | "cancelPair" => return sync_pair(dir,req)?,
-        "status" | "devices" => { if sync_exists("$dir/pairing.json")? { return sync_pair(dir,SyncRequest { op: "status" })? } },
+        "pair" | "trust" | "poll" | "setup" | "cancelPair" => return sync_pair(root,req)?,
+        "status" | "devices" => { if sync_exists("$dir/pairing.json")? { return sync_pair(root,SyncRequest { op: "status" })? } },
         _ => (),
     }
     let a = sync_credentials(root)?

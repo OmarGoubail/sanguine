@@ -122,6 +122,9 @@ test "sync Wave 3 pairs readers, restores a backup and protects newer local edit
             note = store_load(owner)?
             let id = sync_test_pair(owner,other,url)?
             assert sync_uuid(id) && (try sync_run(other,SyncRequest { op: "devices" })) is .Err(_)
+            let paired = State { root: other.clone(), db: store_load(other)? }
+            refresh_model(mut paired)
+            assert paired.db.books.is_empty() && paired.m.books.len() == 1 && paired.m.books[0][4] == "remote"
             let _ = sync_run(owner,SyncRequest { op: "rename", id: id.clone(), value: "Travel" })?
             let list = sync_run(other,refresh)?
             let _ = sync_run(other,list.rows[0].action)?

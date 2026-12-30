@@ -1,8 +1,23 @@
 namespace ink
 
-fn library_rows(db: Library, filter: str) -> Vec<Vec<str>> {
+// Model.books: title, author, digest, status, availability, button, command.
+// Only verified local editions enter Library.books, journals and the outbox.
+fn library_rows(db: Library, filter: str, download: Download, root: str) -> Vec<Vec<str>> needs { std.sys.Fs, std.sys.Env } {
     let result: Vec<Vec<str>> = []
     let books = db.books.clone()
+    let local: Set<str> = Set.new()
+    let catalog: Set<str> = Set.new()
+    for b in books { let _ = local.insert(b.digest.clone()) }
+    let log = sync_log(db.sync) ?? SyncLog {}
+    // Disconnection or a new pairing hides the previous server's shelf.
+    // Reading the saved device identity needs no network connection.
+    let show = !sync_uuid(log.device) || (sync_credentials(root) ?? SyncAuth {}).device_id == log.device
+    if show {
+        for b in log.books {
+            if b.trashed || !sync_digest(b.digest) || !catalog.insert(b.digest.clone()) || local.contains(b.digest) { continue }
+            books.push(Book { digest: b.digest.clone(), title: b.title.clone(), author: std.text.join(b.authors,", "), serverID: b.id })
+        }
+    }
     let order = db.settings.sort.clone()
     books.sort_by(|a: Book,b: Book| -> std.Ordering {
         match order {
@@ -14,9 +29,23 @@ fn library_rows(db: Library, filter: str) -> Vec<Vec<str>> {
     let term = filter.lower()
     for b in books {
         if !term.is_empty() && !"${b.title} ${b.author}".lower().contains(term) { continue }
-        let status = if b.serverID == 0 { "On this device" } else { "Synced copy" }
+        let state = "local"
+        let status = if catalog.contains(b.digest) { "Downloaded" } else { "On this device" }
+        let label = if b.progress != "" { "Resume" } else { "Open" }
+        let command = "open ${b.digest}"
+        if !local.contains(b.digest) {
+            command = "network fetch:${b.digest}"
+            if b.digest == download.digest {
+                state = "downloading"; status = if download.cancelling { "Cancelling…" } else { "Downloading…" }
+                label = "Cancel"; command = "network cancelDownload"
+            } else if download.failed.contains(b.digest) {
+                state = "failed"; status = "Download failed"; label = "Retry"
+            } else {
+                state = "remote"; status = "Not downloaded"; label = "Download"
+            }
+        }
         if b.progress != "" { status = "$status  ·  ${(100.0*b.percentage+0.5).to_u64()}%" }
-        result.push([b.title.clone(),b.author.clone(),b.digest.clone(),move status])
+        result.push([b.title.clone(),b.author.clone(),b.digest.clone(),move status,move state,move label,move command])
     }
     move result
 }
@@ -69,7 +98,7 @@ fn refresh_model(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } 
     if s.m.reader {
         s.m.chapter = s.r.chapter()
         reader_rows(mut s.m,s.r,s.db)
-    } else { s.m.books = library_rows(s.db,s.filter) }
+    } else { s.m.books = library_rows(s.db,s.filter,s.sync.download,s.root) }
     match s.m.panel {
         "" => if !s.m.reader {
             match s.m.screen {
