@@ -71,17 +71,17 @@ fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys
         else if turn {
             let anchor = if op == "next" && s.r.layout.cols == 2 { s.r.pages[s.r.pages.len()-1].progress.clone() } else { old.clone() }
             let t0 = std.time.wall_ns()
-            let _ = s.r.at(anchor)?
+            if s.r.engine != anchor { let _ = s.r.at(anchor)? }
             let t1 = s.span("seek", t0)
-            let page = ask(mut s.r.handle,op,"")?
+            let page = s.r.step(op,"")?
             let _ = s.span("turn", t1)
             if page.progress == anchor { return false }
-            if op == "back" && s.r.layout.cols == 2 { ask(mut s.r.handle,"back","")? } else { move page }
+            if op == "back" && s.r.layout.cols == 2 { s.r.step("back","")? } else { move page }
         } else if op == "return" {
             if s.r.back == "" { return false }
             s.r.at(s.r.back.clone())?
         } else if op == "open" { s.r.at(arg)? }
-        else { ask(mut s.r.handle,op,arg)? }
+        else { s.r.step(op,arg)? }
     let t2 = std.time.wall_ns()
     s.r.spread(move p)?
     let _ = s.span("spread", t2)
