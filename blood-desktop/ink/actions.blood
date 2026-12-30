@@ -59,6 +59,7 @@ fn reader_action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Env, s
             if at != "" { return navigate(mut s,"open",at)? }
         },
         "pointer" => return pointer(mut s,arg)?,
+        "touch" => return phone_touch(mut s,arg)?,
         "follow" => return navigate(mut s,"follow",s.r.follow.clone())?,
         "color" => return highlight(mut s,arg)?,
         "copy" => if s.r.selected is .Some(h) { s.m.clipboard = h.quote.clone(); s.r.selected = .None },
@@ -128,6 +129,7 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
             }
         },
         "zoom" => zoom(mut s,arg)?,
+        "phone" => phone_action(mut s,arg),
         "sort" => { s.db.settings.sort = arg.clone(); return true },
         "filter" => s.filter = s.m.input.clone(),
         "dismiss" => s.m.notice = "",

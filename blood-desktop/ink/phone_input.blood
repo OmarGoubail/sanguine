@@ -1,0 +1,243 @@
+namespace ink
+
+// The phone form factor: a window narrower than PHONE_WIDTH points draws the
+// phone screens and lays pages out for one finger. Everything below the
+// drawing (library, sync, store, journal and the reader) is the desktop's.
+const PHONE_WIDTH: u64 = 600
+// The reader's running head and footer on a phone, in points.
+const PHONE_HEAD: u64 = 30
+const PHONE_FOOT: u64 = 30
+// Finger travel that turns a tap into a swipe or a drag, in points.
+const PHONE_SLOP: i32 = 10
+const PHONE_SWIPE: i32 = 40
+// How long a still finger holds before it selects a sentence.
+const PHONE_HOLD_NS: i64 = 450000000
+
+struct Phone {
+    // Page pixels per point. The phone host sets its screen scale.
+    dpr: u64 = 2,
+    // Dynamic Type: the system text size as a factor of the default.
+    text: f32 = 1.0,
+    // The finger on the page: where it went down and when, in page points.
+    touch: bool = false, page: u64 = 0, x: i32 = 0, y: i32 = 0, lx: i32 = 0, ly: i32 = 0, ns: i64 = 0,
+    moved: bool = false, held: bool = false,
+    // Where a held selection started, as bytes of the spine.
+    anchor: i64 = -1, anchor_end: i64 = -1,
+    // The library's title filter is open.
+    search: bool = false,
+}
+
+fn State.phone_mode(s: State) -> bool { s.width < PHONE_WIDTH }
+
+// One column of whole pages filling the width, between the running head and footer.
+fn State.phone_geometry(s: State) -> Layout {
+    let p = s.preferences()
+    let t = p.style(s.r.digest)
+    let d = s.phone.dpr
+    // Quiet gives the page the running head and footer too.
+    let chrome = if p.quiet { 0u64 } else { PHONE_HEAD + PHONE_FOOT }
+    let h = if s.height > chrome + 120 { s.height - chrome } else { 120u64 }
+    let w = std.num.max(s.width, 240u64)
+    let margin: u64 = match t.margins { "Small" => 14, "Large" => 34, _ => 22 }
+    Layout { w: d*w, h: d*h, cols: 1, dpr: d, margin, style: move t }
+}
+
+// Page gestures. The page reports its drag as "touch start|move|end PAGE X Y"
+// in page points; "touch hold" arrives once a still finger has waited.
+fn phone_touch(mut s: State, arg: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    let a = std.text.split_whitespace(arg)
+    if a.is_empty() || s.r.pages.is_empty() { return false }
+    let n: Vec<i32> = []
+    for k in 1..a.len() { n.push((std.text.parse_i64(a[k]) ?? 0).to_i32()) }
+    let now = std.time.wall_ns()
+    match a[0] {
+        "start" => {
+            if n.len() < 3 { return false }
+            s.phone = Phone { dpr: s.phone.dpr, text: s.phone.text, search: s.phone.search, touch: true,
+                page: n[0].to_u64(), x: n[1], y: n[2], lx: n[1], ly: n[2], ns: now }
+            false
+        },
+        "hold" => {
+            let p = s.phone
+            // Scripts say "touch hold now" instead of waiting.
+            let waited = now - p.ns >= PHONE_HOLD_NS - 50000000 || (a.len() > 1 && a[1] == "now")
+            if !p.touch || p.moved || p.held || !waited { return false }
+            s.phone.held = true
+            s.peek = false
+            phone_select_sentence(mut s, p.page, p.x, p.y)?
+            false
+        },
+        "move" => {
+            if n.len() < 3 || !s.phone.touch { return false }
+            let (x, y) = (n[1], n[2])
+            let dx = x - s.phone.x
+            let dy = y - s.phone.y
+            if !s.phone.moved && dx*dx + dy*dy > PHONE_SLOP*PHONE_SLOP {
+                // A finger that moves before the hold time is a swipe or a scroll.
+                if !s.phone.held && now - s.phone.ns >= PHONE_HOLD_NS {
+                    s.phone.held = true
+                    phone_select_sentence(mut s, s.phone.page, s.phone.x, s.phone.y)?
+                }
+                s.phone.moved = true
+            }
+            if s.phone.held { phone_extend(mut s, s.phone.page, x, y)?; return false }
+            let step = s.phone.ly - y
+            s.phone.lx = x; s.phone.ly = y
+            if s.r.layout.style.flow == "Scroll" && step != 0 { return wheel(mut s, step.to_i64())? }
+            false
+        },
+        "cancel" => { s.phone.touch = false; s.phone.held = false; false },
+        "end" => {
+            if n.len() < 3 || !s.phone.touch { return false }
+            let p = s.phone
+            s.phone.touch = false
+            s.phone.held = false
+            let (x, y) = (n[1], n[2])
+            if p.held { phone_extend(mut s, p.page, x, y)?; return false }
+            let dx = x - p.x
+            let dy = y - p.y
+            if s.r.layout.style.flow != "Scroll" && (dx > PHONE_SWIPE || dx < -PHONE_SWIPE) && dx*dx > dy*dy {
+                if s.r.selected.is_some() || s.m.note != "" || s.peek { s.r.selected = .None; s.m.note = ""; s.peek = false; return false }
+                return navigate(mut s, if dx < 0 { "next" } else { "back" }, "")?
+            }
+            if dx*dx + dy*dy > PHONE_SLOP*PHONE_SLOP { return false }
+            phone_tap(mut s, p.page, p.x, p.y)?
+        },
+        _ => false,
+    }
+}
+
+// A tap closes what floats over the page first. Then links, notes and
+// highlights take it; the outer thirds turn the page; the middle shows the controls.
+fn phone_tap(mut s: State, i: u64, x: i32, y: i32) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    if s.r.selected.is_some() { s.r.selected = .None; return false }
+    if s.m.note != "" { s.m.note = ""; return false }
+    if s.overlay { s.overlay = false; return false }
+    if s.peek { s.peek = false; return false }
+    if i >= s.r.pages.len() { return false }
+    let d = s.r.layout.dpr.to_i64()
+    let px = d*x.to_i64()
+    let py = d*y.to_i64() + s.r.scroll
+    if s.r.pages.len() > 1 { let _ = s.r.at(s.r.pages[i].progress.clone())? }
+    let page = s.r.pages[i]
+    let xy = ",\"x\":$px,\"y\":$py"
+    let result = ask(mut s.r.handle,"note",xy)?
+    if result.link {
+        if result.note == "" { return navigate(mut s,"follow",xy)? }
+        s.m.note = result.note; s.r.follow = move xy; return false
+    }
+    if page.cell(px,py) is .Some(idx) {
+        for m in s.db.highlights {
+            if m.digest == s.r.digest && m.spine == page.spine && page.cells[idx][1] > offset(m.start) && page.cells[idx][0] < offset(m.end) {
+                s.r.selected = .Some(m.clone()); return false
+            }
+        }
+    }
+    let third = page.width.to_i64() / 3
+    if s.r.layout.style.flow != "Scroll" {
+        if px < third { return navigate(mut s,"back","")? }
+        if px > 2*third { return navigate(mut s,"next","")? }
+    }
+    s.peek = true
+    false
+}
+
+// The sentence under a held finger, found in the text around its character.
+fn phone_select_sentence(mut s: State, i: u64, x: i32, y: i32) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    if i >= s.r.pages.len() { return }
+    let d = s.r.layout.dpr.to_i64()
+    if s.r.pages.len() > 1 { let _ = s.r.at(s.r.pages[i].progress.clone())? }
+    let p = s.r.pages[i]
+    let idx = p.cell(d*x.to_i64(), d*y.to_i64() + s.r.scroll) ?? return
+    let lo = if idx > 120 { idx - 120 } else { 0u64 }
+    let hi = std.num.min(idx + 120, p.cells.len() - 1)
+    let from = p.cells[lo][0]
+    let to = p.cells[hi][1]
+    let q = ask(mut s.r.handle,"quote",",\"start\":$from,\"end\":$to")?
+    let text = q.quote
+    let at = std.num.max(0i64, std.num.min(p.cells[idx][0] - from, text.len().to_i64()))
+    // The quote joins paragraphs without a separator. A new line that starts
+    // where the last one ended is a hyphenated word or a new paragraph; a
+    // capital or a stop at the join says it is a paragraph.
+    let walls: Vec<u64> = []
+    for k in lo + 1..hi + 1 {
+        let c = p.cells[k]
+        let b = p.cells[k - 1]
+        if c[3] == b[3] || c[0] != b[1] { continue }
+        let w = (c[0] - from).to_u64()
+        if w == 0 || w >= text.len() { continue }
+        let next = text.byte(w)
+        let last = text.byte(w - 1)
+        if (next >= 65u8 && next <= 90u8) || next == 226u8 || last == 46u8 || last == 33u8 || last == 63u8 || last == 58u8 || last >= 128u8 { walls.push(w) }
+    }
+    let (a, b) = sentence_bounds(text, at.to_u64(), walls)
+    let start = from + a.to_i64()
+    let end = from + b.to_i64()
+    if end <= start { return }
+    s.phone.anchor = start; s.phone.anchor_end = end
+    phone_mark(mut s, p, start, end)?
+}
+
+// Grow a held selection to the character under the finger.
+fn phone_extend(mut s: State, i: u64, x: i32, y: i32) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    if i >= s.r.pages.len() || s.phone.anchor < 0 { return }
+    let d = s.r.layout.dpr.to_i64()
+    let p = s.r.pages[i]
+    let idx = p.cell(d*x.to_i64(), d*y.to_i64() + s.r.scroll) ?? return
+    let start = std.num.min(s.phone.anchor, p.cells[idx][0])
+    let end = std.num.max(s.phone.anchor_end, p.cells[idx][1])
+    phone_mark(mut s, p, start, end)?
+}
+
+fn phone_mark(mut s: State, p: Page, start: i64, end: i64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { InkError } {
+    if end - start > 4096 { fail InkError { message: "Select up to 4096 bytes" } }
+    let q = ask(mut s.r.handle,"quote",",\"start\":$start,\"end\":$end")?
+    if q.quote.trim() == "" { return }
+    s.r.selected = .Some(Mark { digest: s.r.digest.clone(), start: p.point(start), end: p.point(end), quote: q.quote, spine: p.spine, color: "blue", created: now() })
+}
+
+// The byte range of the sentence round `at`: back to the end of the previous
+// sentence and on through the next stop and any closing quotation marks.
+fn sentence_bounds(text: str, at: u64, walls: Vec<u64>) -> (u64, u64) {
+    let n = text.len()
+    if n == 0 { return (0u64, 0u64) }
+    let floor = 0u64
+    let ceiling = n
+    for w in walls { if w <= at { floor = std.num.max(floor, w) } else { ceiling = std.num.min(ceiling, w) } }
+    let a = std.num.min(at, n - 1)
+    while a > floor {
+        let c = text.byte(a - 1)
+        if (c == 46u8 || c == 33u8 || c == 63u8) && a < n && text.byte(a) == 32u8 { break }
+        if c == 10u8 { break }
+        a -= 1
+    }
+    while a < n && text.byte(a) == 32u8 { a += 1 }
+    let b = std.num.max(a, std.num.min(at, n - 1))
+    while b < ceiling {
+        let c = text.byte(b)
+        b += 1
+        if c == 10u8 { b -= 1; break }
+        if c == 46u8 || c == 33u8 || c == 63u8 {
+            // Closing quotes: ” and ’ are three bytes; " and ' one.
+            while b < n && (text.byte(b) == 34u8 || text.byte(b) == 39u8) { b += 1 }
+            while b + 2 < n && text.byte(b) == 226u8 && text.byte(b + 1) == 128u8 && (text.byte(b + 2) == 157u8 || text.byte(b + 2) == 153u8) { b += 3 }
+            break
+        }
+    }
+    (a, b)
+}
+
+// Phone-only state: "phone search" opens or closes the library filter and
+// "phone text 1.2" follows the system text size.
+fn phone_action(mut s: State, arg: str) {
+    let a = std.text.split_whitespace(arg)
+    if a.is_empty() { return }
+    match a[0] {
+        "search" => {
+            s.phone.search = !s.phone.search && s.filter == ""
+            if !s.phone.search { s.filter = ""; s.m.input = "" }
+        },
+        "text" => if a.len() > 1 { s.phone.text = std.num.max(0.8, std.num.min(1.6, (std.num.parse_f64(a[1]) ?? 1.0).to_f32())) },
+        _ => (),
+    }
+}

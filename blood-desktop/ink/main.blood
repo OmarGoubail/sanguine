@@ -40,7 +40,11 @@ const TIP_NS: i64 = 600000000
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
-        .Act(c) => s.pending.push(move c)
+        .Act(c) => {
+            // A still finger on a phone page selects once it has held long enough.
+            if c.starts_with("touch start") { cmds.after(std.time.Duration { ns: PHONE_HOLD_NS }, .Act("touch hold")) }
+            s.pending.push(move c)
+        }
         .Edit(value) => {
             s.m.input = move value
             // Search and the library filter follow the field as you type.
@@ -304,7 +308,7 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
         let sh = ui.Window.open(width, height, "Sanguine", theme, mode)
         if !sh.is_open() { return 2 }
         defer sh.close()
-        let _ = sh.set_min_size(MIN_WIDTH.to_f32(), MIN_HEIGHT.to_f32())
+        if width >= PHONE_WIDTH.to_f32() { let _ = sh.set_min_size(MIN_WIDTH.to_f32(), MIN_HEIGHT.to_f32()) }
         let exe = (std.os.argv0_bytes() ?? return 3).to_str() ?? return 3
         let dir = (std.text.rsplit_once(exe,"/") ?? return 3).before
         let resources = if std.os.linux() { dir.clone() } else { "$dir/../Resources" }

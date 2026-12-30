@@ -37,6 +37,7 @@ fn State.sheet(s: State) -> bool {
 fn State.sidebar(s: State) -> bool { s.inline_sidebar() || (s.r.digest != "" && s.overlay) }
 
 fn State.geometry(s: State) -> Layout {
+    if s.phone_mode() { return s.phone_geometry() }
     let p = s.preferences()
     let t = p.style(s.r.digest)
     let rule: u64 = if p.fine { 1 } else { 3 }

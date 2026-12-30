@@ -1,0 +1,452 @@
+namespace ink
+
+// The phone reader: a running head, one page, a footer. A tap in the middle
+// lays the controls over the page; they never change its size.
+const PHONE_BAR: f32 = 54.0
+const PHONE_DOCK: f32 = 64.0
+const PHONE_DRAWER: f32 = 336.0
+
+fn phone_page_id(i: u64) -> ui.Id { ui.key("root").child("reader").child("page").child("stage").child("pages").child("page$i") }
+
+fn phone_reader(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let quiet = s.preferences().quiet
+    v.stack("reader", ui.Box { h: .Fill }) { mut v =>
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            if !quiet { phone_head(mut v, t, s) }
+            phone_stage(mut v, t, s)
+            if !quiet { phone_foot(mut v, t, s) }
+        }
+        if s.r.back != "" && !s.peek { phone_back(mut v, t, s, quiet) }
+        if s.peek { phone_chrome(mut v, t, s) }
+        phone_floats(mut v, t, s)
+        if m.sidebar { phone_drawer(mut v, t, s) }
+        if m.panel == "Appearance" { phone_aa(mut v, t, s) }
+        else if m.panel != "" { phone_sheet(mut v, t, s) }
+    }
+}
+
+// Chapter on the left and book on the right, in small mono type.
+fn phone_head(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let font = mono(pk(s, 11.0))
+    let half = s.width.to_f32() / 2.0 - 30.0
+    v.row("head", ui.Box { h: .Fixed(PHONE_HEAD.to_f32()), align: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        line_text(mut v, "chapter", ellipsize(mut v, m.chapter.upper(), font, half), font, t.muted)
+        v.space()
+        line_text(mut v, "book", ellipsize(mut v, m.title, font, half), font, t.muted)
+    }
+}
+
+// Page, a thin track and pages left in the chapter.
+fn phone_foot(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let font = mono(pk(s, 11.0))
+    let tracks = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fixed { pt: 100.0 }, ui.GridTrack.Fr { n: 1.0 }]
+    v.grid("foot", ui.Box { h: .Fixed(PHONE_FOOT.to_f32()), gap: 12.0, align: .Center, pad: ui.Insets.xy(24.0, 0.0) }, tracks) { mut v =>
+        let page = if m.page is .Some(p) { "p. ${std.text.replace(p, " / ", " of ")}" } else { "${m.progress}%" }
+        line_text(mut v, "page", page, font, t.muted)
+        let (fraction, _) = s.track()
+        v.canvas_static("track", ui.Size { w: 100.0, h: 8.0 }) { mut c =>
+            let at = fraction.to_f32() * 100.0
+            c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: 100.0, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.soft.mix_srgb(t.text, 0.1) })
+            c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: at, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.text })
+        }
+        v.describe_u64(0u8, (fraction * 100.0 + 0.5).to_u64())
+        v.row("left", ui.Box { justify: .End }) { mut v =>
+            let left = std.text.replace(s.pages_left(), " in chapter", "")
+            line_text(mut v, "text", left, font, t.muted)
+        }
+    }
+}
+
+// The page images. A drag on a page is a turn, a hold selects, a tap is a tap.
+fn phone_stage(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let d = std.num.max(1u64, s.r.layout.dpr).to_f32()
+    v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("pages", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            for i in 0..m.texts.len() {
+                v.image("page$i", ui.Size { w: m.pw.to_f32() / d, h: m.ph.to_f32() / d }, if i < s.images.len() { s.images[i] } else { ui.ImageId.none() })
+                v.describe(0u8, m.texts[i])
+                v.on_drag(|e| {
+                    let x = (e.x - e.rect.x).to_i32()
+                    let y = (e.y - e.rect.y).to_i32()
+                    match e.kind {
+                        .Start => .Some(.Act("touch start $i $x $y")),
+                        .Move => .Some(.Act("touch move $i $x $y")),
+                        .End => .Some(.Act("touch end $i $x $y")),
+                        .Cancel => .Some(.Act("touch cancel")),
+                    }
+                })
+            }
+        }
+    }
+}
+
+// The controls over the page: a bar with the book and its lists at the top,
+// the place in the book and four tools at the bottom.
+fn phone_chrome(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let solid = ui.Style { bg: .Some(t.paper), overlay: true, blocks_input: true, fade_enter: true, fade_exit: true }
+    v.col("chrome", ui.Box { h: .Fill }) { mut v =>
+        v.col("top", ui.Box { style: v.style(ui.Style { enter_dy: -12.0, ..solid }) }) { mut v =>
+            v.row("bar", ui.Box { h: .Fixed(PHONE_BAR), align: .Center }) { mut v =>
+                phone_icon(mut v, t, "library", "chevron.left", "Back to Library", "library", 54.0, false)
+                v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.text) }) })
+                v.decorative()
+                v.col("names", ui.Box { gap: 1.0, justify: .Center, h: .Fill, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    let wide = s.width.to_f32() - 54.0 * 3.0 - 30.0
+                    line_text(mut v, "title", ellipsize(mut v, m.title, serif_bold(pk(s, 16.0), 1.15), wide), serif_bold(pk(s, 16.0), 1.15), t.text)
+                    line_text(mut v, "chapter", ellipsize(mut v, m.chapter, mono(pk(s, 12.0)), wide), mono(pk(s, 12.0)), t.muted)
+                }
+                phone_icon(mut v, t, "contents", "line.3.horizontal", "Contents", "tab Contents", 54.0, false)
+                v.rect("edge2", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.text) }) })
+                v.decorative()
+                phone_icon(mut v, t, "highlights", "pencil", "Highlights", "tab Highlights", 54.0, false)
+            }
+            rule(mut v, t, "rule")
+        }
+        v.space()
+        v.col("bottom", ui.Box { style: v.style(ui.Style { enter_dy: 12.0, ..solid }) }) { mut v =>
+            rule(mut v, t, "rule")
+            v.row("place", ui.Box { h: .Fixed(52.0), gap: 14.0, align: .Center, pad: ui.Insets.xy(PHONE_PAD, 0.0) }) { mut v =>
+                let (fraction, _) = s.track()
+                let f = std.num.max(0.0, std.num.min(1.0, fraction)).to_f32()
+                v.row("track", ui.Box { h: .Fixed(10.0), style: v.style(ui.Style { border_w: 1.0, border: .Some(t.text), bg: .Some(t.paper) }), pad: ui.Insets.all(1.0) }) { mut v =>
+                    v.rect("fill", ui.Box { w: .Fixed(std.f32.round(f * (s.width.to_f32() - 2.0 * PHONE_PAD - 100.0))), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent) }) })
+                    v.describe_u64(0u8, (f * 100.0 + 0.5).to_u64())
+                }
+                let page = m.page ?? "${m.progress}%"
+                text(mut v, "page", page, mono(pk(s, 13.0)), t.text)
+            }
+            v.row("dock", ui.Box { h: .Fixed(PHONE_DOCK) }) { mut v =>
+                let p = s.preferences()
+                phone_tool(mut v, t, s, "aa", "", "Aa", "This book", "appearance", m.panel == "Appearance")
+                phone_tool(mut v, t, s, "quiet", "eye.slash", "", "Quiet", "quiet", p.quiet)
+                phone_tool(mut v, t, s, "contents", "line.3.horizontal", "", "Contents", "tab Contents", false)
+                phone_tool(mut v, t, s, "search", "magnifyingglass", "", "Search", "tab Search", false)
+            }
+        }
+    }
+}
+
+// A dock tool: an icon or a serif mark over a mono label.
+fn phone_tool(mut v: ui.View<Msg>, t: Ink, s: State, key: str, symbol: str, mark: str, label: str, command: str, on: bool) {
+    if key != "aa" { v.rect("$key-edge", ui.Box { w: .Fixed(1.0), h: .Fixed(PHONE_DOCK - 20.0), style: v.style(ui.Style { bg: .Some(t.text) }) }); v.decorative() }
+    let st = ui.Style { bg: .Some(if on { t.text } else { ui.Color.clear() }), hover_bg: .Some(if on { t.text } else { t.soft }), pressed_bg: .Some(if on { t.text } else { t.press }) }
+    v.stack(key, ui.Box { h: .Fill }) { mut v =>
+        v.button_box("action", label, .Fill, .Fill, v.style(ring(t, v.scope_id().child("action"), ui.Style { font: ui.Font.sized(0.0, 0u8), color: .None, ..st })), .Act(command.clone()))
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        v.col("face", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: v.style(ui.Style { color: .Some(if on { t.paper } else { t.text }) }) }) { mut v =>
+            v.decorative()
+            if mark != "" { text(mut v, "mark", mark, serif_bold(pk(s, 22.0), 1.0), if on { t.paper } else { t.text }) }
+            else { phone_glyph(mut v, "icon", symbol, 20.0, if on { t.paper } else { t.text }) }
+            text(mut v, "label", label.upper(), mono(pk(s, 11.0)), if on { t.paper } else { t.text })
+        }
+    }
+}
+
+// "Back to …" after a jump, just above the footer.
+fn phone_back(mut v: ui.View<Msg>, t: Ink, s: State, quiet: bool) {
+    v.col("back-float", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: 12.0, right: 12.0, top: 0.0, bottom: if quiet { 12.0 } else { PHONE_FOOT.to_f32() + 6.0 } } }) { mut v =>
+        v.row("strip", ui.Box { h: .Fixed(PHONE_TAP), align: .Center, style: v.style(float_style(t, 1.5)) }) { mut v =>
+            let st = v.style(ring(t, v.scope_id().child("go"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) }))
+            v.row("go", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: st }) { mut v =>
+                v.on_click(.Act("return"))
+                v.describe(0u8, "Back to ${s.r.backLabel}")
+                text(mut v, "arrow", "↩", sans(pk(s, 15.0)), t.accent)
+                line_text(mut v, "label", ellipsize(mut v, "Back to ${s.r.backLabel}", sans_strong(pk(s, 14.0)), s.width.to_f32() - 130.0), sans_strong(pk(s, 14.0)), t.text)
+            }
+            phone_icon(mut v, t, "stay", "xmark", "Stay here", "stay", PHONE_TAP, false)
+        }
+    }
+}
+
+// Where the selection or tapped note sits, in reader points.
+fn State.phone_anchor(s: State) -> (f32, f32, f32) {
+    let d = std.num.max(1u64, s.r.layout.dpr).to_f32()
+    let top = if s.preferences().quiet { 0.0 } else { PHONE_HEAD.to_f32() }
+    let x0 = std.num.max(0.0, (s.width.to_f32() - s.m.pw.to_f32() / d) / 2.0)
+    if s.r.selected is .Some(mark) {
+        for i in 0..s.r.pages.len() {
+            let p = s.r.pages[i]
+            if p.spine != mark.spine { continue }
+            let lo = offset(mark.start)
+            let hi = offset(mark.end)
+            let left = std.i64.MAX
+            let right = std.i64.MIN
+            let y0 = std.i64.MAX
+            let y1 = std.i64.MIN
+            for c in p.cells {
+                if c[1] <= lo || c[0] >= hi { continue }
+                left = std.num.min(left, c[2]); right = std.num.max(right, c[2] + c[4])
+                y0 = std.num.min(y0, c[3]); y1 = std.num.max(y1, c[3] + c[5])
+            }
+            if left > right { continue }
+            let shift = i.to_i64() * s.r.advance - s.r.scroll
+            return (x0 + (left + right).to_f32() / (2.0 * d), top + (y0 + shift).to_f32() / d, top + (y1 + shift).to_f32() / d)
+        }
+    }
+    let y = top + s.phone.y.to_f32()
+    (x0 + s.phone.x.to_f32(), y, y)
+}
+
+// The highlight bar over a selection and the card for a tapped note.
+fn phone_floats(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    if m.selection == "" && m.note == "" { return }
+    let (_, y0, y1) = s.phone_anchor()
+    let bar = 52.0
+    if m.selection != "" {
+        // Above the selection when it leaves room, else below it.
+        let top = if y0 - bar - 10.0 >= 8.0 { y0 - bar - 10.0 } else { std.num.min(y1 + 10.0, s.height.to_f32() - bar - 8.0) }
+        v.col("selection", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top, bottom: 0.0 } }) { mut v =>
+            let st = ui.Style { bg: .Some(t.text), radius: t.radius, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.3, overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: 6.0 }
+            v.row("bar", ui.Box { h: .Fixed(bar), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(st) }) { mut v =>
+                v.describe(0u8, "Highlight")
+                for c in HIGHLIGHTS {
+                    let cs = v.style(ring(t, v.scope_id().child(c), ui.Style { bg: .Some(ui.Color.clear()), pressed_bg: .Some(t.paper.mix_srgb(t.text, 0.7)), radius: 22.0 }))
+                    v.row(c, ui.Box { w: .Fixed(PHONE_TAP), h: .Fixed(PHONE_TAP), align: .Center, justify: .Center, style: cs }) { mut v =>
+                        v.on_click(.Act("color $c"))
+                        v.describe(0u8, "Highlight $c")
+                        v.rect("dot", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(color(highlight_rgb(c))), radius: 12.0, border_w: 1.5, border: .Some(t.paper.with_alpha(0.5)) }) })
+                    }
+                }
+                v.space()
+                v.rect("sep", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: v.style(ui.Style { bg: .Some(t.paper.with_alpha(0.35)) }) })
+                v.decorative()
+                phone_bar_icon(mut v, t, "copy", "doc.on.doc", "Copy", "copy")
+                if m.picked { phone_bar_icon(mut v, t, "remove", "trash", "Remove highlight", "color remove") }
+                phone_bar_icon(mut v, t, "close", "xmark", "Close", "escape")
+            }
+        }
+        return
+    }
+    let top = std.num.min(y1 + 12.0, s.height.to_f32() - 240.0)
+    v.col("note", ui.Box { pad: ui.Insets { left: 12.0, right: 12.0, top: std.num.max(8.0, top), bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 14.0), style: v.style(float_style(t, 1.5)) }) { mut v =>
+            text(mut v, "label", "NOTE", mono(pk(s, 11.0)), t.accent)
+            v.col("text", ui.Box { max_h: 220.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => text(mut v, "body", m.note, serif(pk(s, 16.0), 1.6), t.text) }
+            v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                phone_button(mut v, t, "follow", "Go to note", "follow", false)
+                phone_button(mut v, t, "close", "Close", "escape", true)
+            }
+        }
+    }
+}
+
+fn phone_bar_icon(mut v: ui.View<Msg>, t: Ink, key: str, symbol: str, name: str, command: str) {
+    v.stack(key, ui.Box { w: .Fixed(PHONE_TAP), h: .Fixed(PHONE_TAP) }) { mut v =>
+        v.button_box("action", name, .Fill, .Fill, v.style(ring(t, v.scope_id().child("action"), ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), pressed_bg: .Some(t.paper.mix_srgb(t.text, 0.7)), radius: t.radius })), .Act(command.clone()))
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { color: .Some(t.paper) }) }) { mut v =>
+            v.decorative()
+            phone_glyph(mut v, "icon", symbol, 19.0, t.paper)
+        }
+    }
+}
+
+// Contents, highlights and search in a drawer from the left. A pick closes it.
+fn phone_drawer(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let w = std.num.min(PHONE_DRAWER, s.width.to_f32() - 56.0)
+    v.row("drawer", ui.Box { h: .Fill }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(w), h: .Fill, style: v.style(ui.Style { bg: .Some(t.paper), shadow_blur: 28.0, shadow_dy: 0.0, shadow_alpha: 0.25, overlay: true, blocks_input: true, fade_enter: true, fade_exit: true }) }) { mut v =>
+            v.row("tabs", ui.Box { h: .Fixed(50.0) }) { mut v =>
+                for name in ["Contents", "Highlights", "Search"] {
+                    let on = m.tab == name
+                    let st = ui.Style { bg: .Some(if on { t.accent } else { t.paper }), hover_bg: .Some(if on { t.accent } else { t.soft }), pressed_bg: .Some(if on { t.accent } else { t.press }), animate: true }
+                    v.stack(name, ui.Box { h: .Fill }) { mut v =>
+                        v.button_box("action", name, .Fill, .Fill, v.style(ring(t, v.scope_id().child("action"), ui.Style { font: ui.Font.sized(0.0, 0u8), color: .None, ..st })), .Act("tab $name"))
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.decorative()
+                            text(mut v, "label", name.upper(), mono(pk(s, 11.0)), if on { t.paper } else { t.text })
+                        }
+                    }
+                }
+                v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.text) }) })
+                v.decorative()
+                phone_icon(mut v, t, "close", "xmark", "Close", "sidebar", 50.0, false)
+            }
+            rule(mut v, t, "rule")
+            if m.tab == "Search" { phone_search(mut v, t, s) }
+            else if m.tab == "Highlights" { phone_highlights(mut v, t, s) }
+            else { phone_contents(mut v, t, s) }
+        }
+        vrule(mut v, t, "spine")
+        v.rect("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.text.with_alpha(0.28)), overlay: true, blocks_input: true, fade_enter: true, fade_exit: true }) })
+        v.on_click(.Act("sidebar"))
+        v.describe(0u8, "Close")
+    }
+}
+
+fn phone_contents(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let toc = s.r.toc
+    v.scroll("Contents", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 24.0 } }) { mut v =>
+        if toc.is_empty() { v.col("none", ui.Box { pad: ui.Insets.all(PHONE_PAD) }) { mut v => text(mut v, "empty", "This book has no table of contents.", sans(pk(s, 15.0)), t.muted) } }
+        for i in 0..toc.len() {
+            let h = toc[i]
+            let current = s.r.current == i.to_i64()
+            let jumpable = h.spine >= 0
+            v.col_ix(i, ui.Box {}) { mut v =>
+              phone_press(mut v, t, "press", h.label, if jumpable { "jump $i" } else { "" }, if current { ui.SELECTED } else { 0u8 }) { mut v =>
+                v.row("row", ui.Box { min_h: 52.0, align: .Center, gap: 10.0, pad: ui.Insets { left: PHONE_PAD + 14.0 * std.num.min(h.depth, 3u64).to_f32(), right: PHONE_PAD, top: 8.0, bottom: 8.0 } }) { mut v =>
+                    let font = if current { sans_strong(pk(s, 17.0)) } else { sans(pk(s, 17.0)) }
+                    text(mut v, "name", h.label, font, if current { t.accent } else if jumpable { t.text } else { t.muted })
+                    v.space()
+                    if h.spine >= 0 && h.position >= 0 && s.r.total > 0 {
+                        text(mut v, "page", "p. ${s.r.page_index(h.spine.to_u64(), h.position) + 1}", mono(pk(s, 12.0)), t.muted)
+                    }
+                }
+              }
+                hair(mut v, t, "line")
+            }
+        }
+    }
+}
+
+fn phone_highlights(mut v: ui.View<Msg>, t: Ink, s: State) {
+    v.scroll("Highlights", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 24.0 } }) { mut v =>
+        let n = 0u64
+        for h in s.db.highlights {
+            if h.digest != s.r.digest { continue }
+            v.col_ix(n, ui.Box {}) { mut v =>
+              phone_press(mut v, t, "press", "${h.color} highlight: ${h.quote}", "mark ${h.id}", 0u8) { mut v =>
+                v.row("card", ui.Box { min_h: 52.0, gap: 12.0, pad: ui.Insets.xy(PHONE_PAD, 10.0) }) { mut v =>
+                    v.rect("swatch", ui.Box { w: .Fixed(5.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(h.color))) }) })
+                    v.col("text", ui.Box { max_h: 90.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        text(mut v, "quote", h.quote, serif(pk(s, 15.0), 1.6), t.text)
+                    }
+                }
+              }
+                hair(mut v, t, "line")
+            }
+            n += 1
+        }
+        if n == 0 {
+            v.col("none", ui.Box { pad: ui.Insets.all(PHONE_PAD) }) { mut v =>
+                text(mut v, "empty", "No highlights yet. Hold a sentence on the page, then pick a colour.", sans(pk(s, 15.0)), t.muted)
+            }
+        }
+    }
+}
+
+fn phone_search(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let r = s.r
+    v.col("search", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+        phone_field(mut v, t, s, "field", "Search this book", m.input, false)
+        if r.hits.len() > 0 || r.query != "" {
+            let more = if r.cursor != "" { " · more" } else { "" }
+            text(mut v, "count", "${r.hits.len()} MATCH${if r.hits.len() == 1 { "" } else { "ES" }}$more", mono(pk(s, 11.0)), t.muted)
+        }
+    }
+    hair(mut v, t, "line")
+    v.scroll("Search", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 24.0 } }) { mut v =>
+        if r.hits.is_empty() {
+            v.col("none", ui.Box { pad: ui.Insets.all(PHONE_PAD) }) { mut v =>
+                text(mut v, "hint", if r.query == "" { "Type two letters or more." } else { "No matches." }, sans(pk(s, 15.0)), t.muted)
+            }
+        }
+        let width = std.num.min(PHONE_DRAWER, s.width.to_f32() - 56.0) - 2.0 * PHONE_PAD
+        for i in 0..r.hits.len() {
+            let h = r.hits[i]
+            v.col_ix(i, ui.Box {}) { mut v =>
+              phone_press(mut v, t, "press", "${h.before}${h.quote}${h.after}", "hit $i", 0u8) { mut v =>
+                v.col("text", ui.Box { gap: 3.0, pad: ui.Insets.xy(PHONE_PAD, 10.0) }) { mut v =>
+                    text(mut v, "chapter", r.label_at(h.spine, offset(h.progress)).upper(), mono(pk(s, 10.0)), t.muted)
+                    context(mut v, t, "…${tail(h.before, 40)}", h.quote, h.after, width)
+                }
+              }
+                hair(mut v, t, "line")
+            }
+        }
+        if r.cursor != "" { v.col("more", ui.Box { pad: ui.Insets.all(14.0) }) { mut v => phone_button(mut v, t, "more", "More results", "more", false) } }
+    }
+}
+
+// Aa: text and page for this book, previewed on the page above the sheet.
+fn phone_aa(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let p = s.preferences()
+    let digest = s.r.digest
+    let e = p.style(digest)
+    let book = digest != ""
+    let own = if book { differences(e, p.defaults).len() } else { 0u64 }
+    v.col("aa-layer", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(t.paper), shadow_blur: 30.0, shadow_dy: -10.0, shadow_alpha: 0.2, overlay: true, blocks_input: true, fade_enter: true, fade_exit: true, enter_dy: 24.0 })
+        v.col("sheet", ui.Box { h: .Fixed(std.num.min(s.height.to_f32() * 0.6, 520.0)), style: st }) { mut v =>
+            v.describe(0u8, "Text and page")
+            rule(mut v, t, "top")
+            v.col("head", ui.Box { gap: 2.0, pad: ui.Insets { left: PHONE_PAD, right: PHONE_PAD, top: 10.0, bottom: 10.0 } }) { mut v =>
+                heading(mut v, "title", if book { "Aa · Text and page" } else { "Aa · Default type" }, serif_bold(pk(s, 22.0), 1.1), t.accent)
+                text(mut v, "scope", if !book { "Books that follow the default use this type." } else if own > 0 { "This book has its own type ($own)" } else { "This book uses the default" }, mono(pk(s, 12.0)), t.muted)
+            }
+            rule(mut v, t, "head-rule")
+            v.scroll("body", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets { left: PHONE_PAD, right: PHONE_PAD, top: 4.0, bottom: 12.0 } }) { mut v =>
+                phone_aa_row(mut v, t, s, "size", "Text size", "${e.size} pt. Larger text puts fewer words on each page.") { mut v =>
+                    v.row("stepper", ui.Box { w: .Hug, align: .Center, style: v.style(ui.Style { border_w: 1.5, border: .Some(t.text), radius: t.radius, clip_children: true }) }) { mut v =>
+                        let bs = v.style(ui.Style { bg: .Some(t.paper), pressed_bg: .Some(t.press), color: .Some(t.text), font: sans_strong(pk(s, 18.0)), text_align: .Some(.Center) })
+                        v.button_box("smaller", "A−", .Fixed(54.0), .Fixed(PHONE_TAP), bs, .Act("size -"))
+                        v.describe(0u8, "Smaller text")
+                        v.rect("a", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: v.style(ui.Style { bg: .Some(t.text) }) })
+                        plate(mut v, "size", "${e.size} pt", .Fixed(66.0), .Fixed(PHONE_TAP), ui.Style { font: mono(pk(s, 14.0)), color: .Some(t.text), text_align: .Some(.Center) })
+                        v.rect("b", ui.Box { w: .Fixed(1.0), h: .Fixed(26.0), style: v.style(ui.Style { bg: .Some(t.text) }) })
+                        v.button_box("larger", "A+", .Fixed(54.0), .Fixed(PHONE_TAP), bs, .Act("size +"))
+                        v.describe(0u8, "Larger text")
+                    }
+                }
+                phone_aa_row(mut v, t, s, "font", "Font", if e.family == "Literata" { "Literata: the Sanguine book face, made for long reading." } else { "Fira Sans: a plain sans face." }) { mut v =>
+                    phone_seg(mut v, t, s, "seg", ["Literata", "Fira Sans"], ["font Literata", "font Fira Sans"], e.family)
+                }
+                phone_aa_row(mut v, t, s, "flow", "Flow", if e.flow == "Flip" { "Whole pages. Tap the edges or swipe to turn." } else { "One long column. Drag up to read on." }) { mut v =>
+                    phone_seg(mut v, t, s, "seg", ["Flip", "Scroll"], [if e.flow == "Flip" { "" } else { "flow" }, if e.flow == "Scroll" { "" } else { "flow" }], e.flow)
+                }
+                phone_aa_row(mut v, t, s, "spacing", "Line spacing", "") { mut v =>
+                    phone_seg(mut v, t, s, "seg", ["Tight", "Normal", "Loose"], ["spacing Tight", "spacing Normal", "spacing Loose"], e.spacing)
+                }
+                phone_aa_row(mut v, t, s, "margins", "Margins", "") { mut v =>
+                    phone_seg(mut v, t, s, "seg", ["Small", "Normal", "Large"], ["margins Small", "margins Normal", "margins Large"], e.margins)
+                }
+                phone_aa_row(mut v, t, s, "align", "Alignment", "") { mut v =>
+                    phone_seg(mut v, t, s, "seg", ["Left", "Justified"], ["align Left", "align Justified"], e.align)
+                }
+                phone_aa_row(mut v, t, s, "theme", "Theme", "${p.theme} · all books") { mut v =>
+                    v.row("swatches", ui.Box { gap: 4.0 }) { mut v =>
+                        for i in 0..THEMES.len() {
+                            let c = theme_colors(THEMES[i])
+                            let on = p.theme == THEMES[i]
+                            let bg = color(c[0])
+                            let sw = v.style(ui.Style { bg: .Some(bg), pressed_bg: .Some(bg.mix_srgb(t.text, 0.84)), color: .Some(color(c[2])), font: serif_bold(15.0, 1.0), text_align: .Some(.Center), border_w: if on { 2.5 } else { 1.0 }, border: .Some(if on { t.text } else { t.line }), radius: t.radius })
+                            v.button_box("theme$i", "Aa", .Fill, .Fixed(PHONE_TAP), v.style(ring(t, v.scope_id().child("theme$i"), v.lookup_style(sw))), .Act("theme ${THEMES[i]}"))
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, THEMES[i])
+                        }
+                    }
+                }
+            }
+            hair(mut v, t, "foot-line")
+            v.col("footer", ui.Box { gap: 4.0, pad: ui.Insets { left: PHONE_PAD, right: PHONE_PAD, top: 10.0, bottom: 8.0 } }) { mut v =>
+                v.row("end", ui.Box { gap: 8.0 }) { mut v =>
+                    phone_button(mut v, t, "cancel", "Cancel", "cancel", false)
+                    phone_button(mut v, t, "done", "Done", "done", true)
+                }
+                if book {
+                    v.row("links", ui.Box { h: .Fixed(PHONE_TAP), align: .Center }) { mut v =>
+                        btn(mut v, t, "default", "Make default", "default", Look.Link, false)
+                        v.space()
+                        if own > 0 { btn(mut v, t, "reset", "Reset this book", "reset", Look.Link, false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn phone_aa_row(mut v: ui.View<Msg>, t: Ink, s: State, key: str, label: str, help: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 12.0, bottom: 12.0 } }) { mut v =>
+        text(mut v, "label", label, sans_strong(pk(s, 16.0)), t.text)
+        body(mut v)
+        if help != "" { text(mut v, "help", help, sans(pk(s, 13.0)), t.muted) }
+    }
+    hair(mut v, t, "$key-line")
+}

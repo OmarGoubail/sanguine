@@ -13,7 +13,8 @@ struct Page {
     cells: Vec<Vec<i64>> = [], items: Vec<Heading> = [], hits: Vec<Hit> = [], skipped: Vec<u64> = [], starts: Vec<u64> = [],
 }
 @derive(Eq)
-struct Layout { w: u64 = 0, h: u64 = 0, cols: u64 = 1, style: Typography = Typography {} }
+// Page pixels per point and the edge round the text, in points.
+struct Layout { w: u64 = 0, h: u64 = 0, cols: u64 = 1, dpr: u64 = 2, margin: u64 = PAGE_MARGIN, style: Typography = Typography {} }
 struct Reader {
     handle: desk.Desktop = desk.Desktop.open("", ""), digest: str = "", back: str = "", backLabel: str = "", backExcerpt: str = "", query: str = "", cursor: str = "",
     pages: Vec<Page> = [], toc: Vec<Heading> = [], hits: Vec<Hit> = [], partial: bool = false, layout: Layout = Layout {},
@@ -57,8 +58,8 @@ fn Layout.fields(g: Layout) -> str {
     let leading = match t.spacing { "Tight" => "1.42", "Loose" => "1.82", _ => "1.6" }
     // The Margins setting moves the side pad and the measure in geometry;
     // the engine's margin is the small edge round the text on every side.
-    let margin = 2 * PAGE_MARGIN
-    ",\"width\":${g.w},\"height\":${g.h},\"size\":${2 * t.size},\"family\":\"$family\",\"justify\":$justify,\"leading\":$leading,\"margin\":$margin,\"openers\":true"
+    let margin = g.dpr * g.margin
+    ",\"width\":${g.w},\"height\":${g.h},\"size\":${g.dpr * t.size},\"family\":\"$family\",\"justify\":$justify,\"leading\":$leading,\"margin\":$margin,\"openers\":true"
 }
 fn Reader.at(mut r: Reader, progress: str) -> Page needs { std.sys.Fs, std.sys.Env } fails { InkError } {
     ask(mut r.handle, "open", "${r.layout.fields()},\"progress\":${std.json.encode(progress)}")?

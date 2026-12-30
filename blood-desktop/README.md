@@ -51,6 +51,12 @@ out=$(mktemp -d)
 )
 ```
 
+## Phone screens
+
+A window narrower than 600 points draws the phone screens from `prototypes/studio/phone.html`. They share the model, library, sync, storage, journal and reader code with the desktop. The `phone*.blood` files hold the phone layouts and page gestures. A tap in the outer third of a page turns it, a tap in the middle shows the controls, a sideways swipe turns the page and a held finger selects a sentence.
+
+`blood-desktop/phone.sh BIN OUT_DIR` replays the phone states headless at 393 × 759 points, the iPhone 16 Pro safe area. Set `W` and `H` for another size. When `agent-browser` and ImageMagick are installed, it also renders the same prototype states and writes `pair-*.png` with the prototype on the left. `PROTO=0` skips the prototype. Linux draws Unicode stand-ins for the SF Symbols that iOS shows.
+
 ## Use the Blood reader
 
 Open local EPUBs from the command line, drop them on the window, or choose **Add books…**. Linux uses Zenity for the optional file picker. You can always enter a path: Return opens it, or opens the file picker while the field is empty. Use Ctrl on Linux and Command on macOS for O (open), L (library), F (search) and R (sync). In a book, the same key with `+`, `-` and `0` changes that book's text size and sets it back to your default. In the library those keys change the size of the whole interface, from 75% to 160%, and Sanguine remembers it in `interface-scale`. On Linux a small window grows when a larger interface needs the room, and goes back to its size when you zoom out. Appearance stands beside the page when both fit, and along the bottom of the window when they do not. It keeps your changes however you leave it, unless you choose Cancel. Arrow keys turn pages. Use `/` to search, `t` for Appearance, `f` for Flip or Scroll, `q` for Quiet, and `j` for a thought. Drag across text to copy or highlight it. Click a highlight to change or remove it.
