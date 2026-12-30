@@ -53,13 +53,15 @@ fn journal_view(mut s: State) needs { std.sys.Clock } {
             s.m.hint = "Started"
             s.m.hint2 = "Ended"
             s.m.lead = "Write dates as YYYY-MM-DD, such as 2026-12-30."
-            s.m.actions = [["Save", "dates"]]
+            s.m.submit = "dates"
+            s.m.actions = [["Save", s.m.submit.clone()]]
         }
         "Impressions" => {
             s.m.hint = "Liked"
             s.m.hint2 = "Disliked"
             s.m.lead = "These follow the privacy setting of your review."
-            s.m.actions = [["Save", "details"]]
+            s.m.submit = "details"
+            s.m.actions = [["Save", s.m.submit.clone()]]
         }
         "Thought" | "Review" | "Highlight note" => {
             s.m.hint = if s.m.panel == "Highlight note" { "Note" } else { s.m.panel.clone() }
