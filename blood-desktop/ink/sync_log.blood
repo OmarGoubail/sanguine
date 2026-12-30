@@ -132,6 +132,11 @@ fn sync_apply(mut log: SyncLog, v: SyncChange) fails { SyncError } {
         let .Some(sent) = log.pending.remove(key) else { fail sync_bad() }
         h.patch = if sent.action == "delete" { "null" } else { sync_normalize(key,sent.patch)? }
         log.base.insert(key.clone(), move h)
+        if sent.kind == "annotation" && sent.action == "upsert" {
+            for old in log.renamed.keys_view().to_vec() {
+                if log.renamed.get_view(old) is .Some(id) && id == sent.entityID { let _ = log.renamed.remove(old) }
+            }
+        }
     }
 }
 

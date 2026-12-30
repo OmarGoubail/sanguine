@@ -35,7 +35,8 @@ fn rebase_reader(before: Library, mut db: Library, latest: Library) fails { InkE
     for old in log.renamed.keys_view() {
         if remote.contains(old) { continue }
         let id = log.renamed.get(old) ?? fail stale.clone()
-        if !remote.contains(id) { continue }
+        // After a restore both IDs can refer to independent highlights.
+        if original.contains(id) || !remote.contains(id) { continue }
         let .Some(mark) = original.remove(old) else { continue }
         original.insert(id.clone(),Mark { id: id.clone(), ..mark })
         let index = sync_mark_index(db,std.text.ascii_lower_str(old))

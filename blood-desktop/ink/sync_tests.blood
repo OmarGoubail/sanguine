@@ -184,7 +184,41 @@ test "sync applies a concurrent recolor to the renamed Keep local highlight" {
         let log = sync_log(saved.sync)?
         assert !log.conflicts.contains(key)
         sync_merge(mut saved,mut log,SyncRequest { op: "sync" })?
-        assert log.pending.len() == 1 && (log.pending.get("annotation:$renamed") ?? fail sync_bad()).patch.contains("green")
+        let op = log.pending.get("annotation:$renamed") ?? fail sync_bad()
+        assert log.pending.len() == 1 && op.patch.contains("green")
+        assert (log.renamed.get(id) ?? fail sync_bad()) == renamed
+        sync_apply(mut log,SyncChange { revision: 3, kind: "annotation", entityID: renamed.clone(), edition: op.edition.clone(),
+            operationID: op.operationID.clone(), device: op.deviceID.clone(), deleted: false, data: op.patch.clone() })?
+        assert log.pending.is_empty() && !log.renamed.contains(id)
+    }
+}
+
+test "sync ignores a stale rename when the restored snapshot already has both IDs" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let prior = sync_test_rename(tmp.path(),false)?
+        let before = store_load(tmp.path())?
+        let renamed = before.highlights[0].id.clone()
+        let id = prior.highlights[0].id.clone()
+        let key = "annotation:$id"
+        before.highlights.push(prior.highlights[0].clone())
+        let log = sync_log(before.sync)?
+        let item = sync_items(before,log)?.get(key) ?? fail sync_bad()
+        log.base.insert(key.clone(),SyncHead { revision: 3, edition: "edition", patch: item.local.clone() })
+        sync_save(tmp.path(),mut before,log)?
+        let worker = before.clone()
+        log.heads.insert(key.clone(),SyncHead { revision: 4, edition: "edition" })
+        sync_merge(mut worker,mut log,SyncRequest { op: "sync" })?
+        assert worker.highlights.len() == 1 && worker.highlights[0].id == renamed
+        sync_save(tmp.path(),mut worker,log)?
+        let reader = before.clone()
+        reader.highlights[1].color = "green"
+        store_commit(tmp.path(),mut reader,.Some(move before))?
+        let saved = store_load(tmp.path())?
+        assert saved.highlights.len() == 2 && sync_log(saved.sync)?.conflicts.contains(key)
+        assert saved.highlights[sync_mark_index(saved,id) ?? fail sync_bad()].color == "green"
+        assert saved.highlights[sync_mark_index(saved,renamed) ?? fail sync_bad()].color == "yellow"
     }
 }
 
