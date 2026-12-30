@@ -46,6 +46,35 @@ struct Mail {
     // A worker took a job and has not asked for the next one.
     syncing: bool = false, downloading: bool = false, counting: bool = false,
     closed: bool = false,
+    // Workers with nothing to do sleep on the bell; new work or closing rings it.
+    // A rung bell stays set, so the next sleeper gets a new one.
+    bell: Option<std.sync.Shared<std.sync.WaitFlag>> = .None,
+}
+
+fn bell_release(move b: std.sync.Shared<std.sync.WaitFlag>) { std.sync.Shared.release_with(move b, |move f: std.sync.WaitFlag| std.sync.WaitFlag.close(move f)) }
+
+// Wakes every sleeping worker. Call with the mailbox locked, after adding work.
+fn Mail.ring(mut m: Mail) {
+    match m.bell.take() {
+        .Some(b) => { std.sync.Shared.with(b, |f: std.sync.WaitFlag| f.notify_all()); bell_release(move b) },
+        .None => (),
+    }
+}
+
+// A share of the bell to sleep on. Call with the mailbox locked, after finding no work.
+fn Mail.sleeper(mut m: Mail) -> std.sync.Shared<std.sync.WaitFlag> {
+    let bell = match m.bell.take() {
+        .Some(b) => move b,
+        .None => std.sync.Shared.new(std.sync.WaitFlag.new()),
+    }
+    let share = bell.share()
+    match std.mem.replace(mut m.bell, Option.Some(move bell)) { .Some(old) => bell_release(move old), .None => () }
+    move share
+}
+
+fn bell_sleep(move b: std.sync.Shared<std.sync.WaitFlag>) {
+    let _ = std.sync.Shared.with(b, |f: std.sync.WaitFlag| f.wait_cancel(.None))
+    bell_release(move b)
 }
 
 // UIKit calls the app only for input and for frames it asks for, so the app
@@ -60,77 +89,82 @@ fn mail_busy(h: u64) -> bool {
 }
 
 
-// How long a worker with nothing to do waits before it looks again.
-const MAIL_POLL_NS: u64 = 20000000
-
-fn mail_release(move mail: std.sync.Shared<std.sync.Mutex<Mail>>) { std.sync.Shared.release_mutex(move mail) }
+fn mail_release(move mail: std.sync.Shared<std.sync.Mutex<Mail>>) {
+    std.sync.Shared.release_mutex_with(move mail, |move m: Mail| {
+        let Mail { transfers, downloads, jobs, replies, reviews, count, counted, syncing, downloading, counting, closed, bell } = move m
+        match move bell { .Some(b) => bell_release(move b), .None => () }
+    })
+}
 
 fn mail_share(h: u64) -> Option<std.sync.Shared<std.sync.Mutex<Mail>>> { std.hot.try_with_box(h, |mail: std.sync.Shared<std.sync.Mutex<Mail>>| mail.share()) }
-
-fn mail_pause() {
-    let flag = std.sync.WaitFlag.new()
-    let _ = flag.wait_timeout(MAIL_POLL_NS)
-    std.sync.WaitFlag.close(move flag)
-}
 
 layer MailSync(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): SyncBus {
     defer mail_release(move mail)
     fn transfer(move event: Transfer) -> bool {
-        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.transfers.len() >= 3 { false } else { m.transfers.push(event.clone()); true } })
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.transfers.len() >= 3 { false } else { m.transfers.push(event.clone()); m.ring(); true } })
     }
     fn next_transfer() -> Option<Transfer> {
         while true {
-            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<Transfer>, bool) {
+            let (next, bell) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<Transfer>, Option<std.sync.Shared<std.sync.WaitFlag>>) {
                 let next = m.transfers.try_remove(0)
                 m.downloading = next is .Some(.Start(_, _))
-                (next, m.closed)
+                let bell: Option<std.sync.Shared<std.sync.WaitFlag>> = if next is .None && !m.closed { Option.Some(m.sleeper()) } else { Option.None }
+                (next, bell)
             })
-            if next is .Some(_) || closed { return next }
-            mail_pause()
+            match bell {
+                .Some(b) => bell_sleep(move b),
+                .None => return next,
+            }
         }
         .None
     }
     fn downloaded(move reply: SyncReply) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.downloads.push(reply.clone()) }) }
     fn take_download() -> Option<SyncReply> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<SyncReply> { m.downloads.try_remove(0) }) }
     fn submit(root: str, req: SyncRequest) -> bool {
-        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.jobs.len() >= 2 { false } else { m.jobs.push(.Library(root.clone(), req.clone())); true } })
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.jobs.len() >= 2 { false } else { m.jobs.push(.Library(root.clone(), req.clone())); m.ring(); true } })
     }
     fn take() -> Option<SyncReply> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<SyncReply> { m.replies.try_remove(0) }) }
     fn submit_review(job: str) -> bool {
-        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.jobs.len() >= 2 { false } else { m.jobs.push(.Review(job.clone())); true } })
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.jobs.len() >= 2 { false } else { m.jobs.push(.Review(job.clone())); m.ring(); true } })
     }
     fn take_review() -> Option<str> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<str> { m.reviews.try_remove(0) }) }
     fn next() -> Option<SyncJob> {
         while true {
-            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<SyncJob>, bool) {
+            let (next, bell) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<SyncJob>, Option<std.sync.Shared<std.sync.WaitFlag>>) {
                 let next = m.jobs.try_remove(0)
                 m.syncing = next is .Some(_)
-                (next, m.closed)
+                let bell: Option<std.sync.Shared<std.sync.WaitFlag>> = if next is .None && !m.closed { Option.Some(m.sleeper()) } else { Option.None }
+                (next, bell)
             })
-            if next is .Some(_) || closed { return next }
-            mail_pause()
+            match bell {
+                .Some(b) => bell_sleep(move b),
+                .None => return next,
+            }
         }
         .None
     }
     fn finish(move reply: SyncReply) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.replies.push(reply.clone()) }) }
     fn finish_review(move reply: str) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.reviews.push(reply.clone()) }) }
-    fn stop() { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.closed = true }) }
+    fn stop() { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.closed = true; m.ring() }) }
 }
 
 layer MailCounts(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): PageCounts {
     defer mail_release(move mail)
     fn submit(move job: CountJob) -> bool {
-        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.count is .Some(_) { false } else { m.count = .Some(job.clone()); true } })
+        std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { if m.closed || m.count is .Some(_) { false } else { m.count = .Some(job.clone()); m.ring(); true } })
     }
     fn next() -> Option<CountJob> {
         while true {
-            let (next, closed) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<CountJob>, bool) {
+            let (next, bell) = std.sync.Shared.with_mutex(mail, |mut m: Mail| -> (Option<CountJob>, Option<std.sync.Shared<std.sync.WaitFlag>>) {
                 let next = m.count.take()
                 m.counting = next is .Some(_)
-                (next, m.closed)
+                let bell: Option<std.sync.Shared<std.sync.WaitFlag>> = if next is .None && !m.closed { Option.Some(m.sleeper()) } else { Option.None }
+                (next, bell)
             })
-            if next is .Some(_) || closed { return next }
-            mail_pause()
+            match bell {
+                .Some(b) => bell_sleep(move b),
+                .None => return next,
+            }
         }
         .None
     }
@@ -138,7 +172,7 @@ layer MailCounts(move mail: std.sync.Shared<std.sync.Mutex<Mail>>): PageCounts {
     fn stale() -> bool { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> bool { m.closed || m.count is .Some(_) }) }
     fn publish(move result: CountResult) { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.counted = .Some(result.clone()) }) }
     fn take() -> Option<CountResult> { std.sync.Shared.with_mutex(mail, |mut m: Mail| -> Option<CountResult> { m.counted.take() }) }
-    fn stop() { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.closed = true }) }
+    fn stop() { std.sync.Shared.with_mutex(mail, |mut m: Mail| { m.closed = true; m.ring() }) }
 }
 
 // The library lives in the app's Application Support folder. The host sets

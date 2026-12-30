@@ -484,3 +484,34 @@ test "sync retries the saved operation, honors later turns and guards the open b
         assert old.device == "old" && old.books.is_empty()
     }
 }
+
+@timeout(ms: 8000)
+test "iPhone workers sleep until work arrives and return when the mail closes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let mail = std.sync.Shared.new_mutex(Mail {})
+        provide { MailCounts(mail.share()) } {
+            scope {
+                let worker = fork {
+                    let n = 0u64
+                    while PageCounts.next() is .Some(job) { PageCounts.publish(CountResult { path: job.path.clone(), layout: job.layout.clone(), starts: [] }); n += 1 }
+                    n
+                }
+                for path in ["a", "b"] {
+                    // Let the worker fall asleep before the job arrives.
+                    std.sys.Clock.sleep(std.time.millis(50))
+                    assert PageCounts.submit(CountJob { path: path.clone(), font: "", layout: Layout {} })
+                    let got = ""
+                    for _ in 0..200u64 {
+                        if PageCounts.take() is .Some(r) { got = r.path.clone(); break }
+                        std.sys.Clock.sleep(std.time.millis(5))
+                    }
+                    assert got == path
+                }
+                std.sys.Clock.sleep(std.time.millis(50))
+                PageCounts.stop()
+                assert std.tasks.Task.join_ok(move worker) == 2
+            }
+        }
+        mail_release(move mail)
+    }
+}
