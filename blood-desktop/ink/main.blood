@@ -15,6 +15,8 @@ struct Chrome {
     hover: ui.Id = ui.Id.none(), hover_ns: i64 = 0, tip: str = "", tip_x: f32 = 0.0, tip_y: f32 = 0.0,
     dark: u8 = 2, pointer: bool = false,
     focus: ui.Id = ui.Id.none(),
+    // With trace on, the time of each step of an update, for the host to print.
+    trace: bool = false, spans: str = "",
     // The last place read in this session, for the Continue card: the book,
     // its chapter and the first words of the left page.
     place_digest: str = "", place_label: str = "", place_part: str = "", place_words: str = "",
@@ -31,6 +33,13 @@ struct Chrome {
     // The open tab of Appearance, and whether it stands along the bottom. It moves
     // there when the page needs the room and stays until it closes or the window resizes.
     aa_tab: str = "Text", aa_sheet: bool = false, aa_width: u64 = 0,
+}
+
+// Notes the time since t0 as a trace span and returns the time now.
+fn State.span(mut s: State, name: str, t0: i64) -> i64 needs { std.sys.Clock } {
+    let t = std.time.wall_ns()
+    if s.ui.trace { s.ui.spans.push(" $name=${(t - t0) / 1000}") }
+    t
 }
 
 const NOTICE_NS: i64 = 6000000000
@@ -94,8 +103,11 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
     let commands = move s.pending
     s.pending = []
     for c in commands {
+        let t0 = std.time.wall_ns()
         if !dispatch(mut s,c) { continue }
+        let t1 = s.span("dispatch", t0)
         refresh_model(mut s)
+        let _ = s.span("refresh", t1)
         changed = true
         if c == "tab Search" && s.m.sidebar { s.focus_search = true }
         if s.m.clipboard != "" && !sh.clipboard_write(s.m.clipboard) && (std.os.env("SANGUINE_SCRIPT") ?? "") == "" {
@@ -141,7 +153,7 @@ fn rescale(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.Win
 }
 
 // Everything outside the view tree that follows the model: theme, title, QR, covers and pages.
-fn window_chrome(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {
+fn window_chrome(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
     let dark: u8 = if palette_dark(s.m.palette) { 1 } else { 0 }
     if dark != s.ui.dark {
         s.ui.dark = dark
@@ -196,7 +208,7 @@ fn load_covers(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, s
 }
 
 // Paint each visible page at most once per frame, and only when its inputs changed.
-fn paint_pages(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+fn paint_pages(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Clock } {
     let key = s.page_key()
     if key == s.ui.paint_key { return true }
     s.ui.paint_key = move key
@@ -207,9 +219,12 @@ fn paint_pages(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } 
         s.ui.lut_key = move lut_key
     }
     for i in 0..s.m.texts.len() {
+        let t0 = std.time.wall_ns()
         let pixels = paint(s,i)
+        let t1 = s.span("paint", t0)
         if s.images.len() <= i { s.images.push(ui.ImageId.none()) }
         s.images[i] = sh.replace_image(s.images[i], pixels.view_of(), s.m.pw, s.m.ph)
+        let _ = s.span("image", t1)
         if s.images[i].is_none() { return false }
     }
     true

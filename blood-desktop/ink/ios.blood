@@ -169,6 +169,7 @@ pub fn ios_open(snapshot: [u8]) -> u64 {
             .Err(unboxed) => { mail_release(move unboxed); return 0 },
         }
         let trace = (std.os.env("SANGUINE_TRACE") ?? "") == "1"
+        s.ui.trace = trace
         std.hot.box_new(IosApp { s: move s, surf: ui.ios.Surface.new<Msg>(512, theme), sh: ui.Window.headless(theme), mail, trace })
     }
 }
@@ -274,7 +275,10 @@ pub fn ios_event(h: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, reduce:
             app.surf.window.input_with(mut app.s, .Focus { id: search_input_id(app.s) }, draw, on)
         }
         app.surf.frame_with(app.s, h, draw)
-        if app.trace { std.sys.Stdio.eprintln("EVENT $kind update=${(t1 - t0) / 1000} frame=${(std.time.wall_ns() - t1) / 1000} us") }
+        if app.trace {
+            std.sys.Stdio.eprintln("EVENT $kind update=${(t1 - t0) / 1000} frame=${(std.time.wall_ns() - t1) / 1000} us")
+            if app.s.ui.spans != "" { std.sys.Stdio.eprintln("SPANS${app.s.ui.spans} us"); app.s.ui.spans = "" }
+        }
         let editing = app.surf.window.field_route(app.surf.window.focused()) is .Some(_)
         let flags = app.surf.requests(if editing { IOS_FIELD_BYTES } else { 0u32 }, false)
         if app.s.phone.pick { app.s.phone.pick = false; flags = flags | IOS_PICK }
