@@ -1,0 +1,73 @@
+namespace sanguine_mcp
+
+priv const FRESH: str = "11111111-2222-4333-8444-555555555555"
+
+priv fn call(name: str, args: str) -> ApiCall fails { ToolError, std.json.Bad } { tool_call(name, std.json.Value.parse(args)?, FRESH)? }
+
+priv fn answer(line: str) -> str {
+    match step(line, FRESH) { .Answer { text } => text, .Request { .. } => "request", .Quiet => "quiet" }
+}
+
+test "tools list names every agent route once with a schema" {
+    let v = std.json.Value.parse(TOOLS)?
+    let tools = v.get("tools")?
+    let names: Vec<str> = []
+    for i in 0..tools.len() {
+        let t = tools.at(i)?
+        assert t.get("inputSchema")?.get("type")?.as_str() == .Some("object")
+        assert (t.get("description")?.as_str() ?? "").len() > 30
+        names.push(t.get("name")?.as_str() ?? "")
+    }
+    assert names == ["list_books", "get_contents", "draft_jacket", "jacket_status", "draft_path", "path_status"]
+}
+
+test "drafts keep the agent's draft id and inner JSON, or get a fresh id" {
+    let spec = r#"{"format":"sanguine-jacket/1","shapes":[{"kind":"circle","cx":98.5,"cy":36,"r":22,"fill":"accent"}]}"#
+    let retry = call("draft_jacket", "{\"book\":12,\"draft_id\":\"6F0B1C2D-0000-4000-8000-000000000000\",\"spec\":$spec}")?
+    assert retry.method == "POST" && retry.path == "/v1/agent/jackets/drafts"
+    assert retry.body == "{\"draftID\":\"6f0b1c2d-0000-4000-8000-000000000000\",\"book\":12,\"spec\":$spec}"
+    // A spec sent as JSON text is the same draft.
+    let text = call("draft_jacket", "{\"book\":\"12\",\"spec\":${std.json.encode(spec)}}")?
+    assert text.body == "{\"draftID\":\"$FRESH\",\"book\":12,\"spec\":$spec}"
+    let path = call("draft_path", r#"{"path":{"format":"sanguine-path/1","steps":[]}}"#)?
+    assert path.path == "/v1/agent/paths/drafts" && path.body.starts_with("{\"draftID\":\"$FRESH\",\"path\":{")
+}
+
+test "tool arguments never reach the route path unchecked" {
+    assert call("get_contents", r#"{"book":7}"#)?.path == "/v1/agent/books/7/contents"
+    for bad in [r#"{"book":0}"#, r#"{"book":"7/../../agents"}"#, r#"{}"#] {
+        assert (try { call("get_contents", bad)?; false } catch { ToolError { .. } => true, _ => ? })
+    }
+    assert call("jacket_status", "{\"draft_id\":\"$FRESH\"}")?.path == "/v1/agent/jackets/drafts/$FRESH"
+    // Status checks need the agent's id; a fresh one would always be 404.
+    for bad in [r#"{}"#, r#"{"draft_id":"../../agents/11111111-2222-4333-8444-5555"}"#] {
+        assert (try { call("path_status", bad)?; false } catch { ToolError { .. } => true, _ => ? })
+    }
+    assert (try { call("draft_jacket", r#"{"book":1,"spec":[1]}"#)?; false } catch { ToolError { .. } => true, _ => ? })
+}
+
+test "JSON-RPC answers requests in protocol shape and ignores notifications" {
+    assert answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) == "quiet"
+    let init = std.json.Value.parse(answer(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#))?
+    assert init.get("id")?.as_str() == .Some("a")
+    assert init.get("result")?.get("protocolVersion")?.as_str() == .Some("2024-11-05")
+    let future = std.json.Value.parse(answer(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#))?
+    assert future.get("result")?.get("protocolVersion")?.as_str() == .Some("2025-06-18")
+    let batch = std.json.Value.parse(answer(r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#))?
+    assert batch.get("error")?.get("code")?.as_i64() == .Some(-32600)
+    let nope = std.json.Value.parse(answer(r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#))?
+    assert nope.get("error")?.get("code")?.as_i64() == .Some(-32602) && nope.get("id")?.as_i64() == .Some(9)
+    assert init.get("result")?.get("capabilities")?.get("tools")?.is_object()
+    let listed = answer(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+    assert !listed.contains("\n") && std.json.Value.parse(listed)?.get("result")?.get("tools")?.len() == 6
+    assert answer(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_books","arguments":{}}}"#) == "request"
+    let wrong = std.json.Value.parse(answer(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_contents","arguments":{}}}"#))?
+    assert wrong.get("result")?.get("isError")?.as_bool() == .Some(true)
+    let unknown = std.json.Value.parse(answer(r#"{"jsonrpc":"2.0","id":5,"method":"resources/list"}"#))?
+    assert unknown.get("error")?.get("code")?.as_i64() == .Some(-32601) && unknown.get("id")?.as_i64() == .Some(5)
+    assert std.json.Value.parse(answer("{"))?.get("error")?.get("code")?.as_i64() == .Some(-32700)
+    let refused = std.json.Value.parse(route_answer("7", 429u16, r#"{"code":"rate_limited"}"#))?
+    assert refused.get("result")?.get("isError")?.as_bool() == .Some(true)
+    let text = refused.get("result")?.get("content")?.at(0)?.get("text")?.as_str() ?? ""
+    assert text.starts_with("Rate limited.") && text.ends_with(r#"{"code":"rate_limited"}"#)
+}

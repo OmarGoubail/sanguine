@@ -1,0 +1,3 @@
+# Blood package cache and compiler output
+.blood/
+/build/

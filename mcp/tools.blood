@@ -1,0 +1,149 @@
+namespace sanguine_mcp
+
+/// One agent route request. Tools map to exactly one route each.
+pub struct ApiCall { method: str, path: str, body: str = "" }
+
+/// A tool call the agent sent wrong. It becomes a tool result with `isError`.
+@derive(Show)
+pub struct ToolError { message: str }
+
+priv fn tool_error(message: str) -> ToolError { ToolError { message: message.clone() } }
+
+/// The MCP `tools/list` result. Descriptions say what the agent gets and what stays with the owner.
+pub const TOOLS: str = r#"{"tools":[
+{"name":"list_books","description":"List the books this grant can see: id, edition (EPUB SHA-256), revision, title, authors, series, language and collection names. Needs the books.details operation. Never returns book text, files or covers.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+{"name":"get_contents","description":"Read one book's table of contents: ordered entries with label, spine index and fragment, plus the edition. Use these exact places in reading path drafts. Needs the books.contents operation. Never returns chapter text.","inputSchema":{"type":"object","properties":{"book":{"type":"integer","description":"Book id from list_books"}},"required":["book"],"additionalProperties":false}},
+{"name":"draft_jacket","description":"Send a jacket drawing for one book. It stays pending until the owner accepts or skips it in Sanguine; you cannot apply it. spec is a sanguine-jacket/1 drawing: {format:'sanguine-jacket/1', edition, seenRevision, ground, title, shapes}. ground and title are colour roles paper, ink or accent and must differ. The art area is 140 x 112 units. Shapes (1 to 48): rect x y w h, circle cx cy r, ellipse cx cy rx ry, line x1 y1 x2 y2 (needs stroke), polyline/polygon points [[x,y],...], path d (absolute M L H V Q C Z, one space between tokens), repeat count dx dy rotate cx cy shape. Each takes fill and stroke (role or none) and width 0.5 to 8. Numbers -40 to 180. No text: Sanguine draws the title and authors. Errors name a JSON pointer. Repeat a call with the same draft_id and spec to retry safely.","inputSchema":{"type":"object","properties":{"book":{"type":"integer","description":"Book id from list_books"},"spec":{"type":"object","description":"sanguine-jacket/1 drawing"},"draft_id":{"type":"string","description":"Optional UUID. Reuse it to retry; omit for a new draft."}},"required":["book","spec"],"additionalProperties":false}},
+{"name":"jacket_status","description":"Check a jacket draft you sent: pending, accepted, skipped or discarded.","inputSchema":{"type":"object","properties":{"draft_id":{"type":"string","description":"draftID from draft_jacket"}},"required":["draft_id"],"additionalProperties":false}},
+{"name":"draft_path","description":"Propose a learning path. It stays pending until the owner reviews it in Sanguine. path is sanguine-path/1: {format:'sanguine-path/1', tree:null, baseRevision:0, title, steps}. Up to 20 steps, each with a draft-local id and kind reading, branch, choice or step. A reading step names a place from get_contents (edition, label, spine, fragment, optional quote and note) or a candidate {title, authors} for a book outside your grant. parent names a branch or choice; requires lists {id, reason}. Limits: title 80, label 120, note 280, quote 200 characters. Repeat a call with the same draft_id and path to retry safely.","inputSchema":{"type":"object","properties":{"path":{"type":"object","description":"sanguine-path/1 proposal"},"draft_id":{"type":"string","description":"Optional UUID. Reuse it to retry; omit for a new draft."}},"required":["path"],"additionalProperties":false}},
+{"name":"path_status","description":"Check a path draft you sent. It stays pending: the owner decides on their own device.","inputSchema":{"type":"object","properties":{"draft_id":{"type":"string","description":"draftID from draft_path"}},"required":["draft_id"],"additionalProperties":false}}
+]}"#
+
+priv fn is_uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36u64 {
+        let c = std.text.ascii_lower(s.byte(i))
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn arg(args: std.json.Value, key: str) -> std.json.Value { args.get(key) ?? std.json.Value.Null }
+
+priv fn book_arg(args: std.json.Value) -> i64 fails { ToolError } {
+    let v = arg(args, "book")
+    let n = v.as_i64() ?? (std.num.parse_i64(v.as_str() ?? "") ?? 0)
+    if n < 1 { fail tool_error("book must be a book id from list_books.") }
+    n
+}
+
+/// Agents sometimes send an object as JSON text. Accept both, send only objects.
+priv fn object_arg(args: std.json.Value, key: str) -> str fails { ToolError } {
+    let v = arg(args, key)
+    if v.as_str() is .Some(text) { v = std.json.Value.parse(text) ?? std.json.Value.Null }
+    if !v.is_object() { fail tool_error("$key must be a JSON object.") }
+    v.encode()
+}
+
+priv fn draft_id(args: std.json.Value, fresh: str, required: bool) -> str fails { ToolError } {
+    let id = arg(args, "draft_id").as_str() ?? ""
+    if id == "" && !required { return fresh.clone() }
+    if !is_uuid(id) { fail tool_error("draft_id must be a UUID such as 6f0b1c2d-0000-4000-8000-000000000000.") }
+    id.lower()
+}
+
+/// Maps a tool call to its agent route. `fresh` is a new UUID for drafts without `draft_id`.
+pub fn tool_call(name: str, args: std.json.Value, fresh: str) -> ApiCall fails { ToolError } {
+    match name {
+        "list_books" => ApiCall { method: "GET", path: "/v1/agent/books" },
+        "get_contents" => ApiCall { method: "GET", path: "/v1/agent/books/${book_arg(args)?}/contents" },
+        "draft_jacket" => {
+            let id = draft_id(args, fresh, false)?
+            let body = "{\"draftID\":${std.json.encode(id)},\"book\":${book_arg(args)?},\"spec\":${object_arg(args, "spec")?}}"
+            ApiCall { method: "POST", path: "/v1/agent/jackets/drafts", body }
+        },
+        "draft_path" => {
+            let id = draft_id(args, fresh, false)?
+            ApiCall { method: "POST", path: "/v1/agent/paths/drafts", body: "{\"draftID\":${std.json.encode(id)},\"path\":${object_arg(args, "path")?}}" }
+        },
+        "jacket_status" => ApiCall { method: "GET", path: "/v1/agent/jackets/drafts/${draft_id(args, fresh, true)?}" },
+        "path_status" => ApiCall { method: "GET", path: "/v1/agent/paths/drafts/${draft_id(args, fresh, true)?}" },
+        _ => fail tool_error("Unknown tool $name."),
+    }
+}
+
+/// Explains the server's refusals in the agent's terms. The body follows on the next line.
+pub fn status_text(status: u16) -> str {
+    match status {
+        401 => "The grant token was refused: it expired, was revoked or is wrong. Ask the owner for new access.",
+        403 => "This grant does not allow that operation.",
+        404 => "Not found, or the book is outside this grant.",
+        409 => "Conflict: the draft_id was used for a different draft, or the edition does not match.",
+        413 => "The request is too large. Drafts must be under 16 KiB.",
+        422 => "The library rejected the draft. Fix the field at the JSON pointer and send again.",
+        429 => "Rate limited. Wait a minute, or wait for the owner to review pending drafts.",
+        _ => "The library refused the request (HTTP $status).",
+    }
+}
+
+/// What one stdin line asks for: an answer now, a route request first, or nothing (notifications).
+pub enum Step { Answer { text: str }, Request { id: str, call: ApiCall }, Quiet }
+
+/// Protocol versions whose tool features this server implements. Others get the newest.
+priv fn supported(version: str) -> bool { version == "2025-06-18" || version == "2025-03-26" || version == "2024-11-05" }
+
+priv fn known_tool(name: str) -> bool {
+    match name { "list_books" | "get_contents" | "draft_jacket" | "jacket_status" | "draft_path" | "path_status" => true, _ => false }
+}
+
+pub fn step(line: str, fresh: str) -> Step {
+    let msg = std.json.Value.parse(line) ?? return Step.Answer { text: rpc_error("null", -32700, "Parse error") }
+    // MCP 2025-06-18 removed JSON-RPC batches. Answer instead of leaving the client waiting.
+    if msg.is_array() { return Step.Answer { text: rpc_error("null", -32600, "Batch requests are not supported") } }
+    let method = arg(msg, "method").as_str() ?? ""
+    let id_value = msg.get("id") ?? return Step.Quiet
+    let id = id_value.encode()
+    let params = arg(msg, "params")
+    let result = match method {
+        "initialize" => {
+            let asked = arg(params, "protocolVersion").as_str() ?? ""
+            let version = if supported(asked) { asked } else { "2025-06-18" }
+            "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"sanguine\",\"version\":\"0.1.0\"},\"instructions\":${std.json.encode(INSTRUCTIONS)}}"
+        },
+        "ping" => "{}",
+        // Stdio frames one message per line, so the readable constant is re-encoded compactly.
+        "tools/list" => (std.json.Value.parse(TOOLS) ?? std.json.Value.Null).encode(),
+        "tools/call" => {
+            let name = arg(params, "name").as_str() ?? ""
+            if !known_tool(name) { return Step.Answer { text: rpc_error(id, -32602, "Unknown tool: $name") } }
+            try { return Step.Request { id, call: tool_call(name, arg(params, "arguments"), fresh)? } } catch {
+                ToolError { message } => tool_result(message, true),
+            }
+        },
+        _ => return Step.Answer { text: rpc_error(id, -32601, "Method not found") },
+    }
+    Step.Answer { text: rpc_result(id, result) }
+}
+
+priv const INSTRUCTIONS: str = "Read the owner's Sanguine library within one grant: list books, read contents, and send jacket and reading path drafts. The owner reviews every draft; you cannot apply one."
+
+/// The answer to a tool call after its route replied.
+pub fn route_answer(id: str, status: u16, body: str) -> str {
+    let ok = status >= 200 && status < 300
+    rpc_result(id, tool_result(if ok { body.clone() } else { "${status_text(status)}\n$body" }, !ok))
+}
+
+/// The answer to a tool call whose route could not be reached.
+pub fn failure_answer(id: str, message: str) -> str { rpc_result(id, tool_result(message, true)) }
+
+priv fn tool_result(text: str, failed: bool) -> str {
+    "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":${std.json.encode(failed)}}"
+}
+
+priv fn rpc_result(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+
+priv fn rpc_error(id: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}}}"
+}

@@ -82,8 +82,8 @@ Content-Type: application/json
 | Format | 8 characters shown as `XXXX-XXXX`. Case and hyphen are ignored. |
 | Alphabet | `BCDFGHJKLMNPQRSTVWXZ`: no digits and no vowels, the same as device pairing |
 | Life | 10 minutes, one use. An unused code ends with no grant connected. |
-| Wrong codes | Five failed exchanges in 10 minutes block exchanges from that client address for 10 minutes. Loopback counts as one address. |
-| Rate | 10 exchanges per minute from one address and 60 across the server. More gives `429 rate_limited`. |
+| Wrong codes | Five failed exchanges in 10 minutes block all exchanges for 10 minutes. |
+| Rate | 10 exchanges per minute across the loopback server. More gives `429 rate_limited`. |
 | Logs | The server logs the grant ID and the result. It never logs the code or the token. |
 
 The token has the form `sga_<grant>_<secret>`. The secret has 32 random bytes. The server stores only its SHA-256 and compares in constant time. It returns the token once.

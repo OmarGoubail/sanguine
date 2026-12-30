@@ -1,0 +1,116 @@
+namespace sanguine_mcp
+
+priv const USAGE: str = "usage: sanguine-mcp
+A stdio MCP server for one Sanguine agent grant. The owner's Sanguine app shows both settings after Grant access.
+Environment: SANGUINE_URL (library origin, such as https://library.example:9443),
+SANGUINE_AGENT_TOKEN (the sga_ token). SANGUINE_CA_FILE optionally names the PEM CA that signed the library's
+certificate, for a machine whose system store does not trust it. Blood ignores SSL_CERT_FILE.
+"
+
+@derive(Show)
+pub struct Usage { message: str }
+
+pub struct Library { origin: str, token: str, ca: Vec<u8> = [] }
+
+/// Trusts only the library's private CA instead of the system store.
+priv layer CaRoots(move pem: Vec<u8>): std.sys.TlsRoots {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        std.sys.RootSource.Pem { bytes: std.bytes.Bytes.from_vec(pem.clone()) }
+    }
+}
+
+@derive(Show)
+pub struct SendError { message: str }
+
+priv fn library() -> Library needs { std.sys.Env, std.sys.Fs } fails { Usage } {
+    let origin = (std.sys.Env.var("SANGUINE_URL") ?? "").trim().clone()
+    while origin.ends_with("/") { origin = origin[0..origin.len() - 1].clone() }
+    let token = (std.sys.Env.var("SANGUINE_AGENT_TOKEN") ?? "").trim().clone()
+    let url = http.parse_url(origin) ?? fail Usage { message: "SANGUINE_URL must be the library origin, such as https://library.example:9443" }
+    if url.target != "/" || origin.contains("#") || origin.contains("?") {
+        fail Usage { message: "SANGUINE_URL must be the library origin without a path" }
+    }
+    // Plain HTTP would send the token in clear text, so it serves only a loopback library.
+    if url.scheme is .Http && url.host != "127.0.0.1" && url.host != "localhost" {
+        fail Usage { message: "SANGUINE_URL must use https:// unless it names 127.0.0.1 or localhost" }
+    }
+    if !token.starts_with("sga_") || token.contains(" ") { fail Usage { message: "SANGUINE_AGENT_TOKEN must be the sga_ token from Sanguine" } }
+    let ca_file = std.sys.Env.var("SANGUINE_CA_FILE") ?? ""
+    let ca: Vec<u8> = []
+    if ca_file != "" {
+        let text = std.sys.Fs.read_text(ca_file) ?? fail Usage { message: "Cannot read SANGUINE_CA_FILE" }
+        if !text.contains("-----BEGIN CERTIFICATE-----") { fail Usage { message: "SANGUINE_CA_FILE must be a PEM certificate" } }
+        ca = std.bytes.of_str(text)
+    }
+    Library { origin, token, ca }
+}
+
+priv fn send(lib: Library, call: ApiCall) -> (u16, str)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { SendError } {
+    let verb: http.Method = if call.method == "POST" { .Post } else { .Get }
+    let req = http.ClientRequest.new(verb, "${lib.origin}${call.path}")
+    req.timeout = http.ClientTimeout { headers_ms: 20000, total_ms: 30000 }
+    req.max_response_bytes = 4194304
+    req = req.with_bearer(lib.token) ?? fail SendError { message: "The agent token is not a valid header value." }
+    if call.body != "" { req = req.with_json_body(call.body) }
+    // Tailnet addresses are private. `library` allows plain HTTP only on loopback.
+    let cfg = http.ClientFetchConfig { allow_http: lib.origin.starts_with("http://"), allow_private_ips: true }
+    let resp = try {
+        if lib.ca.is_empty() { provide { http.DnsLookup, http.ClientFetch(cfg) } { http.Client.execute(req)? } }
+        else { provide { CaRoots(lib.ca.clone()), http.DnsLookup, http.ClientFetch(cfg) } { http.Client.execute(req)? } }
+    } catch {
+        e => fail SendError { message: "Cannot reach the library at ${lib.origin}: $e. Check SANGUINE_URL and that this machine trusts its certificate (SANGUINE_CA_FILE)." }
+    }
+    (resp.status, std.text.from_utf8_lossy(resp.bytes()))
+}
+
+priv fn write_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    out.push_byte('\n')
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+/// Reads newline-delimited JSON-RPC from stdin until it closes and answers each request in order.
+priv fn serve(lib: Library) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let pending = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.with_capacity(65536)
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0 { break }
+        pending.push_bytes(chunk.view_of())
+        let data = pending.view_of()
+        let at: u64 = 0
+        let done: u64 = 0
+        while at < data.len() {
+            let start = at
+            let end = std.bytes.next_line(data, mut at)
+            // A line counts only once its newline arrives.
+            if at > data.len() || data[at - 1] != '\n' { break }
+            done = at
+            let line = std.text.from_utf8_lossy(data[start..end])
+            if line.trim() == "" { continue }
+            match step(line, std.Uuid.v4()?.text()) {
+                .Answer { text } => write_line(text)?,
+                .Request { id, call } => {
+                    let reply = try { let r = send(lib, call)?; route_answer(id, r.0, r.1) } catch { SendError { message } => failure_answer(id, message) }
+                    write_line(reply)?
+                },
+                .Quiet => (),
+            }
+        }
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(data[done..data.len()])
+        pending = move rest
+    }
+}
+
+pub fn main() fails { Usage, std.sys.IoError, std.os.Errno } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 { std.sys.Stdio.write_out(USAGE)?; return }
+        let lib = try { library()? } catch { Usage { message } => { std.sys.Stdio.eprintln("sanguine-mcp: $message"); fail Usage { message } } }
+        serve(lib)?
+    }
+}
