@@ -77,7 +77,7 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                     }
                 }
                 group(mut v, t, "look", "Look", "All books")
-                aa_row(mut v, t, "theme", "Theme", false, "") { mut v =>
+                aa_row(mut v, t, "theme", "Theme", false, p.theme) { mut v =>
                     v.row("swatches", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
                         for i in 0..THEMES.len() {
                             let c = theme_colors(THEMES[i])
@@ -85,7 +85,6 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                         }
                     }
                 }
-                text(mut v, "theme-name", p.theme, sans(13.0), t.muted)
                 aa_row(mut v, t, "contrast", "Contrast", false, "Soft lightens the text a little.") { mut v =>
                     seg(mut v, t, "seg", ["Standard", "Soft"], ["contrast", "contrast"], if p.soft { "Soft" } else { "Standard" }, true)
                 }

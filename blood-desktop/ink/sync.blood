@@ -169,8 +169,9 @@ fn sync_run(root: str, req: SyncRequest) -> SyncReply
     }
     let a = sync_credentials(root)?
     if a.token == "" {
-        if req.op == "status" || req.op == "devices" { return SyncReply { message: "Local library. Pair a device to sync." } }
-        fail sync_error("Pair a device first.")
+        if req.op == "status" || req.op == "devices" { return SyncReply { message: "This device is not paired. Pair it with a library server to read on your other devices." } }
+        if req.op == "agents" { fail sync_error("Agents need a library server. Pair this device with one first.") }
+        fail sync_error("Pair this device with a server first.")
     }
     match req.op {
         "disconnect" | "forget" => {

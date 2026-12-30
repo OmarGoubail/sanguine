@@ -12,10 +12,8 @@ fn screen(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
         if m.week is .Some(days) { statistics(mut v, t, m, days, w) }
         if (m.screen == "Devices" || m.screen == "Server") && s.sync.pairing is .Some(card) { pairing_view(mut v, t, s, card, width); return }
         if m.screen == "Agents" && !s.sync.rows.is_empty() && s.sync.rows[0].action.op == "copy" { agent_settings(mut v, t, s, w); return }
-        if m.rows.is_empty() {
-            v.col("empty", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => text(mut v, "none", empty_copy(m.screen), sans(13.0), t.muted) }
-            return
-        }
+        if m.rows.is_empty() { empty_page(mut v, t, empty_copy(m.screen), width); return }
+        if m.rows.len() == 1 && m.rows[0][1] == "" && m.panel == "" { empty_page(mut v, t, said(m.rows[0]), width); return }
         v.col("column", ui.Box { w: .Fixed(w + 32.0) }) { mut v =>
             if m.panel.starts_with("Path") { path_head(mut v, t, m, w) }
             entries(mut v, t, m, m.panel != "" || m.screen == "Journal" || m.screen == "Paths" || m.screen == "Jackets", w)
@@ -112,12 +110,38 @@ fn jacket_page(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, width: f32) {
     }
 }
 
-fn empty_copy(name: str) -> str {
+// A page with nothing to list: what is so, then what to do, set as the empty
+// library is. A wait stays a quiet line, so it does not flash a title.
+fn empty_page(mut v: ui.View<Msg>, t: Ink, words: Vec<str>, width: f32) {
+    if words[0].ends_with("…") { v.col("empty", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => text(mut v, "none", words[0], sans(13.0), t.muted) }; return }
+    let room = std.num.min(EMPTY_MAX, width)
+    let font = serif_bold(EMPTY_TITLE, 1.15)
+    let lines = wrap_lines(mut v, words[0], font, room, 4)
+    v.col("empty", ui.Box { align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: EMPTY_TOP, bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(room), gap: 12.0, align: .Center }) { mut v =>
+            v.col("title", ui.Box { align: .Center }) { mut v =>
+                for i in 0..lines.len() { heading(mut v, "line$i", lines[i], font, t.text) }
+            }
+            if words[1] != "" { v.text_box("copy", words[1], .Fill, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted), text_align: .Some(.Center) })) }
+        }
+    }
+}
+
+// The one message on a page as a title and its explanation: the row's own, or its first sentence and the rest.
+fn said(row: Vec<str>) -> Vec<str> {
+    if row[2] != "" { return [row[0].clone(), row[2].clone()] }
+    let cut = row[0].find(". ") ?? row[0].len()
+    let title = row[0][0..cut].clone()
+    if title.ends_with(".") { title = title[0..title.len() - 1].clone() }
+    [title, if cut < row[0].len() { row[0][cut + 2..].clone() } else { "" }]
+}
+
+fn empty_copy(name: str) -> Vec<str> {
     match name {
-        "Journal" => "Open a book to start a reading log.",
-        "Statistics" => "Reading time appears here after you read.",
-        "Devices" | "Server" | "Agents" => "Contacting the library…",
-        _ => "Nothing to review yet.",
+        "Journal" => ["No reading logs yet", "Open a book to start one."],
+        "Statistics" => ["No reading time yet", "It appears here after you read."],
+        "Devices" | "Server" | "Agents" => ["Contacting the library…", ""],
+        _ => ["Nothing to review yet", ""],
     }
 }
 

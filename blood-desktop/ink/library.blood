@@ -192,9 +192,9 @@ fn main_width(s: State) -> f32 {
 }
 
 fn empty_library(mut v: ui.View<Msg>, t: Ink) {
-    v.col("empty", ui.Box { align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 70.0, bottom: 0.0 } }) { mut v =>
-        v.col("card", ui.Box { w: .Fixed(460.0), gap: 12.0, align: .Center }) { mut v =>
-            heading(mut v, "title", "No books yet", serif_bold(30.0, 1.1), t.text)
+    v.col("empty", ui.Box { align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: EMPTY_TOP, bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(EMPTY_MAX), gap: 12.0, align: .Center }) { mut v =>
+            heading(mut v, "title", "No books yet", serif_bold(EMPTY_TITLE, 1.15), t.text)
             v.row("hint", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 label(mut v, "a", "Add an EPUB with", sans(13.0), t.muted)
                 kbd(mut v, t, "key", shortcut("O", false))
@@ -391,7 +391,9 @@ fn last_name(author: str) -> str {
 // Index: a table with the same columns as the prototype.
 fn index(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>) {
     let tracks = [ui.GridTrack.Fr { n: 3.0 }, ui.GridTrack.Fr { n: 2.0 }, ui.GridTrack.Fr { n: 1.6 }]
-    let column = (std.num.min(TABLE_MAX, main_width(s)) - 32.0) * 3.0 / 6.6
+    let room = std.num.min(TABLE_MAX, main_width(s)) - 32.0
+    let column = room * 3.0 / 6.6
+    let status = std.f32.floor(std.num.min(168.0, room * 1.6 / 6.6))
     v.col("index", ui.Box {}) { mut v =>
         v.grid("head", ui.Box { gap: 16.0, pad: ui.Insets.xy(0.0, 6.0) }, tracks) { mut v =>
             for h in ["Title", "Author", "Status"] { caps(mut v, h, h, t.muted) }
@@ -407,7 +409,7 @@ fn index(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>) {
                 v.grid("cells", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 9.0) }, tracks) { mut v =>
                     clamp_text(mut v, "title", b.title, serif_bold(14.0, 1.25), t.text, column, 3)
                     clamp_text(mut v, "author", b.author, sans(13.0), t.muted, column * 2.0 / 3.0, 2)
-                    status_line(mut v, t, b, 168.0)
+                    status_line(mut v, t, b, status)
                 }
                 hair(mut v, t, "line")
             }

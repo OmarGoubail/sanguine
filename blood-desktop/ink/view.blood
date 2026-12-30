@@ -9,7 +9,7 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
         let row = m.rows[i]
         let mark = if row.len() > 3 { row[3].clone() } else { "" }
         if mark == "head" {
-            v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: 22.0, bottom: 0.0 } }) { mut v => section(mut v, t, "head", row[0], row[2]) }
+            v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: if i == 0 { 0.0 } else { 22.0 }, bottom: 0.0 } }) { mut v => section(mut v, t, "head", row[0], row[2]) }
             continue
         }
         if mark == "on" || mark == "off" { v.col_ix(i, ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => check(mut v, t, row[0], row[2], row[1], mark == "on") }; continue }
@@ -93,10 +93,13 @@ fn controls(mut v: ui.View<Msg>, t: Ink, list: Vec<Vec<str>>, primary: bool, onl
             continue
         }
         v.row("control$i", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            for k in 0..labels.len() { btn(mut v, t, "action$k", labels[k], commands[k], if primary && i == 0 && k == 0 { Look.Primary } else { Look.Ghost }, false) }
+            for k in 0..labels.len() { btn(mut v, t, "action$k", labels[k], commands[k], if primary && i == 0 && k == 0 && !refreshes(commands[k]) { Look.Primary } else { Look.Ghost }, false) }
         }
     }
 }
+
+// Asking again is never the main thing to do on a page.
+fn refreshes(command: str) -> bool { command == "review refresh" || command == "network agents" }
 
 // A notice floats over the content, so it never moves the page or the footer.
 fn toast(mut v: ui.View<Msg>, t: Ink, m: Model, bottom: f32) {

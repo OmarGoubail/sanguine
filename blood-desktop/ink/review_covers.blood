@@ -108,9 +108,9 @@ fn jacket_view(mut m: Model,r: ReviewState,books: Vec<Book>,theme: str) {
     let shown = jackets(r,books)
     let preview = m.panel == "Jacket preview"
     if !preview {
-        let source = if r.remote { "On the library" } else { "On this device" }
+        let source = if r.remote { "On the server" } else { "On this device" }
         let filter = match r.filter { "accepted" => "Accepted", "skipped" => "Skipped", _ => "Waiting" }
-        m.controls.push([source,"On this device","review local","On the library","review library"])
+        m.controls.push([source,"On this device","review local","On the server","review library"])
         m.controls.push(["","Check for drafts","review refresh"])
         m.controls.push([filter,"Waiting","review pending","Accepted","review accepted","Skipped","review skipped"])
     }

@@ -121,7 +121,7 @@ fn path_view(mut m: Model,r: ReviewState,books: Vec<Book>) {
         for n in nodes {
             if n.kind == "reading" { count += 1; if mark_of(f,n.id) == "understood" { done += 1 } }
         }
-        lines.push("Revision ${f.revision} · $done of $count readings understood")
+        lines.push(if count == 0 { "Revision ${f.revision}" } else { "Revision ${f.revision} · $done of $count readings understood" })
         let pending = for i in 0..r.data.proposals.len() {
             let d = r.data.proposals[i]
             if d.tree == f.id && waiting(r,d) { break i }

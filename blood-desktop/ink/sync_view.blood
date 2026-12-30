@@ -202,7 +202,10 @@ fn sync_view(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             }
             // The page itself says it, so a message over the page would repeat it.
             if s.m.notice == s.sync.message { s.m.notice = "" }
-            if s.sync.message != "" { s.m.rows.push([s.sync.message.clone(),"",""]) }
+            // A message that names the list is its heading.
+            let names = s.sync.message == "Paired devices" || s.sync.message == "Agent access"
+            if names { s.m.rows.push([s.sync.message.clone(),"","${s.sync.rows.len()}","head"]) }
+            else if s.sync.message != "" { s.m.rows.push([s.sync.message.clone(),"",""]) }
             let group = ""
             for i in 0..s.sync.rows.len() {
                 let row = s.sync.rows[i]

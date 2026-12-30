@@ -26,6 +26,10 @@ const TITLE_GAP: f32 = 10.0
 // Text columns stop here, so lines stay readable in a wide window.
 const TEXT_MAX: f32 = 680.0
 const TABLE_MAX: f32 = 1180.0
+// An empty page: its words stand centred, this far under the rule.
+const EMPTY_TOP: f32 = 70.0
+const EMPTY_MAX: f32 = 460.0
+const EMPTY_TITLE: f32 = 28.0
 // Dialogs: one column of fields, or two when there is something to preview.
 const DIALOG_W: f32 = 440.0
 const DIALOG_WIDE: f32 = 880.0

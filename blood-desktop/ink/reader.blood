@@ -71,7 +71,7 @@ fn header(mut v: ui.View<Msg>, t: Ink, s: State) {
     let narrow = s.width < 820
     let author = author_of(s)
     let name = serif_bold(15.0, 1.2)
-    let by = if author == "" || narrow { "" } else { "· $author" }
+    let by = if author == "" || narrow { "" } else { author.clone() }
     // The title is centred in the window when both sides leave it room, or else between them.
     let left = 130.0 + v.measure_text(if narrow { "" } else { "Library" }, sans(13.0))
     for each in ["Contents", "Highlights", "Search"] { left += std.f32.ceil(v.measure_text(each, sans(13.0))) }
@@ -81,11 +81,13 @@ fn header(mut v: ui.View<Msg>, t: Ink, s: State) {
         vhair(mut v, t, "sep", 20.0)
         for name in ["Contents", "Highlights", "Search"] { header_btn(mut v, t, name, name, name, "tab $name", sans(13.0), tab == name) }
         v.row("title", ui.Box { h: .Fill, justify: if centred { .Start } else { .Center }, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            let words = v.measure_text(m.title, name) + (if by == "" { 0.0 } else { v.measure_text(by, sans(13.0)) + 6.0 })
+            let words = v.measure_text(m.title, name) + (if by == "" { 0.0 } else { v.measure_text("·", sans(13.0)) + v.measure_text(by, sans(13.0)) + 12.0 })
             if centred { v.spacer("centre", .Fixed(std.num.max(0.0, (s.width.to_f32() - words) / 2.0 - left)), .Fixed(1.0)) }
             // Serif title and sans author share one baseline.
             v.row("names", ui.Box { w: .Hug, align: .Baseline, gap: 6.0 }) { mut v =>
                 v.text_box("book", m.title, .Hug, .Hug, v.style(ui.Style { font: name, color: .Some(t.text), text_trim: .Cap }))
+                // The dot stands alone, so a right-to-left author cannot carry it to the far side.
+                if by != "" { v.text_box("dot", "·", .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted), text_trim: .Cap })); v.decorative() }
                 if by != "" { v.text_box("author", by, .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted), text_trim: .Cap })) }
             }
         }

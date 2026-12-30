@@ -9,7 +9,8 @@ fn store_private_dir(path: str) needs { std.sys.Fs } fails { InkError } {
     let dir = path[0..end].clone()
     if dir.is_empty() || dir.ends_with("/.") || dir.ends_with("/..") { fail bad.clone() }
     if !(std.sys.Fs.exists(dir) ?? fail bad.clone()) {
-        std.sys.Fs.create_dir_mode(dir, 448) ?? fail bad.clone()
+        // The window and the library worker can both get here first. The check below judges the folder either way.
+        let _ = try std.sys.Fs.create_dir_mode(dir, 448)
         let parent = std.path.parent(dir) ?? "."
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(if parent.is_empty() { "." } else { parent.clone() })) ?? fail bad.clone()
     }
