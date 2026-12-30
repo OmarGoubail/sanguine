@@ -9,7 +9,7 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
         let row = m.rows[i]
         let mark = if row.len() > 3 { row[3].clone() } else { "" }
         if mark == "head" {
-            v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: if i == 0 { 0.0 } else { 22.0 }, bottom: 0.0 } }) { mut v => section(mut v, t, "head", row[0], row[2]) }
+            v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: if i > 0 { 22.0 } else if dialog_open(m) { 12.0 } else { 0.0 }, bottom: 0.0 } }) { mut v => section(mut v, t, "head", row[0], row[2]) }
             continue
         }
         if mark == "on" || mark == "off" { v.col_ix(i, ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => check(mut v, t, row[0], row[2], row[1], mark == "on") }; continue }
@@ -53,18 +53,21 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
 
 // A checkbox and its label. A drawn box, so every platform shows the same mark.
 fn check(mut v: ui.View<Msg>, t: Ink, name: str, detail: str, command: str, on: bool) {
-    v.row("check", ui.Box { gap: 10.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 5.0 }, style: v.style(ring(t, v.scope_id().child("check"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius })) }) { mut v =>
+    v.row("check", ui.Box { gap: 11.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 5.0 }, style: v.style(ring(t, v.scope_id().child("check"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius })) }) { mut v =>
         v.on_click(.Act(command.clone()))
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "$name, on" } else { "$name, off" })
-        v.stack("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(if on { t.accent } else { t.paper }), border_w: 1.0, border: .Some(if on { t.accent } else { t.text }), radius: if t.radius > 0.0 { 4.0 } else { 0.0 } }) }) { mut v =>
-            v.canvas_static("mark", ui.Size { w: 16.0, h: 16.0 }) { mut c =>
-                if on {
-                    let st = ui.canvas.StrokeStyle { width: 1.8, ink: t.paper }
-                    c.line(ui.canvas.Pt { x: 3.8, y: 8.4 }, ui.canvas.Pt { x: 6.8, y: 11.3 }, st)
-                    c.line(ui.canvas.Pt { x: 6.8, y: 11.3 }, ui.canvas.Pt { x: 12.2, y: 4.9 }, st)
+        // 15 pt, 2 pt down: centred on the first line's capitals, on whole points.
+        v.col("mark", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 0.0, top: 2.0, bottom: 0.0 } }) { mut v =>
+            v.stack("box", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), style: v.style(ui.Style { bg: .Some(if on { t.accent } else { t.paper }), border_w: 1.0, border: .Some(if on { t.accent } else { t.text }), radius: if t.radius > 0.0 { 4.0 } else { 0.0 } }) }) { mut v =>
+                v.canvas_static("mark", ui.Size { w: 15.0, h: 15.0 }) { mut c =>
+                    if on {
+                        let st = ui.canvas.StrokeStyle { width: 1.8, ink: t.paper }
+                        c.line(ui.canvas.Pt { x: 3.4, y: 7.8 }, ui.canvas.Pt { x: 6.3, y: 10.6 }, st)
+                        c.line(ui.canvas.Pt { x: 6.3, y: 10.6 }, ui.canvas.Pt { x: 11.6, y: 4.5 }, st)
+                    }
                 }
+                v.decorative()
             }
-            v.decorative()
         }
         v.col("text", ui.Box { gap: 2.0 }) { mut v =>
             text(mut v, "title", name, sans(13.0), t.text)
