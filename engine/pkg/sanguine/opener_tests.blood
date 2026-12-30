@@ -3,12 +3,41 @@ namespace sanguine
 test "a numbered label splits from its title, and other headings do not" {
     assert opener_split("CHAPTER 1. Loomings.") == 11
     assert opener_split("Chapter XLII: The Whiteness of the Whale") == 14
-    assert opener_split("BOOK ONE") == 0
-    assert opener_split("Chapter 3") == 0
-    assert opener_split("Chapter 3. ") == 0
-    assert opener_split("Chapters of a life") == 0
-    assert opener_split("Etymology.") == 0
     assert opener_split("Part 2 — 1812") == 7
+    // Words that start with Roman letters are not numerals.
+    for t in ["Book Civil War", "Part Mix and Match", "Section did not apply", "Letter Mild Rebuke", "Chapter and verse",
+        "Chapitre 1. Le départ", "BOOK ONE: 1805", "Chapter iv. Lower case", "Chapter IIII. Not standard", "Part DID it", "Chapter 3a. Joined",
+        "Chapters of a life", "Etymology.", "Chapter 3"] {
+        assert opener_split(t) == 0
+    }
+}
+
+test "a heading that is only a label is a title, and nothing else is" {
+    for t in ["CHAPTER II", "Chapter 3.", "BOOK XV", "Part 4:"] { assert opener_alone(t) }
+    for t in ["CHAPTER II. The Party", "Chapter and verse", "BOOK ONE", "Book Civil", "Etymology."] { assert !opener_alone(t) }
+}
+
+test "a label-only heading reads in title case, bold and large, and keeps the book's fingerprint" {
+    let raw = "<html><body><h2>CHAPTER II</h2><p>Anna Pávlovna’s drawing room was gradually filling.</p></body></html>"
+    let plain = Chapter.parse(raw)?
+    let c = Chapter.parse(raw)?
+    c.open_with_number()
+    assert c.text.len() == plain.text.len()
+    assert c.text[c.runs[c.blocks[0].from].start..c.runs[c.blocks[0].to - 1].end] == "Chapter II"
+    assert c.blocks.len() == plain.blocks.len()
+    assert c.look(0).size == OPENER_TITLE && c.look(0).align == .Left
+    for r in c.blocks[0].from..c.blocks[0].to { assert (c.runs[r].style & BOLD) != 0u8 }
+    assert (c.look(1).sets & LOOK_INDENT) != 0u8 && c.look(1).indent_em == 0.0
+    // Saved places hash the text as the book wrote it, so readers without openers find them.
+    assert c.fingerprint() == plain.fingerprint()
+}
+
+test "a right-to-left title keeps its heading whole" {
+    let raw = "<html><body><h2>Chapter 1. الفصل الأول</h2><p>نص.</p></body></html>"
+    let plain = Chapter.parse(raw)?
+    let c = Chapter.parse(raw)?
+    c.open_with_number()
+    assert c.blocks.len() == plain.blocks.len() && c.looks.len() == plain.looks.len()
 }
 
 test "openers keep the text and every offset, make each title bold and leave other blocks in order" {

@@ -47,6 +47,7 @@ pub struct Chapter {
     pub pictures: Vec<Picture> = [], pub faces: Vec<FontFace> = [], pub face_map: Vec<u8> = [], pub looks: Vec<Look> = [], pub rubies: Vec<Ruby> = [],
     pub overrides: Vec<Override> = [],
     pub tables: Vec<Table> = [], pub table_cells: Vec<TableCell> = [],
+    pub recased: Vec<Recase> = [],
 }
 
 /// The look of block `i`: a block's `look` is 0 for the reader's own layout, or else a place in `looks` + 1.

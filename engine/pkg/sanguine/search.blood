@@ -15,11 +15,11 @@ pub fn Book.locate(book: Book, spine: u64, fragment: str) -> Located needs { Ent
         offset = span.start
         if offset == c.text.len() {
             let .Some((i, next)) = after_anchor(book, mut sheets, spine)? else { fail Unresolved { reason: "no text after the anchor" } }
-            return Located { at: Location { spine: i, offset: 0 }, chapter_bytes: next.text.len(), digest: fingerprint(next.text) }
+            return Located { at: Location { spine: i, offset: 0 }, chapter_bytes: next.text.len(), digest: next.fingerprint() }
         }
     }
     if offset >= c.text.len() || !c.text.is_char_boundary(offset) { fail Unresolved { reason: "no text at the requested place" } }
-    Located { at: Location { spine, offset }, chapter_bytes: c.text.len(), digest: fingerprint(c.text) }
+    Located { at: Location { spine, offset }, chapter_bytes: c.text.len(), digest: c.fingerprint() }
 }
 
 pub const SEARCH_HITS: u64 = 60
@@ -162,7 +162,7 @@ pub fn Book.search(book: Book, query: str, exact: bool, only: Option<u64>, limit
                 }
                 let point = Location { spine, offset: start }
                 if result.hits.len() == limit { result.next = .Some(point); return result }
-                if digest.is_empty() { digest = fingerprint(text) }
+                if digest.is_empty() { digest = c.fingerprint() }
                 let left = text.floor_char_boundary(start - std.num.min(start - lo, 60u64))
                 let right = text.floor_char_boundary(std.num.min(end + 60, hi))
                 let quote = text[start..end].clone()
