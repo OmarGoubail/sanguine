@@ -27,7 +27,6 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
         "sync" | "connect" => {
             // Only a new paired identity can switch libraries. A restore of
             // the same library still needs its old bases for conflict checks.
-            let switched = false
             if a.device_id != "" && device != log.device && log.device != "" {
                 let library = ""
                 if can_sync {
@@ -43,23 +42,19 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
                         let saved = store_optional("$root/blood-access/sync-$library.json") ?? fail sync_bad()
                         if saved is .Some(raw) { log = sync_log(raw)?; if log.library != library { fail sync_bad() } }
                     }
-                    for i in 0..db.books.len() { db.books[i].serverID = 0 }
-                    switched = true
+                    // The new catalog may be empty. Its progress IDs are unknown
+                    // until each edition appears, so remember positions by digest.
+                    for i in 0..db.books.len() {
+                        db.books[i].serverID = 0
+                        if db.books[i].progress != "" { log.prior.insert(db.books[i].digest.clone(),true) }
+                    }
+                    for h in db.highlights { log.prior.insert("annotation:${std.text.ascii_lower_str(h.id)}",true) }
+                    for key in log.base.keys_view() { if key.starts_with("annotation:") { log.prior.insert(key.clone(),true) } }
                 }
             }
             if can_sync { sync_pull(a,mut log)? }
             sync_catalog(a,mut log)?
             log.device = device.clone()
-            if switched && can_sync {
-                // A shared digest does not grant permission to copy a prior
-                // library's private annotations or position to a new server.
-                let items = sync_items(db,log)?
-                for key in items.keys_view() {
-                    if items.get_view(key) is .Some(item) && item.local != (log.base.get(key) ?? SyncHead {}).patch {
-                        log.conflicts.insert(key.clone(),true)
-                    }
-                }
-            }
             if can_sync { "Library refreshed." } else { "Books only. Positions and highlights stay local." }
         },
         "download" => {

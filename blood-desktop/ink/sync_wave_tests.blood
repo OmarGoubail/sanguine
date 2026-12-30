@@ -29,6 +29,82 @@ priv fn sync_test_pair(owner: str, other: str, url: str) -> str
 }
 
 @timeout(ms: 45000)
+test "sync protects prior reading data when the new library adds the edition later" {
+    provide { std.sys.Host } {
+        let bin = std.sys.Env.var("SANGUINE_TEST_SERVER") ?? return
+        assert bin.starts_with("/") && (std.sys.Env.var("SANGUINE_SERVER_CONFIG") ?? "") == ""
+        let epub = std.sys.Env.var("SANGUINE_TEST_EPUB") ?? ""
+        assert epub.starts_with("/")
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let reader = "$root/reader"
+        store_private_dir(reader)?
+        let refresh = SyncRequest { op: "sync" }
+        for name in ["a","b"] {
+            let port = {
+                let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions {})?
+                defer { std.sys.Net.close(move socket) ?? () }
+                std.sys.Net.local_port(socket)?
+            }
+            let url = "http://127.0.0.1:$port"
+            let token = sync_new_id()?
+            let owner = "$root/$name"
+            store_private_dir(owner)?
+            store_private_dir("$owner/blood-access")?
+            sync_write("$owner/token",token)?
+            sync_write("$owner/blood-access/server.json","{\"url\":\"$url\",\"tokenFile\":${std.json.encode("$owner/token")}}")?
+            let cmd = std.sys.command(bin)
+            cmd.timeout_ns = 30000000000
+            cmd.env = .Some(["SANGUINE_DATA=$owner/data","SANGUINE_TOKEN=$token","SANGUINE_ADDR=127.0.0.1","SANGUINE_PORT=$port"])
+            if name == "b" {
+                cmd.args = ["serve"]
+                let empty = sync_test_start(cmd,port)?
+                defer empty.abort()
+                let _ = sync_test_pair(owner,reader,url)?
+                let _ = sync_run(reader,refresh)?
+                assert sync_log(store_load(reader)?.sync)?.books.is_empty()
+            }
+            cmd.args = ["import",epub.clone()]
+            let _ = std.sys.Process.run(cmd)?
+            cmd.args = ["serve"]
+            let child = sync_test_start(cmd,port)?
+            defer child.abort()
+            if name == "a" {
+                let _ = sync_test_pair(owner,reader,url)?
+                let catalog = sync_run(reader,refresh)?
+                let _ = sync_run(reader,catalog.rows[0].action)?
+                let db = store_load(reader)?
+                let d = db.books[0].digest.clone()
+                db.books[0].progress = "private page"; db.books[0].percentage = 0.2
+                let mark = Mark { digest: d.clone(), id: sync_new_id()?, quote: "Private passage", start: "sanguine:1:0:1:$d", end: "sanguine:1:0:8:$d" }
+                db.highlights.push(mark.clone())
+                store_save(reader,mut db)?
+                let _ = sync_run(reader,refresh)?
+                db = store_load(reader)?
+                assert sync_log(db.sync)?.heads.len() == 2
+                db.highlights.push(Mark { id: sync_new_id()?, quote: "Queued for A", ..mark })
+                store_save(reader,mut db)?
+                let _ = sync_run(reader,SyncRequest { op: "disconnect" })?
+            } else {
+                let _ = sync_run(reader,refresh)?
+                let choices = sync_run(reader,refresh)?
+                let remote = SyncLog {}
+                sync_pull(sync_owner(owner)?,mut remote)?
+                assert remote.heads.is_empty() && choices.rows.len() == 7
+                assert store_load(reader)?.highlights.len() == 2
+                for row in choices.rows {
+                    if row.action.value == "local" && row.action.id.starts_with("progress:") { let _ = sync_run(reader,row.action)? }
+                }
+                let _ = sync_run(reader,refresh)?
+                sync_pull(sync_owner(owner)?,mut remote)?
+                assert remote.heads.len() == 1 && remote.heads.contains("progress:${sync_log(store_load(reader)?.sync)?.books[0].progressID}")
+            }
+        }
+    }
+}
+
+@timeout(ms: 45000)
 test "sync Wave 3 pairs readers, restores a backup and protects newer local edits" {
     provide { std.sys.Host } {
         let bin = std.sys.Env.var("SANGUINE_TEST_SERVER") ?? return

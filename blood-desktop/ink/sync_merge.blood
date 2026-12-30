@@ -2,7 +2,7 @@ namespace ink
 
 // The saved book and mark records are the offline queue. Pending contains
 // only operations checkpointed for delivery, not a second copy of every turn.
-struct SyncItem { book: u64, record: u64, local: str = "null", skipped: bool = false }
+struct SyncItem { book: u64, record: u64, local: str = "null", skipped: bool = false, unsupported: bool = false }
 
 fn sync_new_id() -> str needs { std.sys.Random } fails { SyncError } {
     let id = uuid()
@@ -74,6 +74,13 @@ fn sync_items(db: Library, log: SyncLog) -> Map<str,SyncItem> fails { SyncError 
         if items.get_view(key) is .Some(item) {
             if log.books[item.book].edition != edition { fail sync_bad() }
         } else if key.starts_with("annotation:") && editions.lookup(edition) is .Some(item) { items.insert(key.clone(),move item) }
+        if key.starts_with("annotation:") && log.heads.get_view(key) is .Some(h) && h.patch != "null" {
+            let valid = try { sync_valid(std.json.decode<SyncHighlight>(h.patch)?) } catch { _ => false }
+            if !valid && items.remove(key) is .Some(item) {
+                item.unsupported = true
+                items.insert(key.clone(),move item)
+            }
+        }
     }
     items
 }
@@ -143,7 +150,7 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
     for key in items.keys_view() {
         if req.op == "resolve" && req.id != key { continue }
         let item = items.get(key) ?? fail sync_bad()
-        if item.skipped { continue }
+        if item.skipped || item.unsupported { continue }
         let b = log.books[item.book]
         if req.op == "download" && (req.id != "${b.id}" || log.pending.contains(key)) { continue }
         db.books[item.record].serverID = b.id
@@ -153,17 +160,26 @@ fn sync_merge(mut db: Library, mut log: SyncLog, req: SyncRequest) needs { std.s
         let id = parts[1].clone()
         let base = log.base.get(key) ?? SyncHead {}
         let remote = log.heads.get(key) ?? SyncHead {}
-        if kind == "annotation" && remote.patch != "null" {
-            let valid = try { sync_valid(std.json.decode<SyncHighlight>(remote.patch)?) } catch { _ => false }
-            if !valid {
-                if item.local != "null" || base.revision != 0 { fail sync_error("Unsupported highlight locator. Both versions were kept.") }
-                continue
-            }
-        }
         let pending = log.pending.remove(key)
         let local_changed = item.local != base.patch
         let changed = remote.patch != base.patch
         let same = remote.patch == item.local
+        let prior = if kind == "progress" { b.digest.clone() } else { key.clone() }
+        if log.prior.contains(prior) {
+            // A legacy journal note can become an upload even if the highlight
+            // itself is identical. Decide before promoting it or sending a retry.
+            let note = kind == "annotation" && legacy.contains(id)
+            if req.op != "resolve" && (note || local_changed && !same) {
+                log.conflicts.insert(key.clone(),true)
+                continue
+            }
+            if req.op == "resolve" && req.value == "server" && note && remote.patch != "null" {
+                sync_adopt(mut db,item,kind,id,"null")?
+                let _ = legacy.remove(id)
+                same = false
+            }
+            let _ = log.prior.remove(prior)
+        }
         let opened = kind == "progress" && req.opened == b.digest
         let deleted = remote.revision != 0 && remote.patch == "null"
         // Removing the highlight would also hide any unresolved legacy note.

@@ -1,5 +1,30 @@
 namespace ink
 
+test "sync skips unsupported remote locators without sending pending marks or blocking turns" {
+    provide { std.sys.Host } {
+        let d = sync_hash("shared")
+        let p = sync_new_id()?
+        let id = sync_new_id()?
+        let key = "annotation:$id"
+        let log = SyncLog { device: "here", books: [SyncBook { id: 1, uuid: "book", digest: d.clone(), title: "Book", authors: [], size: 1, trashed: false, progressID: p.clone(), edition: "edition" }] }
+        let db = Library { books: [Book { digest: d.clone(), progress: "page 3" }], highlights: [Mark { id: id.clone(), digest: d.clone(), quote: "local", start: "sanguine:1:0:1:$d", end: "sanguine:1:0:6:$d" }] }
+        let req = SyncRequest { op: "sync" }
+        sync_merge(mut db,mut log,req)?
+        let op = log.pending.get(key) ?? fail sync_bad()
+        log.base.insert(key.clone(),SyncHead { revision: 1, edition: "edition", patch: op.patch.clone() })
+        log.heads.insert(key.clone(),SyncHead { revision: 2, edition: "edition", patch: r#"{"quote":"foreign","spine":0,"locator":{"cfi":"epubcfi(/6/2)"}}"# })
+        db.books[0].progress = "page 9"
+        sync_merge(mut db,mut log,req)?
+        assert (log.pending.get("progress:$p") ?? fail sync_bad()).patch.contains("page 9")
+        assert !sync_sendable(log,sync_items(db,log)?,key) && db.highlights[0].quote == "local"
+        assert sync_rows(db,log,req,"")?.message.contains("1 server highlight")
+        let _ = log.heads.remove(key)
+        log.conflicts.insert(key.clone(),true)
+        let message = sync_rows(db,log,req,"")?.message
+        assert message.contains("choices waiting") && !message.contains("unavailable")
+    }
+}
+
 test "sync library joins cached editions by digest and retries without admitting failed downloads" {
     provide { std.sys.Host, SyncChannels } {
         defer SyncBus.stop()

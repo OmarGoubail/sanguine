@@ -114,7 +114,7 @@ fn sync_describe(key: str, patch: str) -> str fails { SyncError } {
 fn sync_sendable(log: SyncLog, items: Map<str,SyncItem>, key: str) -> bool {
     let .Some(p) = log.pending.get_view(key) else { return false }
     let .Some(item) = items.get_view(key) else { return false }
-    !item.skipped && !log.conflicts.contains(key) && p.deviceID == log.device && p.edition == log.books[item.book].edition
+    !item.skipped && !item.unsupported && !log.conflicts.contains(key) && p.deviceID == log.device && p.edition == log.books[item.book].edition
 }
 
 fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncReply fails { SyncError } {
@@ -124,7 +124,7 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
     choices.sort()
     for key in choices {
         let .Some(item) = items.get_view(key) else { continue }
-        if item.skipped { continue }
+        if item.skipped || item.unsupported { continue }
         let h = log.heads.get(key) ?? SyncHead {}
         for side in ["local","server"] {
             let patch = if side == "local" { item.local.clone() } else { h.patch.clone() }
@@ -136,11 +136,14 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
     let waiting = 0u64
     let blocked = 0u64
     let skipped = 0u64
+    let unsupported = 0u64
     for key in log.pending.keys_view() {
+        if items.get_view(key) is .Some(item) && (item.skipped || item.unsupported || log.conflicts.contains(key)) { continue }
         if sync_sendable(log,items,key) { waiting += 1 } else { blocked += 1 }
     }
     for key in items.keys_view() {
         let e = items.get(key) ?? fail sync_bad()
+        if e.unsupported { unsupported += 1; continue }
         if e.skipped { skipped += 1; continue }
         if e.local == "null" && key.starts_with("progress:") { continue }
         if !log.conflicts.contains(key) && !log.pending.contains(key) && e.local != (log.base.get(key) ?? SyncHead {}).patch { waiting += 1 }
@@ -148,6 +151,7 @@ fn sync_rows(db: Library, log: SyncLog, req: SyncRequest, message: str) -> SyncR
     if waiting > 0 { out.message.push(" $waiting changes waiting.") }
     if blocked > 0 { out.message.push(" $blocked changes kept locally. Book or device unavailable.") }
     if skipped > 0 { out.message.push(" $skipped local highlights skipped.") }
+    if unsupported > 0 { out.message.push(" $unsupported server highlights skipped. Unsupported locator.") }
     let filter: Vec<u64> = []
     for c in log.collections {
         if req.id != "" {
