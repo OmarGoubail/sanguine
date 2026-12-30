@@ -60,6 +60,9 @@ fn position(mut s: State) -> bool fails { InkError } {
 fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.Env } fails { InkError } {
     if s.m.note != "" && op != "follow" { s.m.note = ""; return false }
     let old = s.r.pages[0].progress.clone()
+    let words = std.text.split_whitespace(s.r.pages[0].text)
+    let excerpt = ""
+    for k in 0..std.num.min(words.len(),8u64) { if k > 0 { excerpt.push(" ") }; excerpt.push(words[k]) }
     let previous = op == "back" && !s.r.previous.is_empty()
     let turn = op == "back" || op == "next"
     let p = if previous { s.r.at(s.r.previous[s.r.previous.len()-1].clone())? }
@@ -81,6 +84,7 @@ fn navigate(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys
         s.r.previous.clear(); s.overlay = false
         s.r.back = if op == "return" { "" } else { move old }
         s.r.backLabel = s.m.chapter.clone()
+        s.r.backExcerpt = if op == "return" { "" } else { move excerpt }
     }
     s.m.note = ""; s.r.selected = .None; s.r.found = .None
     position(mut s)?

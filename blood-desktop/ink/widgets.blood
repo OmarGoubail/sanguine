@@ -1,0 +1,244 @@
+namespace ink
+
+// Ink components on Blood UI styles. ui.kit draws only its own Dark and Light
+// palettes, so these carry the seven Ink themes through the same primitives:
+// hover, pressed and focus states, shadows, motion and accessibility marks.
+
+@derive(Copy, Eq)
+enum Look { Plain, Primary, Ghost, Nav, Link, Danger }
+
+fn Look.style(look: Look, t: Ink, on: bool) -> ui.Style {
+    let clear = ui.Color.clear()
+    match look {
+        .Primary => ui.Style {
+            bg: .Some(t.accent), hover_bg: .Some(t.text), pressed_bg: .Some(t.text), color: .Some(t.paper),
+            font: sans_strong(13.0), pad: ui.Insets.xy(12.0, 6.0), radius: t.radius, animate: true,
+        },
+        .Ghost => ui.Style {
+            bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
+            pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
+            border_w: 1.0, border: .Some(if on { t.text } else { t.line }), font: sans(13.0),
+            pad: ui.Insets.xy(10.0, 5.0), radius: t.radius,
+        },
+        .Danger => ui.Style {
+            bg: .Some(t.paper), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.accent),
+            border_w: 1.0, border: .Some(t.accent), font: sans_strong(13.0), pad: ui.Insets.xy(10.0, 5.0), radius: t.radius,
+        },
+        .Nav => ui.Style {
+            bg: .Some(if on { t.text } else { clear }), hover_bg: .Some(if on { t.text } else { t.soft }),
+            pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
+            font: sans(13.0), pad: ui.Insets.xy(18.0, 6.0), text_align: .Some(.Left),
+        },
+        .Link => ui.Style {
+            bg: .Some(clear), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.accent),
+            font: sans_strong(13.0), pad: ui.Insets.xy(2.0, 4.0), radius: t.radius,
+        },
+        .Plain => ui.Style {
+            bg: .Some(if on { t.accent } else { clear }), hover_bg: .Some(if on { t.accent } else { t.soft }),
+            pressed_bg: .Some(if on { t.accent } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
+            font: sans(13.0), pad: ui.Insets.xy(10.0, 6.0), radius: t.radius,
+        },
+    }
+}
+
+// A text button. Toggles mark their state for assistive technology.
+fn btn(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, look: Look, on: bool) {
+    v.button_box(key, label, .Hug, .Fixed(30.0), v.style(look.style(t, on)), .Act(command.clone()))
+    if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+}
+
+// A label on a framed plate. Text nodes draw only glyphs, so the frame,
+// fill and padding go on a row around the text.
+fn plate(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: ui.Sizing, st: ui.Style) {
+    let center = st.text_align is .Some(.Center)
+    let frame = ui.Style { font: ui.Font {}, color: .None, text_align: .None, ..st }
+    v.row(key, ui.Box { w, h, align: .Center, justify: if center { .Center } else { .Start }, style: v.style(frame) }) { mut v =>
+        v.text_box("text", label, .Hug, .Hug, v.style(ui.Style { font: st.font, color: st.color }))
+    }
+}
+
+fn btn_off(mut v: ui.View<Msg>, t: Ink, key: str, label: str, look: Look) {
+    plate(mut v, key, label, .Hug, .Fixed(30.0), ui.Style { opacity: 0.42, ..look.style(t, false) })
+    v.describe(ui.DISABLED, label)
+}
+
+// A wide button such as a Done or Cancel in a panel footer.
+fn btn_wide(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, look: Look, enabled: bool) {
+    let st = look.style(t, false)
+    st.text_align = .Some(.Center)
+    if !enabled {
+        plate(mut v, key, label, .Fill, .Fixed(32.0), ui.Style { opacity: 0.42, ..st })
+        v.describe(ui.DISABLED, label)
+        return
+    }
+    v.button_box(key, label, .Fill, .Fixed(32.0), v.style(st), .Act(command.clone()))
+}
+
+// An icon, an optional visible label, and the name assistive technology reads.
+// As in ui.kit.icon_button, a button with invisible text owns the hit target,
+// focus ring and name, and the icon and label sit over it.
+fn icon_btn(mut v: ui.View<Msg>, t: Ink, key: str, symbol: str, label: str, name: str, command: str, on: bool) {
+    let st = Look.Plain.style(t, on)
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed(30.0) }) { mut v =>
+        let action = v.scope_id().child("action")
+        v.button_box("action", name, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), color: .None, pad: ui.Insets.zero(), focus_for: action, ..st }), .Act(command.clone()))
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        v.row("face", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: v.style(ui.Style { pad: st.pad }) }) { mut v =>
+            v.decorative()
+            v.icon("icon", symbol, ui.Size { w: 15.0, h: 15.0 }, ui.IconSpec { weight: 1u8 })
+            if label != "" { text(mut v, "label", label, sans(13.0), if on { t.paper } else { t.text }) }
+        }
+    }
+}
+
+fn text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
+    v.text(key, value, v.style(ui.Style { font, color: .Some(ink) }))
+}
+
+// One line that never wraps. The row clips anything that does not fit.
+fn line_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
+    let w = std.f32.ceil(v.measure_text(value, font)) + 1.0
+    v.row(key, ui.Box { style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.text_box("text", value, .Fixed(w), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+    }
+}
+
+fn heading(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color) {
+    text(mut v, key, value, font, ink)
+    v.describe_heading()
+}
+
+// Monospace capitals, the label style of every Ink section.
+fn caps(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
+    text(mut v, key, value.upper(), mono(11.0), ink)
+}
+
+fn small_caps(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
+    text(mut v, key, value.upper(), mono(10.0), ink)
+}
+
+// The heavy Ink rule: 3 pt, or 1 pt with Fine rules.
+fn rule(mut v: ui.View<Msg>, t: Ink, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(t.rule), style: v.style(ui.Style { bg: .Some(t.text) }) })
+    v.decorative()
+}
+
+fn vrule(mut v: ui.View<Msg>, t: Ink, key: str) {
+    v.rect(key, ui.Box { w: .Fixed(t.rule), h: .Fill, style: v.style(ui.Style { bg: .Some(t.text) }) })
+    v.decorative()
+}
+
+// A hairline in the line colour, for row and section dividers.
+fn hair(mut v: ui.View<Msg>, t: Ink, key: str) {
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line) }) })
+    v.decorative()
+}
+
+fn vhair(mut v: ui.View<Msg>, t: Ink, key: str, h: f32) {
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(t.line) }) })
+    v.decorative()
+}
+
+// A section heading: mono capitals over a hairline, with an optional count.
+fn section(mut v: ui.View<Msg>, t: Ink, key: str, title: str, count: str) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            caps(mut v, "title", title, t.text)
+            v.describe_heading()
+            if count != "" { caps(mut v, "count", count, t.muted) }
+        }
+        hair(mut v, t, "line")
+    }
+}
+
+// A keyboard hint such as ⌘O.
+fn kbd(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
+    plate(mut v, key, label, .Hug, .Hug, ui.Style {
+        font: mono(10.5), color: .Some(t.muted), bg: .Some(t.paper), border_w: 1.0, border: .Some(t.line),
+        pad: ui.Insets { left: 4.0, right: 4.0, top: 0.0, bottom: 1.0 }, radius: t.radius,
+    })
+    v.decorative()
+}
+
+// A scope chip: THIS BOOK in accent, ALL BOOKS and THIS DEVICE muted.
+fn scope_chip(mut v: ui.View<Msg>, t: Ink, key: str, label: str, book: bool) {
+    let ink = if book { t.accent } else { t.muted }
+    plate(mut v, key, label.upper(), .Hug, .Hug, ui.Style {
+        font: mono(9.5), color: .Some(ink), border_w: 1.0, border: .Some(if book { t.accent } else { t.line }),
+        pad: ui.Insets.xy(5.0, 1.0), radius: t.radius,
+    })
+}
+
+fn badge(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
+    plate(mut v, key, label.upper(), .Hug, .Hug, ui.Style {
+        font: mono(10.0), color: .Some(t.paper), bg: .Some(t.accent), pad: ui.Insets.xy(5.0, 1.0), radius: t.radius,
+    })
+}
+
+// A segmented control: 1.5 pt ink frame, the chosen option inverted.
+fn seg(mut v: ui.View<Msg>, t: Ink, key: str, labels: Vec<str>, commands: Vec<str>, current: str, enabled: bool) {
+    let frame = v.style(ui.Style { border_w: 1.5, border: .Some(t.text), radius: t.radius, opacity: if enabled { 1.0 } else { 0.45 }, clip_children: true })
+    v.row(key, ui.Box { w: .Hug, style: frame, pad: ui.Insets.all(1.5) }) { mut v =>
+        for i in 0..labels.len() {
+            if i > 0 { v.rect("sep$i", ui.Box { w: .Fixed(1.0), h: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(t.text) }) }); v.decorative() }
+            let on = labels[i] == current
+            let on_style = ui.Style {
+                bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
+                pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
+                font: sans(13.0), pad: ui.Insets.xy(11.0, 4.0), text_align: .Some(.Center), animate: true,
+            }
+            let st = v.style(on_style)
+            if enabled && !on && commands[i] != "" {
+                v.button_box("option$i", labels[i], .Hug, .Fixed(28.0), st, .Act(commands[i].clone()))
+                v.describe(ui.SELECTABLE, "")
+            } else {
+                plate(mut v, "option$i", labels[i], .Hug, .Fixed(28.0), on_style)
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else if enabled { ui.SELECTABLE } else { ui.DISABLED }, labels[i])
+            }
+        }
+    }
+}
+
+// A filter chip with a hairline frame. The chosen chip is inverted.
+fn chip(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, on: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
+        pressed_bg: .Some(if on { t.text } else { t.press }), color: .Some(if on { t.paper } else { t.text }),
+        border_w: 1.0, border: .Some(if on { t.text } else { t.line }), font: sans(13.0),
+        pad: ui.Insets.xy(10.0, 3.0), radius: t.radius,
+    })
+    v.button_box(key, label, .Hug, .Fixed(26.0), st, .Act(command.clone()))
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+// A meter: a hairline-framed bar with an ink fill.
+fn meter(mut v: ui.View<Msg>, t: Ink, key: str, fraction: f64, width: f32) {
+    let f = std.num.max(0.0, std.num.min(1.0, fraction)).to_f32()
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(6.0), style: v.style(ui.Style { border_w: 1.0, border: .Some(t.text), bg: .Some(t.paper) }), pad: ui.Insets.all(1.0) }) { mut v =>
+        if f > 0.0 { v.rect("fill", ui.Box { w: .Fixed((width - 2.0) * f), h: .Fill, style: v.style(ui.Style { bg: .Some(t.text) }) }) }
+    }
+    v.describe_u64(0u8, (f * 100.0 + 0.5).to_u64())
+}
+
+// A text field: hairline frame and a 2 pt ink underline, accent caret.
+fn field(mut v: ui.View<Msg>, t: Ink, key: str, hint: str, value: str, second: bool) {
+    v.col(key, ui.Box {}) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(t.paper), color: .Some(t.text), border: .Some(t.line), border_w: 1.0, radius: t.radius,
+            pad: ui.Insets.xy(9.0, 3.0), caret_ink: .Some(t.accent), font: sans(13.0),
+        })
+        if second { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Extra(move x)) }
+        else { v.field("input", hint, value, ui.FieldSpec { style, h: .Fixed(32.0) }, |move x| .Edit(move x)) }
+        v.rect("underline", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(t.text) }) })
+        v.decorative()
+    }
+}
+
+// Floating surfaces: panels, cards and toasts lift off the page with a shadow.
+fn float_style(t: Ink, border: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(t.paper), border_w: border, border: .Some(t.text), radius: t.radius,
+        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.19, overlay: true, blocks_input: false,
+        fade_enter: true, fade_exit: true, enter_dy: 6.0,
+    }
+}

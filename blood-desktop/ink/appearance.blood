@@ -5,17 +5,25 @@ fn Settings.style(p: Settings, digest: str) -> Typography {
     for item in p.overrides { if item.digest == digest { return item.style.clone() } }
     p.defaults.clone()
 }
-fn State.sidebar(s: State) -> bool {
+// The sidebar stays open while a panel floats over the page. It opens over
+// the page in a narrow window or in Quiet, so the page keeps its layout.
+fn State.inline_sidebar(s: State) -> bool {
     let p = s.preferences()
-    s.r.digest != "" && (s.m.panel == "" || s.m.panel == "Appearance") && ((s.width >= 900 && !p.hidden && !p.quiet) || s.overlay)
+    s.r.digest != "" && s.width >= NARROW_WINDOW && !p.hidden && !p.quiet
 }
+fn State.sidebar(s: State) -> bool { s.inline_sidebar() || (s.r.digest != "" && s.overlay) }
+
+// The page gets what the header, footer, Back strip and inline sidebar leave.
+// Panels, notices and the Quiet peek float over it and never change it.
 fn State.geometry(s: State) -> Layout {
     let p = s.preferences()
     let t = p.style(s.r.digest)
+    let rule: u64 = if p.fine { 1 } else { 3 }
     let w = std.num.max(s.width, 680u64)
     let h = std.num.max(s.height, 480u64)
-    if !p.quiet || s.peek { h -= 88 } else if s.m.notice != "" { h -= 36 }
-    if s.sidebar() { w -= 282 } else if s.m.panel != "" && s.m.panel != "Appearance" { w -= 360 }
+    if !p.quiet { h -= (READER_HEADER + READER_FOOTER).to_u64() + 2*rule }
+    if s.r.back != "" { h -= BACK_STRIP.to_u64() }
+    if s.inline_sidebar() { w -= READER_SIDEBAR.to_u64() + rule }
     let cols = 1u64
     if t.flow == "Flip" && ((t.columns == "Auto" && w >= 45*t.size+128) || (t.columns == "Two" && w >= 720)) { cols = 2 }
     Layout { w: 2*std.num.min(1050u64,w/cols), h: 2*std.num.min(1900u64,h), cols, style: move t }
@@ -66,21 +74,6 @@ fn appearance(mut s: State, op: str, arg: str) -> bool {
     true
 }
 
-fn appearance_controls(p: Settings, digest: str) -> Vec<Vec<str>> {
-    let t = p.style(digest)
-    let heading = if digest == "" { "DEFAULT TYPE" } else { "THIS BOOK" }
-    [[heading], ["${t.size} pt", "−", "size -", "+", "size +"],
-     [t.family, "Literata", "font Literata", "Fira Sans", "font Fira Sans"],
-     [t.columns, "Auto", "columns Auto", "One", "columns One", "Two", "columns Two"],
-     [t.flow, "Flip / Scroll", "flow"], [t.spacing, "Tight", "spacing Tight", "Normal", "spacing Normal", "Loose", "spacing Loose"],
-     [t.margins, "Small", "margins Small", "Normal", "margins Normal", "Large", "margins Large"],
-     [t.align, "Left", "align Left", "Justified", "align Justified"], ["", "Reset book", "reset", "Make default", "default"],
-     ["ALL BOOKS"], [p.theme.clone(), "Blood", "theme Blood", "Ink", "theme Ink", "Linen", "theme Linen"],
-     [p.theme.clone(), "Sage", "theme Sage", "Slate", "theme Slate", "Ember", "theme Ember", "Night", "theme Night"],
-     ["", "Contrast", "contrast", "Rules", "rules", "Corners", "corners"], ["", "Reset appearance", "resetAppearance"],
-     ["THIS DEVICE"], ["", "Quiet", "quiet", "Sidebar", "sidebar"]]
-}
-
 fn mix_rgb(a: u32, b: u32, n: u32) -> u32 {
     let c = 0u32
     for k in 0..3 {
@@ -91,12 +84,7 @@ fn mix_rgb(a: u32, b: u32, n: u32) -> u32 {
     c
 }
 fn Settings.palette(p: Settings) -> Vec<u32> {
-    let colors: Vec<u32> = match p.theme {
-        "Ink" => [0xffffff,0x101010,0x101010], "Linen" => [0xf6e7c9,0x392416,0x392416],
-        "Sage" => [0xd8e6d7,0x142f28,0x142f28], "Slate" => [0xdfe8f5,0x152d50,0x152d50],
-        "Ember" => [0x311a19,0xffd6b6,0xffd6b6], "Night" => [0x111519,0xe0e5ea,0xe0e5ea],
-        _ => [0xfff8f0,0x261518,0x991b32],
-    }
+    let colors = theme_colors(p.theme)
     if p.soft { colors[1] = mix_rgb(colors[1],colors[0],51) }
     move colors
 }

@@ -122,6 +122,7 @@ fn action(mut s: State, op: str, arg: str) -> bool needs { std.sys.Fs, std.sys.C
         },
         "sort" => { s.db.settings.sort = arg.clone(); return true },
         "filter" => s.filter = s.m.input.clone(),
+        "dismiss" => s.m.notice = "",
         "panel" => {
             s.m.input = ""; s.m.extra = ""
             if arg == "Thought" { return journal_action(mut s,op,arg)? }

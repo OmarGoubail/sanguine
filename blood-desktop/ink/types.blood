@@ -52,5 +52,5 @@ struct State {
     covers: Vec<ui.ImageId> = [], jackets: Vec<str> = [], focus_search: bool = false,
     qr: ui.ImageId = ui.ImageId.none(), qr_size: f32 = 0.0,
     images: Vec<ui.ImageId> = [], pending: Vec<str> = [],
-    x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780,
+    x: i32 = 0, y: i32 = 0, width: u64 = 1120, height: u64 = 780, ui: Chrome = Chrome {},
 }

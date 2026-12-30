@@ -1,99 +1,380 @@
 namespace ink
 
+// Header buttons with their tooltips, keyed as the header row declares them.
+const HEADER_TIPS: [str; 16] = [
+    "library", "Library (Esc)", "Contents", "Contents (C)", "Highlights", "Highlights (H)", "Search", "Search this book (⌘F or /)",
+    "thought", "Add a thought to your journal (J)", "aa", "Appearance (T)", "sidebar", "Sidebar (S)", "quiet", "Quiet: hide header and footer (Q)",
+]
+
+fn header_id(key: str) -> ui.Id { ui.key("root").child("reader").child("header").child(key) }
+fn search_input_id(s: State) -> ui.Id {
+    let body = ui.key("root").child("reader").child("body")
+    let side = if s.inline_sidebar() { body.child("main").child("side") } else { body.child("side") }
+    side.child("sidebar").child("search").child("field").child("input")
+}
+fn page_id(i: u64) -> ui.Id { ui.key("root").child("reader").child("body").child("main").child("stage").child("pages").child("page$i") }
+
+fn author_of(s: State) -> str {
+    for b in s.db.books { if b.digest == s.r.digest { return b.author.clone() } }
+    ""
+}
+
 fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
-    if m.header {
-        v.row("header", ui.Box { h: .Fixed(46.0), pad: ui.Insets.xy(10.0, 0.0), gap: 4.0, align: .Center }) { mut v =>
-            button(mut v, t, "‹ Library", "library", false)
-            button(mut v, t, "Sidebar", "sidebar", m.sidebar)
-            v.space()
-            v.text("book", m.title, v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_USER), color: .Some(t.text) }))
-            v.space()
-            button(mut v, t, "Thought", "panel Thought", false)
-            button(mut v, t, "Aa", "appearance", m.panel == "Appearance")
-            button(mut v, t, "Quiet", "quiet", false)
-        }
-        line(mut v, t, "top", false)
-    }
-    v.row("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        if m.sidebar {
-            v.col("sidebar", ui.Box { w: .Fixed(279.0), h: .Fill }) { mut v =>
-                v.row("tabs", ui.Box { h: .Fixed(43.0), justify: .Center, align: .Center }) { mut v =>
-                    for tab in ["Contents", "Highlights", "Search"] { button(mut v, t, tab, "tab $tab", m.tab == tab) }
+    let quiet = s.preferences().quiet
+    v.col("reader", ui.Box { h: .Fill }) { mut v =>
+        if m.header && !quiet { header(mut v, t, s); rule(mut v, t, "top") }
+        v.stack("body", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("main", ui.Box { h: .Fill }) { mut v =>
+                if s.inline_sidebar() { v.row("side", ui.Box { w: .Hug, h: .Fill }) { mut v => sidebar(mut v, t, s) }; vrule(mut v, t, "spine") }
+                stage(mut v, t, s)
+            }
+            if m.sidebar && !s.inline_sidebar() {
+                v.rect("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.text.with_alpha(0.18)), overlay: true, blocks_input: false, fade_enter: true, fade_exit: true }) })
+                v.on_click(.Act("sidebar"))
+                v.describe(0u8, "Close the sidebar")
+                v.row("side", ui.Box { w: .Hug, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.paper), shadow_blur: 28.0, shadow_dy: 0.0, shadow_alpha: 0.19, fade_enter: true, fade_exit: true }) }) { mut v =>
+                    sidebar(mut v, t, s)
+                    vrule(mut v, t, "spine")
                 }
-                line(mut v, t, "rule", false)
-                if m.tab == "Search" {
-                    v.col("search", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
-                        field(mut v, t, m, m.hint, false)
-                        v.row("actions", ui.Box { gap: 4.0 }) { mut v =>
-                            button(mut v, t, "Find", "find", true)
-                            button(mut v, t, "Exact", "exact", m.exact)
-                        }
+            }
+            if quiet && s.peek {
+                v.col("peek", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.paper), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.13, fade_enter: true, fade_exit: true }) }) { mut v =>
+                    header(mut v, t, s); rule(mut v, t, "top")
+                }
+            }
+            floats(mut v, t, s)
+            if m.panel == "Appearance" {
+                v.row("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_panel(mut v, t, s) }
+            } else if m.panel != "" {
+                v.row("panel", ui.Box { h: .Fill, justify: .End }) { mut v => panel(mut v, t, m, true) }
+            }
+        }
+        if s.r.back != "" { back_strip(mut v, t, s) }
+        if m.header && !quiet { rule(mut v, t, "bottom"); footer(mut v, t, s) }
+    }
+}
+
+fn header(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let tab = if m.sidebar { m.tab.clone() } else { "" }
+    let narrow = s.width < 820
+    v.row("header", ui.Box { h: .Fixed(READER_HEADER), pad: ui.Insets.xy(8.0, 0.0), gap: 2.0, align: .Center }) { mut v =>
+        icon_btn(mut v, t, "library", "arrow.left", if narrow { "" } else { "Library" }, "Library", "library", false)
+        vhair(mut v, t, "sep", 20.0)
+        for name in ["Contents", "Highlights", "Search"] { btn(mut v, t, name, name, "tab $name", .Plain, tab == name) }
+        v.row("title", ui.Box { h: .Fixed(30.0), justify: .Center, align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text_box("book", m.title, .Hug, .Hug, v.style(ui.Style { font: serif_bold(15.0, 1.2), color: .Some(t.text) }))
+            let author = author_of(s)
+            if author != "" && !narrow { v.text_box("author", "· $author", .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.muted) })) }
+        }
+        btn(mut v, t, "thought", "Thought", "panel Thought", .Plain, m.panel == "Thought")
+        v.button_box("aa", "Aa", .Hug, .Fixed(30.0), v.style(ui.Style { font: serif_bold(15.0, 1.2), ..Look.Plain.style(t, m.panel == "Appearance") }), .Act("appearance"))
+        v.describe(if m.panel == "Appearance" { ui.SELECTABLE | ui.SELECTED } else { 0u8 }, "Appearance")
+        vhair(mut v, t, "sep2", 20.0)
+        btn(mut v, t, "sidebar", "Sidebar", "sidebar", .Plain, m.sidebar)
+        btn(mut v, t, "quiet", "Quiet", "quiet", .Plain, s.preferences().quiet)
+    }
+}
+
+fn sidebar(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    v.col("sidebar", ui.Box { w: .Fixed(READER_SIDEBAR), h: .Fill, style: v.style(ui.Style { bg: .Some(t.paper) }) }) { mut v =>
+        v.row("tabs", ui.Box { h: .Fixed(38.0) }) { mut v =>
+            for name in ["Contents", "Highlights", "Search"] {
+                let on = m.tab == name
+                let st = v.style(ui.Style {
+                    bg: .Some(if on { t.text } else { t.paper }), hover_bg: .Some(if on { t.text } else { t.soft }),
+                    pressed_bg: .Some(if on { t.text } else { t.press }), animate: true,
+                })
+                v.row(name, ui.Box { h: .Fixed(38.0), align: .Center, justify: .Center, style: st }) { mut v =>
+                    v.on_click(.Act("tab $name"))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+                    text(mut v, "label", name.upper(), mono(11.0), if on { t.paper } else { t.text })
+                }
+            }
+        }
+        rule(mut v, t, "rule")
+        if m.tab == "Search" { search_pane(mut v, t, s) }
+        else if m.tab == "Highlights" { highlights_pane(mut v, t, s) }
+        else { contents_pane(mut v, t, s) }
+    }
+}
+
+fn contents_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let toc = s.r.toc
+    v.scroll("Contents", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 20.0 } }) { mut v =>
+        if toc.is_empty() { v.col("none", ui.Box { pad: ui.Insets.xy(18.0, 12.0) }) { mut v => text(mut v, "empty", "This book has no table of contents.", sans(13.0), t.muted) } }
+        for i in 0..toc.len() {
+            let h = toc[i]
+            let current = s.r.current == i.to_i64()
+            let jumpable = h.spine >= 0
+            let st = v.style(ui.Style { hover_bg: if jumpable { .Some(t.soft) } else { .None }, pressed_bg: if jumpable { .Some(t.press) } else { .None } })
+            v.row_ix(i, ui.Box { style: st }) { mut v =>
+                if jumpable { v.on_click(.Act("jump $i")) }
+                if current { v.rect("here", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent) }) }); v.decorative() }
+                let indent = 12.0 * std.num.min(h.depth, 4u64).to_f32()
+                v.col("label", ui.Box { gap: 1.0, pad: ui.Insets { left: (if current { 14.0 } else { 18.0 }) + indent, right: 16.0, top: 7.0, bottom: 7.0 } }) { mut v =>
+                    text(mut v, "name", h.label, if current { sans_strong(13.0) } else { sans(13.0) }, if jumpable { t.text } else { t.muted })
+                    if current { small_caps(mut v, "here", "You are here", t.accent) }
+                }
+                if current { v.describe(ui.SELECTED, h.label) }
+            }
+        }
+    }
+}
+
+fn highlights_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
+    v.scroll("Highlights", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 4.0, bottom: 20.0 } }) { mut v =>
+        let n = 0u64
+        for h in s.db.highlights {
+            if h.digest != s.r.digest { continue }
+            let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) })
+            v.col_ix(n, ui.Box { style: st }) { mut v =>
+                v.on_click(.Act("mark ${h.id}"))
+                v.describe(0u8, "${h.color} highlight: ${h.quote}")
+                v.row("card", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 9.0) }) { mut v =>
+                    v.rect("swatch", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(color(highlight_rgb(h.color))) }) })
+                    v.col("text", ui.Box { gap: 3.0, max_h: 70.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        text(mut v, "quote", h.quote, serif(14.0, 1.5), t.text)
                     }
                 }
-                v.scroll(m.tab, ui.Box { h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
-                    entries(mut v, t, m)
-                    if m.rows.len() == 0 { label(mut v, "empty", "No ${m.tab.lower()} entries", t.muted) }
-                }
+                hair(mut v, t, "line")
             }
-            line(mut v, t, "spine", true)
+            n += 1
         }
-        v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if m.selection != "" {
-                v.row("selection", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style { overlay: true, bg: .Some(t.soft) }) }) { mut v =>
-                    for c in ["yellow", "green", "blue", "red", "purple"] { button(mut v, t, c, "color $c", false) }
-                    button(mut v, t, "Copy", "copy", false)
-                    if m.picked { button(mut v, t, "Remove", "color remove", false) }
-                    button(mut v, t, "×", "escape", false)
-                }
-            } else if m.note != "" {
-                v.col("note", ui.Box { pad: ui.Insets.all(14.0), style: v.style(ui.Style { overlay: true, bg: .Some(t.soft) }) }) { mut v =>
-                    v.text_box("text", m.note, .Fill, .Fixed(90.0), v.style(ui.Style { color: .Some(t.text) }))
-                    v.row("actions", ui.Box {}) { mut v => button(mut v,t,"Go to note","follow",true); button(mut v,t,"Close","escape",false) }
-                }
-            }
-            v.row("pages", ui.Box { h: .Fill, justify: .Center }) { mut v =>
-                for i in 0..m.texts.len() {
-                    v.image("page$i", ui.Size { w: m.pw.to_f32() / 2.0, h: m.ph.to_f32() / 2.0 }, s.images[i])
-                    v.describe(0u8, m.texts[i])
-                    v.on_input(|move e| match e.kind {
-                        .Down { .. } => .Send(.Down(e.x.to_i32(), e.y.to_i32())),
-                        .Up { .. } => .Send(.Up(i, e.x.to_i32(), e.y.to_i32())),
-                        .Wheel { dy, .. } => .Send(.Act("wheel ${dy.to_i32()}")),
-                        _ => .Pass,
-                    })
-                }
-            }
-            if m.panel == "Appearance" {
-                v.row("preview",ui.Box { h: .Fill, justify: .End }) { mut v =>
-                    line(mut v,t,"right",true); panel(mut v,t,m)
-                }
+        if n == 0 {
+            v.col("none", ui.Box { pad: ui.Insets.xy(18.0, 14.0) }) { mut v =>
+                text(mut v, "empty", "No highlights yet. Select text on the page, then pick a colour.", sans(13.0), t.muted)
             }
         }
-        if m.panel != "" && m.panel != "Appearance" { line(mut v,t,"right",true); panel(mut v,t,m) }
     }
-    if m.notice != "" {
-        v.row("notice", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(12.0,0.0), align: .Center, gap: 12.0, style: v.style(ui.Style { bg: .Some(t.accent) }) }) { mut v =>
-            button(mut v,t,"‹","back",false)
-            label(mut v,"message",m.notice,t.paper)
+}
+
+fn search_pane(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let r = s.r
+    v.col("search", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+        field(mut v, t, "field", "Search this book", m.input, false)
+        v.row("options", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            chip(mut v, t, "exact", "Exact words", "exact", m.exact)
             v.space()
-            button(mut v,t,"×","dismiss",false)
-            button(mut v,t,"›","next",false)
-        }
-    } else if m.header {
-        line(mut v,t,"bottom",false)
-        v.row("footer", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(12.0,0.0), align: .Center, gap: 12.0 }) { mut v =>
-            button(mut v,t,"‹","back",false)
-            label(mut v,"chapter",m.chapter,t.text)
-            if m.back != "" && m.note == "" { button(mut v,t,"Return to ${m.back}","return",true); button(mut v,t,"×","stay",false) }
-            let pc = m.progress.to_f32()
-            let tracks = [ui.GridTrack.Fr { n: pc }, ui.GridTrack.Fr { n: 100.0 - pc }]
-            v.grid("meter", ui.Box { h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.soft) }) }, tracks) { mut v =>
-                v.rect("fill", ui.Box { h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.accent) }) })
+            if r.hits.len() > 0 || r.query != "" {
+                let more = if r.cursor != "" { " · more" } else { "" }
+                small_caps(mut v, "count", "${r.hits.len()} match${if r.hits.len() == 1 { "" } else { "es" }}$more", t.muted)
             }
-            if m.page is .Some(page) && s.width > 920 { label(mut v,"page",page,t.muted) }
-            label(mut v,"percent","${m.progress}%",t.accent)
-            button(mut v,t,"›","next",false)
         }
     }
+    hair(mut v, t, "line")
+    v.scroll("Search", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 20.0 } }) { mut v =>
+        if r.hits.is_empty() {
+            v.col("none", ui.Box { pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
+                text(mut v, "hint", if r.query == "" { "Type two letters or more. Picking a result sets a Back to point." } else { "No matches." }, sans(12.5), t.muted)
+            }
+        }
+        for i in 0..r.hits.len() {
+            let h = r.hits[i]
+            let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press) })
+            v.col_ix(i, ui.Box { style: st }) { mut v =>
+                v.on_click(.Act("hit $i"))
+                v.describe(0u8, "${h.before}${h.quote}${h.after}")
+                // One line of context around the match, cut at the pane's edge.
+                v.row("text", ui.Box { pad: ui.Insets.xy(16.0, 9.0), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    let before = tail(h.before, 22)
+                    let plain = serif(14.0, 1.45)
+                    let bold = serif_bold(14.0, 1.45)
+                    if before != "" {
+                        let lead = "…$before"
+                        let w = std.f32.ceil(v.measure_text(lead, plain)) + 1.0
+                        v.text_box("before", lead, .Fixed(w), .Hug, v.style(ui.Style { font: plain, color: .Some(t.muted) }))
+                    }
+                    let w = std.f32.ceil(v.measure_text(h.quote, bold)) + 1.0
+                    plate(mut v, "match", h.quote, .Fixed(w + 4.0), .Hug, ui.Style { font: bold, color: .Some(t.text), bg: .Some(t.paper.mix_srgb(t.accent, 0.18)), pad: ui.Insets.xy(2.0, 0.0), radius: t.radius })
+                    let aw = std.f32.ceil(v.measure_text(h.after, plain)) + 1.0
+                    v.text_box("after", h.after, .Fixed(aw), .Hug, v.style(ui.Style { font: plain, color: .Some(t.text) }))
+                }
+                hair(mut v, t, "line")
+            }
+        }
+        if r.cursor != "" { v.col("more", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => btn(mut v, t, "more", "More results", "more", .Ghost, false) } }
+        if r.partial { v.col("partial", ui.Box { pad: ui.Insets.xy(16.0, 6.0) }) { mut v => small_caps(mut v, "note", "Some sections could not be searched", t.accent) } }
+    }
+}
+
+// The last whole words of a string, up to about n bytes.
+fn tail(value: str, n: u64) -> str {
+    let words = std.text.split_whitespace(value)
+    let out = ""
+    let k = words.len()
+    while k > 0 && out.len() + words[k-1].len() < n {
+        out = if out == "" { words[k-1].clone() } else { "${words[k-1]} $out" }
+        k -= 1
+    }
+    if out != "" && value.ends_with(" ") { out.push(" ") }
+    move out
+}
+
+fn stage(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("pages", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            for i in 0..m.texts.len() {
+                v.image("page$i", ui.Size { w: m.pw.to_f32() / 2.0, h: m.ph.to_f32() / 2.0 }, if i < s.images.len() { s.images[i] } else { ui.ImageId.none() })
+                v.describe(0u8, m.texts[i])
+                v.on_input(|move e| match e.kind {
+                    .Down { .. } => .Send(.Down(i, e.x.to_i32(), e.y.to_i32())),
+                    .Up { .. } => .Send(.Up(i, e.x.to_i32(), e.y.to_i32())),
+                    .Wheel { dy, .. } => .Send(.Act("wheel ${dy.to_i32()}")),
+                    _ => .Pass,
+                })
+            }
+        }
+    }
+}
+
+// The selection bar and the note card float beside the text they belong to.
+fn floats(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    if m.selection == "" && m.note == "" { return }
+    let (x, y) = s.float_anchor()
+    if m.selection != "" {
+        let w = if m.picked { 330.0 } else { 260.0 }
+        v.col("selection", ui.Box { pad: ui.Insets { left: std.num.max(8.0, std.num.min(x - w / 2.0, s.width.to_f32() - w - 8.0)), right: 0.0, top: if y >= 60.0 { y - 52.0 } else { y + 36.0 }, bottom: 0.0 } }) { mut v =>
+            v.row("bar", ui.Box { w: .Hug, gap: 2.0, align: .Center, pad: ui.Insets.all(4.0), style: v.style(float_style(t, 1.5)) }) { mut v =>
+                v.describe(0u8, "Highlight")
+                for c in ["yellow", "green", "blue", "red", "purple"] {
+                    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), pad: ui.Insets.all(5.0), radius: t.radius })
+                    v.row(c, ui.Box { w: .Hug, style: st }) { mut v =>
+                        v.on_click(.Act("color $c"))
+                        v.describe(0u8, "Highlight $c")
+                        v.rect("chip", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(color(highlight_rgb(c))), border_w: 1.0, border: .Some(t.text.with_alpha(0.2)) }) })
+                    }
+                }
+                vhair(mut v, t, "sep", 20.0)
+                btn(mut v, t, "copy", "Copy", "copy", .Plain, false)
+                if m.picked { btn(mut v, t, "remove", "Remove", "color remove", .Plain, false) }
+                icon_btn(mut v, t, "close", "xmark", "", "Close", "escape", false)
+            }
+        }
+        return
+    }
+    let w = 340.0
+    v.col("note", ui.Box { pad: ui.Insets { left: std.num.max(8.0, std.num.min(x - w / 2.0, s.width.to_f32() - w - 8.0)), right: 0.0, top: std.num.max(8.0, y + 18.0), bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.xy(14.0, 12.0), style: v.style(float_style(t, 1.5)) }) { mut v =>
+            caps(mut v, "label", "Note", t.accent)
+            v.col("text", ui.Box { max_h: 220.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => text(mut v, "body", m.note, serif(15.0, 1.5), t.text) }
+            v.row("actions", ui.Box { gap: 6.0, justify: .End }) { mut v =>
+                btn(mut v, t, "follow", "Go to note", "follow", .Ghost, false)
+                btn(mut v, t, "close", "Close", "escape", .Primary, false)
+            }
+        }
+    }
+}
+
+// Where the selection or the tapped note sits, in window points.
+fn State.float_anchor(s: State) -> (f32, f32) {
+    let left = if s.inline_sidebar() { READER_SIDEBAR + 3.0 } else { 0.0 }
+    // Floats sit in the body under the header, so y counts from the body's top.
+    let top = 0.0
+    let pages = s.m.texts.len().to_f32() * s.m.pw.to_f32() / 2.0
+    let stage_w = s.width.to_f32() - left
+    let x0 = left + std.num.max(0.0, (stage_w - pages) / 2.0)
+    if s.r.selected is .Some(mark) {
+        for i in 0..s.r.pages.len() {
+            let p = s.r.pages[i]
+            if p.spine != mark.spine { continue }
+            let lo = offset(mark.start)
+            for c in p.cells {
+                if c[1] > lo {
+                    let y = (c[3] - s.r.scroll + i.to_i64() * s.r.advance).to_f32() / 2.0
+                    let x = if s.r.layout.style.flow == "Scroll" { c[2].to_f32() / 2.0 } else { i.to_f32() * s.m.pw.to_f32() / 2.0 + c[2].to_f32() / 2.0 }
+                    return (x0 + x, top + y)
+                }
+            }
+        }
+    }
+    (x0 + s.ui.down_page.to_f32() * s.m.pw.to_f32() / 2.0 + s.x.to_f32(), top + s.y.to_f32())
+}
+
+// "Back to …" keeps the place a jump left, with its first words.
+fn back_strip(mut v: ui.View<Msg>, t: Ink, s: State) {
+    hair(mut v, t, "back-line")
+    v.row("back", ui.Box { h: .Fixed(BACK_STRIP - 1.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 6.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius, clip_children: true })
+        v.row("go", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+            v.on_click(.Act("return"))
+            v.describe(0u8, "Back to ${s.r.backLabel}")
+            text(mut v, "arrow", "↩", sans(13.0), t.accent)
+            v.text_box("label", "Back to", .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.text) }))
+            v.text_box("chapter", s.r.backLabel, .Hug, .Hug, v.style(ui.Style { font: sans_strong(13.0), color: .Some(t.text) }))
+            if s.r.backExcerpt != "" { v.text_box("words", "“${s.r.backExcerpt}…”", .Hug, .Hug, v.style(ui.Style { font: serif_italic(14.0, 1.3), color: .Some(t.muted) })) }
+            v.space()
+            kbd(mut v, t, "key", "⌫")
+        }
+        icon_btn(mut v, t, "stay", "xmark", "", "Discard the Back point", "stay", false)
+    }
+}
+
+// The footer: chapter, the book track with chapter ticks, and pages left.
+fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let m = s.m
+    let track = std.num.max(120.0, (s.width.to_f32() - 28.0 - 32.0) * 0.6)
+    let tracks = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fixed { pt: track }, ui.GridTrack.Fr { n: 1.0 }]
+    v.grid("footer", ui.Box { h: .Fixed(READER_FOOTER), gap: 16.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }, tracks) { mut v =>
+        line_text(mut v, "chapter", m.chapter.upper(), mono(11.0), t.text)
+        let (fraction, ticks) = s.track()
+        v.canvas_static("track", ui.Size { w: track, h: 16.0 }) { mut c =>
+            let line = ui.canvas.StrokeStyle { width: 2.0, ink: t.line }
+            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: track, y: 8.0 }, line)
+            let tick = ui.canvas.StrokeStyle { width: 1.5, ink: t.text }
+            for k in 0..std.num.min(ticks.len(), 200u64) {
+                let x = std.f32.round(ticks[k].to_f32() * track)
+                c.line(ui.canvas.Pt { x, y: 3.0 }, ui.canvas.Pt { x, y: 13.0 }, tick)
+            }
+            let at = fraction.to_f32() * track
+            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: at, y: 8.0 }, ui.canvas.StrokeStyle { width: 4.0, ink: t.text })
+            c.line(ui.canvas.Pt { x: std.num.max(1.5, at), y: 0.0 }, ui.canvas.Pt { x: std.num.max(1.5, at), y: 16.0 }, ui.canvas.StrokeStyle { width: 3.0, ink: t.accent })
+        }
+        v.describe_u64(0u8, (fraction * 100.0 + 0.5).to_u64())
+        v.row("left", ui.Box { justify: .End, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text_box("pages", s.pages_left(), .Hug, .Hug, v.style(ui.Style { font: sans(12.5), color: .Some(t.muted) }))
+        }
+    }
+}
+
+// Where the reader is in the book, and where its chapters start, as fractions.
+fn State.track(s: State) -> (f64, Vec<f64>) {
+    let ticks: Vec<f64> = []
+    let r = s.r
+    if r.pages.is_empty() { return (0.0, ticks) }
+    let page = r.pages[0]
+    if r.total == 0 || page.spine >= r.starts.len() { return (page.percentage, ticks) }
+    let before: Vec<u64> = []
+    let n = 0u64
+    for list in r.starts { before.push(n); n += list.len() }
+    let seen: Vec<i64> = []
+    for h in r.toc {
+        if h.spine <= 0 || h.depth > 0 || seen.contains(h.spine) || h.spine.to_u64() >= before.len() { continue }
+        seen.push(h.spine)
+        ticks.push(before[h.spine.to_u64()].to_f64() / r.total.to_f64())
+    }
+    let pos = offset(page.progress)
+    let at = before[page.spine]
+    for start in r.starts[page.spine] { if start.to_i64() <= pos { at += 1 } }
+    (std.num.min(1.0, std.num.max(0.0, (at.to_f64() - 0.5) / r.total.to_f64())), ticks)
+}
+
+fn State.pages_left(s: State) -> str {
+    let r = s.r
+    if r.pages.is_empty() { return "" }
+    let page = r.pages[0]
+    if r.layout.style.flow == "Scroll" || r.total == 0 || page.spine >= r.starts.len() { return "${s.m.progress}%" }
+    let pos = offset(page.progress)
+    let starts = r.starts[page.spine]
+    let i = 0u64
+    for start in starts { if start.to_i64() <= pos { i += 1 } }
+    let left = if starts.len() > i { starts.len() - i } else { 0 }
+    let shown = std.num.max(1u64, r.layout.cols) - 1
+    left = if left > shown { left - shown } else { 0 }
+    if left == 0 { "Last page of chapter" } else if left == 1 { "1 page left in chapter" } else { "$left pages left in chapter" }
 }

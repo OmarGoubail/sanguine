@@ -15,7 +15,7 @@ struct Page {
 @derive(Eq)
 struct Layout { w: u64 = 0, h: u64 = 0, cols: u64 = 1, style: Typography = Typography {} }
 struct Reader {
-    handle: desk.Desktop = desk.Desktop.open("", ""), digest: str = "", back: str = "", backLabel: str = "", query: str = "", cursor: str = "",
+    handle: desk.Desktop = desk.Desktop.open("", ""), digest: str = "", back: str = "", backLabel: str = "", backExcerpt: str = "", query: str = "", cursor: str = "",
     pages: Vec<Page> = [], toc: Vec<Heading> = [], hits: Vec<Hit> = [], partial: bool = false, layout: Layout = Layout {},
     selected: Option<Mark> = .None, found: Option<Mark> = .None, follow: str = "", current: i64 = -1,
     scroll: i64 = 0, advance: i64 = 0, trim: i64 = 0, previous: Vec<str> = [],

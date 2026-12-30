@@ -4,21 +4,39 @@ extern service Native {
     fn take_drop(mut out: [u8]) -> u64 = "ink_take_drop"
 }
 
-enum Msg { Act(str), Edit(str), Extra(str), Down(i32, i32), Up(u64, i32, i32) }
+enum Msg { Act(str), Edit(str), Extra(str), Down(u64, i32, i32), Up(u64, i32, i32) }
+
+// Window state that only the drawing and the event loop read.
+struct Chrome {
+    demo: bool = false, down_page: u64 = 0,
+    paint_key: str = "", lut_key: str = "", lut: Vec<u32> = [],
+    cover_keys: Vec<str> = [], covers_pending: bool = false,
+    notice: str = "", notice_ns: i64 = 0,
+    hover: ui.Id = ui.Id.none(), hover_ns: i64 = 0, tip: str = "", tip_x: f32 = 0.0, tip_y: f32 = 0.0,
+    dark: u8 = 2, pointer: bool = false,
+}
+
+const NOTICE_NS: i64 = 6000000000
+const TIP_NS: i64 = 600000000
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Act(c) => s.pending.push(move c)
-        .Edit(value) => s.m.input = move value
+        .Edit(value) => {
+            s.m.input = move value
+            // Search and the library filter follow the field as you type.
+            if s.m.reader && s.m.sidebar && s.m.tab == "Search" && s.m.panel == "" && s.m.input.trim().len() >= 2 { s.pending.push("find") }
+            else if !s.m.reader && s.m.panel == "" && shelf(s.m) { s.pending.push("filter") }
+        }
         .Extra(value) => s.m.extra = move value
-        .Down(x,y) => { s.x = x; s.y = y }
+        .Down(i,x,y) => { s.x = x; s.y = y; s.ui.down_page = i }
         .Up(i,x,y) => s.pending.push("pointer $i ${s.x} ${s.y} $x $y")
     }
     move cmds
 }
 
 fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { Native, ui.WindowHost, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, SyncBus, PageCounts } {
-    let vp = w.slab.v.vp()
+    let vp = ui.Scene.vp(w)
     if vp.w.to_u64() != s.width || vp.h.to_u64() != s.height {
         s.width = vp.w.to_u64(); s.height = vp.h.to_u64()
         s.pending.push("resize ${s.width} ${s.height}")
@@ -30,71 +48,166 @@ fn update(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs {
         if Native.take_drop(mut drop.view_of_mut()) == n { s.pending.push("drop ${std.bytes.to_str(drop.view_of()) ?? ""}") }
     }
     if s.pending.is_empty() { s.pending.push("tick") }
+    let changed = false
     if PageCounts.take() is .Some(count) && count.path == store_path(s.root,s.r.digest) && count.layout == s.r.layout {
         s.r.starts = count.starts
         s.r.total = 0
         for starts in s.r.starts { s.r.total += starts.len() }
         refresh_model(mut s)
-        w.invalidate()
+        changed = true
     }
     let commands = move s.pending
     s.pending = []
     for c in commands {
         if !dispatch(mut s,c) { continue }
         refresh_model(mut s)
+        changed = true
         if c == "tab Search" && s.m.sidebar { s.focus_search = true }
-        if s.sync.pairing is .Some(card) && !s.m.reader && s.m.panel == "" && (s.m.screen == "Devices" || s.m.screen == "Server") {
-            if s.qr.is_none() {
-                let (pixels,width) = pairing_pixels(card.payload)
-                if width > 0 {
-                    s.qr = sh.upload_image(pixels.view_of(),width,width)
-                    s.qr_size = width.to_f32()/2.0
-                }
-            }
-        } else if !s.qr.is_none() {
-            sh.release_image(s.qr)
-            s.qr = ui.ImageId.none()
-        }
-        let compare = s.m.panel == "Jacket preview"
-        if !s.m.reader && (s.m.screen == "Reading" || s.m.screen == "Covers" || compare) {
-            let count = if compare { 2u64 } else { s.m.books.len() }
-            for i in 0..count {
-                if i >= 24 { break }
-                if i >= s.covers.len() { s.covers.push(ui.ImageId.none()); s.jackets.push("") }
-                let digest = if !compare { s.m.books[i][2].clone() } else if i == 0 { s.m.original.clone() ?? "" } else { s.m.jacket.clone() ?? "" }
-                let key = "$digest:${s.review.generation}:${s.m.coverRevision}:${s.m.palette[0]}:${s.m.palette[1]}:${s.m.palette[2]}"
-                if key == s.jackets[i] { continue }
-                s.jackets[i] = move key
-                let rgba = review_cover(mut s,digest)
-                if rgba.is_empty() {
-                    let source = if digest.starts_with("original:") { digest[9..].clone() } else { digest.clone() }
-                    rgba = store_cover(s.root,source)
-                }
-                if rgba.len() == 290*408*4 {
-                    s.covers[i] = sh.replace_image(s.covers[i], rgba.view_of(), 290, 408)
-                } else {
-                    if !s.covers[i].is_none() { sh.release_image(s.covers[i]) }
-                    s.covers[i] = ui.ImageId.none()
-                }
-            }
-        }
-        let _ = sh.set_title(if s.m.reader { "${s.m.title} · Sanguine" } else { "Sanguine · Library" })
         if s.m.clipboard != "" && !sh.clipboard_write(s.m.clipboard) && (std.os.env("SANGUINE_SCRIPT") ?? "") == "" {
             s.m.notice = "Clipboard unavailable. Nothing was copied."
         }
-        for i in 0..s.m.texts.len() {
-            let pixels = paint(s,i)
-            if s.images.len() <= i { s.images.push(ui.ImageId.none()) }
-            s.images[i] = sh.replace_image(s.images[i], pixels.view_of(), s.m.pw, s.m.ph)
-            if s.images[i].is_none() { return false }
-        }
+    }
+    let now = std.time.wall_ns()
+    if s.m.notice != s.ui.notice { s.ui.notice = s.m.notice.clone(); s.ui.notice_ns = now }
+    else if s.m.notice != "" && !s.sync.busy && now - s.ui.notice_ns > NOTICE_NS { s.m.notice = ""; s.ui.notice = ""; w.invalidate() }
+    if changed {
+        if !window_chrome(mut s, mut sh) { return false }
         w.invalidate()
     }
+    if s.ui.covers_pending && load_covers(mut s, mut sh) { w.invalidate() }
     if s.r.counting {
         let job = CountJob { path: store_path(s.root,s.r.digest), font: s.m.font.clone(), layout: s.r.layout.clone() }
         if PageCounts.submit(move job) { s.r.counting = false }
     }
     true
+}
+
+// Everything outside the view tree that follows the model: theme, title, QR, covers and pages.
+fn window_chrome(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let dark: u8 = if palette_dark(s.m.palette) { 1 } else { 0 }
+    if dark != s.ui.dark {
+        s.ui.dark = dark
+        let _ = sh.set_theme(if dark == 1 { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+    }
+    let _ = sh.set_title(if s.m.reader { "${s.m.title} · Sanguine" } else { "Sanguine · ${if shelf(s.m) { "Library" } else { s.m.screen }}" })
+    if s.sync.pairing is .Some(card) && !s.m.reader && s.m.panel == "" && (s.m.screen == "Devices" || s.m.screen == "Server") {
+        if s.qr.is_none() {
+            let (pixels,width) = pairing_pixels(card.payload)
+            if width > 0 {
+                s.qr = sh.upload_image(pixels.view_of(),width,width)
+                s.qr_size = width.to_f32()/2.0
+            }
+        }
+    } else if !s.qr.is_none() {
+        sh.release_image(s.qr)
+        s.qr = ui.ImageId.none()
+    }
+    s.ui.covers_pending = true
+    let _ = load_covers(mut s, mut sh)
+    paint_pages(mut s, mut sh)
+}
+
+// Load covers a few at a time so a large library never stalls a frame.
+fn load_covers(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    s.ui.covers_pending = false
+    let compare = s.m.panel == "Jacket preview"
+    if s.m.reader || !(shelf(s.m) || compare) { return false }
+    let count = if compare { 2u64 } else { s.m.books.len() }
+    let loaded = 0u64
+    for i in 0..count {
+        if i >= s.covers.len() { s.covers.push(ui.ImageId.none()); s.ui.cover_keys.push("") }
+        let digest = if !compare { s.m.books[i][2].clone() } else if i == 0 { s.m.original.clone() ?? "" } else { s.m.jacket.clone() ?? "" }
+        let key = "$digest:${s.review.generation}:${s.m.coverRevision}:${s.m.palette[0]}:${s.m.palette[1]}:${s.m.palette[2]}"
+        if key == s.ui.cover_keys[i] { continue }
+        if loaded == 6 { s.ui.covers_pending = true; break }
+        loaded += 1
+        s.ui.cover_keys[i] = move key
+        let rgba = review_cover(mut s,digest)
+        if rgba.is_empty() {
+            let source = if digest.starts_with("original:") { digest[9..].clone() } else { digest.clone() }
+            rgba = store_cover(s.root,source)
+        }
+        if rgba.len() == 290*408*4 {
+            s.covers[i] = sh.replace_image(s.covers[i], rgba.view_of(), 290, 408)
+        } else {
+            if !s.covers[i].is_none() { sh.release_image(s.covers[i]) }
+            s.covers[i] = ui.ImageId.none()
+        }
+    }
+    loaded > 0
+}
+
+// Paint each visible page at most once per frame, and only when its inputs changed.
+fn paint_pages(mut s: State, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let key = s.page_key()
+    if key == s.ui.paint_key { return true }
+    s.ui.paint_key = move key
+    let lut_key = "${s.m.palette[0]}:${s.m.palette[1]}"
+    if lut_key != s.ui.lut_key {
+        s.ui.lut.clear()
+        for n in 0..256 { s.ui.lut.push(mix_rgb(s.m.palette[1],s.m.palette[0],n.to_u32())) }
+        s.ui.lut_key = move lut_key
+    }
+    for i in 0..s.m.texts.len() {
+        let pixels = paint(s,i)
+        if s.images.len() <= i { s.images.push(ui.ImageId.none()) }
+        s.images[i] = sh.replace_image(s.images[i], pixels.view_of(), s.m.pw, s.m.ph)
+        if s.images[i].is_none() { return false }
+    }
+    true
+}
+
+fn State.page_key(s: State) -> str {
+    if !s.m.reader { return "" }
+    let key = "${s.r.digest}|${s.m.pw}x${s.m.ph}|${s.m.palette[0]}.${s.m.palette[1]}.${s.m.palette[2]}|${s.r.scroll}.${s.r.advance}.${s.r.trim}"
+    // Text changes with the layout even when the page starts at the same place.
+    let l = s.r.layout
+    key.push("|${l.w}.${l.h}.${l.cols}.${l.style.size}.${l.style.family}.${l.style.spacing}.${l.style.margins}.${l.style.align}.${l.style.flow}")
+    for p in s.r.pages { key.push("|${p.progress}") }
+    if s.r.selected is .Some(h) { key.push("|s${h.id}${h.start}${h.end}${h.color}") }
+    if s.r.found is .Some(h) { key.push("|f${h.start}${h.end}") }
+    for h in s.db.highlights { if h.digest == s.r.digest { key.push("|${h.id}${h.color}${h.updated}") } }
+    move key
+}
+
+// Pointer cursor over controls, and a tooltip after a short hover on header buttons.
+fn hover(mut s: State, mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost, std.sys.Clock } {
+    let h = w.hovered()
+    let pointer = !h.is_none() && h != page_id(0) && h != page_id(1) && h != search_input_id(s)
+    if pointer != s.ui.pointer {
+        s.ui.pointer = pointer
+        let _ = sh.set_cursor(if pointer { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default })
+    }
+    let now = std.time.wall_ns()
+    if h != s.ui.hover {
+        s.ui.hover = h; s.ui.hover_ns = now
+        if s.ui.tip != "" { s.ui.tip = ""; w.invalidate() }
+        return
+    }
+    if s.ui.tip != "" || h.is_none() || !s.m.reader || now - s.ui.hover_ns < TIP_NS { return }
+    let i = 0u64
+    while i + 1 < HEADER_TIPS.len() {
+        if header_id(HEADER_TIPS[i]) == h {
+            let .Some(r) = w.rect_of(h) else { return }
+            s.ui.tip = HEADER_TIPS[i+1].clone(); s.ui.tip_x = r.x; s.ui.tip_y = r.y + r.h + 6.0
+            w.invalidate()
+            return
+        }
+        i += 2
+    }
+}
+
+fn tooltip(mut v: ui.View<Msg>, t: Ink, s: State) {
+    if s.ui.tip == "" { return }
+    let x = std.num.max(6.0, std.num.min(s.ui.tip_x, s.width.to_f32() - 300.0))
+    v.col("tip", ui.Box { pad: ui.Insets { left: x, right: 0.0, top: s.ui.tip_y, bottom: 0.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(t.text), radius: t.radius, pad: ui.Insets.xy(10.0, 6.0), overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: -4.0 })
+        v.row("box", ui.Box { w: .Hug, max_w: 320.0, style: st }) { mut v =>
+            v.describe(0u8, s.ui.tip)
+            text(mut v, "text", s.ui.tip, sans(12.0), t.paper)
+            v.decorative()
+        }
+    }
 }
 
 pub fn main() -> u8 {
@@ -134,7 +247,10 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
         let headless = script != ""
         if headless && (std.os.env("SANGUINE_HOME") ?? "") == "" { return 1 }
         let mode = if !headless { ui.SurfaceMode.Standard {} } else if (std.os.env("SANGUINE_SCALE") ?? "") == "1" { ui.SurfaceMode.Headless { scale: .Scale1x } } else { ui.SurfaceMode.Headless {} }
-        let sh = ui.Window.open(1120.0, 780.0, "Sanguine", ui.tokens.Theme.Light, mode)
+        let width = (std.num.parse_f64(std.os.env("SANGUINE_WIDTH") ?? "") ?? 1120.0).to_f32()
+        let height = (std.num.parse_f64(std.os.env("SANGUINE_HEIGHT") ?? "") ?? 780.0).to_f32()
+        let theme = if palette_dark(s.db.settings.palette()) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        let sh = ui.Window.open(width, height, "Sanguine", theme, mode)
         if !sh.is_open() { return 2 }
         defer sh.close()
         let _ = sh.set_min_size(680.0, 480.0)
@@ -143,11 +259,15 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
         let resources = if std.os.linux() { dir.clone() } else { "$dir/../Resources" }
         s.m.font = std.os.env("SANGUINE_FONT") ?? "$resources/fonts/Literata"
         s.m.screen = s.db.settings.view.clone()
+        // Scripted captures can show server-only rows before a server exists.
+        s.ui.demo = headless && (std.os.env("SANGUINE_DEMO") ?? "") == "1"
         defer { let _ = dispatch(mut s,"close") }
-        let _ = sh.font(ui.FACE_USER, "${s.m.font}-Bold.ttf", 2u8)
+        register_faces(mut sh, s.m.font)
         for path in std.os.args() { s.pending.push("import $path") }
         if s.pending.is_empty() { s.pending.push("init") }
-        let w = ui.Scene.open<Msg>(256, 1120.0, 780.0)
+        let w = ui.Scene.open<Msg>(512, width, height)
+        // Captures must not depend on where a spring happens to be.
+        if headless { w.prefer(.Instant) }
         let ev = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
         let lines = if headless { std.text.lines(std.sys.Fs.read_text(script) ?? "") } else { Vec.new<str>() }
         let i = 0u64
@@ -157,8 +277,7 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
             let kind = w.step_host_with(s, mut sh, draw)
             if s.focus_search {
                 s.focus_search = false
-                let id = ui.key("root").child("body").child("sidebar").child("search").child("input")
-                w.input_with(mut s, .Focus { id }, draw, on)
+                w.input_with(mut s, .Focus { id: search_input_id(s) }, draw, on)
             }
             if !(kind is .Idle) || sh.has_pending_submit() {
                 if headless { let _ = sh.present_offscreen(mut w, kind, w.wants_frame()) }
@@ -185,6 +304,7 @@ fn run_window(mut s: State) -> u8 needs { Native, ui.WindowHost, std.sys.Stdio, 
                     }
                     if !sh.route_event_with(into[j],mut w,mut s,draw,on) { return 0 }
                 }
+                hover(mut s, mut sh, mut w)
                 if w.quit { return 0 }
             }
         }

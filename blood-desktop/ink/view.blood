@@ -1,85 +1,108 @@
 namespace ink
 
-@derive(Copy)
-struct Ink { paper: ui.Color, text: ui.Color, accent: ui.Color, soft: ui.Color, muted: ui.Color, rule: f32, radius: f32 }
-
-fn color(n: u32) -> ui.Color {
-    ui.Color.srgb((n >> 16).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8(), 1.0)
-}
-
-fn title(mut v: ui.View<Msg>, key: str, value: str, pt: f32, ink: ui.Color) {
-    v.text_box(key, value, .Fill, .Fixed(pt * 1.55), v.style(ui.Style { font: ui.Font.sized(pt, ui.FACE_USER), color: .Some(ink) }))
-}
-
-fn label(mut v: ui.View<Msg>, key: str, value: str, ink: ui.Color) {
-    v.text(key, value, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(ink) }))
-}
-
-fn button(mut v: ui.View<Msg>, t: Ink, caption: str, command: str, active: bool) {
-    let style = v.style(ui.Style {
-        bg: .Some(if active { t.text } else { t.paper }), hover_bg: .Some(if active { t.accent } else { t.soft }),
-        color: .Some(if active { t.paper } else { t.text }), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD),
-        radius: t.radius, pad: ui.Insets.xy(9.0, 5.0),
-    })
-    v.button_styled(command, caption, style, .Act(command.clone()))
-}
-
-fn line(mut v: ui.View<Msg>, t: Ink, key: str, vertical: bool) {
-    let size = ui.Sizing.Fixed(t.rule)
-    v.rect(key, ui.Box { w: if vertical { size } else { .Fill }, h: if vertical { .Fill } else { size }, style: v.style(ui.Style { bg: .Some(t.text) }) })
-}
-
-fn field(mut v: ui.View<Msg>, t: Ink, m: Model, hint: str, second: bool) {
-    let style = v.style(ui.Style { bg: .Some(t.paper), color: .Some(t.text), border: .Some(t.muted), border_w: 1.0, radius: t.radius, pad: ui.Insets.xy(9.0, 3.0) })
-    if second { v.field("extra", hint, m.extra, ui.FieldSpec { style }, |move x| .Extra(move x)) }
-    else { v.field("input", hint, m.input, ui.FieldSpec { style }, |move x| .Edit(move x)) }
-}
-
-fn entries(mut v: ui.View<Msg>, t: Ink, m: Model) {
+// Rows from the screen builders: [title, command, detail]. Text wraps at its
+// measured width, so long titles grow the row instead of clipping.
+fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool) {
     for i in 0..m.rows.len() {
         let row = m.rows[i]
         let current = m.active is .Some(id) && id == row[1]
-        v.col_ix(i, ui.Box { gap: 4.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: if current { .Some(t.soft) } else { .None }, hover_bg: .Some(t.soft), radius: t.radius, clip_children: true }) }) { mut v =>
-            let action = row[1] == "export md" || row[1] == "export text"
-            let caption = if !action { row[0] } else if m.input == "" { "Copy ${row[0]}" } else { "Save ${row[0]}" }
-            v.text_box("title", caption, .Fill, .Fixed(if row[0].len > 32 { 48.0 } else { 20.0 }), v.style(ui.Style { color: .Some(if row[0] == m.chapter || action { t.accent } else { t.text }), font: ui.Font.sized(14.0, if action { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }) }))
-            if row[2] != "" { v.text_box("detail", row[2], .Fill, .Fixed(if m.panel == "Confirm" { 36.0 + (row[2].len / 32).to_f32() * 18.0 } else if m.panel != "" && row[2].len < 32 { 17.0 } else { 36.0 }), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })) }
+        let action = row[1] == "export md" || row[1] == "export text"
+        let clickable = row[1] != ""
+        let caption = if !action { row[0] } else if m.input == "" { "Copy ${row[0]}" } else { "Save ${row[0]}" }
+        let st = v.style(ui.Style {
+            bg: .Some(if current { t.soft } else { ui.Color.clear() }),
+            hover_bg: if clickable { .Some(t.soft) } else { .None }, pressed_bg: if clickable { .Some(t.press) } else { .None },
+        })
+        v.col_ix(i, ui.Box { style: st }) { mut v =>
+            if clickable { v.on_click(.Act(row[1].clone())) }
+            v.row("body", ui.Box {}) { mut v =>
+                if current { v.rect("here", ui.Box { w: .Fixed(4.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent) }) }); v.decorative() }
+                v.col("text", ui.Box { gap: 3.0, pad: ui.Insets { left: if current { 12.0 } else { 16.0 }, right: 16.0, top: if big { 12.0 } else { 9.0 }, bottom: if big { 12.0 } else { 9.0 } } }) { mut v =>
+                    let font = if big && clickable && !action { serif_bold(17.0, 1.2) } else if action { sans_strong(13.0) } else { sans(13.0) }
+                    let ink = if action { t.accent } else if clickable || current { t.text } else { t.muted }
+                    text(mut v, "title", caption, font, ink)
+                    if row[2] != "" { text(mut v, "detail", row[2], sans(12.0), t.muted) }
+                }
+                if big && clickable && !action {
+                    v.space()
+                    v.col("go", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.icon("chevron", "chevron.right", ui.Size { w: 13.0, h: 13.0 }, ui.IconSpec { weight: 2u8 })
+                        v.decorative()
+                    }
+                }
+            }
+            v.row("rule", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => hair(mut v, t, "line") }
         }
-        if row[1] != "" { v.on_click(.Act(row[1].clone())) }
     }
 }
 
-fn panel(mut v: ui.View<Msg>, t: Ink, m: Model) {
-    v.col("panel", ui.Box { w: .Fixed(357.0), h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(t.paper), overlay: true }) }) { mut v =>
-        v.row("head", ui.Box { align: .Center }) { mut v =>
-            title(mut v, "heading", m.panel, 23.0, t.accent)
-            button(mut v, t, "Close", "escape", false)
+// Choice rows become segmented controls; action rows become button bars.
+// `only` picks "choices", "actions" or "" for both.
+fn controls(mut v: ui.View<Msg>, t: Ink, m: Model, primary: bool, only: str) {
+    for i in 0..m.controls.len() {
+        let c = m.controls[i]
+        if c.len() == 1 { if only != "actions" { caps(mut v, "group$i", c[0], t.accent) }; continue }
+        if (only == "actions" && c[0] != "") || (only == "choices" && c[0] == "") { continue }
+        let labels: Vec<str> = []
+        let commands: Vec<str> = []
+        let j = 1u64
+        while j + 1 < c.len() { labels.push(c[j].clone()); commands.push(c[j+1].clone()); j += 2 }
+        if c[0] != "" {
+            seg(mut v, t, "control$i", labels, commands, c[0], true)
+            continue
         }
-        if m.hint != "" && m.panel != "Appearance" { label(mut v, "hint", m.hint, t.muted); field(mut v, t, m, m.hint, false) }
-        if m.hint2 != "" { label(mut v, "hint2", m.hint2, t.muted); field(mut v, t, m, m.hint2, true) }
-        v.scroll(m.panel, ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
-            controls(mut v,t,m)
-            if m.panel != "Appearance" { entries(mut v, t, m) }
-        }
-        if m.panel == "Appearance" {
-            line(mut v, t, "divider", false)
-            v.row("actions", ui.Box { justify: .End, gap: 6.0 }) { mut v =>
-                button(mut v, t, "Cancel", "cancel", false)
-                button(mut v, t, "Done", "done", true)
+        v.row("control$i", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            for k in 0..labels.len() {
+                let look = if primary && i == 0 && k == 0 { Look.Primary } else if labels[k].ends_with("…") && labels[k].starts_with("Revoke") { Look.Danger } else { Look.Ghost }
+                btn(mut v, t, "action$k", labels[k], commands[k], look, false)
             }
         }
     }
 }
 
-fn controls(mut v: ui.View<Msg>, t: Ink, m: Model) {
-    for i in 0..m.controls.len() {
-        let c = m.controls[i]
-        v.row("control$i", ui.Box { gap: 3.0, align: .Center }) { mut v =>
-            if c.len() > 2 && c[2] == "spacing Tight" { label(mut v, "spacing", "Spacing", t.muted) }
-            if c.len() > 2 && c[2] == "margins Small" { label(mut v, "margins", "Margins", t.muted) }
-            if c.len() == 1 || c.len() == 5 && c[2] == "size -" || c[0] == "Flip" || c[0] == "Scroll" { label(mut v, "scope", c[0], t.accent) }
-            let j = 1u64
-            while j + 1 < c.len() { button(mut v, t, c[j], c[j+1], c[j] == c[0]); j += 2 }
+// The side panel for forms: journal entries, pairing, imports and confirmations.
+fn panel(mut v: ui.View<Msg>, t: Ink, m: Model, floating: bool) {
+    let st = if floating {
+        ui.Style { bg: .Some(t.paper), shadow_blur: 30.0, shadow_dy: 0.0, shadow_alpha: 0.13, overlay: true, blocks_input: false, fade_enter: true, fade_exit: true }
+    } else { ui.Style { bg: .Some(t.paper) } }
+    v.row("panel", ui.Box { w: .Fixed(SIDE_PANEL), h: .Fill, style: v.style(st) }) { mut v =>
+        vrule(mut v, t, "edge")
+        v.col("content", ui.Box { h: .Fill }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 14.0, bottom: 10.0 } }) { mut v =>
+                heading(mut v, "heading", m.panel, serif_bold(21.0, 1.1), t.accent)
+                v.space()
+                icon_btn(mut v, t, "close", "xmark", "", "Close", "escape", false)
+            }
+            hair(mut v, t, "head-line")
+            v.col("form", ui.Box { gap: 8.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 12.0, bottom: 4.0 } }) { mut v =>
+                if m.hint != "" { caps(mut v, "hint", m.hint, t.muted); field(mut v, t, "first", m.hint, m.input, false) }
+                if m.hint2 != "" { caps(mut v, "hint2", m.hint2, t.muted); field(mut v, t, "second", m.hint2, m.extra, true) }
+                if m.controls.len() > 0 { controls(mut v, t, m, false, "") }
+            }
+            v.scroll(m.panel, ui.Box { h: .Fill, pad: ui.Insets { left: 2.0, right: 2.0, top: 6.0, bottom: 16.0 } }) { mut v =>
+                entries(mut v, t, m, false)
+            }
+        }
+    }
+}
+
+// A notice floats over the content, so it never moves the page or the footer.
+fn toast(mut v: ui.View<Msg>, t: Ink, m: Model, bottom: f32) {
+    if m.notice == "" { return }
+    v.col("toasts", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom } }) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(t.text), radius: t.radius, shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.27,
+            overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: 8.0,
+        })
+        v.row("toast", ui.Box { w: .Hug, max_w: 640.0, gap: 10.0, align: .Center, style: st, pad: ui.Insets { left: 14.0, right: 6.0, top: 6.0, bottom: 6.0 } }) { mut v =>
+            v.describe(0u8, m.notice)
+            text(mut v, "message", m.notice, sans(13.0), t.paper)
+            let x = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(t.paper.mix_srgb(t.text, 0.84)), color: .Some(t.paper), pad: ui.Insets.all(6.0), radius: t.radius })
+            v.row("dismiss", ui.Box { w: .Hug, style: x }) { mut v =>
+                v.on_click(.Act("dismiss"))
+                v.describe(0u8, "Dismiss")
+                v.icon("x", "xmark", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { weight: 2u8 })
+            }
         }
     }
 }
@@ -110,11 +133,13 @@ fn keys(mut v: ui.View<Msg>, m: Model) {
 
 fn draw(s: State, mut v: ui.View<Msg>) {
     let m = s.m
-    let p = color(m.palette[0]); let ink = color(m.palette[1])
-    let t = Ink { paper: p, text: ink, accent: color(m.palette[2]), soft: p.mix_srgb(ink, 0.09), muted: p.mix_srgb(ink, 0.7), rule: if m.fine { 1.0 } else { 3.0 }, radius: if m.round { 6.0 } else { 0.0 } }
-    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p) }) }) { mut v =>
+    let t = Ink.of(m)
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.paper), color: .Some(t.text) }) }) { mut v =>
         keys(mut v, m)
         if m.reader { reader(mut v, t, s) } else { library(mut v, t, s) }
-        if !m.reader && m.notice != "" { v.row("notice", ui.Box { pad: ui.Insets.xy(16.0, 7.0), style: v.style(ui.Style { bg: .Some(t.accent) }) }) { mut v => label(mut v, "message", m.notice, p) } }
+        let quiet = s.preferences().quiet
+        let strip = if m.reader && s.r.back != "" { BACK_STRIP } else { 0.0 }
+        toast(mut v, t, m, if m.reader && !quiet { READER_FOOTER + t.rule + strip + 16.0 } else { strip + 20.0 })
+        tooltip(mut v, t, s)
     }
 }

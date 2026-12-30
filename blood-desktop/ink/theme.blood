@@ -1,0 +1,95 @@
+namespace ink
+
+// The Ink design system from prototypes/studio/desktop.html, in one place.
+// Every screen reads its colours, rules, type roles and spacing from here.
+
+// App faces registered with Window.font. Slots below FACE_USER are system faces.
+const SERIF_BOLD: u8 = 16u8
+const SERIF: u8 = 17u8
+const SERIF_ITALIC: u8 = 18u8
+const SANS_BOOK: u8 = 19u8
+
+// Layout sizes shared by the views and State.geometry.
+const RAIL_W: f32 = 205.0
+const READER_HEADER: f32 = 44.0
+const READER_FOOTER: f32 = 36.0
+const READER_SIDEBAR: f32 = 279.0
+const BACK_STRIP: f32 = 34.0
+const AA_PANEL: f32 = 372.0
+const SIDE_PANEL: f32 = 360.0
+const NARROW_WINDOW: u64 = 900
+const MAIN_PAD: f32 = 36.0
+
+const HIGHLIGHTS: [str; 5] = ["yellow", "green", "blue", "red", "purple"]
+
+// The seven Ink themes: paper, ink, accent. Two-colour themes use ink as accent.
+fn theme_colors(name: str) -> Vec<u32> {
+    match name {
+        "Ink" => [0xffffff,0x101010,0x101010], "Linen" => [0xf6e7c9,0x392416,0x392416],
+        "Sage" => [0xd8e6d7,0x142f28,0x142f28], "Slate" => [0xdfe8f5,0x152d50,0x152d50],
+        "Ember" => [0x311a19,0xffd6b6,0xffd6b6], "Night" => [0x111519,0xe0e5ea,0xe0e5ea],
+        _ => [0xfff8f0,0x261518,0x991b32],
+    }
+}
+const THEMES: [str; 7] = ["Blood", "Ink", "Linen", "Sage", "Slate", "Ember", "Night"]
+
+fn highlight_rgb(name: str) -> u32 {
+    match name { "green" => 0x5cbf73, "blue" => 0x4d9eeb, "red" => 0xe6545c, "purple" => 0xa86bd9, _ => 0xf9cc33 }
+}
+
+fn color(n: u32) -> ui.Color {
+    ui.Color.srgb((n >> 16).to_u8(), ((n >> 8) & 255).to_u8(), (n & 255).to_u8(), 1.0)
+}
+
+// Colour roles as the prototype derives them in applyLook().
+@derive(Copy)
+struct Ink {
+    paper: ui.Color, text: ui.Color, accent: ui.Color,
+    muted: ui.Color, line: ui.Color, soft: ui.Color, press: ui.Color,
+    rule: f32, radius: f32, dark: bool,
+}
+
+fn Ink.of(m: Model) -> Ink {
+    let paper = color(m.palette[0])
+    let text = color(m.palette[1])
+    Ink {
+        paper, text, accent: color(m.palette[2]),
+        muted: text.mix_srgb(paper, 0.36), line: text.mix_srgb(paper, 0.72),
+        soft: text.mix_srgb(paper, 0.93), press: text.mix_srgb(paper, 0.8),
+        rule: if m.fine { 1.0 } else { 3.0 }, radius: if m.round { 6.0 } else { 0.0 },
+        dark: palette_dark(m.palette),
+    }
+}
+
+fn palette_dark(p: Vec<u32>) -> bool {
+    let c = p[0]
+    ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255) < 384
+}
+
+// The same roles as a Blood UI theme, for anything that reads ui.Theme.
+fn Ink.theme(t: Ink) -> ui.Theme {
+    ui.Theme { bg: t.paper, surface: t.soft, border: t.line, text: t.text, muted: t.muted, subtle: t.line, accent: t.accent }
+}
+
+// The window chrome, focus ring and system controls follow the paper.
+fn Ink.window(t: Ink) -> ui.tokens.Theme { if t.dark { .Dark } else { .Light } }
+
+// Type roles. Serif for books and headings, mono capitals for labels.
+// Blood UI drops every wrapped line after the first when the pitch is less
+// than the face's own line box (about 1.57 em for Literata at small sizes).
+// Tighter leads use that line box instead, which keeps every line.
+fn leading(pt: f32, lead: f32) -> f32 { if lead < 1.6 { 0.0 } else { pt * lead } }
+fn serif(pt: f32, lead: f32) -> ui.Font { ui.Font { size_pt: pt, face: SERIF, explicit_face: true, line_height: leading(pt, lead) } }
+fn serif_bold(pt: f32, lead: f32) -> ui.Font { ui.Font { size_pt: pt, face: SERIF_BOLD, explicit_face: true, line_height: leading(pt, lead) } }
+fn serif_italic(pt: f32, lead: f32) -> ui.Font { ui.Font { size_pt: pt, face: SERIF_ITALIC, explicit_face: true, line_height: leading(pt, lead) } }
+fn sans(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_REGULAR, explicit_face: true, line_height: pt * 1.45 } }
+fn sans_strong(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_SEMIBOLD, explicit_face: true, line_height: pt * 1.45 } }
+fn mono(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: ui.FACE_MONO, explicit_face: true, line_height: pt * 1.4 } }
+
+fn register_faces(mut sh: ui.Window, base: str) needs { ui.WindowHost } {
+    let _ = sh.font(SERIF_BOLD, "$base-Bold.ttf", 3u8)
+    let _ = sh.font(SERIF, "$base-Regular.ttf", 0u8)
+    let _ = sh.font(SERIF_ITALIC, "$base-Italic.ttf", 0u8)
+    let fonts = (std.text.rsplit_once(base, "/") ?? std.text.Pair { before: ".", after: "" }).before
+    let _ = sh.font(SANS_BOOK, "$fonts/FiraSans-Regular.ttf", 0u8)
+}

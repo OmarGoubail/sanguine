@@ -113,7 +113,7 @@ fn refresh_model(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } 
             s.m.rows = [["Choose a file…","browse",""],["Open EPUB at this path","import",""]]
         },
         "Position" => s.m.rows = [["Start from the beginning","restart",""],["Library","library",""]],
-        "Appearance" => s.m.controls = appearance_controls(p,s.r.digest),
+        "Appearance" => (),
         "Reading log" | "Dates" | "Thought" | "Review" | "Highlight note" | "Export" | "Impressions" | "Clear history" => journal_view(mut s),
         _ => if s.m.panel.starts_with("Jacket") || s.m.panel.starts_with("Path") { review_view(mut s) } else { sync_view(mut s) },
     }

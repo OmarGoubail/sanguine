@@ -1,0 +1,203 @@
+namespace ink
+
+// The Appearance panel. It edits a preview, so every change shows on the page
+// at once; Done keeps the preview and Cancel puts the saved settings back.
+
+fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
+    let p = s.preferences()
+    let saved = s.db.settings
+    let digest = s.r.digest
+    let e = p.style(digest)
+    let book = digest != ""
+    let scope_type = if book { "This book" } else { "Default" }
+    let own = if book { differences(e, p.defaults).len() } else { 0u64 }
+    let st = v.style(ui.Style {
+        bg: .Some(t.paper), shadow_blur: 30.0, shadow_dy: 0.0, shadow_alpha: 0.13,
+        overlay: true, blocks_input: false, fade_enter: true, fade_exit: true,
+    })
+    v.row("appearance", ui.Box { w: .Fixed(AA_PANEL), h: .Fill, style: st }) { mut v =>
+        v.describe(0u8, "Appearance")
+        vrule(mut v, t, "edge")
+        v.col("content", ui.Box { h: .Fill }) { mut v =>
+            v.col("head", ui.Box { gap: 2.0, pad: ui.Insets { left: 18.0, right: 10.0, top: 14.0, bottom: 10.0 } }) { mut v =>
+                v.row("caps", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    caps(mut v, "label", "Appearance ·", t.muted)
+                    kbd(mut v, t, "key", "T")
+                    v.space()
+                    icon_btn(mut v, t, "close", "xmark", "", "Close and keep changes", "done", false)
+                }
+                heading(mut v, "title", if book { s.m.title.clone() } else { "Default type" }, serif_bold(21.0, 1.15), t.accent)
+                let note = if !book { "Books that follow the default use this type." }
+                    else if own > 0 { "This book has its own type settings ($own). Other books are not affected." }
+                    else { "This book follows your default type settings." }
+                text(mut v, "ownership", note, sans(13.0), t.muted)
+            }
+            hair(mut v, t, "head-line")
+            v.scroll("aa-body", ui.Box { h: .Fill, pad: ui.Insets { left: 18.0, right: 18.0, top: 4.0, bottom: 12.0 } }) { mut v =>
+                group(mut v, t, "page", "Page")
+                aa_row(mut v, t, "flow", "Flow", scope_type, e.flow != p.defaults.flow && book,
+                    if e.flow == "Flip" { "Flip: whole pages. ← → and Space turn them." } else { "Scroll: one long column through all chapters. Space moves one screen." }) { mut v =>
+                    seg(mut v, t, "seg", ["Flip", "Scroll"], [if e.flow == "Flip" { "" } else { "flow" }, if e.flow == "Scroll" { "" } else { "flow" }], e.flow, true)
+                }
+                let scroll = e.flow == "Scroll"
+                let cols = if scroll { "Scroll always shows one column. Your choice is kept for Flip." }
+                    else if e.columns == "Auto" { "Two when the window fits about 45 letters per column. Now: ${if s.r.layout.cols == 2 { "two" } else { "one" }}." }
+                    else if e.columns == "Two" && s.r.layout.cols < 2 { "Two needs a wider window, showing one. Your choice is kept." }
+                    else if e.columns == "Two" { "Facing pages, like an open book." } else { "One column, centred." }
+                aa_row(mut v, t, "columns", "Columns", scope_type, e.columns != p.defaults.columns && book, cols) { mut v =>
+                    seg(mut v, t, "seg", ["Auto", "One", "Two"], ["columns Auto", "columns One", "columns Two"], e.columns, !scroll)
+                }
+                group(mut v, t, "type", "Type")
+                aa_row(mut v, t, "size", "Text size", scope_type, e.size != p.defaults.size && book, "") { mut v =>
+                    stepper(mut v, t, e.size)
+                    text(mut v, "default", if !book || e.size == p.defaults.size { "default" } else { "default ${p.defaults.size}" }, sans(13.0), t.muted)
+                }
+                aa_row(mut v, t, "font", "Font", scope_type, e.family != p.defaults.family && book, "") { mut v =>
+                    let faces = ["Literata", "Fira Sans"]
+                    for i in 0..faces.len() {
+                        let on = e.family == faces[i]
+                        let font = if i == 0 { serif(15.0, 1.0) } else { ui.Font { size_pt: 15.0, face: SANS_BOOK, explicit_face: true, line_height: 15.0 } }
+                        swatch(mut v, t, "font$i", "Aa", "font ${faces[i]}", faces[i], font, if on { t.accent } else { t.paper }, if on { t.paper } else { t.text }, on)
+                    }
+                    text(mut v, "name", e.family, sans(13.0), t.muted)
+                }
+                aa_row(mut v, t, "spacing", "Line spacing", scope_type, e.spacing != p.defaults.spacing && book, "") { mut v =>
+                    seg(mut v, t, "seg", ["Tight", "Normal", "Loose"], ["spacing Tight", "spacing Normal", "spacing Loose"], e.spacing, true)
+                }
+                aa_row(mut v, t, "margins", "Margins", scope_type, e.margins != p.defaults.margins && book, "Wider margins give shorter lines.") { mut v =>
+                    seg(mut v, t, "seg", ["Small", "Normal", "Large"], ["margins Small", "margins Normal", "margins Large"], e.margins, true)
+                }
+                aa_row(mut v, t, "align", "Alignment", scope_type, e.align != p.defaults.align && book,
+                    if e.align == "Justified" { "Even right edge; words are hyphenated to avoid gaps." } else { "" }) { mut v =>
+                    seg(mut v, t, "seg", ["Left", "Justified"], ["align Left", "align Justified"], e.align, true)
+                }
+                group(mut v, t, "look", "Look")
+                aa_row(mut v, t, "theme", "Theme", "All books", false, "") { mut v =>
+                    v.row("swatches", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                        for i in 0..THEMES.len() {
+                            let c = theme_colors(THEMES[i])
+                            swatch(mut v, t, "theme$i", "Aa", "theme ${THEMES[i]}", THEMES[i], serif_bold(13.0, 1.0), color(c[0]), color(c[2]), p.theme == THEMES[i])
+                        }
+                    }
+                }
+                text(mut v, "theme-name", p.theme, sans(13.0), t.muted)
+                aa_row(mut v, t, "contrast", "Contrast", "All books", false, "Soft lightens the text a little.") { mut v =>
+                    seg(mut v, t, "seg", ["Standard", "Soft"], ["contrast", "contrast"], if p.soft { "Soft" } else { "Standard" }, true)
+                }
+                aa_row(mut v, t, "rules", "Rules", "All books", false, "") { mut v =>
+                    seg(mut v, t, "seg", ["Heavy", "Fine"], ["rules", "rules"], if p.fine { "Fine" } else { "Heavy" }, true)
+                }
+                aa_row(mut v, t, "corners", "Corners", "All books", false, "") { mut v =>
+                    seg(mut v, t, "seg", ["Square", "Round"], ["corners", "corners"], if p.round { "Round" } else { "Square" }, true)
+                }
+                v.row("reset-look", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 8.0, bottom: 0.0 } }) { mut v =>
+                    btn(mut v, t, "button", "Reset look", "resetAppearance", Look.Link, false)
+                }
+                group(mut v, t, "device", "This device")
+                aa_row(mut v, t, "quiet", "Quiet", "This device", false, "Hides the header and footer. Q shows them again.") { mut v =>
+                    seg(mut v, t, "seg", ["Off", "On"], ["quiet", "quiet"], if p.quiet { "On" } else { "Off" }, true)
+                }
+                aa_row(mut v, t, "sidebar", "Sidebar", "This device", false, "") { mut v =>
+                    seg(mut v, t, "seg", ["Shown", "Hidden"], ["sidebar", "sidebar"], if p.hidden { "Hidden" } else { "Shown" }, true)
+                }
+            }
+            outcome(mut v, t, saved, p, digest)
+            v.col("footer", ui.Box { gap: 6.0, pad: ui.Insets { left: 18.0, right: 18.0, top: 10.0, bottom: 12.0 } }) { mut v =>
+                v.row("wide", ui.Box { gap: 6.0 }) { mut v =>
+                    if book { btn_wide(mut v, t, "reset", "Reset this book", "reset", Look.Ghost, own > 0) }
+                    btn_wide(mut v, t, "default", "Make default", "default", Look.Ghost, book)
+                }
+                v.row("end", ui.Box { gap: 6.0 }) { mut v =>
+                    btn_wide(mut v, t, "cancel", "Cancel", "cancel", Look.Ghost, true)
+                    btn_wide(mut v, t, "done", "Done", "done", Look.Primary, true)
+                }
+            }
+        }
+    }
+}
+
+// A group label such as PAGE or TYPE.
+fn group(mut v: ui.View<Msg>, t: Ink, key: str, label: str) {
+    v.row(key, ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 14.0, bottom: 2.0 } }) { mut v =>
+        caps(mut v, "label", label, t.text)
+        v.describe_heading()
+    }
+}
+
+// One setting: its label and scope chip, the control, and an optional help line.
+fn aa_row(mut v: ui.View<Msg>, t: Ink, key: str, label: str, where: str, differs: bool, help: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 10.0 } }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            text(mut v, "label", label, sans_strong(13.0), t.text)
+            if differs {
+                text(mut v, "differs", "•", sans_strong(13.0), t.accent)
+                v.describe(0u8, "Differs from the default")
+            }
+            v.space()
+            scope_chip(mut v, t, "scope", where, where == "This book")
+        }
+        v.row("control", ui.Box { gap: 10.0, align: .Center }) { mut v => body(mut v) }
+        if help != "" { text(mut v, "help", help, sans(11.5), t.muted) }
+    }
+    hair(mut v, t, "$key-line")
+}
+
+// The text size stepper: − size +, in one hairline frame.
+fn stepper(mut v: ui.View<Msg>, t: Ink, size: u64) {
+    let frame = v.style(ui.Style { border_w: 1.0, border: .Some(t.text), radius: t.radius, clip_children: true })
+    v.row("stepper", ui.Box { w: .Hug, align: .Center, style: frame }) { mut v =>
+        let st = v.style(ui.Style {
+            bg: .Some(t.paper), hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), color: .Some(t.text),
+            font: sans(15.0), text_align: .Some(.Center),
+        })
+        v.button_box("smaller", "−", .Fixed(34.0), .Fixed(30.0), st, .Act("size -"))
+        v.describe(0u8, "Smaller")
+        plate(mut v, "size", "$size", .Fixed(40.0), .Fixed(30.0), ui.Style { font: sans_strong(13.0), color: .Some(t.text), text_align: .Some(.Center) })
+        v.describe_u64(0u8, size)
+        v.button_box("larger", "+", .Fixed(34.0), .Fixed(30.0), st, .Act("size +"))
+        v.describe(0u8, "Larger")
+    }
+}
+
+// A 42 pt square "Aa" swatch for a font or a theme. The chosen one gets an ink ring.
+fn swatch(mut v: ui.View<Msg>, t: Ink, key: str, label: str, command: str, name: str, font: ui.Font, bg: ui.Color, ink: ui.Color, on: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(bg.mix_srgb(t.text, 0.92)), pressed_bg: .Some(bg.mix_srgb(t.text, 0.84)),
+        color: .Some(ink), font, text_align: .Some(.Center), border_w: if on { 2.0 } else { 1.0 },
+        border: .Some(if on { t.text } else { t.line }), radius: t.radius, animate: true,
+    })
+    v.button_box(key, label, .Fixed(42.0), .Fixed(42.0), st, .Act(command.clone()))
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+}
+
+// What changed since the panel opened, so the reader can judge before Done.
+fn outcome(mut v: ui.View<Msg>, t: Ink, saved: Settings, now: Settings, digest: str) {
+    let changes = differences(saved.style(digest), now.style(digest))
+    if saved.theme != now.theme { changes.push("Theme ${saved.theme} → ${now.theme}") }
+    if saved.soft != now.soft { changes.push("Contrast ${if now.soft { "Soft" } else { "Standard" }}") }
+    if saved.fine != now.fine { changes.push("Rules ${if now.fine { "Fine" } else { "Heavy" }}") }
+    if saved.round != now.round { changes.push("Corners ${if now.round { "Round" } else { "Square" }}") }
+    hair(mut v, t, "outcome-line")
+    v.col("outcome", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(t.soft) }), pad: ui.Insets.xy(18.0, 10.0) }) { mut v =>
+        if changes.len() == 0 { text(mut v, "changes", "Changes show on the page as you make them.", sans(12.5), t.muted) }
+        else {
+            let joined = ""
+            for c in changes { joined = if joined == "" { c.clone() } else { "$joined · $c" } }
+            text(mut v, "changes", "Changed: $joined", sans(12.5), t.text)
+        }
+        text(mut v, "keys", "The passage you were reading stays on screen. Esc keeps · Cancel reverts.", sans(11.5), t.muted)
+    }
+    rule(mut v, t, "footer-rule")
+}
+
+fn differences(a: Typography, b: Typography) -> Vec<str> {
+    let out: Vec<str> = []
+    if a.flow != b.flow { out.push("Flow ${a.flow} → ${b.flow}") }
+    if a.columns != b.columns { out.push("Columns ${a.columns} → ${b.columns}") }
+    if a.size != b.size { out.push("Text size ${a.size} → ${b.size}") }
+    if a.family != b.family { out.push("Font ${a.family} → ${b.family}") }
+    if a.spacing != b.spacing { out.push("Line spacing ${a.spacing} → ${b.spacing}") }
+    if a.margins != b.margins { out.push("Margins ${a.margins} → ${b.margins}") }
+    if a.align != b.align { out.push("Alignment ${a.align} → ${b.align}") }
+    move out
+}
