@@ -33,9 +33,9 @@ fn appearance_panel(mut v: ui.View<Msg>, t: Ink, s: State) {
                     icon_btn(mut v, t, "close", "xmark", "", "Close and keep changes", "done", false)
                 }
                 let font = serif_bold(21.0, 1.15)
-                // One line, so a long title takes no room from the controls.
-                let name = ellipsize(mut v, if s.r.digest != "" { s.m.title.clone() } else { "Default type" }, font, AA_PANEL - 34.0)
-                heading(mut v, "title", name, font, t.accent)
+                // One line, so a long title takes no room from the controls. It ends at a whole word.
+                let name = wrap_lines(mut v, if s.r.digest != "" { s.m.title.clone() } else { "Default type" }, font, AA_PANEL - 34.0, 1)
+                heading(mut v, "title", if name.is_empty() { "" } else { name[0].clone() }, font, t.accent)
                 v.spacer("gap", .Fixed(1.0), .Fixed(10.0))
                 aa_tabs(mut v, t, s)
             }
@@ -183,6 +183,7 @@ fn aa_controls(mut v: ui.View<Msg>, t: Ink, s: State, sheet: bool) {
                 }
                 aa_row(mut v, t, !sheet, "align", "Alignment", e.align != p.defaults.align && book, "") { mut v =>
                     seg(mut v, t, "seg", [s.align_name("Left"), "Justified"], ["align Left", "align Justified"], s.align_name(e.align), true)
+                    if e.align == "Justified" { text(mut v, "what", "Even edges", sans(13.0), t.muted) }
                 }
             },
         }

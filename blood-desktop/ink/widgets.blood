@@ -130,7 +130,7 @@ fn words(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color
 
 // A name in a list. Names start on the list's left edge in every script, also when they wrap.
 fn name_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color, width: f32) {
-    if right_first(value) { clamp_text(mut v, key, value, font, ink, width, 4) } else { text(mut v, key, value, font, ink) }
+    if right_first(value) && v.measure_text(value, font) > width { clamp_text(mut v, key, value, font, ink, width, 4) } else { text(mut v, key, value, font, ink) }
 }
 
 // One line, centred on its capitals, so mixed faces in a row share an optical centre.

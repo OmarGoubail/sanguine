@@ -128,8 +128,8 @@ fn library(mut v: ui.View<Msg>, t: Ink, s: State) {
 
 // The screen's name, or the way back from a page inside it, with its actions.
 fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
-    // Shelves use the whole width. Any other page is one column, and its bar and rule end with it.
-    let wide = if shelf(m) { 0.0 } else { TABLE_MAX + 2.0 * MAIN_PAD }
+    // The bar and its rule end at one edge on every page, so they stand still when the page changes.
+    let wide = TABLE_MAX + 2.0 * MAIN_PAD
     let inside = paged(m.panel)
     v.col("top", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: TITLE_TOP, bottom: 0.0 } }) { mut v =>
         // The back button's own padding stands outside the text edge.
@@ -158,7 +158,7 @@ fn top_bar(mut v: ui.View<Msg>, t: Ink, s: State, m: Model, modal: bool) {
 fn shelves(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
     let m = s.m
     let books = shelved(s)
-    v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: MAIN_PAD, right: MAIN_PAD, top: 22.0, bottom: 60.0 + (if s.sheet() { AA_SHEET } else { 0.0 }) } }) { mut v =>
+    v.scroll("shelf", ui.Box { h: .Fill, gap: 26.0, pad: ui.Insets { left: MAIN_PAD, right: std.num.max(MAIN_PAD, s.width.to_f32() - RAIL_W - 3.0 - MAIN_PAD - width), top: 22.0, bottom: 60.0 + (if s.sheet() { AA_SHEET } else { 0.0 }) } }) { mut v =>
         if books.is_empty() {
             if s.filter != "" { text(mut v, "none", "No books match “${s.filter}”.", sans(13.0), t.muted) } else { empty_library(mut v, t) }
             return
@@ -180,7 +180,7 @@ fn shelves(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
             if !remote.is_empty() { tiles(mut v, t, s, "remote", "On the server", remote, 118.0, width) }
             return
         }
-        v.col("all", ui.Box { gap: 16.0, max_w: if m.screen == "Index" { TABLE_MAX } else { 0.0 } }) { mut v =>
+        v.col("all", ui.Box { gap: 16.0 }) { mut v =>
             v.row("head", ui.Box { gap: 4.0, align: .Center }) { mut v =>
                 caps(mut v, "title", "All books", t.text)
                 v.describe_heading()
@@ -196,9 +196,9 @@ fn shelves(mut v: ui.View<Msg>, t: Ink, s: State, width: f32) {
     }
 }
 
-// The usable width of the main column for shelf layout.
+// The one column every library page keeps to, so its header, rows and jackets end at one edge.
 fn main_width(s: State) -> f32 {
-    std.num.max(s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD, 140.0)
+    std.num.min(TABLE_MAX, std.num.max(s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD, 140.0))
 }
 
 fn empty_library(mut v: ui.View<Msg>, t: Ink) {
@@ -229,19 +229,19 @@ fn continue_card(mut v: ui.View<Msg>, t: Ink, s: State, b: Shelved) {
             }
             v.col("about", ui.Box { gap: 6.0, max_w: 560.0 }) { mut v =>
                 caps(mut v, "author", b.author, t.muted)
-                let room = std.num.min(560.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)
+                let room = std.num.min(560.0, main_width(s) - 176.0)
                 let font = serif_bold(if room < 480.0 { 26.0 } else { 34.0 }, 1.08)
                 let lines = wrap_lines(mut v, b.title, font, room, 3)
                 lines_text(mut v, "title", b.title, lines, font, t.text, 1.25)
                 // Where you are: the chapter and its first words, as the prototype shows them.
                 let pct = "${(100.0*b.fraction+0.5).to_u64()}% read"
                 if s.ui.place_digest == b.digest && s.ui.place_words != "" {
-                    let width = std.num.min(560.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)
+                    let width = std.num.min(560.0, main_width(s) - 176.0)
                     two_fonts(mut v, "where", "${s.ui.place_label} ·", serif(17.0, 1.5), "“${s.ui.place_words}”", serif_italic(17.0, 1.5), t.text, width)
                 } else { text(mut v, "where", pct, serif(17.0, 1.5), t.text) }
                 text(mut v, "from", "Your place · on this device · ${ago(b.opened, s.ui.today)}", sans(13.0), t.muted)
                 v.spacer("gap2", .Fixed(1.0), .Fixed(4.0))
-                meter(mut v, t, "meter", b.fraction, std.num.max(120.0, std.num.min(420.0, s.width.to_f32() - RAIL_W - 3.0 - 2.0 * MAIN_PAD - 176.0)))
+                meter(mut v, t, "meter", b.fraction, std.num.max(120.0, std.num.min(420.0, main_width(s) - 176.0)))
                 v.spacer("gap3", .Fixed(1.0), .Fixed(8.0))
                 v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     btn(mut v, t, "resume", "Continue reading", b.command, .Primary, false)
@@ -415,7 +415,7 @@ fn last_name(author: str) -> str {
 // Index: a table with the same columns as the prototype.
 fn index(mut v: ui.View<Msg>, t: Ink, s: State, books: Vec<Shelved>) {
     let tracks = [ui.GridTrack.Fr { n: 3.0 }, ui.GridTrack.Fr { n: 2.0 }, ui.GridTrack.Fr { n: 1.6 }]
-    let room = std.num.min(TABLE_MAX, main_width(s)) - 32.0
+    let room = main_width(s) - 32.0
     let column = room * 3.0 / 6.6
     let status = std.f32.floor(std.num.min(168.0, room * 1.6 / 6.6))
     v.col("index", ui.Box {}) { mut v =>

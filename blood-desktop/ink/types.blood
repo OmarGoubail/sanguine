@@ -18,9 +18,9 @@ struct Typography {
     size: u64 = 20, family: str = "Literata", spacing: str = "Normal", margins: str = "Normal",
     align: str = "Left", columns: str = "Auto", flow: str = "Flip",
 }
-@derive(std.Json)
+@derive(std.Json, Eq)
 struct Override { digest: str, style: Typography }
-@derive(std.Json)
+@derive(std.Json, Eq)
 struct Settings {
     theme: str = "Blood", soft: bool = false, fine: bool = false, round: bool = false,
     quiet: bool = false, hidden: bool = false, defaults: Typography = Typography {},

@@ -13,10 +13,9 @@ fn State.inline_sidebar(s: State) -> bool {
 }
 // The sidebar makes room while Appearance is open, so the page stays whole beside the panel.
 fn State.docked(s: State) -> bool { s.inline_sidebar() && s.m.panel != "Appearance" }
-// How far across the window the open library page reaches. Shelves of jackets use it all.
+// How far across the window a library page reaches.
 fn State.library_reach(s: State) -> f32 {
-    let w = if s.m.screen != "Index" && shelf(s.m) { s.width.to_f32() } else { TABLE_MAX }
-    RAIL_W + 3.0 + 2.0 * MAIN_PAD + std.num.min(w, main_width(s))
+    RAIL_W + 3.0 + 2.0 * MAIN_PAD + main_width(s)
 }
 // Whether these columns of text stand clear of a panel on the right.
 fn State.fits_beside(s: State, g: Layout) -> bool {
@@ -60,8 +59,8 @@ fn appearance(mut s: State, op: str, arg: str) -> bool {
     match op {
         "appearance" => { s.preview = .Some(move p); s.m.panel = "Appearance"; s.ui.pages_before = s.r.chapter_pages(); s.ui.aa_tab = "Text"; return false },
         "aaTab" => { s.ui.aa_tab = arg.clone(); return false },
-        "done" => { s.preview = .None; s.m.panel = ""; s.m.notice = "Appearance saved" },
-        "cancel" => { s.preview = .None; s.m.panel = ""; s.m.notice = "Appearance put back as it was"; return false },
+        "done" => { s.preview = .None; s.m.panel = ""; if p != s.db.settings { s.m.notice = "Appearance saved" } },
+        "cancel" => { s.preview = .None; s.m.panel = ""; if p != s.db.settings { s.m.notice = "Appearance put back as it was" }; return false },
         "theme" => p.theme = arg.clone(), "contrast" => p.soft = !p.soft,
         "rules" => p.fine = !p.fine, "corners" => p.round = !p.round,
         "resetAppearance" => { p.theme = "Blood"; p.soft = false; p.fine = false; p.round = false },

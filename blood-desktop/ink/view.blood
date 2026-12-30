@@ -26,7 +26,7 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
         }))
         v.col_ix(i, ui.Box { style: st }) { mut v =>
             if clickable { v.on_click(.Act(row[1].clone())) }
-            v.row("body", ui.Box { align: if mark == "amount" { .Baseline } else { .Center } }) { mut v =>
+            v.row("body", ui.Box { align: if mark == "amount" { .Start } else { .Center } }) { mut v =>
                 let number: f32 = if mark.starts_with("#") { 38.0 } else { 0.0 }
                 if number > 0.0 { v.col("number", ui.Box { w: .Fixed(number), h: .Fill, pad: ui.Insets { left: 16.0, right: 0.0, top: 17.0, bottom: 0.0 } }) { mut v => label(mut v, "n", mark[1..], mono(12.0), t.muted) } }
                 v.col("text", ui.Box { gap: 4.0, pad: ui.Insets.xy(16.0, if big { 12.0 } else { 9.0 }) }) { mut v =>
@@ -34,10 +34,10 @@ fn entries(mut v: ui.View<Msg>, t: Ink, m: Model, big: bool, inner: f32) {
                         let font = serif_bold(17.0, 1.25)
                         let lines = wrap_lines(mut v, row[0], font, inner - 30.0 - number, 3)
                         lines_text(mut v, "title", row[0], lines, font, t.text, 1.3)
-                    } else { name_text(mut v, "title", row[0], sans(13.0), t.text, inner - number) }
+                    } else { name_text(mut v, "title", row[0], sans(13.0), t.text, inner - number - (if mark == "amount" { v.measure_text(row[2], sans(13.0)) + 16.0 } else { 0.0 })) }
                     if row[2] != "" && mark != "amount" { text(mut v, "detail", row[2], sans(12.0), t.muted) }
                 }
-                if mark == "amount" { v.row("amount", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v => text(mut v, "n", row[2], sans(13.0), t.muted) } }
+                if mark == "amount" { v.row("amount", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 16.0, top: if big { 12.0 } else { 9.0 }, bottom: 0.0 } }) { mut v => text(mut v, "n", row[2], sans(13.0), t.muted) } }
                 if titled {
                     v.col("go", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
                         glyph(mut v, "chevron", "chevron.right", 13.0, t.muted)
