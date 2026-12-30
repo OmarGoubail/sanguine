@@ -33,9 +33,10 @@ fn phone_head(mut v: ui.View<Msg>, t: Ink, s: State) {
     let font = mono(pk(s, 11.0))
     let half = s.width.to_f32() / 2.0 - 30.0
     v.row("head", ui.Box { h: .Fixed(PHONE_HEAD.to_f32()), align: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        // Rows fill their width by default, so each name gets a half and the
+        // book's half sets its name against the right margin.
         line_text(mut v, "chapter", ellipsize(mut v, m.chapter.upper(), font, half), font, t.muted)
-        v.space()
-        line_text(mut v, "book", ellipsize(mut v, m.title, font, half), font, t.muted)
+        v.row("book", ui.Box { justify: .End }) { mut v => text(mut v, "text", ellipsize(mut v, m.title, font, half), font, t.muted) }
     }
 }
 
@@ -44,21 +45,25 @@ fn phone_foot(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     let font = mono(pk(s, 11.0))
     let tracks = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fixed { pt: 100.0 }, ui.GridTrack.Fr { n: 1.0 }]
-    v.grid("foot", ui.Box { h: .Fixed(PHONE_FOOT.to_f32()), gap: 12.0, align: .Center, pad: ui.Insets.xy(24.0, 0.0) }, tracks) { mut v =>
+    // Grid cells sit at the top of the row, so each cell is a full-height row
+    // that centres its content.
+    v.grid("foot", ui.Box { h: .Fixed(PHONE_FOOT.to_f32()), gap: 12.0, pad: ui.Insets.xy(24.0, 0.0) }, tracks) { mut v =>
         let (at, of) = s.chapter_page()
         let page = if of > 0 { "p. $at of $of" } else if m.page is .Some(p) { "p. ${std.text.replace(p, " / ", " of ")}" } else { "${m.progress}%" }
-        line_text(mut v, "page", page, font, t.muted)
+        v.row("page", ui.Box { h: .Fill, align: .Center }) { mut v => line_text(mut v, "text", page, font, t.muted) }
         let (book, _) = s.track()
         let fraction = if of > 0 { at.to_f64() / of.to_f64() } else { book }
-        v.canvas_static("track", ui.Size { w: 100.0, h: 8.0 }) { mut c =>
-            let at = fraction.to_f32() * 100.0
-            c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: 100.0, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.soft.mix_srgb(t.text, 0.1) })
-            c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: at, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.text })
+        v.row("track", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.canvas_static("bar", ui.Size { w: 100.0, h: 8.0 }) { mut c =>
+                let at = fraction.to_f32() * 100.0
+                c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: 100.0, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.soft.mix_srgb(t.text, 0.1) })
+                c.line(ui.canvas.Pt { x: 0.0, y: 4.0 }, ui.canvas.Pt { x: at, y: 4.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: t.text })
+            }
+            v.describe_u64(0u8, (fraction * 100.0 + 0.5).to_u64())
         }
-        v.describe_u64(0u8, (fraction * 100.0 + 0.5).to_u64())
-        v.row("left", ui.Box { justify: .End }) { mut v =>
+        v.row("left", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
             let left = std.text.replace(s.pages_left(), " in chapter", "")
-            line_text(mut v, "text", left, font, t.muted)
+            text(mut v, "text", left, font, t.muted)
         }
     }
 }
