@@ -43,6 +43,12 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
                     header(mut v, t, s); rule(mut v, t, "top")
                 }
             }
+            // The Back strip floats over the page's bottom margin, so it never changes the page size.
+            if s.r.back != "" {
+                v.col("back-float", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                    v.col("strip", ui.Box { style: v.style(ui.Style { overlay: true, bg: .Some(t.paper), fade_enter: true, fade_exit: true }) }) { mut v => back_strip(mut v, t, s) }
+                }
+            }
             floats(mut v, t, s)
             if m.panel == "Appearance" {
                 v.row("aa", ui.Box { h: .Fill, justify: .End }) { mut v => appearance_panel(mut v, t, s) }
@@ -50,7 +56,6 @@ fn reader(mut v: ui.View<Msg>, t: Ink, s: State) {
                 v.row("panel", ui.Box { h: .Fill, justify: .End }) { mut v => panel(mut v, t, m, true) }
             }
         }
-        if s.r.back != "" { back_strip(mut v, t, s) }
         if m.header && !quiet { rule(mut v, t, "bottom"); footer(mut v, t, s) }
     }
 }
@@ -338,14 +343,21 @@ fn State.float_anchor(s: State) -> (f32, f32) {
         for i in 0..s.r.pages.len() {
             let p = s.r.pages[i]
             if p.spine != mark.spine { continue }
+            // The middle of the selection's box on this page, at its top, as the prototype's placeFloat.
             let lo = offset(mark.start)
+            let hi = offset(mark.end)
+            let left = std.i64.MAX
+            let right = std.i64.MIN
+            let y0 = std.i64.MAX
             for c in p.cells {
-                if c[1] > lo {
-                    let y = (c[3] - s.r.scroll + i.to_i64() * s.r.advance).to_f32() / 2.0
-                    let x = if s.r.layout.style.flow == "Scroll" { c[2].to_f32() / 2.0 } else { i.to_f32() * s.m.pw.to_f32() / 2.0 + c[2].to_f32() / 2.0 }
-                    return (x0 + x, top + y)
-                }
+                if c[1] <= lo || c[0] >= hi { continue }
+                left = std.num.min(left, c[2]); right = std.num.max(right, c[2] + c[4]); y0 = std.num.min(y0, c[3])
             }
+            if left > right { continue }
+            let y = (y0 - s.r.scroll + i.to_i64() * s.r.advance).to_f32() / 2.0
+            let mid = (left + right).to_f32() / 4.0
+            let x = if s.r.layout.style.flow == "Scroll" { mid } else { i.to_f32() * s.m.pw.to_f32() / 2.0 + mid }
+            return (x0 + x, top + y)
         }
     }
     (x0 + s.ui.down_page.to_f32() * s.m.pw.to_f32() / 2.0 + s.x.to_f32(), top + s.y.to_f32())
@@ -356,13 +368,16 @@ fn back_strip(mut v: ui.View<Msg>, t: Ink, s: State) {
     hair(mut v, t, "back-line")
     v.row("back", ui.Box { h: .Fixed(BACK_STRIP - 1.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 6.0, right: 8.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         let st = v.style(ring(t, v.scope_id().child("go"), ui.Style { hover_bg: .Some(t.soft), pressed_bg: .Some(t.press), radius: t.radius, clip_children: true }))
-        v.row("go", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+        v.row("go", ui.Box { h: .Fixed(26.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
             v.on_click(.Act("return"))
             v.describe(0u8, "Back to ${s.r.backLabel}")
             text(mut v, "arrow", "↩", sans(13.0), t.accent)
             v.text_box("label", "Back to", .Hug, .Hug, v.style(ui.Style { font: sans(13.0), color: .Some(t.text) }))
             v.text_box("chapter", s.r.backLabel, .Hug, .Hug, v.style(ui.Style { font: sans_strong(13.0), color: .Some(t.text) }))
-            if s.r.backExcerpt != "" { v.text_box("words", "“${s.r.backExcerpt}…”", .Hug, .Hug, v.style(ui.Style { font: serif_italic(14.0, 1.3), color: .Some(t.muted) })) }
+            // The excerpt may open with its own quotation mark; show one.
+            let words = s.r.backExcerpt.clone()
+            for q in ["“", "\"", "‘"] { if words.starts_with(q) { words = words[q.len()..words.len()].clone() } }
+            if words != "" { v.text_box("words", "“$words…”", .Hug, .Hug, v.style(ui.Style { font: serif_italic(14.0, 1.3), color: .Some(t.muted) })) }
             v.space()
             kbd(mut v, t, "key", "⌫")
         }
@@ -370,25 +385,34 @@ fn back_strip(mut v: ui.View<Msg>, t: Ink, s: State) {
     }
 }
 
+// The least room between two chapter marks on the track, in points.
+const TICK_GAP: f32 = 6.0
+
 // The footer: chapter, the book track with chapter ticks, and pages left.
 fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
     let m = s.m
     let track = std.num.max(120.0, (s.width.to_f32() - 28.0 - 32.0) * 0.6)
     let tracks = [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fixed { pt: track }, ui.GridTrack.Fr { n: 1.0 }]
     v.grid("footer", ui.Box { h: .Fixed(READER_FOOTER), gap: 16.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }, tracks) { mut v =>
-        line_text(mut v, "chapter", m.chapter.upper(), mono(11.0), t.text)
+        let side = std.num.max(40.0, (s.width.to_f32() - 28.0 - 32.0 - track) / 2.0)
+        let name = ellipsize(mut v, m.chapter.upper(), mono(11.0), side)
+        line_text(mut v, "chapter", name, mono(11.0), t.text)
         let (fraction, ticks) = s.track()
         v.canvas_static("track", ui.Size { w: track, h: 16.0 }) { mut c =>
             let line = ui.canvas.StrokeStyle { width: 2.0, ink: t.line }
             c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: track, y: 8.0 }, line)
+            // Chapters closer than TICK_GAP share one mark, so a long book does not turn
+            // the track into a barcode, and the marks stay under the canvas stroke limit.
+            let xs: Vec<f32> = []
+            for f in ticks {
+                let x = std.f32.round(f.to_f32() * track) + 0.5
+                if xs.is_empty() || x - xs[xs.len() - 1] >= TICK_GAP { xs.push(x) }
+            }
             // Many chapters get fine, short marks so the track stays readable.
-            let dense = ticks.len().to_f32() > track / 14.0
+            let dense = xs.len().to_f32() > track / 14.0
             let tick = ui.canvas.StrokeStyle { width: if dense { 1.0 } else { 1.5 }, ink: if dense { t.muted } else { t.text } }
             let reach = if dense { 3.0 } else { 5.0 }
-            for k in 0..ticks.len() {
-                let x = std.f32.round(ticks[k].to_f32() * track) + 0.5
-                c.line(ui.canvas.Pt { x, y: 8.0 - reach }, ui.canvas.Pt { x, y: 8.0 + reach }, tick)
-            }
+            for x in xs { c.line(ui.canvas.Pt { x, y: 8.0 - reach }, ui.canvas.Pt { x, y: 8.0 + reach }, tick) }
             let at = fraction.to_f32() * track
             c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: at, y: 8.0 }, ui.canvas.StrokeStyle { width: 4.0, ink: t.text })
             c.line(ui.canvas.Pt { x: std.num.max(1.5, at), y: 0.0 }, ui.canvas.Pt { x: std.num.max(1.5, at), y: 16.0 }, ui.canvas.StrokeStyle { width: 3.0, ink: t.accent })
@@ -398,6 +422,12 @@ fn footer(mut v: ui.View<Msg>, t: Ink, s: State) {
             v.text_box("pages", s.pages_left(), .Hug, .Hug, v.style(ui.Style { font: sans(12.5), color: .Some(t.muted) }))
         }
     }
+}
+
+// A heading that names a part of a book rather than a chapter.
+fn division(label: str) -> bool {
+    let u = label.trim().upper()
+    u.starts_with("BOOK ") || u.starts_with("PART ") || u.starts_with("VOLUME ") || u.contains("EPILOGUE") || u.contains("PROLOGUE")
 }
 
 // Where the reader is in the book, and where its chapters start, as fractions.
@@ -410,14 +440,25 @@ fn State.track(s: State) -> (f64, Vec<f64>) {
     if r.total == 0 || page.spine >= r.starts.len() { return (page.percentage, ticks) }
     let top = std.u64.MAX
     for h in r.toc { if h.position >= 0 { top = std.num.min(top, h.depth) } }
-    let seen: Vec<u64> = []
+    // A flat contents list of a long book names its parts too ("BOOK TWELVE: 1812").
+    // When chapters would crowd the track, mark only those parts.
+    let marks = 0u64
+    let parts = 0u64
     for h in r.toc {
         if h.position < 0 || h.depth != top { continue }
+        marks += 1
+        if division(h.label) { parts += 1 }
+    }
+    let only_parts = marks > 60 && parts >= 2
+    let seen: Vec<u64> = []
+    for h in r.toc {
+        if h.position < 0 || h.depth != top || only_parts && !division(h.label) { continue }
         let at = r.page_index(h.spine.to_u64(), h.position)
         if at == 0 || seen.contains(at) { continue }
         seen.push(at)
         ticks.push(at.to_f64() / r.total.to_f64())
     }
+    ticks.sort_by(|a, b| if a < b { .Less } else if a > b { .Greater } else { .Equal })
     let at = r.page_index(page.spine, offset(page.progress))
     (std.num.min(1.0, (at.to_f64() + 0.5) / r.total.to_f64()), ticks)
 }

@@ -14,7 +14,8 @@ const RAIL_W: f32 = 205.0
 const READER_HEADER: f32 = 44.0
 const READER_FOOTER: f32 = 36.0
 const READER_SIDEBAR: f32 = 279.0
-const BACK_STRIP: f32 = 34.0
+// The Back strip fits the page's bottom margin, PAGE_MARGIN.
+const BACK_STRIP: f32 = 30.0
 const AA_PANEL: f32 = 372.0
 const SIDE_PANEL: f32 = 360.0
 const NARROW_WINDOW: u64 = 900

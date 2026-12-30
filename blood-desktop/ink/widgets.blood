@@ -110,6 +110,19 @@ fn line_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.C
     }
 }
 
+// `value` cut to fit `width` on one line, ending with an ellipsis when cut.
+fn ellipsize(mut v: ui.View<Msg>, value: str, font: ui.Font, width: f32) -> str {
+    if v.measure_text(value, font) <= width { return value.clone() }
+    let out = ""
+    for c: u32 in value.chars() {
+        let next = "$out"
+        next.push_char(std.text.Char(c))
+        if v.measure_text("${next.trim_end()}…", font) > width { break }
+        out = move next
+    }
+    "${out.trim_end()}…"
+}
+
 // Text wrapped by measured words into at most `max` lines. Text that does
 // not fit ends the last line with an ellipsis.
 fn clamp_text(mut v: ui.View<Msg>, key: str, value: str, font: ui.Font, ink: ui.Color, width: f32, max: u64) {

@@ -297,7 +297,27 @@ fn status_line(mut v: ui.View<Msg>, t: Ink, b: Shelved, w: f32) {
     v.row("status", ui.Box { gap: 6.0, align: .Center }) { mut v =>
         if b.state == "downloading" { ui.kit.spinner(mut v, "spin", 10.0, t.accent) }
         if b.state == "failed" { badge(mut v, t, "line", b.short()) }
-        else { line_text(mut v, "line", b.short().upper(), mono(10.0), if b.state == "remote" { t.accent } else { t.muted }) }
+        else if b.state == "remote" || b.state == "downloading" {
+            // The state and its action on one line. The action stays whole; a narrow
+            // tile cuts the state instead.
+            let font = sans(11.0)
+            let room = w - v.measure_text("· ${b.button}", sans_strong(11.0)) - 6.0 - (if b.state == "downloading" { 16.0 } else { 0.0 })
+            // The longest whole phrase that fits; the spinner alone says a download runs.
+            let state = ""
+            for phrase in (if b.state == "remote" { [b.short(), "On server"] } else { [b.short(), ""] }) {
+                if v.measure_text(phrase, font) <= room { state = phrase.clone(); break }
+            }
+            let action = if state == "" { b.button.clone() } else { "· ${b.button}" }
+            v.row("words", ui.Box { w: .Hug, gap: 4.0, align: .Baseline }) { mut v =>
+                if state != "" {
+                    let sw = std.f32.ceil(v.measure_text(state, font)) + 1.0
+                    v.text_box("line", state, .Fixed(sw), .Hug, v.style(ui.Style { font, color: .Some(if b.state == "remote" { t.accent } else { t.muted }) }))
+                }
+                let aw = std.f32.ceil(v.measure_text(action, sans_strong(11.0))) + 1.0
+                v.text_box("action", action, .Fixed(aw), .Hug, v.style(ui.Style { font: sans_strong(11.0), color: .Some(t.accent) }))
+            }
+        }
+        else { line_text(mut v, "line", b.short().upper(), mono(10.0), t.muted) }
         v.decorative()
     }
     if b.state == "local" && b.started { v.spacer("gap", .Fixed(1.0), .Fixed(4.0)); meter(mut v, t, "meter", b.fraction, std.num.min(w, 118.0)) }
