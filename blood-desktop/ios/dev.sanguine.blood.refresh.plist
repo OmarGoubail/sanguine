@@ -2,8 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
 Reinstalls the iPhone app before its free profile expires. It runs
-install-device.sh with scheduling at login and every 4 hours, which rebuilds
-only within 48 hours of expiry. To use it, replace ROOT with the checkout,
+install-device.sh with scheduling at login, when the screen unlocks and every
+4 hours. That does nothing while the screen is locked, and rebuilds only
+within 48 hours of expiry. To use it, replace ROOT with the checkout,
 OUT with a build folder, TEAM with the team ID and PATH_DIRS with the folders
 that hold blood and python3, then:
   cp dev.sanguine.blood.refresh.plist ~/Library/LaunchAgents/
@@ -29,6 +30,17 @@ that hold blood and python3, then:
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>
+	<key>LaunchEvents</key>
+	<dict>
+		<key>com.apple.notifyd.matching</key>
+		<dict>
+			<key>dev.sanguine.blood.unlocked</key>
+			<dict>
+				<key>Notification</key>
+				<string>com.apple.screenIsUnlocked</string>
+			</dict>
+		</dict>
+	</dict>
 	<key>StartInterval</key>
 	<integer>14400</integer>
 	<key>StandardOutPath</key>

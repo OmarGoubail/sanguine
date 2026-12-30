@@ -53,8 +53,6 @@ def entitlements(path, bundle, out):
         "com.apple.developer.team-identifier": team,
         "get-task-allow": bool(granted.get("get-task-allow", False)),
     }
-    if "keychain-access-groups" in granted:
-        signed["keychain-access-groups"] = [f"{prefix}.{bundle}"]
     with open(out, "wb") as f:
         plistlib.dump(signed, f)
     for der in profile.get("DeveloperCertificates", []):
