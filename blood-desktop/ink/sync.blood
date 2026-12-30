@@ -17,6 +17,14 @@ fn sync_commit(root: str, mut db: Library, mut log: SyncLog, req: SyncRequest, c
         let current = sync_log(latest.sync)?
         let old = sync_log(db.sync)?
         if current.device != old.device || current.library != old.library { fail sync_error("Library changed. Refresh the library first.") }
+        if !switching {
+            // Keep the fetched catalog, but replay changes from the writer's cursor.
+            if req.op != "resolve" {
+                current.books = move log.books
+                current.collections = move log.collections
+            }
+            log = move current
+        }
         db = move latest
         return false
     }
@@ -96,6 +104,10 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
             return sync_rows(db,log,SyncRequest {},"Collection saved.")?
         },
     }
+    let retries = 0u64
+    let busy = sync_error("Downloads keep changing the library. Let them finish, then sync again.")
+    let catalog_generation = ""
+    let catalog_library = ""
     loop {
         if switching {
             let old = sync_log(db.sync)?
@@ -103,14 +115,19 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
         }
         if req.op != "resolve" {
             if can_sync { sync_pull(a,mut log)? }
-            sync_catalog(a,mut log)?
+            if retries == 0 {
+                sync_catalog(a,mut log)?
+                catalog_generation = log.generation.clone()
+                catalog_library = log.library.clone()
+            } else if log.generation != catalog_generation || log.library != catalog_library {
+                fail sync_error("Library changed. Refresh the library first.")
+            }
             log.device = device.clone()
         }
         if sync_commit(root,mut db,mut log,req,can_sync,switching)? { break }
-        if !switching {
-            log = sync_log(db.sync)?
-            if a.device_id == "" { log.legacy = device.clone() }
-        }
+        if retries == 3 { fail busy }
+        retries += 1
+        if a.device_id == "" { log.legacy = device.clone() }
     }
     if req.op == "sync" && can_sync && log.pending.len() > 0 {
         let sent: Set<str> = Set.new()
@@ -127,8 +144,12 @@ fn sync_library(root: str, a: SyncAuth, req: SyncRequest) -> SyncReply
         }
         loop {
             sync_pull(a,mut log)?
+            if log.generation != catalog_generation || log.library != catalog_library {
+                fail sync_error("Library changed. Refresh the library first.")
+            }
             if sync_commit(root,mut db,mut log,req,true,false)? { break }
-            log = sync_log(db.sync)?
+            if retries == 3 { fail busy }
+            retries += 1
         }
         for key in log.pending.keys_view() {
             if log.pending.get_view(key) is .Some(p) && sent.contains(p.operationID) { fail sync_error("The library has not confirmed all changes. Sync again.") }

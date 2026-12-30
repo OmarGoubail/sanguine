@@ -25,6 +25,34 @@ test "sync skips unsupported remote locators without sending pending marks or bl
     }
 }
 
+test "sync retries with the downloaded book's pending operation and conflict" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let d = sync_hash("download")
+        let p = sync_new_id()?
+        let id = sync_new_id()?
+        let key = "annotation:$id"
+        let log = SyncLog { device: "here", books: [SyncBook { id: 7, uuid: "book", digest: d.clone(), title: "Book", authors: [], size: 1, trashed: false, progressID: p.clone(), edition: "edition" }] }
+        log.prior.insert(key.clone(),true)
+        let book = Book { digest: d.clone(), progress: "page 3" }
+        let db = Library { books: [book.clone()], highlights: [Mark { id: id.clone(), digest: d.clone(), quote: "local", start: "sanguine:1:0:1:$d", end: "sanguine:1:0:6:$d" }] }
+        sync_save(root,mut db,log)?
+        let writer = sync_commit_download(root,book,log,SyncRequest { op: "download", id: "7", digest: d.clone() },true)?
+        let saved = sync_log(writer.sync)?
+        let pending = saved.pending.get("progress:$p") ?? fail sync_bad()
+        assert saved.conflicts.contains(key)
+        log.books[0].title = "Refreshed"
+        let req = SyncRequest { op: "sync" }
+        assert !sync_commit(root,mut db,mut log,req,true,false)?
+        assert sync_commit(root,mut db,mut log,req,true,false)?
+        let result = sync_log(store_load(root)?.sync)?
+        assert result.books[0].title == "Refreshed" && result.conflicts.contains(key)
+        assert std.json.encode(result.pending.get("progress:$p") ?? fail sync_bad()) == std.json.encode(pending)
+    }
+}
+
 test "sync saves a verified download across an intervening page turn" {
     provide { std.sys.Host } {
         let epub = std.sys.Env.var("SANGUINE_TEST_EPUB") ?? return
